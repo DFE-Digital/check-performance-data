@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
@@ -42,6 +43,7 @@ public sealed class NotifyServiceCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         services.AddNotifyService(FakeConfig());
 
         using var sp = services.BuildServiceProvider(
@@ -59,6 +61,7 @@ public sealed class NotifyServiceCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         services.AddNotifyService(FakeConfig());
 
         using var sp = services.BuildServiceProvider();
@@ -72,6 +75,7 @@ public sealed class NotifyServiceCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         services.AddNotifyService(FakeConfig());
 
         using var sp = services.BuildServiceProvider();
@@ -85,6 +89,7 @@ public sealed class NotifyServiceCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         services.AddNotifyService(RealConfig());
 
         // Factories are not invoked by ValidateOnBuild, so no network/NotificationClient key
@@ -100,6 +105,7 @@ public sealed class NotifyServiceCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         services.AddNotifyService(RealConfig());
 
         using var sp = services.BuildServiceProvider();
@@ -114,11 +120,13 @@ public sealed class NotifyServiceCompositionTests
     {
         var fake = new ServiceCollection();
         fake.AddLogging();
+        fake.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         fake.AddNotifyService(FakeConfig());
         Assert.Contains(fake, d => d.ServiceType == typeof(INotificationMailer));
 
         var real = new ServiceCollection();
         real.AddLogging();
+        real.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         real.AddNotifyService(RealConfig());
         Assert.Contains(real, d => d.ServiceType == typeof(INotificationMailer));
     }
@@ -128,6 +136,7 @@ public sealed class NotifyServiceCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         services.AddNotifyService(FakeConfig());
         services.AddCpdNotifications(FakeConfig());
 
@@ -141,6 +150,7 @@ public sealed class NotifyServiceCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         services.AddNotifyService(FakeConfig());
 
         Assert.Contains(
@@ -154,6 +164,7 @@ public sealed class NotifyServiceCompositionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
         services.AddNotifyService(RealConfig());
 
         Assert.DoesNotContain(

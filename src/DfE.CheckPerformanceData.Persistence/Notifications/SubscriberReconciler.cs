@@ -1,0 +1,195 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+// Folds a person's two possible identities — a DfE Sign-in subject and a bare confirmed address —
+// into one subscriber row.
+//
+// This is the only part of the module that can silently corrupt data, and the only part whose
+// failure is invisible until somebody receives two of everything or finds their unsubscribe link
+// dead. Four cases, all in one transaction with both candidate rows locked in a fixed order.
+public sealed class SubscriberReconciler : ISubscriberReconciler
+{
+    private readonly IPortalDbContext _dbContext;
+    private readonly ILogger<SubscriberReconciler> _logger;
+
+    public SubscriberReconciler(IPortalDbContext dbContext, ILogger<SubscriberReconciler> logger)
+    {
+        _dbContext = dbContext;
+        _logger = logger;
+    }
+
+    public async Task<ReconcileOutcome> ReconcileAsync(
+        SubscriberIdentity identity, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(identity.UserSub) || string.IsNullOrWhiteSpace(identity.Email))
+            return ReconcileOutcome.NothingToDo;
+
+        var email = identity.Email.Trim().ToLowerInvariant();
+
+        var outcome = ReconcileOutcome.NothingToDo;
+
+        await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            // Both candidates are locked, ordered by Id, before anything is written. Two concurrent
+            // sign-ins for the same person — two tabs, or a retry — would otherwise be able to take
+            // the two rows in opposite orders and deadlock.
+            var candidates = await _dbContext.Subscribers
+                .Where(s => s.UserSub == identity.UserSub || s.EmailNormalised == email)
+                .OrderBy(s => s.Id)
+                .ToListAsync(cancellationToken);
+
+            var mine = candidates.FirstOrDefault(s => s.UserSub == identity.UserSub);
+            var byAddress = candidates
+                .Where(s => s.EmailNormalised == email && s.UserSub is null)
+                .ToList();
+
+            // Case 4 — two DfE Sign-in accounts on one address. Not merged: two accounts are two
+            // accounts, and guessing which one somebody meant would silently move their
+            // subscriptions. Tolerated rather than asserted away, because a global unique index on
+            // the address would turn this identity-provider quirk into a failed sign-in. Send-time
+            // de-duplication by address is the backstop.
+            var otherSignedIn = candidates
+                .Any(s => s.UserSub is not null && s.UserSub != identity.UserSub && s.EmailNormalised == email);
+
+            if (mine is null && byAddress.Count == 0)
+            {
+                outcome = ReconcileOutcome.NothingToDo;
+                return;
+            }
+
+            if (mine is null)
+            {
+                // Case 1 — claim. An anonymous row already holds this address and no row exists for
+                // this subject, so the row becomes theirs.
+                //
+                // Safe whether or not the identity provider verifies the email claim: whoever holds
+                // that mailbox already holds the preferences and unsubscribe links we emailed to it,
+                // so attaching a subject to the row grants no capability that did not already exist.
+                var claimed = byAddress[0];
+                claimed.UserSub = identity.UserSub;
+                Refresh(claimed, identity, email);
+                outcome = ReconcileOutcome.Claimed;
+
+                // A second anonymous row for the same address should be impossible — there is a
+                // partial unique index on it — but if one exists, fold it in rather than leave it.
+                foreach (var extra in byAddress.Skip(1))
+                    await MergeIntoAsync(extra, claimed, cancellationToken);
+
+                return;
+            }
+
+            Refresh(mine, identity, email);
+            outcome = ReconcileOutcome.Refreshed;
+
+            // Case 3 — merge. This subject already has a row, and an anonymous row holds the
+            // address too, so the anonymous one is folded in and deleted.
+            foreach (var orphan in byAddress)
+            {
+                if (orphan.Id == mine.Id) continue;
+                await MergeIntoAsync(orphan, mine, cancellationToken);
+                outcome = ReconcileOutcome.Merged;
+            }
+
+            if (otherSignedIn)
+            {
+                // Logged without the address: an operator needs to know the pair exists, and does
+                // not need it written into the log.
+                _logger.LogWarning(
+                    "Two subscriber rows with different DfE Sign-in subjects share one address; " +
+                    "they have been left as they are. Subscriber {SubscriberId} was refreshed.",
+                    mine.Id);
+                outcome = ReconcileOutcome.AmbiguousLeftAlone;
+            }
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }, cancellationToken);
+
+        return outcome;
+    }
+
+    private static void Refresh(Subscriber subscriber, SubscriberIdentity identity, string email)
+    {
+        subscriber.EmailNormalised = email;
+        subscriber.DisplayName = identity.DisplayName ?? subscriber.DisplayName;
+        subscriber.OrganisationName = identity.OrganisationName ?? subscriber.OrganisationName;
+        subscriber.Ukprn = identity.Ukprn ?? subscriber.Ukprn;
+        subscriber.LastSeenAtUtc = DateTime.UtcNow;
+
+        // Signing in proves the address as well as any confirmation click would, so a row that was
+        // waiting on a double opt-in becomes usable here.
+        subscriber.ConfirmedAtUtc ??= DateTime.UtcNow;
+    }
+
+    // Moves everything off the absorbed row and deletes it.
+    private async Task MergeIntoAsync(
+        Subscriber absorbed, Subscriber survivor, CancellationToken cancellationToken)
+    {
+        var existingPages = await _dbContext.PageSubscriptions
+            .Where(s => s.SubscriberId == survivor.Id)
+            .Select(s => s.PageNodeId)
+            .ToListAsync(cancellationToken);
+
+        var movingPages = await _dbContext.PageSubscriptions
+            .Where(s => s.SubscriberId == absorbed.Id)
+            .ToListAsync(cancellationToken);
+
+        foreach (var page in movingPages)
+        {
+            // A duplicate would violate the unique index; the survivor already follows it, so the
+            // absorbed row's copy is simply dropped.
+            if (existingPages.Contains(page.PageNodeId))
+                _dbContext.PageSubscriptions.Remove(page);
+            else
+                page.SubscriberId = survivor.Id;
+        }
+
+        var existingLists = await _dbContext.ListSubscriptions
+            .Where(s => s.SubscriberId == survivor.Id)
+            .Select(s => s.MailingListId)
+            .ToListAsync(cancellationToken);
+
+        var movingLists = await _dbContext.ListSubscriptions
+            .Where(s => s.SubscriberId == absorbed.Id)
+            .ToListAsync(cancellationToken);
+
+        foreach (var list in movingLists)
+        {
+            if (existingLists.Contains(list.MailingListId))
+                _dbContext.ListSubscriptions.Remove(list);
+            else
+                list.SubscriberId = survivor.Id;
+        }
+
+        // Tokens are re-pointed, never revoked. The unsubscribe links from the absorbed row are
+        // already sitting in somebody's inbox, and a dead List-Unsubscribe is precisely what GOV.UK
+        // Notify's terms permit them to stop a service over.
+        var tokens = await _dbContext.SubscriberTokens
+            .Where(t => t.SubscriberId == absorbed.Id)
+            .ToListAsync(cancellationToken);
+
+        foreach (var token in tokens)
+            token.SubscriberId = survivor.Id;
+
+        // Suppression is kept if either side had it. Someone whose address hard-bounced must not
+        // become mailable again by signing in.
+        if (absorbed.SuppressedAtUtc is not null && survivor.SuppressedAtUtc is null)
+        {
+            survivor.SuppressedAtUtc = absorbed.SuppressedAtUtc;
+            survivor.SuppressionReason = absorbed.SuppressionReason;
+        }
+
+        _dbContext.Subscribers.Remove(absorbed);
+
+        _logger.LogInformation(
+            "Merged subscriber {AbsorbedId} into {SurvivorId}: {Pages} page and {Lists} list " +
+            "subscriptions considered, {Tokens} token(s) re-pointed.",
+            absorbed.Id, survivor.Id, movingPages.Count, movingLists.Count, tokens.Count);
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+}

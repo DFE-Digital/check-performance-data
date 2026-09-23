@@ -11,6 +11,7 @@ using DfE.CheckPerformanceData.Application.Dashboard;
 using DfE.CheckPerformanceData.Infrastructure.Analytics;
 using DfE.CheckPerformanceData.Application.DfESignInApiClient;
 using DfE.CheckPerformanceData.Infrastructure.BlobStorage;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 using DfE.CheckPerformanceData.Application.RulesConfig;
@@ -241,6 +242,38 @@ public static class DependencyManager
                         ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
                             .CreateLogger("DfeSignInEvents")
                             .LogWarning(ex, "Failed to record organisation login for dashboard metrics.");
+                    }
+
+                    // Fold together the two identities one person can have — a DfE Sign-in subject
+                    // and an address they typed into an open mailing-list form — so they do not end
+                    // up receiving two of everything. Creates nothing for the great majority who
+                    // have never subscribed to anything. Like the metrics above, a failure here must
+                    // never block a sign-in.
+                    try
+                    {
+                        var email = ctx.Principal!.FindFirst(ClaimTypes.Email)?.Value;
+                        var subject = ctx.Principal!.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+                        if (!string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(subject))
+                        {
+                            var reconciler = ctx.HttpContext.RequestServices
+                                .GetRequiredService<ISubscriberReconciler>();
+
+                            await reconciler.ReconcileAsync(new SubscriberIdentity
+                            {
+                                UserSub = subject,
+                                Email = email,
+                                DisplayName = rolesIdentity.FindFirst(ClaimTypes.Name)?.Value,
+                                OrganisationName = rolesIdentity.FindFirst("organisation_name")?.Value,
+                                Ukprn = rolesIdentity.FindFirst("ukprn")?.Value
+                            });
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
+                            .CreateLogger("DfeSignInEvents")
+                            .LogWarning(ex, "Failed to reconcile notification subscriber identities.");
                     }
 
                     // Clear any prior dev-impersonation marker on a fresh real sign-in so

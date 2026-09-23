@@ -1,0 +1,285 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The only part of the module that can silently corrupt data, and the only part whose failure is
+/// invisible until somebody receives two of everything or finds their unsubscribe link dead. Hence
+/// the ratio of tests to code.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly string _email = $"recon-{Guid.NewGuid():N}@school.test";
+    private readonly string _sub = $"dsi-{Guid.NewGuid():N}";
+    private readonly List<Guid> _pageIds = [];
+    private readonly List<Guid> _listIds = [];
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var ids = await ctx.Subscribers
+            .Where(s => s.EmailNormalised == _email).Select(s => s.Id).ToListAsync();
+        await ctx.PageSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.SubscriberTokens.Where(t => ids.Contains(t.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageIds.Contains(p.Id)).ExecuteDeleteAsync();
+    }
+
+    private SubscriberReconciler Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) =>
+        new(ctx, NullLogger<SubscriberReconciler>.Instance);
+
+    private SubscriberIdentity Identity(string? sub = null) => new()
+    {
+        UserSub = sub ?? _sub,
+        Email = _email.ToUpperInvariant(),
+        DisplayName = "Head Teacher",
+        OrganisationName = "Test School",
+        Ukprn = "10001234"
+    };
+
+    private async Task<Guid> AnonymousAsync(bool confirmed = true, bool suppressed = false)
+    {
+        var id = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = null, EmailNormalised = _email, Origin = "Anonymous",
+            ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
+            SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
+            SuppressionReason = suppressed ? "HardBounce" : null,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> SignedInAsync(string? sub = null)
+    {
+        var id = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = sub ?? _sub, EmailNormalised = _email, Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> JoinListAsync(Guid subscriberId)
+    {
+        var listId = Guid.NewGuid();
+        _listIds.Add(listId);
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = listId, Key = $"recon-{listId:N}"[..30], Name = "List",
+            IsActive = true, CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, MailingListId = listId,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return listId;
+    }
+
+    // ── Case 0 — nothing to do ──────────────────────────────────────────────
+
+    [Fact]
+    public async Task SigningIn_WithNoSubscriberRow_CreatesNone()
+    {
+        // Most people who sign in never subscribe to anything. A row per login would make this the
+        // service's largest store of personal data in exchange for nothing.
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).ReconcileAsync(Identity());
+
+        Assert.Equal(ReconcileOutcome.NothingToDo, outcome);
+        Assert.False(await ctx.Subscribers.AnyAsync(s => s.EmailNormalised == _email));
+    }
+
+    // ── Case 1 — claim ──────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AnAnonymousRowForTheSameAddress_IsClaimedRatherThanDuplicated()
+    {
+        var anonId = await AnonymousAsync();
+        var listId = await JoinListAsync(anonId);
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).ReconcileAsync(Identity());
+
+        Assert.Equal(ReconcileOutcome.Claimed, outcome);
+        var rows = await ctx.Subscribers.Where(s => s.EmailNormalised == _email).ToListAsync();
+        var only = Assert.Single(rows);
+        Assert.Equal(anonId, only.Id);
+        Assert.Equal(_sub, only.UserSub);
+        Assert.Equal("Test School", only.OrganisationName);
+        // Memberships survive: the person keeps what they signed up for.
+        Assert.True(await ctx.ListSubscriptions
+            .AnyAsync(s => s.SubscriberId == anonId && s.MailingListId == listId));
+    }
+
+    [Fact]
+    public async Task ClaimingAnUnconfirmedRow_ConfirmsIt()
+    {
+        // Signing in proves the address at least as well as clicking a link we emailed to it.
+        var anonId = await AnonymousAsync(confirmed: false);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        var row = await ctx.Subscribers.SingleAsync(s => s.Id == anonId);
+        Assert.NotNull(row.ConfirmedAtUtc);
+    }
+
+    [Fact]
+    public async Task ClaimingKeepsLiveUnsubscribeTokensWorking()
+    {
+        var anonId = await AnonymousAsync();
+        await using var ctx = fixture.CreateContext();
+        var tokens = new SubscriberTokenService(ctx);
+        var token = await tokens.MintAsync(anonId, SubscriberTokenScope.UnsubscribeAll);
+
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        // A dead List-Unsubscribe link is exactly what GOV.UK Notify's terms allow them to stop a
+        // service over, so a claim must never revoke one.
+        Assert.NotNull(await tokens.DescribeAsync(token));
+    }
+
+    // ── Case 3 — merge ──────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AnAnonymousRow_IsFoldedIntoAnExistingSignedInRow()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var anonList = await JoinListAsync(anonId);
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).ReconcileAsync(Identity());
+
+        Assert.Equal(ReconcileOutcome.Merged, outcome);
+        Assert.Single(await ctx.Subscribers.Where(s => s.EmailNormalised == _email).ToListAsync());
+        Assert.False(await ctx.Subscribers.AnyAsync(s => s.Id == anonId));
+        // The membership moved rather than being destroyed with the row.
+        Assert.True(await ctx.ListSubscriptions
+            .AnyAsync(s => s.SubscriberId == mineId && s.MailingListId == anonList));
+    }
+
+    [Fact]
+    public async Task MergingRePointsTokensInsteadOfRevokingThem()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        await using var ctx = fixture.CreateContext();
+        var tokens = new SubscriberTokenService(ctx);
+        var token = await tokens.MintAsync(anonId, SubscriberTokenScope.UnsubscribeAll);
+
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        Assert.NotNull(await tokens.DescribeAsync(token));
+        var row = await ctx.SubscriberTokens.SingleAsync(t => t.SubscriberId == mineId);
+        Assert.NotNull(row);
+    }
+
+    [Fact]
+    public async Task MergingDropsADuplicateMembershipRatherThanViolatingTheUniqueIndex()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+
+        // Both rows on the same list — the collision a naive merge would crash on.
+        var listId = await JoinListAsync(mineId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = anonId, MailingListId = listId,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        Assert.Equal(1, await ctx.ListSubscriptions.CountAsync(s => s.MailingListId == listId));
+    }
+
+    [Fact]
+    public async Task MergingKeepsSuppressionFromEitherSide()
+    {
+        // Someone whose address hard-bounced must not become mailable again by signing in.
+        await SignedInAsync();
+        await AnonymousAsync(suppressed: true);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        var survivor = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == _email);
+        Assert.NotNull(survivor.SuppressedAtUtc);
+        Assert.Equal("HardBounce", survivor.SuppressionReason);
+    }
+
+    // ── Case 4 — two accounts are two accounts ──────────────────────────────
+
+    [Fact]
+    public async Task TwoSignedInRowsSharingAnAddress_AreLeftAlone()
+    {
+        // Merging would silently move somebody's subscriptions onto an account that is not theirs.
+        // Tolerated rather than prevented, because a global unique index on the address would turn
+        // this identity-provider quirk into a failed sign-in.
+        var otherSub = $"dsi-other-{Guid.NewGuid():N}";
+        await SignedInAsync(otherSub);
+        await SignedInAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).ReconcileAsync(Identity());
+
+        Assert.Equal(ReconcileOutcome.AmbiguousLeftAlone, outcome);
+        Assert.Equal(2, await ctx.Subscribers.CountAsync(s => s.EmailNormalised == _email));
+    }
+
+    // ── Idempotence ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ReconcilingTwice_ChangesNothingTheSecondTime()
+    {
+        await AnonymousAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        Assert.Equal(ReconcileOutcome.Claimed, await sut.ReconcileAsync(Identity()));
+        Assert.Equal(ReconcileOutcome.Refreshed, await sut.ReconcileAsync(Identity()));
+        Assert.Single(await ctx.Subscribers.Where(s => s.EmailNormalised == _email).ToListAsync());
+    }
+
+    [Fact]
+    public async Task ReconcilingRefreshesTheOrganisationSnapshot()
+    {
+        // The snapshot is what a mailing-list export segments on, so somebody who changed school
+        // must not stay filed under the old one.
+        var id = await SignedInAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).ReconcileAsync(Identity() with { OrganisationName = "New School", Ukprn = "99999999" });
+
+        var row = await ctx.Subscribers.SingleAsync(s => s.Id == id);
+        Assert.Equal("New School", row.OrganisationName);
+        Assert.Equal("99999999", row.Ukprn);
+    }
+}

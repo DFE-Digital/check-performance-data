@@ -1,0 +1,93 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+// GOV.UK Notify renders Markdown inside personalisation values. The email body is deliberately
+// Markdown — an administrator writes headings and links on purpose — but the values interpolated
+// into it are not, and they come from content editors and, for a mailing-list name, from data paths
+// that are not fully ours.
+//
+// The attack this prevents: a page title of "[Click here](http://evil.test)" arriving unescaped in
+// an email sent from a gov.uk domain. Table-driven over every construct in Notify's subset, because
+// a gap here is a phishing vector rather than a formatting bug.
+public class NotifyMarkdownEscaperTests
+{
+    [Theory]
+    // Links and images — the ones that actually matter.
+    [InlineData("[Click here](http://evil.test)")]
+    [InlineData("![img](http://evil.test/x.png)")]
+    // Emphasis and code.
+    [InlineData("*bold*")]
+    [InlineData("_italic_")]
+    [InlineData("`code`")]
+    [InlineData("~~struck~~")]
+    // Block constructs: a heading, a list, a blockquote, a rule.
+    [InlineData("# Heading")]
+    [InlineData("- item")]
+    [InlineData("+ item")]
+    [InlineData("1. item")]
+    [InlineData("> quote")]
+    [InlineData("---")]
+    [InlineData("| a | b |")]
+    // An escape of an escape.
+    [InlineData(@"\[not a link\]")]
+    public void EveryMarkdownConstruct_IsNeutralised(string hostile)
+    {
+        var escaped = NotifyMarkdownEscaper.Escape(hostile);
+
+        // Every significant character is preceded by a backslash, so nothing can open a construct.
+        foreach (var (ch, index) in escaped.Select((c, i) => (c, i)))
+        {
+            if (!@"`*_{}[]()#+-.!|>~".Contains(ch)) continue;
+            Assert.True(index > 0 && escaped[index - 1] == '\\',
+                $"'{ch}' at {index} in \"{escaped}\" was not escaped.");
+        }
+    }
+
+    [Fact]
+    public void TheTextItselfSurvives_SoAnEscapedTitleIsStillReadable()
+    {
+        // Escaping must not mangle ordinary words — Notify strips the backslashes when it renders.
+        var escaped = NotifyMarkdownEscaper.Escape("Key Stage 4 (June 2026) results");
+
+        Assert.Contains("Key Stage 4", escaped);
+        Assert.Contains("June 2026", escaped);
+        Assert.Contains("results", escaped);
+    }
+
+    [Theory]
+    [InlineData("first\nsecond")]
+    [InlineData("first\r\nsecond")]
+    [InlineData("first\rsecond")]
+    public void LineBreaks_AreFlattened(string multiline)
+    {
+        // A newline inside an interpolated value can close the construct it sits in — turning one
+        // bullet into several, or ending a blockquote early.
+        var escaped = NotifyMarkdownEscaper.Escape(multiline);
+
+        Assert.DoesNotContain('\n', escaped);
+        Assert.DoesNotContain('\r', escaped);
+        Assert.Equal("first second", escaped);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void NullAndEmpty_BecomeEmpty(string? value)
+    {
+        Assert.Equal(string.Empty, NotifyMarkdownEscaper.Escape(value));
+    }
+
+    [Fact]
+    public void Escaping_IsNotIdempotent_ButRemainsSafeWhenAppliedTwice()
+    {
+        // Double-escaping shows backslashes to the reader, which is ugly rather than dangerous.
+        // Pinned so nobody "fixes" it by making Escape skip already-escaped input, which would
+        // reintroduce the injection for a value that legitimately contains a backslash.
+        var once = NotifyMarkdownEscaper.Escape("[a](b)");
+        var twice = NotifyMarkdownEscaper.Escape(once);
+
+        Assert.NotEqual(once, twice);
+        Assert.DoesNotContain("](", twice);
+    }
+}

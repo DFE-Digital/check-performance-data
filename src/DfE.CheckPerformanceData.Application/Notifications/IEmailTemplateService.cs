@@ -1,0 +1,54 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>
+/// The email template CMS: draft, preview, publish, and render.
+///
+/// The publish model mirrors the page tree deliberately — work on a draft quietly, send tests from
+/// it, and whatever was last published is what actually gets sent. That is the behaviour
+/// administrators already understand from editing pages, and it is the property that makes it safe
+/// to experiment with wording on a template that is live.
+/// </summary>
+public interface IEmailTemplateService
+{
+    Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(CancellationToken cancellationToken = default);
+
+    Task<EmailTemplateSummary?> GetByKeyAsync(string key, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<EmailTemplateVersionDto>> GetVersionsAsync(
+        Guid templateId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The version an administrator is working on: the highest one if it is unpublished, otherwise
+    /// a fresh copy of the published one. Never returns the published version itself for editing,
+    /// so a keystroke cannot change what is being sent right now.
+    /// </summary>
+    Task<EmailTemplateVersionDto?> GetOrCreateDraftAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken = default);
+
+    Task SaveDraftAsync(
+        Guid templateId, string subject, string body, string? userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Makes the current draft the one that gets sent. Idempotent.</summary>
+    Task PublishDraftAsync(Guid templateId, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Renders the published version for one recipient. Null when the template is unknown or has
+    /// never been published — a caller must treat that as "do not send", not as an empty email.
+    /// </summary>
+    Task<RenderedTemplate?> RenderPublishedAsync(
+        string key, IReadOnlyDictionary<string, string?> values,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Renders a specific version, for the preview pane and for test sends from a draft.</summary>
+    Task<RenderedTemplate?> RenderVersionAsync(
+        Guid templateId, int versionId, IReadOnlyDictionary<string, string?> values,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Placeholders in <paramref name="body"/> or <paramref name="subject"/> that nothing will
+    /// ever supply. Empty means the template is safe to publish.
+    /// </summary>
+    IReadOnlyList<string> FindUnknownPlaceholders(
+        string subject, string body, IReadOnlyCollection<string> availableNames);
+}

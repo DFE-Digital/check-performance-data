@@ -105,10 +105,12 @@ public sealed class SettingServiceTests
     [Fact]
     public async Task GetBoolAsync_UsesTrueDefault_WhenDefinitionDefaultIsTrue()
     {
-        // NotifyUseFake defaults to "true".
-        _repository.GetValueAsync(SettingKeys.NotifyUseFake).Returns((string?)null);
+        // SearchAnalyticsShowSessionComment defaults to "true". (NotifyUseFake, the previous
+        // example of a Bool defaulting true, is no longer offered as a setting — see
+        // SettingDefinitionsTests.All_DoesNotOfferNotifyUseFake_BecauseItIsFixedAtStartup.)
+        _repository.GetValueAsync(SettingKeys.SearchAnalyticsShowSessionComment).Returns((string?)null);
 
-        Assert.True(await _sut.GetBoolAsync(SettingKeys.NotifyUseFake));
+        Assert.True(await _sut.GetBoolAsync(SettingKeys.SearchAnalyticsShowSessionComment));
     }
 
     [Fact]

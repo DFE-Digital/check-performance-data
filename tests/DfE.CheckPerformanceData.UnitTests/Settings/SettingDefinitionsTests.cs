@@ -28,6 +28,15 @@ public sealed class SettingDefinitionsTests
         Assert.Null(SettingDefinitions.Find(SettingKeys.SearchAnalyticsSessionIdleMinutes));
     }
 
+    // The fake/real Notify choice is made once at composition time from IConfiguration, not
+    // re-read per request, so an admin control for it saves, redisplays and changes nothing —
+    // same reasoning as the session idle timeout above.
+    [Fact]
+    public void All_DoesNotOfferNotifyUseFake_BecauseItIsFixedAtStartup()
+    {
+        Assert.Null(SettingDefinitions.Find(SettingKeys.NotifyUseFake));
+    }
+
     // The other two session settings ARE read per request, so they must stay editable.
     [Theory]
     [InlineData("SearchAnalytics:SessionAbsoluteHours")]

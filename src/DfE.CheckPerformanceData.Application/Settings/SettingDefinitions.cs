@@ -113,10 +113,11 @@ public static class SettingDefinitions
             "Dead-letter queue count at which the health strip turns red (the dead-letter queue is rising).",
             "5",
             SettingKind.Int),
-        new(SettingKeys.NotifyUseFake,
-            "When true, the Notify email service is replaced with a dev-only fake that logs email details to the console instead of sending real emails. Defaults to true when not configured.",
-            "true",
-            SettingKind.Bool),
+        // Notify:UseFake is deliberately NOT declared here. The fake/real choice is made once at
+        // composition time from IConfiguration (NotifyServiceRegistration.ShouldUseFake), so a
+        // control on this screen would save, redisplay and change nothing — the same reasoning as
+        // SearchAnalytics:SessionIdleMinutes above. SettingKeys.NotifyUseFake is kept: the
+        // registration still reads that key name from configuration.
         new(SettingKeys.SearchDebugOn,
             "When true, per-hit rank breakdowns and per-exclusion filter breadcrumbs are logged at Info level and the /search page renders the internal rank as an HTML comment. Editors and ops use it to debug why a page didn't appear. Off by default.",
             "false",

@@ -17,6 +17,7 @@ Notify__UtmMedium: email
 Notify__UtmCampaigns__submission-confirm: pr-submission-confirm
 Notify__UtmCampaigns__withdraw-confirm: pr-withdraw-confirm
 Notify__UtmCampaigns__pupil-data-check: pr-pupil-data-check
+Notify__ServiceLabel: "Review app"
 
 DfeSignIn__BaseUrl: https://test-api.signin.education.gov.uk/
 DfeSignIn__ClientId: CheckPerformanceData

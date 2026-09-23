@@ -27,6 +27,10 @@ services:
       - Dev__ToolsEnabled=${DEV_TOOLS_ENABLED:-true}
       - ASPNETCORE_URLS=http://+:8080
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
+      - Notify__ApiKey=${NOTIFY_API_KEY:-}
+      - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
+      - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
+      - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
       # This stack has no ZendeskSettings and no EgressStorage account; without opting into the
       # dev outbox fake the app fails to start at all (AB#294553 review B1 made the real Zendesk
       # client the default everywhere, including here).

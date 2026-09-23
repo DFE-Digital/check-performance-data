@@ -17,6 +17,7 @@ Notify__UtmMedium: email
 Notify__UtmCampaigns__submission-confirm: dev-submission-confirm
 Notify__UtmCampaigns__withdraw-confirm: dev-withdraw-confirm
 Notify__UtmCampaigns__pupil-data-check: dev-pupil-data-check
+Notify__ServiceLabel: Development
 
 DfeSignIn__BaseUrl: https://test-api.signin.education.gov.uk/
 DfeSignIn__ClientId: CheckPerformanceData

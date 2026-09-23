@@ -30,6 +30,7 @@ Notify__UtmMedium: email
 Notify__UtmCampaigns__submission-confirm: prod-submission-confirm
 Notify__UtmCampaigns__withdraw-confirm: prod-withdraw-confirm
 Notify__UtmCampaigns__pupil-data-check: prod-pupil-data-check
+Notify__ServiceLabel: Production
 
 
 # Rules Engine Worker configuration

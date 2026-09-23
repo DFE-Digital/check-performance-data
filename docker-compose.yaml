@@ -19,9 +19,14 @@ services:
       # here. Deployed DEV/QA/Preproduction never set this; Production is hard-guarded.
       - Dev__ToolsEnabled=${DEV_TOOLS_ENABLED:-true}
       - ASPNETCORE_URLS=http://+:8080
-      # Local dev has no GOV.UK Notify secret, so use the console fake (logs emails
-      # instead of sending). Set NOTIFY_USEFAKE=false + supply Notify__ApiKey to send real emails.
+      # GOV.UK Notify. With nothing set, the console fake is used and every notification surface
+      # works; emails are logged, not sent. To send through your own Notify service set
+      # NOTIFY_USEFAKE=false and the four values below in .env (see docs/notify-configuration.md).
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
+      - Notify__ApiKey=${NOTIFY_API_KEY:-}
+      - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
+      - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
+      - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
       # AB#294553 review B1: the code/appsettings default is now the real Zendesk client (matching
       # the worker), so the local/E2E stack must opt in to the dev outbox fake explicitly here.
       - Zendesk__UseFake=${ZENDESK_USE_FAKE:-true}
@@ -57,6 +62,14 @@ services:
     image: cypd_rules_engine:latest
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
+      # Must follow the same flag as the web app: the outbox drain here needs INotifyEmailClient
+      # exactly as much as the web app's request handlers do, and the two used to disagree when only
+      # the web service set this (see docs/notify-configuration.md).
+      - Notify__UseFake=${NOTIFY_USEFAKE:-true}
+      - Notify__ApiKey=${NOTIFY_API_KEY:-}
+      - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
+      - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
+      - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
       - ConnectionStrings__Postgres=${POSTGRES_CONNECTION_STRING:-Host=db;Database=cypd;Username=postgres;Password=postgres}
       - ConnectionStrings__AzureStorage=${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;}
       - DfeSignIn__BaseUrl=${DFESIGNIN_BASEURL:-https://test-api.signin.education.gov.uk/}

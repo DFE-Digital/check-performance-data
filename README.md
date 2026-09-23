@@ -11,6 +11,10 @@ Prerequisites
 - IDE/Editor of choice (e.g., Visual Studio, Visual Studio Code, JetBrains Rider, etc.)
 - [Docker Desktop](https://docs.docker.com/desktop/) (for development time hosting of dependencies)
 
+Email works with no setup: GOV.UK Notify sends are logged rather than sent by default. See
+[`docs/notify-configuration.md`](docs/notify-configuration.md) to send through a real Notify
+service.
+
 ## Infrastructure validation workflow
 
 The scheduled workflow defined in `.github/workflows/validate-infra.yml` runs Terraform plan validations for the AKS cluster plus domains infrastructure/environment each day at **07:00 UTC** against **production** only. Failures and drift notifications are sent to the SD Infra alerts Teams channel via the `TEAMS_WEBHOOK_URL_INFRA` secret.

@@ -1,0 +1,74 @@
+# GOV.UK Notify configuration
+
+The service sends email through [GOV.UK Notify](https://www.notifications.service.gov.uk/). This
+page covers how an environment chooses which Notify identity to use, what each setting means, and
+how to add a new one.
+
+## How the app chooses
+
+`Notify:UseFake` (default `true`) selects between two implementations of the email client:
+
+- **The console fake** — never contacts Notify. It logs what it would have sent (recipient domain
+  only, template id, personalisation) with an `[Notify:Fake]` prefix, and every notification feature
+  works against it: subscribing, confirming a mailing-list signup, publish-and-notify, the outbox
+  drain. This is the default everywhere a real Notify identity has not been configured.
+- **The real client** — sends through Notify using the API key and template configured for the
+  environment.
+
+Every admin surface that sends notification email shows which of the two is in use, and tags the
+fake clearly, so nobody mistakes a logged send for a delivered one.
+
+## Settings
+
+| Setting | Where it lives | Required on the real path |
+|---|---|---|
+| `Notify:UseFake` | ConfigMap per environment; `${NOTIFY_USEFAKE}` locally | No — defaults to `true` |
+| `Notify:ApiKey` | Key Vault → Secret per environment; `${NOTIFY_API_KEY}` locally | Yes |
+| `Notify:GenericEmailTemplateId` | `terraform/application/config/<env>.yml`; `${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID}` locally | Yes — startup fails if missing or not a valid GOV.UK Notify template id |
+| `Notify:ReplyToId` | `terraform/application/config/<env>.yml`; `${NOTIFY_REPLY_TO_ID}` locally | No — blank means the service's default reply-to applies |
+| `Notify:ServiceLabel` | `terraform/application/config/<env>.yml`; `${NOTIFY_SERVICE_LABEL}` locally | No — a missing label falls back to a generic display value, never to a startup failure |
+
+`Notify:ReplyToId` and `Notify:ServiceLabel` are read only by the module's own mail (subscription
+confirmations, page-change notices) — they do not change the handful of existing transactional
+emails elsewhere in the service.
+
+## The generic template
+
+GOV.UK Notify has no API for creating or editing templates, so the one template this module sends
+through has to be created by hand in each Notify service that will send real mail. Give it exactly
+two placeholders:
+
+- Subject: `((subject))`
+- Body: `((body))`
+
+Nothing else — every word an administrator writes travels through those two placeholders. Copy the
+template's id into `Notify:GenericEmailTemplateId` for that environment.
+
+## Adding an identity is configuration, never code
+
+A new Notify identity — a new Notify service, or a new API key on an existing one — is added purely
+through configuration:
+
+1. Create the key in that Notify service and put it in the environment's Key Vault.
+2. Create the generic template in that service (see above) and note its id.
+3. Set `Notify__GenericEmailTemplateId`, `Notify__ReplyToId` (optional) and `Notify__ServiceLabel` in
+   `terraform/application/config/<env>.yml`.
+
+In practice there are two identities: a production live service, and a pre-production trial service
+that QA also uses unless it gets its own. More are allowed — nothing in the code assumes a fixed
+number of identities.
+
+## Your own service for local work
+
+The console fake needs no Notify account at all and is the right default for most local work. Two
+reasons to set up your own Notify service instead:
+
+- **A test key** gives realistic API responses without delivering anything — useful for exercising
+  the outbox, response parsing, or delivery-status reconciliation against something closer to the
+  real API than the fake.
+- **A team-and-guest-list key** on a trial service delivers real email to your team plus up to five
+  guest addresses (your own Outlook, Gmail, Hotmail, etc. work well) — useful for seeing an actual
+  rendered email land in an inbox.
+
+Neither uses the shared production or pre-production allowance. Set `NOTIFY_USEFAKE=false` and the
+four `NOTIFY_*` values in `.env` (see `.env.example`) to opt in.

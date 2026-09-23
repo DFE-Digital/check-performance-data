@@ -26,6 +26,7 @@ Notify__UtmMedium: email
 Notify__UtmCampaigns__submission-confirm: preprod-submission-confirm
 Notify__UtmCampaigns__withdraw-confirm: preprod-withdraw-confirm
 Notify__UtmCampaigns__pupil-data-check: preprod-pupil-data-check
+Notify__ServiceLabel: "Pre-production"
 
 # Rules Engine Worker configuration
 RulesEngineOptions__QueueName: change-requests

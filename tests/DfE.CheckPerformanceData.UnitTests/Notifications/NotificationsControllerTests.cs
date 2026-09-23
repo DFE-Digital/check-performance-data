@@ -1,0 +1,181 @@
+using System.Reflection;
+using System.Security.Claims;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.PageTree;
+using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Routing;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Routing;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+// The controller's two standing rules: every action resolves the subscriber from the caller's OWN
+// subject claim and never from the request, and every mutation redirects rather than rendering.
+public class NotificationsControllerTests
+{
+    private const string UserSub = "dsi-caller";
+
+    private readonly ISubscriptionService _subscriptions = Substitute.For<ISubscriptionService>();
+    private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+
+    private NotificationsController Sut(bool signedIn = true)
+    {
+        _currentUser.Email.Returns("head@school.test");
+        _currentUser.DisplayName.Returns("Head");
+        _currentUser.OrganisationName.Returns("Test School");
+        _currentUser.Ukprn.Returns("10001234");
+
+        var controller = new NotificationsController(_subscriptions, _pageNodes, _currentUser);
+        var httpContext = new DefaultHttpContext();
+        if (signedIn)
+        {
+            httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, UserSub)], "TestAuth"));
+        }
+
+        controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+        controller.TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>());
+
+        // Url.IsLocalUrl is what stands between returnPath and an open redirect, so the helper has
+        // to be the real one rather than a substitute that would wave everything through.
+        controller.Url = new UrlHelper(new ActionContext(
+            httpContext, new RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor()));
+        return controller;
+    }
+
+    // ── Own-subject scoping ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Index_ReadsSubscriptionsForTheCallersOwnSubject()
+    {
+        _subscriptions.GetPreferencesAsync(UserSub, Arg.Any<CancellationToken>())
+            .Returns(new SubscriptionPreferences { Pages = [], Lists = [], HasAnySubscription = false });
+
+        var result = await Sut().Index(CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<NotificationPreferencesViewModel>(view.Model);
+        Assert.Equal("head@school.test", model.Email);
+        await _subscriptions.Received(1).GetPreferencesAsync(UserSub, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EveryAction_PassesTheCallersOwnSubject_NeverAValueFromTheRequest()
+    {
+        // There is no parameter on any of these actions that names a subscriber, so there is nothing
+        // an attacker could change. This pins that, because adding one later would be an easy and
+        // very expensive mistake.
+        var pageId = Guid.NewGuid();
+        _pageNodes.GetNodeByIdAsync(pageId).Returns((PageNodeDto?)null);
+
+        var sut = Sut();
+        await sut.FollowPage(pageId, CancellationToken.None);
+        await sut.UnfollowPage(pageId, CancellationToken.None);
+        await sut.LeaveList("a-list", null, CancellationToken.None);
+        await sut.StopAll(CancellationToken.None);
+
+        await _subscriptions.Received(1).FollowPageAsync(
+            Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), pageId, Arg.Any<CancellationToken>());
+        await _subscriptions.Received(1).UnfollowPageAsync(UserSub, pageId, Arg.Any<CancellationToken>());
+        await _subscriptions.Received(1).LeaveListAsync(UserSub, "a-list", Arg.Any<CancellationToken>());
+        await _subscriptions.Received(1).UnsubscribeFromEverythingAsync(UserSub, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Index_WhenNotSignedIn_Challenges()
+    {
+        var result = await Sut(signedIn: false).Index(CancellationToken.None);
+
+        Assert.IsType<ChallengeResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().GetPreferencesAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task FollowPage_CapturesTheOrganisationSnapshotFromTheSignedInClaims()
+    {
+        var pageId = Guid.NewGuid();
+        _pageNodes.GetNodeByIdAsync(pageId).Returns((PageNodeDto?)null);
+
+        await Sut().FollowPage(pageId, CancellationToken.None);
+
+        await _subscriptions.Received(1).FollowPageAsync(
+            Arg.Is<SubscriberIdentity>(i =>
+                i.Email == "head@school.test" &&
+                i.OrganisationName == "Test School" &&
+                i.Ukprn == "10001234"),
+            pageId, Arg.Any<CancellationToken>());
+    }
+
+    // ── Redirect behaviour ──────────────────────────────────────────────────
+
+    [Fact]
+    public async Task FollowPage_RedirectsBackToThePagesOwnPath()
+    {
+        var pageId = Guid.NewGuid();
+        _pageNodes.GetNodeByIdAsync(pageId).Returns(new PageNodeDto
+        {
+            Id = pageId, Segment = "exclusions", Path = "guidance/exclusions",
+            Title = "Exclusions", PageType = "content"
+        });
+
+        var result = await Sut().FollowPage(pageId, CancellationToken.None);
+
+        Assert.Equal("/guidance/exclusions", Assert.IsType<RedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task FollowPage_ForAPageThatNoLongerExists_FallsBackToThePreferencesPage()
+    {
+        var pageId = Guid.NewGuid();
+        _pageNodes.GetNodeByIdAsync(pageId).Returns((PageNodeDto?)null);
+
+        var result = await Sut().FollowPage(pageId, CancellationToken.None);
+
+        Assert.Equal(nameof(NotificationsController.Index),
+            Assert.IsType<RedirectToActionResult>(result).ActionName);
+    }
+
+    [Theory]
+    [InlineData("https://evil.test/phish")]
+    [InlineData("//evil.test/phish")]
+    [InlineData("http://evil.test")]
+    [InlineData("javascript:alert(1)")]
+    public async Task JoinList_RefusesAnOffsiteReturnPath(string hostile)
+    {
+        // returnPath is the only caller-supplied redirect target in the controller, so it is the
+        // only open-redirect surface. Anything that is not a local rooted path falls back.
+        var result = await Sut().JoinList("a-list", hostile, CancellationToken.None);
+
+        Assert.Equal(nameof(NotificationsController.Index),
+            Assert.IsType<RedirectToActionResult>(result).ActionName);
+    }
+
+    [Fact]
+    public async Task JoinList_HonoursALocalReturnPath()
+    {
+        var result = await Sut().JoinList("a-list", "/guidance/ks4", CancellationToken.None);
+
+        Assert.Equal("/guidance/ks4", Assert.IsType<RedirectResult>(result).Url);
+    }
+
+    // ── Antiforgery ─────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(nameof(NotificationsController.FollowPage))]
+    [InlineData(nameof(NotificationsController.UnfollowPage))]
+    [InlineData(nameof(NotificationsController.JoinList))]
+    [InlineData(nameof(NotificationsController.LeaveList))]
+    [InlineData(nameof(NotificationsController.StopAll))]
+    public void EveryMutatingPost_ValidatesTheAntiforgeryToken(string actionName)
+    {
+        var method = typeof(NotificationsController).GetMethod(actionName);
+        Assert.NotNull(method);
+        Assert.NotNull(method!.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+}

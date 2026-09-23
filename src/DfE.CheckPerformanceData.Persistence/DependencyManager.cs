@@ -75,6 +75,9 @@ public static class DependencyManager
 
         services.AddScoped<Application.Notifications.ISubscriptionReader,
             Notifications.SubscriptionReader>();
+
+        services.AddScoped<Application.Notifications.ISubscriptionService,
+            Notifications.SubscriptionService>();
         services.AddScoped<Application.Analytics.ISearchAnalyticsSink,
             Analytics.DbSearchAnalyticsSink>();
         services.AddScoped<Application.Analytics.ISearchMessageService,

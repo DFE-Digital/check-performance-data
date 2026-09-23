@@ -1,0 +1,257 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+// Write side of subscriptions for a signed-in person. Lives in Persistence alongside
+// SubscriptionReader and ShareTokenService, for the same reason: it is a small amount of logic
+// wrapped around the shared DbContext, and the seam the Web layer depends on is the interface.
+//
+// Every method is idempotent. The unique indexes make that a guarantee rather than a hope — a
+// read-then-insert races a double-submitted form, so the insert is attempted and a unique violation
+// is read as "already done" rather than propagated.
+public sealed class SubscriptionService : ISubscriptionService
+{
+    private readonly IPortalDbContext _dbContext;
+
+    public SubscriptionService(IPortalDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
+    public async Task FollowPageAsync(
+        SubscriberIdentity identity, Guid pageNodeId, CancellationToken cancellationToken = default)
+    {
+        if (pageNodeId == Guid.Empty) return;
+
+        var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
+
+        if (await _dbContext.PageSubscriptions.AnyAsync(
+                s => s.SubscriberId == subscriber.Id && s.PageNodeId == pageNodeId, cancellationToken))
+        {
+            return;
+        }
+
+        _dbContext.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(),
+            SubscriberId = subscriber.Id,
+            PageNodeId = pageNodeId,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+
+        await SaveToleratingDuplicateAsync(cancellationToken);
+    }
+
+    public async Task UnfollowPageAsync(
+        string userSub, Guid pageNodeId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userSub) || pageNodeId == Guid.Empty) return;
+
+        await _dbContext.PageSubscriptions
+            .Where(s => s.PageNodeId == pageNodeId && s.Subscriber.UserSub == userSub)
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public async Task JoinListAsync(
+        SubscriberIdentity identity, string listKey, CancellationToken cancellationToken = default)
+    {
+        var list = await FindListAsync(listKey, cancellationToken);
+
+        // Unknown or closed: nothing to join. Silent rather than an error, because the control that
+        // posted here only renders for an open list — reaching this means the list closed between
+        // render and click, and telling the visitor off for that would be perverse.
+        if (list is not { IsActive: true }) return;
+
+        var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
+
+        if (await _dbContext.ListSubscriptions.AnyAsync(
+                s => s.SubscriberId == subscriber.Id && s.MailingListId == list.Id, cancellationToken))
+        {
+            return;
+        }
+
+        _dbContext.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(),
+            SubscriberId = subscriber.Id,
+            MailingListId = list.Id,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+
+        await SaveToleratingDuplicateAsync(cancellationToken);
+    }
+
+    public async Task LeaveListAsync(
+        string userSub, string listKey, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userSub)) return;
+
+        // Deliberately does not check IsActive. Closing a list must never trap its members: people
+        // may always get out of something they opted into.
+        var list = await FindListAsync(listKey, cancellationToken);
+        if (list is null) return;
+
+        await _dbContext.ListSubscriptions
+            .Where(s => s.MailingListId == list.Id && s.Subscriber.UserSub == userSub)
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public async Task<SubscriptionPreferences> GetPreferencesAsync(
+        string userSub, CancellationToken cancellationToken = default)
+    {
+        var empty = new SubscriptionPreferences
+        {
+            Pages = [], Lists = [], HasAnySubscription = false
+        };
+
+        if (string.IsNullOrWhiteSpace(userSub)) return empty;
+
+        var found = await _dbContext.Subscribers
+            .Where(s => s.UserSub == userSub)
+            .Select(s => (Guid?)s.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (found is not { } subscriberId) return empty;
+
+        // Two queries rather than a join, deliberately. The page side needs IgnoreQueryFilters —
+        // a page an editor has since deleted must still be listed, or the person keeps a
+        // subscription they can neither see nor cancel — and EF cannot translate that join together
+        // with the projection. Both sides are indexed lookups over one person's rows, so the second
+        // round trip costs less than the workarounds.
+        var followed = await _dbContext.PageSubscriptions
+            .Where(s => s.SubscriberId == subscriberId)
+            .Select(s => new { s.PageNodeId, s.CreatedAtUtc })
+            .ToListAsync(cancellationToken);
+
+        var followedIds = followed.Select(f => f.PageNodeId).ToList();
+
+        var nodes = await _dbContext.PageNodes
+            .IgnoreQueryFilters()
+            .Where(p => followedIds.Contains(p.Id))
+            .Select(p => new { p.Id, p.Title, p.Path })
+            .ToListAsync(cancellationToken);
+
+        var pages = followed
+            .Join(nodes, f => f.PageNodeId, n => n.Id,
+                (f, n) => new FollowedPage(n.Id, n.Title, n.Path, f.CreatedAtUtc))
+            .OrderBy(p => p.Title, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // Projected to an anonymous type and mapped afterwards: EF will not build a positional
+        // record inside a translated projection, and the mapping is free on a handful of rows.
+        var joined = await _dbContext.ListSubscriptions
+            .Where(s => s.SubscriberId == subscriberId)
+            .Select(s => new
+            {
+                s.MailingList.Id,
+                s.MailingList.Key,
+                s.MailingList.Name,
+                s.CreatedAtUtc
+            })
+            .ToListAsync(cancellationToken);
+
+        var lists = joined
+            .Select(l => new JoinedList(l.Id, l.Key, l.Name, l.CreatedAtUtc))
+            .OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return new SubscriptionPreferences
+        {
+            Pages = pages,
+            Lists = lists,
+            HasAnySubscription = pages.Count > 0 || lists.Count > 0
+        };
+    }
+
+    public async Task<int> UnsubscribeFromEverythingAsync(
+        string userSub, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userSub)) return 0;
+
+        // The subscriber row itself survives. It carries the suppression state and the audit of what
+        // this address has been sent, and deleting it would resurrect the person as a brand-new
+        // subscriber the next time anything touched their address.
+        var removed = await _dbContext.PageSubscriptions
+            .Where(s => s.Subscriber.UserSub == userSub)
+            .ExecuteDeleteAsync(cancellationToken);
+
+        removed += await _dbContext.ListSubscriptions
+            .Where(s => s.Subscriber.UserSub == userSub)
+            .ExecuteDeleteAsync(cancellationToken);
+
+        return removed;
+    }
+
+    // ── Helpers ─────────────────────────────────────────────────────────────
+
+    private Task<MailingList?> FindListAsync(string listKey, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(listKey)) return Task.FromResult<MailingList?>(null);
+
+        var normalised = listKey.Trim().ToLowerInvariant();
+        return _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Key == normalised, cancellationToken);
+    }
+
+    // Creates the subscriber row on first subscription, and refreshes the snapshot on every later
+    // one so a person who changed organisation does not stay filed under the old one.
+    private async Task<Subscriber> EnsureSubscriberAsync(
+        SubscriberIdentity identity, CancellationToken cancellationToken)
+    {
+        var existing = await _dbContext.Subscribers
+            .SingleOrDefaultAsync(s => s.UserSub == identity.UserSub, cancellationToken);
+
+        var normalisedEmail = identity.Email.Trim().ToLowerInvariant();
+
+        if (existing is not null)
+        {
+            existing.EmailNormalised = normalisedEmail;
+            existing.DisplayName = identity.DisplayName;
+            existing.OrganisationName = identity.OrganisationName;
+            existing.Ukprn = identity.Ukprn;
+            existing.LastSeenAtUtc = DateTime.UtcNow;
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return existing;
+        }
+
+        var subscriber = new Subscriber
+        {
+            Id = Guid.NewGuid(),
+            UserSub = identity.UserSub,
+            EmailNormalised = normalisedEmail,
+            DisplayName = identity.DisplayName,
+            Origin = "SignedIn",
+            // No confirmation step: the identity provider asserted this address at sign-in, which is
+            // a stronger proof than a click on a link we emailed.
+            ConfirmedAtUtc = DateTime.UtcNow,
+            OrganisationName = identity.OrganisationName,
+            Ukprn = identity.Ukprn,
+            CreatedAtUtc = DateTime.UtcNow,
+            LastSeenAtUtc = DateTime.UtcNow
+        };
+
+        _dbContext.Subscribers.Add(subscriber);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return subscriber;
+    }
+
+    // Two tabs, or a double-submitted form, can both pass the existence check and both insert. The
+    // unique index turns the loser into a violation, which means "already subscribed" — the end
+    // state the caller asked for.
+    private async Task SaveToleratingDuplicateAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
+        {
+            SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
+        })
+        {
+            // Intentionally swallowed: the row exists, which is what was wanted.
+        }
+    }
+}

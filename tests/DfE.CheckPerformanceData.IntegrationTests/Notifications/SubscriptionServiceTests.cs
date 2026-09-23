@@ -1,0 +1,299 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The write side against real Postgres. Idempotency is the theme: every one of these operations is
+/// reachable from a double-submitted form or a control whose label has not refreshed, so "do it
+/// twice" has to mean the same as "do it once".
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly string _userSub = $"dsi-{Guid.NewGuid():N}";
+    private readonly string _otherSub = $"dsi-other-{Guid.NewGuid():N}";
+    private readonly List<Guid> _pageIds = [];
+    private readonly List<Guid> _listIds = [];
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var subs = new[] { _userSub, _otherSub };
+        var ids = await ctx.Subscribers.Where(s => subs.Contains(s.UserSub!))
+            .Select(s => s.Id).ToListAsync();
+        await ctx.PageSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageIds.Contains(p.Id)).ExecuteDeleteAsync();
+    }
+
+    private SubscriberIdentity Identity(string? sub = null) => new()
+    {
+        UserSub = sub ?? _userSub,
+        Email = "Head.Teacher@School.TEST",
+        DisplayName = "Head Teacher",
+        OrganisationName = "Test School",
+        Ukprn = "10001234"
+    };
+
+    private async Task<Guid> SeedPageAsync(string title = "Followed page")
+    {
+        var id = Guid.NewGuid();
+        _pageIds.Add(id);
+        var slug = id.ToString("N")[..12];
+        await using var ctx = fixture.CreateContext();
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = id, Segment = slug, Path = $"svc-test-{slug}", Title = title,
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<string> SeedListAsync(bool active = true, string name = "KS4 updates")
+    {
+        var id = Guid.NewGuid();
+        _listIds.Add(id);
+        var key = $"svc-test-{id:N}"[..30];
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = id, Key = key, Name = name, IsActive = active, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return key;
+    }
+
+    private SubscriptionService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
+
+    // ── Page watching ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task FollowPage_CreatesTheSubscriberOnFirstUse_AndNormalisesTheAddress()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).FollowPageAsync(Identity(), pageId);
+
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal("head.teacher@school.test", subscriber.EmailNormalised);
+        Assert.Equal("SignedIn", subscriber.Origin);
+        // No confirmation round trip: the identity provider asserted the address at sign-in, which
+        // is stronger proof than a click on a link we emailed.
+        Assert.NotNull(subscriber.ConfirmedAtUtc);
+        Assert.Equal("Test School", subscriber.OrganisationName);
+    }
+
+    [Fact]
+    public async Task FollowPage_Twice_IsIdempotent()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        await sut.FollowPageAsync(Identity(), pageId);
+        await sut.FollowPageAsync(Identity(), pageId);
+
+        Assert.Equal(1, await ctx.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId));
+        Assert.Equal(1, await ctx.Subscribers.CountAsync(s => s.UserSub == _userSub));
+    }
+
+    [Fact]
+    public async Task UnfollowPage_RemovesOnlyThatPage()
+    {
+        var kept = await SeedPageAsync("Kept");
+        var dropped = await SeedPageAsync("Dropped");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), kept);
+        await sut.FollowPageAsync(Identity(), dropped);
+
+        await sut.UnfollowPageAsync(_userSub, dropped);
+
+        Assert.Equal(0, await ctx.PageSubscriptions.CountAsync(s => s.PageNodeId == dropped));
+        Assert.Equal(1, await ctx.PageSubscriptions.CountAsync(s => s.PageNodeId == kept));
+    }
+
+    [Fact]
+    public async Task UnfollowPage_WhenNotFollowing_DoesNothingRatherThanThrowing()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).UnfollowPageAsync(_userSub, pageId);
+
+        Assert.Equal(0, await ctx.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId));
+    }
+
+    [Fact]
+    public async Task UnfollowPage_CannotTouchAnotherPersonsSubscription()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(_otherSub), pageId);
+
+        await sut.UnfollowPageAsync(_userSub, pageId);
+
+        Assert.Equal(1, await ctx.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId));
+    }
+
+    // ── Mailing lists ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task JoinList_Twice_IsIdempotent()
+    {
+        var key = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        await sut.JoinListAsync(Identity(), key);
+        await sut.JoinListAsync(Identity(), key);
+
+        Assert.Equal(1, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    [Fact]
+    public async Task JoinList_IsCaseInsensitiveOnTheKey()
+    {
+        // An editor typing "KS4-Updates" into a widget prop must reach the same list as one typing
+        // the stored lower-case form.
+        var key = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(Identity(), key.ToUpperInvariant());
+
+        Assert.Equal(1, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    [Fact]
+    public async Task JoinList_WhenTheListIsClosed_DoesNothing()
+    {
+        var key = await SeedListAsync(active: false);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(Identity(), key);
+
+        Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    [Fact]
+    public async Task JoinList_WithAnUnknownKey_DoesNotCreateASubscriber()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(Identity(), "no-such-list");
+
+        Assert.Equal(0, await ctx.Subscribers.CountAsync(s => s.UserSub == _userSub));
+    }
+
+    [Fact]
+    public async Task LeaveList_WorksEvenAfterTheListHasBeenClosed()
+    {
+        // Closing a list must never trap its members. People may always get out of something they
+        // opted into, whatever state the list is in.
+        var key = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.JoinListAsync(Identity(), key);
+
+        var list = await ctx.MailingLists.SingleAsync(l => l.Key == key);
+        list.IsActive = false;
+        await ctx.SaveChangesAsync();
+
+        await sut.LeaveListAsync(_userSub, key);
+
+        Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    // ── Preferences ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetPreferences_ReturnsOnlyTheCallersOwnSubscriptions()
+    {
+        var mine = await SeedPageAsync("Mine");
+        var theirs = await SeedPageAsync("Theirs");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), mine);
+        await sut.FollowPageAsync(Identity(_otherSub), theirs);
+
+        var preferences = await sut.GetPreferencesAsync(_userSub);
+
+        Assert.True(preferences.HasAnySubscription);
+        Assert.Equal("Mine", Assert.Single(preferences.Pages).Title);
+    }
+
+    [Fact]
+    public async Task GetPreferences_ForSomebodyWithNoSubscriberRow_IsEmptyRatherThanNull()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var preferences = await Sut(ctx).GetPreferencesAsync(_userSub);
+
+        Assert.False(preferences.HasAnySubscription);
+        Assert.Empty(preferences.Pages);
+        Assert.Empty(preferences.Lists);
+    }
+
+    [Fact]
+    public async Task GetPreferences_StillListsAPageAnEditorHasSinceDeleted()
+    {
+        // Otherwise the person keeps a subscription they cannot see and cannot cancel.
+        var pageId = await SeedPageAsync("Deleted page");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), pageId);
+
+        var node = await ctx.PageNodes.SingleAsync(p => p.Id == pageId);
+        node.DeletedDate = DateTime.UtcNow;
+        await ctx.SaveChangesAsync();
+
+        var preferences = await sut.GetPreferencesAsync(_userSub);
+
+        Assert.Equal("Deleted page", Assert.Single(preferences.Pages).Title);
+    }
+
+    // ── Stop everything ─────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task UnsubscribeFromEverything_RemovesBothKinds_ButKeepsTheSubscriberRow()
+    {
+        var pageId = await SeedPageAsync();
+        var key = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), pageId);
+        await sut.JoinListAsync(Identity(), key);
+
+        var removed = await sut.UnsubscribeFromEverythingAsync(_userSub);
+
+        Assert.Equal(2, removed);
+        // The row survives: it carries suppression state and the record of what has been sent, and
+        // deleting it would resurrect the person as a brand-new subscriber next time.
+        Assert.Equal(1, await ctx.Subscribers.CountAsync(s => s.UserSub == _userSub));
+    }
+
+    [Fact]
+    public async Task UnsubscribeFromEverything_LeavesOtherPeopleAlone()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), pageId);
+        await sut.FollowPageAsync(Identity(_otherSub), pageId);
+
+        await sut.UnsubscribeFromEverythingAsync(_userSub);
+
+        Assert.Equal(1, await ctx.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId));
+    }
+}

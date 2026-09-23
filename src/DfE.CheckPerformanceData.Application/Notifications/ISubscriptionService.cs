@@ -1,0 +1,34 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>
+/// The write side of subscriptions for a signed-in person. Every operation is idempotent: a
+/// double-submitted form, a browser replaying a POST, or a second click on a control whose label
+/// has not yet refreshed must all produce the same end state rather than an error page.
+/// </summary>
+public interface ISubscriptionService
+{
+    /// <summary>
+    /// Follow a page. Creates the subscriber row on first use — signing in alone does not, because
+    /// most people who sign in never subscribe to anything and a row per login would make this the
+    /// service's largest personal-data store for no benefit.
+    /// </summary>
+    Task FollowPageAsync(
+        SubscriberIdentity identity, Guid pageNodeId, CancellationToken cancellationToken = default);
+
+    Task UnfollowPageAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken = default);
+
+    /// <summary>Join a list by its key. No-op when the list is unknown or closed.</summary>
+    Task JoinListAsync(
+        SubscriberIdentity identity, string listKey, CancellationToken cancellationToken = default);
+
+    /// <summary>Leave a list. Leaving a closed list is still permitted — people may always get out.</summary>
+    Task LeaveListAsync(string userSub, string listKey, CancellationToken cancellationToken = default);
+
+    /// <summary>Everything this person follows. Scoped to the caller's own subject, never a supplied id.</summary>
+    Task<SubscriptionPreferences> GetPreferencesAsync(
+        string userSub, CancellationToken cancellationToken = default);
+
+    /// <summary>Remove every subscription this person has, keeping the subscriber row for audit.</summary>
+    Task<int> UnsubscribeFromEverythingAsync(
+        string userSub, CancellationToken cancellationToken = default);
+}

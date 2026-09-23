@@ -1,0 +1,15 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>Everything a person follows, for the preferences page.</summary>
+public sealed record SubscriptionPreferences
+{
+    public required IReadOnlyList<FollowedPage> Pages { get; init; }
+    public required IReadOnlyList<JoinedList> Lists { get; init; }
+
+    /// <summary>False when this person has no subscriber row at all — the common case.</summary>
+    public required bool HasAnySubscription { get; init; }
+}
+
+public sealed record FollowedPage(Guid PageNodeId, string Title, string Path, DateTime SinceUtc);
+
+public sealed record JoinedList(Guid MailingListId, string Key, string Name, DateTime SinceUtc);

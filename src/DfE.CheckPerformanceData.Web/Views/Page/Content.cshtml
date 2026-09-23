@@ -13,6 +13,9 @@
     // The tree itself, so a PageNav widget can build a heading list for the levels its author
     // ticked rather than being stuck with the one the controller happened to precompute.
     ViewData["PageContentTree"] = content;
+    // The page's own id, for the subscribe widget: "email me when this page changes" has to know
+    // which page it is on, and a widget sees only its own props.
+    ViewData["PageNodeId"] = Model.NodeId;
 
     // If the author has placed their own H1 widget inside the content tree, suppress the
     // template-emitted title + subtitle — otherwise we'd render two H1s and the title would

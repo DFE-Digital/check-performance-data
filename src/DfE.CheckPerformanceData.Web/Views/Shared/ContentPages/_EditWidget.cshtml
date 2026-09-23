@@ -90,6 +90,56 @@
                             </div>
                             break;
 
+                        case "subscribe":
+                            {
+                                var subMode = w.GetString("mode") ?? "page";
+                                <div class="govuk-form-group">
+                                    <label class="govuk-label" for="sub-mode-@Model.Path">Sign people up to</label>
+                                    <select class="govuk-select cpb-subscribe__mode" id="sub-mode-@Model.Path"
+                                            name="props[mode]" data-cpb-subscribe-mode>
+                                        <option value="page" selected="@(subMode == "page" ? "selected" : null)">Changes to this page</option>
+                                        <option value="list" selected="@(subMode == "list" ? "selected" : null)">A mailing list</option>
+                                    </select>
+                                    <div class="govuk-hint">
+                                        Page updates are only offered to people who are signed in.
+                                        A mailing list is open to anyone.
+                                    </div>
+                                </div>
+                                @* Only meaningful in list mode, and hidden in page mode for the same
+                                   reason pagenav hides its heading levels: an inert field that still
+                                   saves a value is how a page ends up carrying a stale list key. *@
+                                <div class="govuk-form-group cpb-subscribe__list-fields" data-cpb-subscribe-list
+                                     @(subMode == "list" ? null : Html.Raw("hidden"))>
+                                    <label class="govuk-label" for="sub-list-@Model.Path">Mailing list</label>
+                                    <div class="govuk-hint">
+                                        The list's key, as set up under Notifications in the admin area.
+                                        If no list has that key the control does not appear on the page.
+                                    </div>
+                                    <input class="govuk-input" id="sub-list-@Model.Path" name="props[listKey]"
+                                           value="@w.GetString("listKey")" />
+                                </div>
+                                <div class="govuk-form-group">
+                                    <label class="govuk-label" for="sub-text-@Model.Path">Label</label>
+                                    <div class="govuk-hint">Leave blank for the standard wording.</div>
+                                    <input class="govuk-input" id="sub-text-@Model.Path" name="props[text]"
+                                           value="@w.GetString("text")" />
+                                </div>
+                                <div class="govuk-form-group">
+                                    <label class="govuk-label" for="sub-text-sub-@Model.Path">Label once signed up</label>
+                                    <div class="govuk-hint">Leave blank for the standard wording.</div>
+                                    <input class="govuk-input" id="sub-text-sub-@Model.Path" name="props[textSubscribed]"
+                                           value="@w.GetString("textSubscribed")" />
+                                </div>
+                                <div class="govuk-form-group">
+                                    <label class="govuk-label" for="sub-icon-@Model.Path">Bell icon</label>
+                                    <select class="govuk-select" id="sub-icon-@Model.Path" name="props[icon]">
+                                        <option value="bell" selected="@(w.GetString("icon") != "none" ? "selected" : null)">Show</option>
+                                        <option value="none" selected="@(w.GetString("icon") == "none" ? "selected" : null)">Hide</option>
+                                    </select>
+                                </div>
+                            }
+                            break;
+
                         case "pagenav":
                             {
                                 var pnMode = w.GetString("mode") ?? "headings";

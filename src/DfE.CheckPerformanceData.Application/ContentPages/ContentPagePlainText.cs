@@ -31,6 +31,10 @@ public static class ContentPagePlainText
                 // and indexing it would make a search for a path segment match every page that
                 // merely links there.
                 "button"    => widget.GetString("text"),
+                // Labels only, and never listKey. The label is prose a visitor might search for;
+                // listKey is an internal identifier, and indexing it would make a search for a list
+                // name match every page that happens to carry its sign-up control.
+                "subscribe" => JoinNonEmpty(widget.GetString("text"), widget.GetString("textSubscribed")),
                 _           => null
             };
 

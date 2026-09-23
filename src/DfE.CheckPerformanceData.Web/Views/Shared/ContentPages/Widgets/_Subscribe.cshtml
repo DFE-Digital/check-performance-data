@@ -1,0 +1,114 @@
+@using DfE.CheckPerformanceData.Application.ContentPages
+@using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Models.PageTree
+@inject ISubscriptionReader Subscriptions
+@model WidgetNode
+@*
+    Email sign-up control. Two modes, set by the "mode" prop:
+
+    - "page" → email me when this page changes. Signed-in visitors only, because an endpoint that
+      emails an unverified stranger whenever a page changes is an abuse primitive and page paths are
+      enumerable from the sitemap. A signed-out visitor gets a link to an interstitial that signs
+      them in and returns them here: a form POST cannot survive an OIDC round trip.
+
+    - "list" → add me to a named mailing list. Open to visitors who are not signed in, because a list
+      is a recruitment surface whose whole purpose is reach. A signed-out visitor goes to a page with
+      an address field and a double-opt-in flow behind it.
+
+    State is resolved here, on the server, which is what lets the upstream component's
+    invisible-until-a-script-answers behaviour be dropped entirely.
+*@
+@{
+    var mode = SubscribeModes.Parse(Model.GetString("mode"));
+    var userSub = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+    var isSignedIn = User?.Identity?.IsAuthenticated == true && !string.IsNullOrEmpty(userSub);
+    var showBell = !string.Equals((Model.GetString("icon") ?? "bell").Trim(), "none",
+        StringComparison.OrdinalIgnoreCase);
+
+    NotificationButtonChrome? chrome = null;
+
+    if (mode == SubscribeMode.Page)
+    {
+        // The page being rendered, stashed on ViewData by Views/Page/Content.cshtml. A widget
+        // receives only its own props, so page context arrives the same way pagenav's nav lists do.
+        var pageNodeId = ViewData["PageNodeId"] as Guid? ?? Guid.Empty;
+
+        // No page id means this widget is being rendered somewhere that is not a content page — a
+        // preview harness, or a folder. Render nothing rather than a control that cannot work.
+        if (pageNodeId != Guid.Empty)
+        {
+            if (!isSignedIn)
+            {
+                chrome = new NotificationButtonChrome
+                {
+                    Label = Label(Model, "text", "Get emails about this page"),
+                    IsForm = false,
+                    Href = $"/notifications/sign-in?page={pageNodeId}",
+                    ShowBell = showBell
+                };
+            }
+            else
+            {
+                var following = await Subscriptions.IsFollowingPageAsync(userSub!, pageNodeId);
+                chrome = new NotificationButtonChrome
+                {
+                    Label = following
+                        ? Label(Model, "textSubscribed", "Stop getting emails about this page")
+                        : Label(Model, "text", "Get emails about this page"),
+                    IsForm = true,
+                    Action = following ? "/notifications/page/unfollow" : "/notifications/page/follow",
+                    HiddenFields = [("pageNodeId", pageNodeId.ToString())],
+                    ShowBell = showBell
+                };
+            }
+        }
+    }
+    else
+    {
+        var listKey = (Model.GetString("listKey") ?? string.Empty).Trim();
+        var list = string.IsNullOrEmpty(listKey) ? null : await Subscriptions.GetListByKeyAsync(listKey);
+
+        // A widget naming a list nobody created, or one that has been closed, renders nothing. A
+        // public page must not 500 because an editor mistyped a key, and offering to join a closed
+        // list would only produce a refusal.
+        if (list is { IsActive: true })
+        {
+            if (!isSignedIn)
+            {
+                chrome = new NotificationButtonChrome
+                {
+                    Label = Label(Model, "text", $"Get emails about {list.Name}"),
+                    IsForm = false,
+                    Href = $"/notifications/lists/{Uri.EscapeDataString(list.Key)}/join",
+                    ShowBell = showBell
+                };
+            }
+            else
+            {
+                var joined = await Subscriptions.IsOnListAsync(userSub!, list.Id);
+                chrome = new NotificationButtonChrome
+                {
+                    Label = joined
+                        ? Label(Model, "textSubscribed", $"Stop getting emails about {list.Name}")
+                        : Label(Model, "text", $"Get emails about {list.Name}"),
+                    IsForm = true,
+                    Action = joined ? "/notifications/list/leave" : "/notifications/list/join",
+                    HiddenFields = [("listKey", list.Key)],
+                    ShowBell = showBell
+                };
+            }
+        }
+    }
+}
+@if (chrome is not null)
+{
+    @await Html.PartialAsync("ContentPages/Widgets/_NotificationButtonChrome", chrome)
+}
+@functions {
+    // An editor who leaves the label blank gets the GOV.UK wording rather than an unlabelled control.
+    private static string Label(WidgetNode widget, string prop, string fallback)
+    {
+        var authored = widget.GetString(prop);
+        return string.IsNullOrWhiteSpace(authored) ? fallback : authored.Trim();
+    }
+}

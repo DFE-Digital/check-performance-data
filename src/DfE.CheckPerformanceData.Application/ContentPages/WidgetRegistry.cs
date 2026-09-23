@@ -17,7 +17,12 @@ public static class WidgetRegistry
         new("published", "Published callout", ContributesToNav: false, """{"text":""}"""),
         new("search",    "Search",            ContributesToNav: false, """{"label":"Search","placeholder":"","action":"/search","buttonText":"Search","scope":"","searchIn":"site","instant":"false","noResultsText":"No results found"}"""),
         new("results",   "Search results",    ContributesToNav: false, """{"scope":"","emptyText":"No results found."}"""),
-        new("pagenav",   "Page navigation",   ContributesToNav: false, """{"mode":"headings","childrenParentPath":"","showSearch":false,"searchPath":"","searchLabel":"Search","h1":"false","h2":"true","h3":"true","h4":"false","h5":"false","h6":"false"}""")
+        new("pagenav",   "Page navigation",   ContributesToNav: false, """{"mode":"headings","childrenParentPath":"","showSearch":false,"searchPath":"","searchLabel":"Search","h1":"false","h2":"true","h3":"true","h4":"false","h5":"false","h6":"false"}"""),
+        // Email sign-up. One widget with a mode rather than two types, following pagenav above: the
+        // control, its GOV.UK chrome and its subscribed/not-subscribed handling are identical and
+        // only the target differs. Deliberately not a prop on "button" — a button is a stateless
+        // link that caches, whereas this renders differently for every visitor.
+        new("subscribe", "Email sign-up",     ContributesToNav: false, """{"mode":"page","listKey":"","text":"","textSubscribed":"","icon":"bell"}""")
     ];
 
     private static readonly Dictionary<string, WidgetDefinition> ByType =

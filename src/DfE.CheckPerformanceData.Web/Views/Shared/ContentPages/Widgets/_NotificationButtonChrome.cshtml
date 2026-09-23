@@ -1,0 +1,37 @@
+@model DfE.CheckPerformanceData.Web.Models.PageTree.NotificationButtonChrome
+@*
+    The GOV.UK publishing component "single page notification button" chrome, shared by every
+    control that wears it. Extracted so the markup and its class names exist once: the button
+    widget and the subscribe widget are different controls (a link versus a form) but the same
+    visual object, and two copies would drift the moment one of them is restyled.
+
+    Two deliberate departures from the upstream component, both load-bearing:
+
+    1. No js-personalisation-enhancement class. Upstream that holds the button at opacity 0 until a
+       script has asked GOV.UK's account API whether the visitor is already subscribed, then adds a
+       --visible class. We resolve that state on the server, so there is nothing to wait for — and
+       carrying the class without the script would ship a permanently invisible control.
+    2. The bell is decorative and aria-hidden. The label beside it already says what the control
+       does, so announcing the icon would just repeat it.
+*@
+<div class="gem-c-single-page-notification-button govuk-!-display-none-print">
+    @if (Model.IsForm)
+    {
+        <form method="post" action="@Model.Action">
+            @Html.AntiForgeryToken()
+            @foreach (var (name, value) in Model.HiddenFields)
+            {
+                <input type="hidden" name="@name" value="@value" />
+            }
+            <button type="submit" class="gem-c-single-page-notification-button__submit">
+                @await Html.PartialAsync("ContentPages/Widgets/_NotificationButtonInner", Model)
+            </button>
+        </form>
+    }
+    else
+    {
+        <a class="gem-c-single-page-notification-button__submit" href="@Model.Href">
+            @await Html.PartialAsync("ContentPages/Widgets/_NotificationButtonInner", Model)
+        </a>
+    }
+</div>

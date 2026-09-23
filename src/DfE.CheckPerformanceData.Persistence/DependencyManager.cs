@@ -72,6 +72,9 @@ public static class DependencyManager
             Observability.DbMetricsSink>();
         services.AddScoped<Application.Observability.IShareTokenService,
             Observability.ShareTokenService>();
+
+        services.AddScoped<Application.Notifications.ISubscriptionReader,
+            Notifications.SubscriptionReader>();
         services.AddScoped<Application.Analytics.ISearchAnalyticsSink,
             Analytics.DbSearchAnalyticsSink>();
         services.AddScoped<Application.Analytics.ISearchMessageService,

@@ -1628,6 +1628,143 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.ToTable("notification_rate_limits", (string)null);
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationSend", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime?>("CancelledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancelled_at_utc");
+
+                    b.Property<string>("CancelledBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("cancelled_by");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at_utc");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid?>("EmailTemplateVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("email_template_version_id");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid?>("PageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_id");
+
+                    b.Property<int>("RecipientCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("recipient_count");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("subject");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAtUtc")
+                        .HasDatabaseName("ix_notification_sends_created_at_utc");
+
+                    b.HasIndex("PageNodeId")
+                        .HasDatabaseName("ix_notification_sends_page_node_id");
+
+                    b.ToTable("notification_sends", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationSendRecipient", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("DeliveryStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("delivery_status");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("last_error");
+
+                    b.Property<DateTime?>("NextAttemptAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at_utc");
+
+                    b.Property<Guid>("NotificationSendId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("notification_send_id");
+
+                    b.Property<string>("NotifyMessageId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("notify_message_id");
+
+                    b.Property<DateTime?>("SentAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sent_at_utc");
+
+                    b.Property<string>("SkipReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("skip_reason");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("SubscriberId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("subscriber_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NotifyMessageId")
+                        .HasDatabaseName("ix_notification_send_recipients_notify_message_id");
+
+                    b.HasIndex("SubscriberId");
+
+                    b.HasIndex("NotificationSendId", "SubscriberId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_send_recipients_send_subscriber");
+
+                    b.HasIndex("Status", "NextAttemptAtUtc")
+                        .HasDatabaseName("ix_notification_send_recipients_claimable")
+                        .HasFilter("status = 'Pending'");
+
+                    b.ToTable("notification_send_recipients", (string)null);
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.OrganisationLogin", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2233,6 +2370,27 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Navigation("Subscriber");
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationSendRecipient", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.NotificationSend", "NotificationSend")
+                        .WithMany("Recipients")
+                        .HasForeignKey("NotificationSendId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_notification_send_recipients_sends");
+
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.Subscriber", "Subscriber")
+                        .WithMany()
+                        .HasForeignKey("SubscriberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_notification_send_recipients_subscribers");
+
+                    b.Navigation("NotificationSend");
+
+                    b.Navigation("Subscriber");
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageNode", b =>
                 {
                     b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.PageNode", null)
@@ -2312,6 +2470,11 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.MailingList", b =>
                 {
                     b.Navigation("Subscriptions");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationSend", b =>
+                {
+                    b.Navigation("Recipients");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageNode", b =>

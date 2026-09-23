@@ -1,0 +1,41 @@
+namespace DfE.CheckPerformanceData.Persistence.Entities;
+
+// One person on one send: the outbox row and the audit row in one.
+//
+// Two tables would mean writing the audit from the same job that is draining the queue, and losing
+// the audit for exactly the rows whose send crashed. Keeping the state on the row being claimed
+// means the record of what happened is written by the same statement that records it happening.
+public sealed class NotificationSendRecipient
+{
+    public Guid Id { get; set; }
+
+    public Guid NotificationSendId { get; set; }
+    public NotificationSend NotificationSend { get; set; } = null!;
+
+    public Guid SubscriberId { get; set; }
+    public Subscriber Subscriber { get; set; } = null!;
+
+    /// <summary>Pending, Sending, Sent, Skipped or Failed.</summary>
+    public string Status { get; set; } = "Pending";
+
+    /// <summary>Why a recipient was skipped — suppressed, unconfirmed, or a duplicate address.</summary>
+    public string? SkipReason { get; set; }
+
+    /// <summary>Notify's id for the message, once accepted. The join key for delivery reconciliation.</summary>
+    public string? NotifyMessageId { get; set; }
+
+    /// <summary>Notify's last reported delivery state.</summary>
+    public string? DeliveryStatus { get; set; }
+
+    public int Attempts { get; set; }
+    public string? LastError { get; set; }
+
+    /// <summary>
+    /// When this row may next be claimed. Used to back a failed attempt off rather than have the
+    /// job spin on it.
+    /// </summary>
+    public DateTime? NextAttemptAtUtc { get; set; }
+
+    public DateTime CreatedAtUtc { get; set; }
+    public DateTime? SentAtUtc { get; set; }
+}

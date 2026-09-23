@@ -1,0 +1,286 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The durable fan-out. The properties worth pinning are the ones the in-process dispatcher could
+/// not offer: a claimed row cannot be claimed twice, a restart loses nothing, and the record of who
+/// was reached survives the crash that interrupted the send.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly Guid _pageId = Guid.NewGuid();
+    private readonly List<Guid> _subscriberIds = [];
+
+    public async Task InitializeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var slug = _pageId.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = _pageId, Segment = slug, Path = $"outbox-{slug}", Title = "Outbox page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sendIds = await ctx.NotificationSends
+            .Where(s => s.PageNodeId == _pageId).Select(s => s.Id).ToListAsync();
+        await ctx.NotificationSendRecipients
+            .Where(r => sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+    }
+
+    private NotificationOutbox Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
+
+    // The claim and the mark-* calls are raw SQL and ExecuteUpdate, both of which bypass EF's
+    // change tracker. Asserting through the same context would read the stale tracked instance and
+    // report a failure that is not there — so every verification goes through a fresh context.
+    private DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext Fresh() => fixture.CreateContext();
+
+    private async Task<Guid> FollowerAsync(bool confirmed = true, bool suppressed = false)
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = $"{id:N}@school.test",
+            Origin = "SignedIn",
+            ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
+            SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = id, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    // ── Enqueue ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Enqueue_WritesOneRecipientRowPerFollower()
+    {
+        await FollowerAsync();
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        Assert.NotNull(sendId);
+        var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Equal(2, send.RecipientCount);
+        Assert.Equal(2, await ctx.NotificationSendRecipients.CountAsync(r => r.NotificationSendId == sendId));
+    }
+
+    [Fact]
+    public async Task Enqueue_WithNoFollowers_WritesNothing()
+    {
+        // An empty send in the history would say an email went out when none did.
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor"));
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task Enqueue_ExcludesSuppressedAndUnconfirmedSubscribers()
+    {
+        // Excluded here rather than at send time so the count recorded on the send is the number of
+        // people who will actually be emailed — the same figure the editor was shown.
+        await FollowerAsync();
+        await FollowerAsync(suppressed: true);
+        await FollowerAsync(confirmed: false);
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Equal(1, send.RecipientCount);
+    }
+
+    // ── Claiming ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Claim_TakesPendingRows_AndMarksThemSending()
+    {
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        var claimed = await sut.ClaimAsync(10);
+
+        var only = Assert.Single(claimed);
+        Assert.EndsWith("@school.test", only.Email);
+        Assert.Equal(1, only.Attempts);
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == only.RecipientId);
+        Assert.Equal("Sending", row.Status);
+    }
+
+    [Fact]
+    public async Task ASecondClaim_DoesNotSeeRowsTheFirstAlreadyTook()
+    {
+        // The property the whole claim design exists for: both production replicas run this loop.
+        await FollowerAsync();
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        var first = await sut.ClaimAsync(10);
+        var second = await sut.ClaimAsync(10);
+
+        Assert.Equal(2, first.Count);
+        Assert.Empty(second);
+    }
+
+    [Fact]
+    public async Task Claim_RespectsTheBatchSize()
+    {
+        await FollowerAsync();
+        await FollowerAsync();
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        Assert.Equal(2, (await sut.ClaimAsync(2)).Count);
+    }
+
+    [Fact]
+    public async Task Claim_SkipsACancelledSend()
+    {
+        // A cancel has to stop the remainder even if a drain is already running.
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        await sut.CancelAsync(sendId!.Value, "admin");
+
+        Assert.Empty(await sut.ClaimAsync(10));
+    }
+
+    // ── Outcomes ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task MarkSent_RecordsNotifysId_AndCompletesTheSend()
+    {
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var claimed = await sut.ClaimAsync(10);
+
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-message-1");
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-message-1", row.NotifyMessageId);
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.NotNull(send.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task ARetryableFailure_GoesBackToPendingWithABackOff()
+    {
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var claimed = await sut.ClaimAsync(10);
+
+        await sut.MarkFailedAsync(claimed[0].RecipientId, "timeout", retryable: true);
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
+        Assert.Equal("Pending", row.Status);
+        Assert.NotNull(row.NextAttemptAtUtc);
+        Assert.True(row.NextAttemptAtUtc > DateTime.UtcNow);
+        // Backed off, so an immediate re-drain does not pick it straight back up.
+        Assert.Empty(await sut.ClaimAsync(10));
+    }
+
+    [Fact]
+    public async Task ANonRetryableFailure_IsParkedRatherThanRetried()
+    {
+        // A 400 from Notify will fail identically however many times it is retried. Parking it is
+        // what stops the job spinning on a malformed personalisation until somebody notices.
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var claimed = await sut.ClaimAsync(10);
+
+        await sut.MarkFailedAsync(claimed[0].RecipientId, "Missing personalisation", retryable: false);
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Null(row.NextAttemptAtUtc);
+        Assert.Empty(await sut.ClaimAsync(10));
+    }
+
+    [Fact]
+    public async Task RetriesStopAfterTheAttemptCeiling()
+    {
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        for (var i = 0; i < 6; i++)
+        {
+            var batch = await sut.ClaimAsync(10);
+            if (batch.Count == 0) break;
+            await sut.MarkFailedAsync(batch[0].RecipientId, "timeout", retryable: true);
+            // Clear the back-off so the loop can claim again without waiting.
+            await ctx.NotificationSendRecipients
+                .Where(r => r.Id == batch[0].RecipientId)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.NextAttemptAtUtc, (DateTime?)null));
+        }
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients
+            .SingleAsync(r => r.NotificationSend.PageNodeId == _pageId);
+        Assert.Equal("Failed", row.Status);
+    }
+
+    [Fact]
+    public async Task Cancel_StopsPendingRowsButLeavesSentOnesAlone()
+    {
+        // Already-sent emails cannot be recalled; the point of cancelling is the remainder.
+        await FollowerAsync();
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var claimed = await sut.ClaimAsync(1);
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
+
+        var stopped = await sut.CancelAsync(sendId!.Value, "admin");
+
+        Assert.Equal(1, stopped);
+        await using var verify = Fresh();
+        Assert.Equal(1, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent"));
+        Assert.Equal(1, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.SkipReason == "SendCancelled"));
+    }
+}

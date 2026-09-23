@@ -1,0 +1,41 @@
+namespace DfE.CheckPerformanceData.Persistence.Entities;
+
+// One decision to email an audience: who triggered it, what about, and how it went.
+//
+// Written inside the transaction that publishes the page, together with one recipient row per
+// person. That is what makes the fan-out durable: the existing in-process channel dispatcher is
+// fire-and-forget, so a pod restart part-way through would drop the remainder silently and leave no
+// record of who had been reached.
+public sealed class NotificationSend
+{
+    public Guid Id { get; set; }
+
+    /// <summary>What this send is about — currently only "PageChanged".</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>The page whose publication triggered it.</summary>
+    public Guid? PageNodeId { get; set; }
+
+    /// <summary>The template version actually rendered, so the audit survives a later reword.</summary>
+    public Guid? EmailTemplateVersionId { get; set; }
+
+    /// <summary>Copied at send time; the page may be renamed or deleted afterwards.</summary>
+    public string Subject { get; set; } = string.Empty;
+
+    public DateTime CreatedAtUtc { get; set; }
+    public string? CreatedBy { get; set; }
+
+    /// <summary>Recipient count at the moment the send was created. The figure the editor saw.</summary>
+    public int RecipientCount { get; set; }
+
+    /// <summary>
+    /// Set when somebody stops a send that has not finished draining. Recipients already sent
+    /// cannot be recalled — the point is to stop the rest.
+    /// </summary>
+    public DateTime? CancelledAtUtc { get; set; }
+    public string? CancelledBy { get; set; }
+
+    public DateTime? CompletedAtUtc { get; set; }
+
+    public ICollection<NotificationSendRecipient> Recipients { get; set; } = [];
+}

@@ -1,0 +1,56 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>One claimed recipient, with everything needed to send without another query.</summary>
+public sealed record ClaimedRecipient
+{
+    public required Guid RecipientId { get; init; }
+    public required Guid SendId { get; init; }
+    public required Guid SubscriberId { get; init; }
+    public required string Email { get; init; }
+
+    /// <summary>The template version to render, so a reword mid-send cannot change the words.</summary>
+    public Guid? EmailTemplateVersionId { get; init; }
+
+    public Guid? PageNodeId { get; init; }
+    public required int Attempts { get; init; }
+}
+
+/// <summary>
+/// The durable fan-out. Rows are written inside the transaction that publishes the page and drained
+/// by the worker, so a pod restart part-way through loses nothing and the record of who was reached
+/// survives the crash that interrupted it.
+/// </summary>
+public interface INotificationOutbox
+{
+    /// <summary>
+    /// Creates a send and one recipient row per subscriber, and returns the send id. Writes nothing
+    /// and returns null when the audience is empty — an editor pressing notify on a page nobody
+    /// follows should not leave a send in the history.
+    /// </summary>
+    Task<Guid?> EnqueuePageChangeAsync(
+        Guid pageNodeId, string subject, Guid? templateVersionId, string? userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Claims up to <paramref name="batchSize"/> pending recipients for this worker, skipping rows
+    /// another worker holds. Both production replicas run this loop, so the claim must be safe
+    /// under concurrency rather than merely unlikely to collide.
+    /// </summary>
+    Task<IReadOnlyList<ClaimedRecipient>> ClaimAsync(
+        int batchSize, CancellationToken cancellationToken = default);
+
+    Task MarkSentAsync(
+        Guid recipientId, string notifyMessageId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records a failure. <paramref name="retryable"/> false parks the row as Failed rather than
+    /// backing it off — a 400 from Notify will fail identically however many times it is retried.
+    /// </summary>
+    Task MarkFailedAsync(
+        Guid recipientId, string error, bool retryable, CancellationToken cancellationToken = default);
+
+    Task MarkSkippedAsync(Guid recipientId, string reason, CancellationToken cancellationToken = default);
+
+    /// <summary>Stops the undelivered remainder of a send. Already-sent emails cannot be recalled.</summary>
+    Task<int> CancelAsync(Guid sendId, string? userId, CancellationToken cancellationToken = default);
+}

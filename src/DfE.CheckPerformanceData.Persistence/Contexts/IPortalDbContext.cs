@@ -48,6 +48,8 @@ public interface IPortalDbContext
     DbSet<NotificationRateLimit> NotificationRateLimits { get; }
     DbSet<EmailTemplate> EmailTemplates { get; }
     DbSet<EmailTemplateVersion> EmailTemplateVersions { get; }
+    DbSet<NotificationSend> NotificationSends { get; }
+    DbSet<NotificationSendRecipient> NotificationSendRecipients { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken cancellationToken = default);

@@ -24,6 +24,18 @@ public sealed class RulesEngineWorkerProgramTests
         Assert.DoesNotContain("IsDevelopment()", src);
     }
 
+    [Fact]
+    public void Program_LeavesMailerRegistrationToAddNotifyService()
+    {
+        var src = File.ReadAllText(ResolveProgramPath());
+
+        // INotificationMailer must be registered exactly where its INotifyEmailClient is — inside
+        // AddNotifyService — so the worker can never resolve one without the other, which is the
+        // bug this pins against regressing.
+        Assert.DoesNotContain("AddScoped<INotificationMailer", src);
+        Assert.Contains("AddNotifyService", src);
+    }
+
     private static string ResolveProgramPath([CallerFilePath] string testFile = "")
     {
         var dir = new DirectoryInfo(Path.GetDirectoryName(testFile)!);

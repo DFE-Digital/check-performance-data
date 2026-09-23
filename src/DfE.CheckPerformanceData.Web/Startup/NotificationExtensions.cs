@@ -19,11 +19,10 @@ public static class NotificationExtensions
 
         services.AddScoped<IEmailLinkGenerator, Notify.EmailLinkGenerator>();
 
-        // The notifications module's own mail (confirmations, page-change notices). Separate from
-        // INotifyService, which carries the six transactional journey emails and has a
-        // personalisation contract shaped around change requests.
-        services.AddScoped<DfE.CheckPerformanceData.Application.Notifications.INotificationMailer,
-            DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
+        // The notifications module's own mail (confirmations, page-change notices) is registered by
+        // AddNotifyService, alongside the INotifyEmailClient it depends on — so no host can resolve
+        // one without the other. Separate from INotifyService, which carries the six transactional
+        // journey emails and has a personalisation contract shaped around change requests.
 
         services.AddScoped<IRequestNotificationService, DfE.CheckPerformanceData.Infrastructure.Notify.RequestNotificationService>();
 

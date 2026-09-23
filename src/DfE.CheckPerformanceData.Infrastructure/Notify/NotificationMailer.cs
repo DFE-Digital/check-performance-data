@@ -13,15 +13,18 @@ public sealed class NotificationMailer : INotificationMailer
 {
     private readonly INotifyEmailClient _client;
     private readonly NotifySettings _settings;
+    private readonly INotifyIdentity _identity;
     private readonly ILogger<NotificationMailer> _logger;
 
     public NotificationMailer(
         INotifyEmailClient client,
         IOptions<NotifySettings> settings,
+        INotifyIdentity identity,
         ILogger<NotificationMailer> logger)
     {
         _client = client;
         _settings = settings.Value;
+        _identity = identity;
         _logger = logger;
     }
 
@@ -30,7 +33,9 @@ public sealed class NotificationMailer : INotificationMailer
     {
         var templateId = _settings.ListSignupConfirmTemplateId;
 
-        if (string.IsNullOrWhiteSpace(templateId))
+        // The "no template configured" guard only applies to the real service: the fake never talks
+        // to Notify, so a blank id is passed through untouched and the fake ignores it.
+        if (!_identity.IsFake && string.IsNullOrWhiteSpace(templateId))
         {
             // One warning naming the setting, not one per recipient. An unconfigured template in a
             // new environment is a deployment gap, and the signup still succeeds — the row and the
@@ -45,7 +50,7 @@ public sealed class NotificationMailer : INotificationMailer
         {
             await _client.SendEmailAsync(
                 email,
-                templateId,
+                templateId ?? string.Empty,
                 new Dictionary<string, object>
                 {
                     ["list name"] = listName,
@@ -54,6 +59,7 @@ public sealed class NotificationMailer : INotificationMailer
                 // Named so a confirmation can be told from a notification when reconciling delivery
                 // statuses, without carrying anything about who it went to.
                 clientReference: "list-signup-confirmation",
+                emailReplyToId: NullIfBlank(_settings.ReplyToId),
                 // The list name and the URL are ours, not user input, so there is nothing here to
                 // sanitise — and sanitising the URL would strip the link we are asking them to click.
                 sanitiseContentFor: null);
@@ -76,13 +82,15 @@ public sealed class NotificationMailer : INotificationMailer
         string? clientReference,
         CancellationToken cancellationToken = default)
     {
-        var templateId = _settings.GenericTemplateId;
+        var templateId = _settings.GenericEmailTemplateId;
 
-        if (string.IsNullOrWhiteSpace(templateId))
+        // Same fake exemption as above: on the fake, a blank template id is passed through rather
+        // than treated as a configuration gap.
+        if (!_identity.IsFake && string.IsNullOrWhiteSpace(templateId))
         {
             _logger.LogWarning(
                 "No generic GOV.UK Notify template is configured, so no administrator-authored " +
-                "email can be sent. Set Notify:GenericTemplateId.");
+                "email can be sent. Set Notify:GenericEmailTemplateId.");
             // Not retryable: this is a configuration gap, and retrying it fills the outbox with
             // rows that will fail identically until somebody sets the value.
             return new NotifySendOutcome { Succeeded = false, Error = "No generic template configured", Retryable = false };
@@ -92,13 +100,14 @@ public sealed class NotificationMailer : INotificationMailer
         {
             var response = await _client.SendEmailAsync(
                 email,
-                templateId,
+                templateId ?? string.Empty,
                 new Dictionary<string, object>
                 {
                     ["subject"] = subject,
                     ["body"] = body
                 },
                 clientReference: clientReference,
+                emailReplyToId: NullIfBlank(_settings.ReplyToId),
                 oneClickUnsubscribeUrl: string.IsNullOrWhiteSpace(unsubscribeUrl)
                     ? null
                     : Absolute(unsubscribeUrl),
@@ -150,4 +159,8 @@ public sealed class NotificationMailer : INotificationMailer
         if (string.IsNullOrWhiteSpace(baseUrl)) return path;
         return $"{baseUrl.TrimEnd('/')}/{path.TrimStart('/')}";
     }
+
+    // Blank reply-to configuration must reach Notify as null, not "" — an empty string is not a
+    // valid emailReplyToId and Notify's own default reply-to only applies when the argument is null.
+    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 }

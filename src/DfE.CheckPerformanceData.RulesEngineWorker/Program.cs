@@ -7,7 +7,6 @@ using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure;
-using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Infrastructure.Queue;
 using DfE.CheckPerformanceData.Persistence.Analytics;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -80,7 +79,8 @@ try
     builder.Services.AddScoped<ISubscriptionReader, SubscriptionReader>();
     builder.Services.AddScoped<IPageNodeService, PageNodeService>();
     builder.Services.AddScoped<IPageNodeRepository, PageNodeRepository>();
-    builder.Services.AddScoped<INotificationMailer, NotificationMailer>();
+    // INotificationMailer is registered by AddNotifyService, above, alongside the INotifyEmailClient
+    // it needs — so the worker can never end up with a mailer but no client to send through.
 
     // When Zendesk:UseFake is set the real Zendesk service is replaced with a fake that captures
     // "created" tickets into the shared dev outbox table, so the rules-engine pipeline can be

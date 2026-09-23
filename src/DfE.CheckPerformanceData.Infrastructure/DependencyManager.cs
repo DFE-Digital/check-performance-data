@@ -495,18 +495,39 @@ public static class DependencyManager
 
     public static IServiceCollection AddNotifyService(this IServiceCollection services, IConfiguration config)
     {
-        if (NotifyServiceRegistration.ShouldUseFake(config))
+        var isFake = NotifyServiceRegistration.ShouldUseFake(config);
+
+        if (isFake)
         {
             services.AddSingleton<INotifyService, DevConsoleNotifyService>();
-            // Bind settings without validation so bulk-email threshold/config resolves in dev/fake mode.
+            // Bind settings without validation so bulk-email threshold/config resolves in dev/fake
+            // mode, and so a developer with no GOV.UK Notify account at all is never asked for a
+            // template id, a reply-to id or an API key. The fake never talks to Notify, so demanding
+            // any of that here is exactly the friction the fake exists to remove.
             services.AddOptions<NotifySettings>()
                 .Bind(config.GetSection(NotifySettings.SectionName));
+
+            // Registered together with the client it needs, on both branches, so no host can ever
+            // resolve one without the other — see AddCpdNotifications / the worker Program.cs, which
+            // used to register the mailer on their own and could get here before this ran.
+            services.AddSingleton<INotifyEmailClient, DevConsoleNotifyEmailClient>();
+            services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
+
+            services.AddSingleton<INotifyIdentity>(sp =>
+                NotifyIdentity.From(sp.GetRequiredService<IOptions<NotifySettings>>().Value, isFake: true));
+
             return services;
         }
 
         services.AddOptions<NotifySettings>()
             .Bind(config.GetSection(NotifySettings.SectionName))
             .ValidateDataAnnotations()
+            .Validate(
+                s => Guid.TryParse(s.GenericEmailTemplateId, out _),
+                "Notify:GenericEmailTemplateId must be the id of the GOV.UK Notify template that carries ((subject)) and ((body)).")
+            .Validate(
+                s => string.IsNullOrWhiteSpace(s.ReplyToId) || Guid.TryParse(s.ReplyToId, out _),
+                "Notify:ReplyToId must be blank or the id of a reply-to address configured on the GOV.UK Notify service.")
             .ValidateOnStart();
 
         services.AddOptions<PollySettings>()
@@ -528,6 +549,11 @@ public static class DependencyManager
 
         services.AddSingleton<INotifyEmailClient>(sp =>
             new NotifyEmailClient(sp.GetRequiredService<IAsyncNotificationClient>()));
+
+        services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
+
+        services.AddSingleton<INotifyIdentity>(sp =>
+            NotifyIdentity.From(sp.GetRequiredService<IOptions<NotifySettings>>().Value, isFake: false));
 
         services.AddSingleton<ResiliencePipeline>(sp =>
         {

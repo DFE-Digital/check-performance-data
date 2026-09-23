@@ -35,9 +35,30 @@ public class NotifySettings
     /// The one thin Notify template that carries administrator-authored words. It declares exactly
     /// ((subject)) and ((body)); everything an administrator writes travels in those. Needed because
     /// Notify templates cannot be created or edited through its API, so the content has to live
-    /// here and be injected at send time.
+    /// here and be injected at send time. Required and validated as a GUID on the real path — see
+    /// <see cref="Infrastructure.DependencyManager.AddNotifyService"/> — because a missing or
+    /// mistyped id means no administrator-authored email can ever be sent. Never validated on the
+    /// fake path: the fake never talks to Notify, so it never needs a template id at all.
     /// </summary>
-    public string GenericTemplateId { get; set; } = null!;
+    [Required(ErrorMessage = "Notify:GenericEmailTemplateId must be the id of the GOV.UK Notify template that carries ((subject)) and ((body)).")]
+    public string GenericEmailTemplateId { get; set; } = null!;
+
+    /// <summary>
+    /// The reply-to address configured on this environment's GOV.UK Notify service, used only by
+    /// the module's own mail (<see cref="NotifySendOutcome"/> sends). Optional — blank means
+    /// Notify's own default reply-to for the service applies. Per environment, because reply-to
+    /// addresses belong to a Notify service, not to the application.
+    /// </summary>
+    public string? ReplyToId { get; set; }
+
+    /// <summary>
+    /// A human-readable label for the GOV.UK Notify service currently in use, shown on the
+    /// notification admin surfaces so an operator can tell which service (and therefore which
+    /// deliverability, rate limits and audit trail) is behind the emails they are looking at. Per
+    /// environment; never validated — a missing label must not stop the app starting, it just falls
+    /// back to a generic display value.
+    /// </summary>
+    public string? ServiceLabel { get; set; }
 
     /// <summary>
     /// Confirms an address typed into an open mailing-list signup form (the double opt-in link).

@@ -1,0 +1,61 @@
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace DfE.CheckPerformanceData.Persistence.Configurations;
+
+internal sealed class SubscriberConfiguration : IEntityTypeConfiguration<Subscriber>
+{
+    public void Configure(EntityTypeBuilder<Subscriber> builder)
+    {
+        builder.ToTable("subscribers");
+
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+
+        builder.Property(x => x.UserSub).HasColumnName("user_sub").HasMaxLength(200);
+        builder.Property(x => x.EmailNormalised)
+            .HasColumnName("email_normalised").IsRequired().HasMaxLength(320);
+        builder.Property(x => x.DisplayName).HasColumnName("display_name").HasMaxLength(200);
+        builder.Property(x => x.Origin).HasColumnName("origin").IsRequired().HasMaxLength(20);
+        builder.Property(x => x.ConfirmedAtUtc)
+            .HasColumnName("confirmed_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.DigestCadence)
+            .HasColumnName("digest_cadence").IsRequired().HasMaxLength(20).HasDefaultValue("Immediate");
+        builder.Property(x => x.SuppressedAtUtc)
+            .HasColumnName("suppressed_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.SuppressionReason)
+            .HasColumnName("suppression_reason").HasMaxLength(100);
+        builder.Property(x => x.OrganisationName)
+            .HasColumnName("organisation_name").HasMaxLength(200);
+        builder.Property(x => x.Ukprn).HasColumnName("ukprn").HasMaxLength(20);
+        builder.Property(x => x.CreatedAtUtc)
+            .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.LastSeenAtUtc)
+            .HasColumnName("last_seen_at_utc").HasColumnType("timestamp with time zone");
+
+        // Two partial unique indexes rather than one over both columns, because the two identity
+        // spaces have different rules.
+        //
+        // One signed-in person is one row: unique on the DfE Sign-in subject.
+        builder.HasIndex(x => x.UserSub)
+            .HasDatabaseName("ux_subscribers_user_sub")
+            .IsUnique()
+            .HasFilter("user_sub IS NOT NULL");
+
+        // One anonymous address is one row. Scoped to rows with no UserSub deliberately: a global
+        // unique index on the address would make a second DfE Sign-in account sharing an address
+        // fail to sign in, turning somebody else's identity-provider quirk into an outage here.
+        builder.HasIndex(x => x.EmailNormalised)
+            .HasDatabaseName("ux_subscribers_email_anonymous")
+            .IsUnique()
+            .HasFilter("user_sub IS NULL");
+
+        // Not unique: used to find every row for an address during an identity merge, and to
+        // de-duplicate an audience at send time.
+        builder.HasIndex(x => x.EmailNormalised).HasDatabaseName("ix_subscribers_email_normalised");
+
+        // The send path's first question is "may this address be emailed at all?".
+        builder.HasIndex(x => x.SuppressedAtUtc).HasDatabaseName("ix_subscribers_suppressed_at_utc");
+    }
+}

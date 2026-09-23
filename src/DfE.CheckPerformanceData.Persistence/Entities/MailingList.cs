@@ -1,0 +1,29 @@
+namespace DfE.CheckPerformanceData.Persistence.Entities;
+
+// A named list people can join from a subscribe widget. The service collects and exports the
+// membership; the emails themselves are sent from elsewhere, so there is deliberately nothing here
+// about templates or sends.
+public sealed class MailingList
+{
+    public Guid Id { get; set; }
+
+    // The stable identifier an editor puts in a widget's listKey prop. Unique, lower-cased,
+    // hyphenated. Renaming the display Name must never break a page, which is why the widget stores
+    // this and not the name.
+    public string Key { get; set; } = string.Empty;
+
+    // What a visitor sees on the subscribe control and on their preferences page.
+    public string Name { get; set; } = string.Empty;
+
+    public string? Description { get; set; }
+
+    // A closed list keeps its members and stays exportable but accepts no new joins, and a widget
+    // pointing at it renders nothing. Closing is what you want when a campaign ends; deleting a
+    // list would destroy the record of who asked to be on it.
+    public bool IsActive { get; set; } = true;
+
+    public DateTime CreatedAtUtc { get; set; }
+    public string? CreatedBy { get; set; }
+
+    public ICollection<ListSubscription> Subscriptions { get; set; } = [];
+}

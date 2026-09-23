@@ -41,6 +41,11 @@ public sealed class PortalDbContext(
     public DbSet<SearchEvent> SearchEvents => Set<SearchEvent>();
     public DbSet<SearchEventResult> SearchEventResults => Set<SearchEventResult>();
     public DbSet<SearchMessage> SearchMessages => Set<SearchMessage>();
+    public DbSet<Subscriber> Subscribers => Set<Subscriber>();
+    public DbSet<PageSubscription> PageSubscriptions => Set<PageSubscription>();
+    public DbSet<MailingList> MailingLists => Set<MailingList>();
+    public DbSet<ListSubscription> ListSubscriptions => Set<ListSubscription>();
+    public DbSet<SubscriberToken> SubscriberTokens => Set<SubscriberToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -72,6 +77,11 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new SearchEventConfiguration());
         modelBuilder.ApplyConfiguration(new SearchEventResultConfiguration());
         modelBuilder.ApplyConfiguration(new SearchMessageConfiguration());
+        modelBuilder.ApplyConfiguration(new SubscriberConfiguration());
+        modelBuilder.ApplyConfiguration(new PageSubscriptionConfiguration());
+        modelBuilder.ApplyConfiguration(new MailingListConfiguration());
+        modelBuilder.ApplyConfiguration(new ListSubscriptionConfiguration());
+        modelBuilder.ApplyConfiguration(new SubscriberTokenConfiguration());
     }
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

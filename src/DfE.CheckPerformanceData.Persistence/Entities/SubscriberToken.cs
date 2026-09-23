@@ -1,0 +1,47 @@
+namespace DfE.CheckPerformanceData.Persistence.Entities;
+
+// An opaque capability handed to a subscriber in an email: unsubscribe from one thing, unsubscribe
+// from everything, confirm an address, or open the preferences page without signing in.
+//
+// A table rather than a column on Subscriber, for two reasons. A one-click unsubscribe link has to
+// name what it unsubscribes from, so there are as many live tokens as there are things followed.
+// And when two subscriber rows merge, the tokens already sitting in people's inboxes have to be
+// re-pointed at the surviving row — a dead List-Unsubscribe link is exactly what GOV.UK Notify's
+// terms permit them to stop a service for, so revoking them is not an option.
+//
+// Storage mirrors ShareToken: 32 random bytes, base64url in the URL, only the SHA-256 hash here, so
+// a database read can never reveal a live token.
+public sealed class SubscriberToken
+{
+    public Guid Id { get; set; }
+
+    public Guid SubscriberId { get; set; }
+    public Subscriber Subscriber { get; set; } = null!;
+
+    // SHA-256 of the opaque token. The token itself is never persisted.
+    public string TokenHash { get; set; } = string.Empty;
+
+    // What the token authorises: "UnsubscribePage", "UnsubscribeList", "UnsubscribeAll",
+    // "ConfirmAddress" or "ManagePreferences". Stored as the name so a new scope does not renumber
+    // existing rows, and checked on use so a token cannot be replayed against a different surface.
+    public string Scope { get; set; } = string.Empty;
+
+    // The single page or list the token is scoped to, when its scope is one of the targeted ones.
+    public Guid? PageNodeId { get; set; }
+    public Guid? MailingListId { get; set; }
+
+    public DateTime CreatedAtUtc { get; set; }
+
+    // Confirmation tokens are single-use. Unsubscribe tokens are not: a mail client may fire the
+    // List-Unsubscribe request more than once, and the second attempt must still report success
+    // rather than "no longer valid".
+    public DateTime? UsedAtUtc { get; set; }
+
+    // Set when the token stops working ahead of its natural life — the subscription it pointed at
+    // is gone, or the address was suppressed.
+    public DateTime? RevokedAtUtc { get; set; }
+
+    // Confirmation tokens expire; unsubscribe tokens do not, because an email lives in an inbox
+    // indefinitely and its unsubscribe link has to keep working.
+    public DateTime? ExpiresAtUtc { get; set; }
+}

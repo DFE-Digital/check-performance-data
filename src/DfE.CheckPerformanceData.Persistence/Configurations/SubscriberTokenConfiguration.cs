@@ -1,0 +1,49 @@
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace DfE.CheckPerformanceData.Persistence.Configurations;
+
+internal sealed class SubscriberTokenConfiguration : IEntityTypeConfiguration<SubscriberToken>
+{
+    public void Configure(EntityTypeBuilder<SubscriberToken> builder)
+    {
+        builder.ToTable("subscriber_tokens");
+
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+        builder.Property(x => x.SubscriberId).HasColumnName("subscriber_id");
+        builder.Property(x => x.TokenHash)
+            .HasColumnName("token_hash").IsRequired().HasMaxLength(128);
+        builder.Property(x => x.Scope).HasColumnName("scope").IsRequired().HasMaxLength(30);
+        builder.Property(x => x.PageNodeId).HasColumnName("page_node_id");
+        builder.Property(x => x.MailingListId).HasColumnName("mailing_list_id");
+        builder.Property(x => x.CreatedAtUtc)
+            .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.UsedAtUtc)
+            .HasColumnName("used_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.RevokedAtUtc)
+            .HasColumnName("revoked_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.ExpiresAtUtc)
+            .HasColumnName("expires_at_utc").HasColumnType("timestamp with time zone");
+
+        // Unique, not merely indexed: the hash is the identity of the capability, and two rows
+        // sharing one would make which subscription a click unsubscribes depend on row order.
+        builder.HasIndex(x => x.TokenHash)
+            .HasDatabaseName("ux_subscriber_tokens_token_hash")
+            .IsUnique();
+
+        builder.HasIndex(x => x.SubscriberId)
+            .HasDatabaseName("ix_subscriber_tokens_subscriber_id");
+
+        builder.HasOne(x => x.Subscriber)
+            .WithMany(s => s.Tokens)
+            .HasForeignKey(x => x.SubscriberId)
+            .HasConstraintName("fk_subscriber_tokens_subscribers")
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // No navigation to PageNode or MailingList: both are nullable targets scoped by Scope, and a
+        // token has to survive its target being retired so the link in an existing inbox still
+        // answers rather than 500ing.
+    }
+}

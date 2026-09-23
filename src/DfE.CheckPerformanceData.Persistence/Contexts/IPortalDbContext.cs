@@ -40,6 +40,11 @@ public interface IPortalDbContext
     DbSet<SearchEvent> SearchEvents { get; }
     DbSet<SearchEventResult> SearchEventResults { get; }
     DbSet<SearchMessage> SearchMessages { get; }
+    DbSet<Subscriber> Subscribers { get; }
+    DbSet<PageSubscription> PageSubscriptions { get; }
+    DbSet<MailingList> MailingLists { get; }
+    DbSet<ListSubscription> ListSubscriptions { get; }
+    DbSet<SubscriberToken> SubscriberTokens { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken cancellationToken = default);

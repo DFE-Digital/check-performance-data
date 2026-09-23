@@ -1,0 +1,141 @@
+@using DfE.CheckPerformanceData.Application.Notifications
+@model DfE.CheckPerformanceData.Web.Models.PageTree.PublishAndNotifyViewModel
+@{
+    ViewData["Title"] = "Publish and notify subscribers";
+    var preview = Model.Preview;
+    var banner = TempData["NotificationBanner"] as string;
+    var blocked = Model.Failure is PublishAndNotifyResult.NoTemplate;
+    var drifted = Model.Failure is PublishAndNotifyResult.CountDrifted;
+}
+@*
+    The confirmation step for an irreversible outbound send. A page rather than a dialog: the GOV.UK
+    Design System has no modal component, and this needs room for the count, the page, the subject,
+    the words themselves and a way to send yourself a copy first.
+*@
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+
+        @if (!string.IsNullOrEmpty(banner))
+        {
+            <div class="govuk-notification-banner" role="region"
+                 aria-labelledby="preview-banner-title" data-module="govuk-notification-banner">
+                <div class="govuk-notification-banner__header">
+                    <h2 class="govuk-notification-banner__title" id="preview-banner-title">Important</h2>
+                </div>
+                <div class="govuk-notification-banner__content">
+                    <p class="govuk-notification-banner__heading">@banner</p>
+                </div>
+            </div>
+        }
+
+        @if (drifted || blocked)
+        {
+            <div class="govuk-error-summary" data-module="govuk-error-summary">
+                <div role="alert">
+                    <h2 class="govuk-error-summary__title">Nothing has been published</h2>
+                    <div class="govuk-error-summary__body">
+                        <ul class="govuk-list govuk-error-summary__list">
+                            @if (drifted)
+                            {
+                                @* The editor approved a number, not a button. *@
+                                <li>
+                                    The number of people following this page has changed since this
+                                    screen was opened. It is now @preview.WatcherCount.ToString("N0").
+                                    Check the figure and confirm again.
+                                </li>
+                            }
+                            else
+                            {
+                                <li>
+                                    There is no published &ldquo;page changed&rdquo; email template,
+                                    so there are no words to send. Publish a template first, or use
+                                    <strong>Publish draft</strong> to publish this page without
+                                    notifying anyone.
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <h1 class="govuk-heading-xl">Publish and notify subscribers</h1>
+
+        <dl class="govuk-summary-list">
+            <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key">Page</dt>
+                <dd class="govuk-summary-list__value">
+                    @preview.PageTitle
+                    <br />
+                    <span class="govuk-hint">/@preview.PagePath.TrimStart('/')</span>
+                </dd>
+            </div>
+            <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key">People to email</dt>
+                <dd class="govuk-summary-list__value">
+                    <strong>@preview.WatcherCount.ToString("N0")</strong>
+                </dd>
+            </div>
+            <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key">Template</dt>
+                <dd class="govuk-summary-list__value">
+                    @if (preview.TemplateName is null)
+                    {
+                        <span class="govuk-hint">None published</span>
+                    }
+                    else
+                    {
+                        @($"{preview.TemplateName} (version {preview.TemplateVersion})")
+                    }
+                </dd>
+            </div>
+            <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key">Subject</dt>
+                <dd class="govuk-summary-list__value">@(preview.Subject ?? "—")</dd>
+            </div>
+        </dl>
+
+        @if (preview.Body is not null)
+        {
+            <h2 class="govuk-heading-m">What they will receive</h2>
+            @* Pre-wrapped rather than rendered: GOV.UK Notify owns the Markdown-to-HTML step, so
+               rendering it ourselves here would show the editor something the recipients will not
+               get. Sending yourself a copy is the accurate preview. *@
+            <pre class="govuk-body cpb-email-preview" style="white-space: pre-wrap;">@preview.Body</pre>
+        }
+
+        <div class="govuk-warning-text">
+            <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+            <strong class="govuk-warning-text__text">
+                <span class="govuk-visually-hidden">Warning</span>
+                Emails cannot be recalled once sent.
+            </strong>
+        </div>
+
+        <form method="post" action="/admin/pages/@preview.PageNodeId/publish-and-notify/preview"
+              class="govuk-!-margin-bottom-6">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">
+                Send me a copy first
+            </button>
+            <p class="govuk-hint">
+                Sends one email to @Model.YourEmail. Publishes nothing and notifies nobody.
+            </p>
+        </form>
+
+        <form method="post" action="/admin/pages/@preview.PageNodeId/publish-and-notify">
+            @Html.AntiForgeryToken()
+            @* The count the editor was shown travels with the decision, so a page whose audience
+               grew tenfold while this screen was open is a decision they get to take again. *@
+            <input type="hidden" name="approvedCount" value="@preview.WatcherCount" />
+            <div class="govuk-button-group">
+                <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
+                        @(blocked ? "disabled" : null)>
+                    Publish and notify @preview.WatcherCount.ToString("N0")
+                    @(preview.WatcherCount == 1 ? "subscriber" : "subscribers")
+                </button>
+                <a class="govuk-link" href="/admin/pages/@preview.PageNodeId/edit">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>

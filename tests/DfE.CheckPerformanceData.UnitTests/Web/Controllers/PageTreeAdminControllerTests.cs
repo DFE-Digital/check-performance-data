@@ -2,9 +2,13 @@ using System.Reflection;
 using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.ContentStaging;
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.Guidance;
 using DfE.CheckPerformanceData.Web.Models.PageTree;
@@ -61,6 +65,58 @@ public sealed class PageTreeAdminControllerTests
                 Arg.Any<IReadOnlyDictionary<Guid, ContentImportMode>?>(), Arg.Any<ContentImportMode>())
             .Returns(result);
 
+    private readonly IPagePublishNotifier _publishNotifier = Substitute.For<IPagePublishNotifier>();
+    private readonly ISubscriptionReader _subscriptionReader = Substitute.For<ISubscriptionReader>();
+    private readonly IAdminAccessPolicy _adminAccess = Substitute.For<IAdminAccessPolicy>();
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+
+    // ── Publishing never notifies implicitly ────────────────────────────────
+
+    [Fact]
+    public async Task PublishDraft_NotifiesNobody()
+    {
+        // An editor fixing a typo must not have to remember to opt out of emailing four thousand
+        // schools. The notify path is a separate action behind a separate confirmation.
+        var id = Guid.NewGuid();
+
+        await Sut().PublishDraft(id);
+
+        await _service.Received(1).PublishDraftAsync(id, Arg.Any<string?>());
+        await _publishNotifier.DidNotReceiveWithAnyArgs()
+            .PublishAndNotifyAsync(default, default, default, default);
+    }
+
+    [Fact]
+    public async Task Unpublish_NotifiesNobody()
+    {
+        var id = Guid.NewGuid();
+
+        await Sut().Unpublish(id);
+
+        await _publishNotifier.DidNotReceiveWithAnyArgs()
+            .PublishAndNotifyAsync(default, default, default, default);
+    }
+
+    [Fact]
+    public void ThePublishAndNotifyActions_RequireTheSendGrant()
+    {
+        // Without this the button would be hidden but the route still reachable by anyone who
+        // guessed it.
+        foreach (var name in new[]
+        {
+            nameof(PageTreeAdminController.ConfirmPublishAndNotify),
+            nameof(PageTreeAdminController.PublishAndNotify),
+            nameof(PageTreeAdminController.SendMeACopy)
+        })
+        {
+            var method = typeof(PageTreeAdminController).GetMethod(name);
+            Assert.NotNull(method);
+            var gate = method!.GetCustomAttribute<RequireAdminSectionAttribute>();
+            Assert.NotNull(gate);
+            Assert.Equal(AdminNavKeys.NotificationSend, gate!.SectionKey);
+        }
+    }
+
     private PageTreeAdminController Sut(
         PageNodePathValidator? validator = null,
         string? environmentName = null)
@@ -70,6 +126,7 @@ public sealed class PageTreeAdminControllerTests
 
         var controller = new PageTreeAdminController(
             _service, validator ?? OpenValidator(), _renderer, _contentEditor, _settings,
+            _publishNotifier, _subscriptionReader, _adminAccess, _currentUser,
             new SamplePageNodeSeeder(_sampleStaging),
             new TestFixturePageNodeSeeder(_fixturePages, _fixtureRepository, _fixtureStaging),
             environment);

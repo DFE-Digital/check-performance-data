@@ -1,4 +1,7 @@
 using DfE.CheckPerformanceData.Application.Common;
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -23,6 +26,10 @@ public sealed class PageTreeAdminController(
     IHtmlRenderingService htmlRenderingService,
     IPageNodeContentEditor nodeContentEditor,
     ISettingService settingService,
+    IPagePublishNotifier publishNotifier,
+    ISubscriptionReader subscriptionReader,
+    IAdminAccessPolicy adminAccess,
+    ICurrentUserService currentUser,
     SamplePageNodeSeeder samplePageSeeder,
     TestFixturePageNodeSeeder testFixtureSeeder,
     IHostEnvironment hostEnvironment) : Controller
@@ -206,6 +213,86 @@ public sealed class PageTreeAdminController(
         DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)
             ? DateTime.SpecifyKind(dt, DateTimeKind.Utc)
             : null;
+
+
+    // ── Publish and notify ────────────────────────────────────────────────────
+    //
+    // A separate action from PublishDraft above, and deliberately so: publishing never notifies
+    // implicitly. An editor fixing a typo must not have to remember to opt out of emailing four
+    // thousand schools.
+    //
+    // The confirmation is an interstitial page rather than this project's <govuk-confirm-modal>.
+    // That component's own rationale rests on bulk operations being common and on keeping context
+    // beside the row, and both invert here — this is a rare, irreversible, outbound action where
+    // interrupting is the entire point. It also needs a page's worth of content (the count again,
+    // the page, the subject, the rendered body, a send-me-a-copy control) against the modal's
+    // contract of one warning sentence, and confirm-modal.js is a hard JavaScript dependency with
+    // no fallback, which is a fair trade for deleting a page and not for a send to a thousand
+    // inboxes.
+
+    [HttpGet("/admin/pages/{id:guid}/publish-and-notify")]
+    [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    public async Task<IActionResult> ConfirmPublishAndNotify(Guid id, CancellationToken cancellationToken)
+    {
+        var preview = await publishNotifier.PreviewAsync(id, cancellationToken);
+        if (preview is null) return NotFound();
+
+        return View("~/Views/PageTreeAdmin/PublishAndNotify.cshtml", new PublishAndNotifyViewModel
+        {
+            Preview = preview,
+            YourEmail = currentUser.Email
+        });
+    }
+
+    [HttpPost("/admin/pages/{id:guid}/publish-and-notify")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    public async Task<IActionResult> PublishAndNotify(
+        Guid id, int approvedCount, CancellationToken cancellationToken)
+    {
+        var result = await publishNotifier.PublishAndNotifyAsync(
+            id, approvedCount, User?.Identity?.Name, cancellationToken);
+
+        if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
+
+        if (result is not PublishAndNotifyResult.Published)
+        {
+            // Nothing published and nothing queued. Re-render with the live figures so the editor
+            // is deciding against what is true now rather than what was true when the page loaded.
+            var preview = await publishNotifier.PreviewAsync(id, cancellationToken);
+            if (preview is null) return NotFound();
+
+            return View("~/Views/PageTreeAdmin/PublishAndNotify.cshtml", new PublishAndNotifyViewModel
+            {
+                Preview = preview,
+                YourEmail = currentUser.Email,
+                Failure = result
+            });
+        }
+
+        TempData["NotificationBanner"] =
+            $"Page published. {preview_count(approvedCount)} will be emailed.";
+        return Redirect($"/admin/pages/{id}/edit");
+
+        static string preview_count(int count) =>
+            count == 1 ? "1 subscriber" : $"{count:N0} subscribers";
+    }
+
+    [HttpPost("/admin/pages/{id:guid}/publish-and-notify/preview")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    public async Task<IActionResult> SendMeACopy(Guid id, CancellationToken cancellationToken)
+    {
+        // Publishes nothing and queues nothing: exactly one email, to the person about to authorise
+        // the real one. The cheapest possible moment to notice a broken template.
+        var sent = await publishNotifier.SendMeACopyAsync(id, currentUser.Email, cancellationToken);
+
+        TempData["NotificationBanner"] = sent
+            ? $"A preview has been sent to {currentUser.Email}. Nothing has been published."
+            : "The preview could not be sent. Nothing has been published.";
+
+        return RedirectToAction(nameof(ConfirmPublishAndNotify), new { id });
+    }
 
     // ── Publish draft / Unpublish ─────────────────────────────────────────────
 
@@ -617,6 +704,14 @@ public sealed class PageTreeAdminController(
         var tree = ContentPageJson.Deserialize(json) ?? [];
         var isPublished = await pageNodeService.IsPublishedAsync(id);
         var versions = await pageNodeService.GetVersionsAsync(id);
+
+        // Zero when the editor has no send grant, so the notify button is simply absent rather than
+        // shown and then refused. One indexed count, added to a page load that already makes
+        // several queries.
+        var watchers = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationSend)
+            ? await subscriptionReader.CountPageFollowersAsync(id)
+            : 0;
+
         return View("~/Views/ContentPage/Edit.cshtml", new ContentPageEditViewModel
         {
             ActionBase        = $"/admin/pages/{id}/content",
@@ -632,7 +727,8 @@ public sealed class PageTreeAdminController(
             PagePath          = node.Path,
             ShowInlinePublish = false,
             IsPublished       = isPublished,
-            Versions          = versions
+            Versions          = versions,
+            WatcherCount      = watchers
         });
     }
 

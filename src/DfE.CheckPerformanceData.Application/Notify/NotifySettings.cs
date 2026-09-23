@@ -32,6 +32,14 @@ public class NotifySettings
     public string ResultsEnquirySubmittedTemplateId { get; set; } = null!;
 
     /// <summary>
+    /// The one thin Notify template that carries administrator-authored words. It declares exactly
+    /// ((subject)) and ((body)); everything an administrator writes travels in those. Needed because
+    /// Notify templates cannot be created or edited through its API, so the content has to live
+    /// here and be injected at send time.
+    /// </summary>
+    public string GenericTemplateId { get; set; } = null!;
+
+    /// <summary>
     /// Confirms an address typed into an open mailing-list signup form (the double opt-in link).
     /// Not <c>[Required]</c>: until the template exists an unset value must degrade to "no email
     /// sent, warning logged" rather than stopping the app from starting.

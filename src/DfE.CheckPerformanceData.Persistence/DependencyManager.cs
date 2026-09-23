@@ -96,6 +96,9 @@ public static class DependencyManager
 
         services.AddScoped<Application.Notifications.INotificationOutbox,
             Notifications.NotificationOutbox>();
+
+        services.AddScoped<Application.Notifications.IPagePublishNotifier,
+            Notifications.PagePublishNotifier>();
         services.AddScoped<Application.Analytics.ISearchAnalyticsSink,
             Analytics.DbSearchAnalyticsSink>();
         services.AddScoped<Application.Analytics.ISearchMessageService,

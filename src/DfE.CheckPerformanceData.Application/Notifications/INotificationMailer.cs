@@ -13,4 +13,43 @@ public interface INotificationMailer
     /// </summary>
     Task<bool> SendListConfirmationAsync(
         string email, string listName, string confirmUrl, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends words already rendered from an administrator-authored template. Returns Notify's own
+    /// message id on success, which is the join key for reconciling delivery status later, and null
+    /// on failure — the outbox decides whether that failure is worth retrying.
+    /// </summary>
+    /// <param name="unsubscribeUrl">
+    /// Placed in the List-Unsubscribe header so mail clients show the one-click control. Required
+    /// for anything a person subscribed to: Notify's terms make honouring unsubscribes the sender's
+    /// responsibility, and their own template checkbox only records the request on a report.
+    /// </param>
+    Task<NotifySendOutcome> SendRenderedAsync(
+        string email,
+        string subject,
+        string body,
+        string? unsubscribeUrl,
+        string? clientReference,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// What happened to one send. Distinguishes "try again later" from "this will fail identically
+/// every time", which is the distinction the outbox needs and the existing Polly pipeline does not
+/// make.
+/// </summary>
+public sealed record NotifySendOutcome
+{
+    public required bool Succeeded { get; init; }
+
+    /// <summary>Notify's message id, on success.</summary>
+    public string? MessageId { get; init; }
+
+    public string? Error { get; init; }
+
+    /// <summary>
+    /// False for a 4xx: a malformed request fails the same way however many times it is retried,
+    /// so retrying it only delays the moment somebody notices.
+    /// </summary>
+    public bool Retryable { get; init; }
 }

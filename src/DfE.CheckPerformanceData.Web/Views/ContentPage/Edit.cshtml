@@ -135,6 +135,24 @@
                                 @Html.AntiForgeryToken()
                                 <button type="submit" class="govuk-button">Publish draft</button>
                             </form>
+                            @* The count lives in the label, not a tooltip and not a dialog. The
+                               decision that matters — is this change worth emailing this many
+                               people? — is made when choosing which button to press, so the number
+                               has to be legible at that moment. It costs no interaction and no
+                               JavaScript, and forms part of the accessible name.
+
+                               With no watchers the button is absent entirely rather than showing a
+                               zero: a control that does nothing trains people to ignore the one
+                               that does something. *@
+                            @if (Model.WatcherCount > 0)
+                            {
+                                <a class="govuk-button govuk-button--secondary"
+                                   data-module="govuk-button"
+                                   href="/admin/pages/@Model.NodeId/publish-and-notify">
+                                    Publish and notify @Model.WatcherCount.ToString("N0")
+                                    @(Model.WatcherCount == 1 ? "subscriber" : "subscribers")
+                                </a>
+                            }
                             @if (Model.IsPublished)
                             {
                                 <form method="post" action="/admin/pages/@Model.NodeId/unpublish">

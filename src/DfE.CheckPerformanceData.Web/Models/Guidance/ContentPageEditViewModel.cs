@@ -43,6 +43,13 @@ public sealed class ContentPageEditViewModel
     // False for the node-tree editor, where publishing is done on the Versions page.
     public bool ShowInlinePublish { get; init; } = true;
 
+    /// <summary>
+    /// How many people would be emailed if this page were published with notifications. Drives the
+    /// count in the notify button's label, and is zero when the editor lacks the send grant — so
+    /// the button is simply absent rather than present and refused.
+    /// </summary>
+    public int WatcherCount { get; init; }
+
     // Node-tree editor: carries the page node id so the view can POST to
     // /admin/pages/{NodeId}/publish-draft and /admin/pages/{NodeId}/unpublish.
     // Empty (Guid.Empty) when the old slug-keyed content-page editor is in use (retired).

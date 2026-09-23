@@ -26,8 +26,19 @@ public sealed class EmailTemplateVersion
     // previews is produced by the same renderer that will produce the real thing.
     public string Body { get; set; } = string.Empty;
 
+    // Counts saves since this version was created (or since it was last published, which resets it
+    // to zero). Doubles as the preview cache's discriminator, so a just-saved draft never shows a
+    // stale preview for up to a minute.
+    public int MinorVersion { get; set; }
+
     public DateTime CreatedAtUtc { get; set; }
     public string? CreatedBy { get; set; }
+
+    // Who last saved a draft, and when — distinct from CreatedBy, which is whoever started this
+    // version and must not be overwritten by a later editor.
+    public DateTime? UpdatedAtUtc { get; set; }
+    public string? UpdatedBy { get; set; }
+
     public DateTime? PublishedAtUtc { get; set; }
     public string? PublishedBy { get; set; }
 }

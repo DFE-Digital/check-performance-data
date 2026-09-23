@@ -29,6 +29,8 @@ public class NotifyMarkdownEscaperTests
     [InlineData("> quote")]
     [InlineData("---")]
     [InlineData("| a | b |")]
+    // Notify's inset-text marker (PRD §10.4).
+    [InlineData("^ inset text")]
     // An escape of an escape.
     [InlineData(@"\[not a link\]")]
     public void EveryMarkdownConstruct_IsNeutralised(string hostile)
@@ -38,7 +40,7 @@ public class NotifyMarkdownEscaperTests
         // Every significant character is preceded by a backslash, so nothing can open a construct.
         foreach (var (ch, index) in escaped.Select((c, i) => (c, i)))
         {
-            if (!@"`*_{}[]()#+-.!|>~".Contains(ch)) continue;
+            if (!@"`*_{}[]()#+-.!|>~^".Contains(ch)) continue;
             Assert.True(index > 0 && escaped[index - 1] == '\\',
                 $"'{ch}' at {index} in \"{escaped}\" was not escaped.");
         }
@@ -89,5 +91,35 @@ public class NotifyMarkdownEscaperTests
 
         Assert.NotEqual(once, twice);
         Assert.DoesNotContain("](", twice);
+    }
+
+    // ── Flatten (subject-line values) ───────────────────────────────────────
+
+    [Fact]
+    public void Flatten_LeavesMarkdownCharactersUnescaped()
+    {
+        // Notify renders no Markdown in a subject, so backslash-escaping would show up as literal
+        // backslashes in an inbox — sanitiseContentFor: ["subject"] is the real protection.
+        var flattened = NotifyMarkdownEscaper.Flatten("Key stage 4 (June 2026) results");
+
+        Assert.Equal("Key stage 4 (June 2026) results", flattened);
+    }
+
+    [Fact]
+    public void Flatten_RemovesControlCharactersAndCollapsesLineBreaks()
+    {
+        var flattened = NotifyMarkdownEscaper.Flatten("Line one\nLine\ttwo\r\nLine three");
+
+        Assert.DoesNotContain('\n', flattened);
+        Assert.DoesNotContain('\r', flattened);
+        Assert.DoesNotContain('\t', flattened);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void Flatten_NullAndEmpty_BecomeEmpty(string? value)
+    {
+        Assert.Equal(string.Empty, NotifyMarkdownEscaper.Flatten(value));
     }
 }

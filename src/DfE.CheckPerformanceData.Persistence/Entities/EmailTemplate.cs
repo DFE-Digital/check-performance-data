@@ -19,6 +19,11 @@ public sealed class EmailTemplate
 
     public string? Description { get; set; }
 
+    // What this template is sent for. Decides which placeholders are valid on it and which
+    // sender (if any) can ever render it. Immutable once set: changing it would invalidate
+    // placeholders already typed into the words.
+    public string Trigger { get; set; } = Application.Notifications.EmailTemplateTriggers.PagePublished;
+
     public DateTime CreatedAtUtc { get; set; }
     public string? CreatedBy { get; set; }
     public DateTime UpdatedAtUtc { get; set; }

@@ -14,8 +14,14 @@ public interface IEmailTemplateService
 
     Task<EmailTemplateSummary?> GetByKeyAsync(string key, CancellationToken cancellationToken = default);
 
+    /// <summary>Read-only: the draft (if any) and the published version, without creating a draft.</summary>
+    Task<EmailTemplateDetail?> GetDetailAsync(Guid templateId, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<EmailTemplateVersionDto>> GetVersionsAsync(
         Guid templateId, CancellationToken cancellationToken = default);
+
+    Task<EmailTemplateVersionDto?> GetVersionAsync(
+        Guid templateId, int versionId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// The version an administrator is working on: the highest one if it is unpublished, otherwise
@@ -29,8 +35,29 @@ public interface IEmailTemplateService
         Guid templateId, string subject, string body, string? userId,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Makes the current draft the one that gets sent. Idempotent.</summary>
-    Task PublishDraftAsync(Guid templateId, string? userId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Validates the current draft and, if it passes, makes it the one that gets sent. Refuses to
+    /// publish an invalid draft even if a caller skipped the form-level check — a crafted POST must
+    /// not be able to publish broken words. Idempotent: nothing to publish is not an error.
+    /// </summary>
+    Task<TemplatePublishOutcome> PublishDraftAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Creates a new, empty template for the given trigger. Returns its id.</summary>
+    Task<Guid> CreateAsync(
+        string name, string? description, string trigger, string? userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Renames or re-describes a template. Key and trigger are immutable.</summary>
+    Task<bool> UpdateDetailsAsync(
+        Guid templateId, string name, string? description, string? userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Inserts an unpublished draft for each system template this environment is missing. Never
+    /// touches a row that already exists. Returns how many were created.
+    /// </summary>
+    Task<int> EnsureSystemTemplatesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Renders the published version for one recipient. Null when the template is unknown or has
@@ -53,11 +80,4 @@ public interface IEmailTemplateService
     Task<RenderedTemplate?> RenderVersionByIdAsync(
         Guid versionId, IReadOnlyDictionary<string, string?> values,
         CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Placeholders in <paramref name="body"/> or <paramref name="subject"/> that nothing will
-    /// ever supply. Empty means the template is safe to publish.
-    /// </summary>
-    IReadOnlyList<string> FindUnknownPlaceholders(
-        string subject, string body, IReadOnlyCollection<string> availableNames);
 }

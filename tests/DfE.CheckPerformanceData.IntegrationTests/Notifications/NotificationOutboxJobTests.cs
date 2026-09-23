@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -8,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
@@ -71,7 +73,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
 
     // A minimal container holding exactly what the job resolves, so the drain is exercised through
     // its real entry point rather than by calling its internals.
-    private ServiceProvider BuildServices()
+    private ServiceProvider BuildServices(string? linkBaseUrl = null)
     {
         var services = new ServiceCollection();
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
@@ -83,6 +85,10 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddSingleton(_mailer);
         services.AddSingleton(_pageNodes);
+        services.AddSingleton(Options.Create(new NotifySettings
+        {
+            ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString(), LinkBaseUrl = linkBaseUrl
+        }));
         services.AddSingleton<ILogger<NotificationOutboxJob>>(_ => NullLogger<NotificationOutboxJob>.Instance);
         return services.BuildServiceProvider();
     }
@@ -93,7 +99,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         var templates = new EmailTemplateService(ctx);
         await templates.GetOrCreateDraftAsync(_templateId, "admin");
         await templates.SaveDraftAsync(
-            _templateId, "((page title)) has changed", "We updated ((page title)).", "admin");
+            _templateId, "{{PageTitle}} has changed",
+            "We updated {{PageTitle}}. {{UnsubscribeUrl}}", "admin");
         await templates.PublishDraftAsync(_templateId, "admin");
 
         for (var i = 0; i < watchers; i++)
@@ -152,7 +159,22 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         await _mailer.Received(1).SendRenderedAsync(
             Arg.Any<string>(),
             "Exclusions guidance has changed",
-            "We updated Exclusions guidance.",
+            Arg.Is<string>(b => b.StartsWith("We updated Exclusions guidance.", StringComparison.Ordinal)
+                && b.Contains("/notifications/unsubscribe/", StringComparison.Ordinal)),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task TheSentBody_LinksToThePageOnTheConfiguredHost()
+    {
+        await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Is<string>(b => b.Contains("https://cpd.test/notifications/unsubscribe/", StringComparison.Ordinal)),
             Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 

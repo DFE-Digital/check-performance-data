@@ -1,0 +1,176 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class EmailTemplateRendererTests
+{
+    private static Dictionary<string, string?> Values(params (string Key, string? Value)[] pairs) =>
+        pairs.ToDictionary(p => p.Key, p => p.Value);
+
+    [Fact]
+    public void FillsPlaceholdersInSubjectAndBody()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished,
+            "{{PageTitle}} changed", "See {{PageTitle}} for details.",
+            Values(("PageTitle", "Exclusions")), null);
+
+        Assert.Equal("Exclusions changed", rendered.Subject);
+        Assert.Equal("See Exclusions for details.", rendered.Body);
+    }
+
+    [Fact]
+    public void PlaceholderNames_MatchIgnoringCaseAndInnerSpace()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "{{ pagetitle }}",
+            Values(("PageTitle", "Exclusions")), null);
+
+        Assert.Equal("Exclusions", rendered.Body);
+    }
+
+    [Fact]
+    public void AnUnsuppliedPlaceholder_RendersAsAGap_NotRawSyntax()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "Before {{PageTitle}} after", Values(), null);
+
+        Assert.DoesNotContain("{{", rendered.Body);
+        Assert.Equal("Before  after", rendered.Body);
+    }
+
+    [Fact]
+    public void APlaceholderFromAnotherTrigger_RendersAsAGap()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "{{ListName}}",
+            Values(("ListName", "Some list")), null);
+
+        Assert.Equal(string.Empty, rendered.Body);
+    }
+
+    [Fact]
+    public void NotifyStyleParentheses_AreLeftAlone()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "((page title)) unchanged", Values(), null);
+
+        Assert.Equal("((page title)) unchanged", rendered.Body);
+    }
+
+    public static IEnumerable<object[]> MaliciousPageTitles => new List<object[]>
+    {
+        new object[] { "Results [x](https://evil.example)" },
+        new object[] { "![i](https://evil.example/x.png)" },
+        new object[] { "<https://evil.example>" },
+        new object[] { "*b*" },
+        new object[] { "_i_" },
+        new object[] { "`c`" },
+        new object[] { "# h" },
+        new object[] { "- l" },
+        new object[] { "+ l" },
+        new object[] { "1. l" },
+        new object[] { "> q" },
+        new object[] { "---" },
+        new object[] { "| a |" },
+        new object[] { "~~s~~" },
+        new object[] { "^ inset" },
+        new object[] { "a\nb" },
+        new object[] { @"\[x\](y)" }
+    };
+
+    [Theory]
+    [MemberData(nameof(MaliciousPageTitles))]
+    public void AMaliciousPageTitle_CannotCarryALink(string title)
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "Updated: {{PageTitle}}",
+            Values(("PageTitle", title)), null);
+
+        Assert.DoesNotContain("](https://evil.example", rendered.Body);
+        Assert.False(HasUnescaped(rendered.Body, '['), $"Unescaped '[' in: {rendered.Body}");
+        Assert.False(HasUnescaped(rendered.Body, '('), $"Unescaped '(' in: {rendered.Body}");
+    }
+
+    // True when `ch` appears anywhere in `text` without an immediately preceding backslash.
+    private static bool HasUnescaped(string text, char ch)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] != ch) continue;
+            if (i == 0 || text[i - 1] != '\\') return true;
+        }
+        return false;
+    }
+
+    [Fact]
+    public void SubjectValues_AreNotBackslashEscaped()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "{{PageTitle}} has been updated", "x",
+            Values(("PageTitle", "Key stage 4 (June 2026) results")), null);
+
+        Assert.Equal("Key stage 4 (June 2026) results has been updated", rendered.Subject);
+    }
+
+    [Fact]
+    public void SubjectValues_HaveLineBreaksAndControlCharactersRemoved()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "{{PageTitle}}", "x",
+            Values(("PageTitle", "Line one\nLine\ttwo")), null);
+
+        Assert.DoesNotContain('\n', rendered.Subject);
+        Assert.DoesNotContain('\t', rendered.Subject);
+    }
+
+    [Fact]
+    public void UrlValues_AreInsertedUnescaped_WhenOnTheConfiguredHost()
+    {
+        const string baseUrl = "https://cpd.example.gov.uk/";
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}}",
+            Values(("PageUrl", "https://cpd.example.gov.uk/guidance/ks4-results")), baseUrl);
+
+        Assert.Equal("https://cpd.example.gov.uk/guidance/ks4-results", rendered.Body);
+    }
+
+    public static IEnumerable<object[]> RejectedUrls => new List<object[]>
+    {
+        new object[] { "https://evil.example/x" },
+        new object[] { "http://cpd.example.gov.uk/x" },
+        new object[] { "https://cpd.example.gov.uk:8443/x" },
+        new object[] { "//evil.example/x" },
+        new object[] { "javascript:alert(1)" },
+        new object[] { "https://cpd.example.gov.uk/x)[y](https://evil.example" }
+    };
+
+    [Theory]
+    [MemberData(nameof(RejectedUrls))]
+    public void AUrlOnAnotherHost_IsRejectedBeforeSend(string url)
+    {
+        const string baseUrl = "https://cpd.example.gov.uk/";
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}}",
+            Values(("PageUrl", url)), baseUrl);
+
+        Assert.Equal(["PageUrl"], rendered.RejectedLinks);
+        Assert.False(rendered.IsSendable);
+        Assert.DoesNotContain("evil.example", rendered.Body);
+    }
+
+    [Fact]
+    public void WithNoBaseConfigured_OnlyRootRelativePathsAreAllowed()
+    {
+        var relative = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}}",
+            Values(("PageUrl", "/guidance/ks4-results")), null);
+        Assert.True(relative.IsSendable);
+        Assert.Equal("/guidance/ks4-results", relative.Body);
+
+        var absolute = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}}",
+            Values(("PageUrl", "https://cpd.example.gov.uk/guidance/ks4-results")), null);
+        Assert.False(absolute.IsSendable);
+    }
+}

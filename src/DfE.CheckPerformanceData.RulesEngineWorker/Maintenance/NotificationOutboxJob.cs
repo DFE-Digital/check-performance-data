@@ -1,5 +1,7 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 
@@ -92,6 +94,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         var tokens = services.GetRequiredService<ISubscriberTokenService>();
         var mailer = services.GetRequiredService<INotificationMailer>();
         var pages = services.GetRequiredService<Application.PageTree.IPageNodeService>();
+        var notifySettings = services.GetRequiredService<IOptions<NotifySettings>>();
         var logger = services.GetRequiredService<ILogger<NotificationOutboxJob>>();
 
         var claimed = await outbox.ClaimAsync(BatchSize, cancellationToken);
@@ -103,7 +106,7 @@ public sealed class NotificationOutboxJob : BackgroundService
 
             try
             {
-                await SendOneAsync(recipient, outbox, templates, tokens, mailer, pages, cancellationToken);
+                await SendOneAsync(recipient, outbox, templates, tokens, mailer, pages, notifySettings, cancellationToken);
             }
             catch (Exception ex)
             {
@@ -125,6 +128,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         ISubscriberTokenService tokens,
         INotificationMailer mailer,
         Application.PageTree.IPageNodeService pages,
+        IOptions<NotifySettings> notifySettings,
         CancellationToken cancellationToken)
     {
         if (recipient.EmailTemplateVersionId is null || recipient.PageNodeId is null)
@@ -143,15 +147,18 @@ public sealed class NotificationOutboxJob : BackgroundService
             return;
         }
 
+        // Minted before rendering so the link guard sees the real unsubscribe URL rather than a
+        // placeholder — the token and the rendered words are built from the same page in one pass.
+        var token = await tokens.MintAsync(
+            recipient.SubscriberId, SubscriberTokenScope.UnsubscribePage,
+            pageNodeId: recipient.PageNodeId, cancellationToken: cancellationToken);
+        var unsubscribeUrl = $"/notifications/unsubscribe/{token}";
+
         // Rendered from the version recorded on the send, not the currently published one, so a
         // reword part-way through a fan-out cannot give half the audience different words.
         var rendered = await templates.RenderVersionByIdAsync(
             recipient.EmailTemplateVersionId.Value,
-            new Dictionary<string, string?>
-            {
-                ["page title"] = page.Title,
-                ["page url"] = "/" + page.Path.TrimStart('/')
-            },
+            PageChangedEmailValues.For(page.Title, page.Path, unsubscribeUrl, notifySettings.Value.LinkBaseUrl),
             cancellationToken);
 
         if (rendered is null)
@@ -160,17 +167,21 @@ public sealed class NotificationOutboxJob : BackgroundService
             return;
         }
 
-        // A token per recipient per send, scoped to the page they followed. That is what makes the
-        // List-Unsubscribe header actually unsubscribe them from the right thing.
-        var token = await tokens.MintAsync(
-            recipient.SubscriberId, SubscriberTokenScope.UnsubscribePage,
-            pageNodeId: recipient.PageNodeId, cancellationToken: cancellationToken);
+        if (!rendered.IsSendable)
+        {
+            // A misconfigured LinkBaseUrl, not a transient failure — retrying would fail identically.
+            await outbox.MarkFailedAsync(
+                recipient.RecipientId,
+                $"Link rejected: {string.Join(", ", rendered.RejectedLinks)} does not point at this service",
+                retryable: false, cancellationToken);
+            return;
+        }
 
         var outcome = await mailer.SendRenderedAsync(
             recipient.Email,
             rendered.Subject,
             rendered.Body,
-            unsubscribeUrl: $"/notifications/unsubscribe/{token}",
+            unsubscribeUrl: unsubscribeUrl,
             // The send id, so reconciling delivery statuses later costs one Notify call per 250
             // recipients rather than one per recipient.
             clientReference: recipient.SendId.ToString(),

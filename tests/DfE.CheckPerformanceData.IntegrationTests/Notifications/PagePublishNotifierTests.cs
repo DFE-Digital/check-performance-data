@@ -1,9 +1,11 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
@@ -64,15 +66,19 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
     }
 
-    private PagePublishNotifier Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) =>
-        new(ctx, _pageNodes, new EmailTemplateService(ctx), new NotificationOutbox(ctx), _mailer);
+    private static readonly IOptions<NotifySettings> NoLinkBase =
+        Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() });
 
-    private async Task PublishTemplateAsync(string subject = "((page title)) has changed")
+    private PagePublishNotifier Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) =>
+        new(ctx, _pageNodes, new EmailTemplateService(ctx), new NotificationOutbox(ctx), _mailer, NoLinkBase);
+
+    private async Task PublishTemplateAsync(string subject = "{{PageTitle}} has changed")
     {
         await using var ctx = fixture.CreateContext();
         var templates = new EmailTemplateService(ctx);
         await templates.GetOrCreateDraftAsync(_templateId, "admin");
-        await templates.SaveDraftAsync(_templateId, subject, "We updated ((page title)).", "admin");
+        await templates.SaveDraftAsync(
+            _templateId, subject, "We updated {{PageTitle}}. {{UnsubscribeUrl}}", "admin");
         await templates.PublishDraftAsync(_templateId, "admin");
     }
 

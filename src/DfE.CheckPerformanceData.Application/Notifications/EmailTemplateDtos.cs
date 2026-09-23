@@ -7,6 +7,7 @@ public sealed record EmailTemplateSummary
     public required string Key { get; init; }
     public required string Name { get; init; }
     public string? Description { get; init; }
+    public required string Trigger { get; init; }
 
     /// <summary>The version every send renders. Null when nothing has been published yet.</summary>
     public int? PublishedVersion { get; init; }
@@ -25,21 +26,49 @@ public sealed record EmailTemplateVersionDto
     public required bool IsPublished { get; init; }
     public required string Subject { get; init; }
     public required string Body { get; init; }
+    public required int MinorVersion { get; init; }
     public required DateTime CreatedAtUtc { get; init; }
     public string? CreatedBy { get; init; }
+    public DateTime? UpdatedAtUtc { get; init; }
+    public string? UpdatedBy { get; init; }
     public DateTime? PublishedAtUtc { get; init; }
     public string? PublishedBy { get; init; }
 }
 
-/// <summary>A template rendered for one recipient: subject and body with placeholders filled.</summary>
+/// <summary>The draft and the published version of one template, read-only (no draft is created).</summary>
+public sealed record EmailTemplateDetail
+{
+    public required EmailTemplateSummary Summary { get; init; }
+    public EmailTemplateVersionDto? Draft { get; init; }
+    public EmailTemplateVersionDto? Published { get; init; }
+}
+
+public enum TemplatePublishStatus
+{
+    Published,
+    NothingToPublish,
+    Invalid
+}
+
+/// <summary>What publishing a draft produced, including its validation errors if it was refused.</summary>
+public sealed record TemplatePublishOutcome
+{
+    public required TemplatePublishStatus Status { get; init; }
+    public int? VersionId { get; init; }
+    public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
+}
+
+/// <summary>
+/// A template rendered for one recipient: subject and body with placeholders filled. A URL
+/// placeholder that failed the link guard is dropped from <see cref="RejectedLinks"/> rather than
+/// inserted — see <see cref="IsSendable"/>.
+/// </summary>
 public sealed record RenderedTemplate
 {
     public required string Subject { get; init; }
     public required string Body { get; init; }
-}
+    public IReadOnlyList<string> RejectedLinks { get; init; } = [];
 
-/// <summary>
-/// What a body may refer to. Validated when a draft is saved so a missing placeholder is caught by
-/// the person writing it, not by a 400 from Notify part-way through a send to four thousand people.
-/// </summary>
-public sealed record TemplatePlaceholder(string Name, string Description);
+    /// <summary>False when at least one URL placeholder was rejected and must not be sent as-is.</summary>
+    public bool IsSendable => RejectedLinks.Count == 0;
+}

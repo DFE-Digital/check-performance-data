@@ -27,8 +27,10 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 public static class NotifyMarkdownEscaper
 {
     // Every character that begins a construct in Notify's Markdown subset, plus the ones that
-    // continue one. Backslash is first so escaping it cannot re-escape the escapes.
-    private const string Significant = @"\`*_{}[]()#+-.!|>~";
+    // continue one. Backslash is first so escaping it cannot re-escape the escapes. "^" starts
+    // Notify's inset-text marker (PRD §10.4) and is escaped for the same reason as everything else
+    // here — an interpolated value must not be able to start one.
+    private const string Significant = @"\`*_{}[]()#+-.!|>~^";
 
     /// <summary>
     /// Returns <paramref name="value"/> with every Markdown-significant character escaped, and
@@ -52,6 +54,35 @@ public static class NotifyMarkdownEscaper
             }
 
             if (Significant.Contains(ch)) builder.Append('\\');
+            builder.Append(ch);
+        }
+
+        return builder.ToString().Trim();
+    }
+
+    /// <summary>
+    /// Returns <paramref name="value"/> with control characters and line breaks removed, but with no
+    /// Markdown escaping. For a <see cref="PlaceholderKind.Text"/> value interpolated into a
+    /// subject line: Notify renders no Markdown in subjects, so backslash-escaping would show up as
+    /// literal backslashes in an inbox, and <c>sanitiseContentFor: ["subject"]</c> is the actual
+    /// protection there.
+    /// </summary>
+    public static string Flatten(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+
+        var builder = new StringBuilder(value.Length);
+
+        foreach (var ch in value)
+        {
+            if (ch is '\r' or '\n')
+            {
+                if (builder.Length > 0 && builder[^1] != ' ') builder.Append(' ');
+                continue;
+            }
+
+            if (char.IsControl(ch)) continue;
+
             builder.Append(ch);
         }
 

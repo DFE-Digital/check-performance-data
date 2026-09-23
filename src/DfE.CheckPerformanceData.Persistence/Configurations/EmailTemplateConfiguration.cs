@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -15,6 +16,8 @@ internal sealed class EmailTemplateConfiguration : IEntityTypeConfiguration<Emai
         builder.Property(x => x.Key).HasColumnName("key").IsRequired().HasMaxLength(100);
         builder.Property(x => x.Name).HasColumnName("name").IsRequired().HasMaxLength(200);
         builder.Property(x => x.Description).HasColumnName("description").HasMaxLength(1000);
+        builder.Property(x => x.Trigger).HasColumnName("trigger").IsRequired().HasMaxLength(32)
+            .HasDefaultValue(EmailTemplateTriggers.PagePublished);
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(200);
@@ -47,9 +50,13 @@ internal sealed class EmailTemplateVersionConfiguration : IEntityTypeConfigurati
         builder.Property(x => x.IsPublished).HasColumnName("is_published");
         builder.Property(x => x.Subject).HasColumnName("subject").IsRequired().HasMaxLength(500);
         builder.Property(x => x.Body).HasColumnName("body").IsRequired();
+        builder.Property(x => x.MinorVersion).HasColumnName("minor_version").HasDefaultValue(0);
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(200);
+        builder.Property(x => x.UpdatedAtUtc)
+            .HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.UpdatedBy).HasColumnName("updated_by").HasMaxLength(200);
         builder.Property(x => x.PublishedAtUtc)
             .HasColumnName("published_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.PublishedBy).HasColumnName("published_by").HasMaxLength(200);

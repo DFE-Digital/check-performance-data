@@ -1,0 +1,118 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class EmailTemplateValidatorTests
+{
+    [Fact]
+    public void AnUnknownPlaceholder_IsAnErrorNamingItAndListingTheValidOnes()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "Subject", "Body {{NotAPlaceholder}}", forPublish: false);
+
+        var error = Assert.Single(errors, e => e.Field == "Body");
+        Assert.Contains("{{NotAPlaceholder}}", error.Message);
+        Assert.Contains("{{PageTitle}}, {{PageUrl}}, {{ManageUrl}} and {{UnsubscribeUrl}}", error.Message);
+    }
+
+    [Fact]
+    public void APlaceholderForADifferentTrigger_IsAnErrorSayingWhereItBelongs()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "Subject", "Body {{ListName}}", forPublish: false);
+
+        var error = Assert.Single(errors, e => e.Field == "Body");
+        Assert.Contains("{{ListName}}", error.Message);
+        Assert.Contains("Someone asks to join a mailing list and must confirm their address", error.Message);
+    }
+
+    [Fact]
+    public void ErrorsAreReportedAgainstTheFieldTheyAreIn()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "{{NotAPlaceholder}}", "Body", forPublish: false);
+
+        var error = Assert.Single(errors);
+        Assert.Equal("Subject", error.Field);
+    }
+
+    [Fact]
+    public void ANotifyStylePlaceholder_IsAnError()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "Subject", "((page title)) changed", forPublish: false);
+
+        var error = Assert.Single(errors, e => e.Field == "Body");
+        Assert.Contains("((page title))", error.Message);
+        Assert.Contains("{{PageTitle}}", error.Message);
+    }
+
+    [Fact]
+    public void TheSamePlaceholderTwice_IsReportedOnce()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "Subject", "{{Nope}} and {{Nope}} again", forPublish: false);
+
+        Assert.Single(errors, e => e.Field == "Body");
+    }
+
+    [Fact]
+    public void ABlankSubjectOrBody_IsAnError()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "", "", forPublish: false);
+
+        Assert.Contains(errors, e => e.Field == "Subject" && e.Message == "Enter a subject");
+        Assert.Contains(errors, e => e.Field == "Body" && e.Message == "Enter the email");
+    }
+
+    [Fact]
+    public void ASubjectOver500Characters_IsAnError()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, new string('x', 501), "Body", forPublish: false);
+
+        Assert.Contains(errors, e => e.Field == "Subject" && e.Message == "Subject must be 500 characters or fewer");
+    }
+
+    [Fact]
+    public void AMissingUnsubscribeLink_BlocksPublishingButNotSaving()
+    {
+        var savingErrors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "Subject", "{{PageTitle}} changed", forPublish: false);
+        Assert.Empty(savingErrors);
+
+        var publishingErrors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "Subject", "{{PageTitle}} changed", forPublish: true);
+        Assert.Contains(publishingErrors, e => e.Field == "Body" && e.Message.Contains("{{UnsubscribeUrl}}"));
+    }
+
+    [Theory]
+    [MemberData(nameof(SystemTemplateCases))]
+    public void TheDefaultSystemTemplates_AreValidForPublishing(SystemEmailTemplate template)
+    {
+        var errors = EmailTemplateValidator.Validate(
+            template.Trigger, template.DefaultSubject, template.DefaultBody, forPublish: true);
+
+        Assert.Empty(errors);
+    }
+
+    public static IEnumerable<object[]> SystemTemplateCases() =>
+        EmailTemplateCatalogue.SystemTemplates.Select(t => new object[] { t });
+
+    [Fact]
+    public void EveryPlaceholderInTheCatalogue_HasASampleValueThatPassesTheLinkGuard()
+    {
+        const string baseUrl = "https://cpd.example.gov.uk/";
+        foreach (var trigger in EmailTemplateCatalogue.Triggers)
+        {
+            foreach (var placeholder in trigger.Placeholders.Where(p => p.Kind == PlaceholderKind.Url))
+            {
+                var absolute = EmailLinkGuard.Absolute(placeholder.SampleValue, baseUrl);
+                Assert.True(
+                    EmailLinkGuard.TryCheck(absolute, baseUrl, out _),
+                    $"{trigger.Trigger}.{placeholder.Name} sample '{placeholder.SampleValue}' failed the link guard.");
+            }
+        }
+    }
+}

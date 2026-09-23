@@ -1,0 +1,164 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>
+/// The set of things an administrator-authored email can be sent for. Deciding this up front — a
+/// small, closed list rather than an open string — is what lets a placeholder be validated against
+/// "the emails this trigger can send" instead of "every placeholder anyone has ever typed".
+/// </summary>
+public static class EmailTemplateTriggers
+{
+    public const string PagePublished = "PagePublished";
+    public const string ListSignupConfirmation = "ListSignupConfirmation";
+
+    public static readonly IReadOnlyList<string> All = [PagePublished, ListSignupConfirmation];
+}
+
+/// <summary>
+/// What a placeholder's value is allowed to contain. <see cref="Text"/> is escaped before it is
+/// interpolated — the value came from a content editor, not from whoever wrote the template — and
+/// <see cref="Url"/> is checked against the configured link base instead, because escaping a URL
+/// would break it.
+/// </summary>
+public enum PlaceholderKind
+{
+    Text,
+    Url
+}
+
+/// <summary>
+/// What a body or subject may refer to, and what it becomes. Validated at save time so a missing
+/// or mistyped placeholder is caught by the person writing it, not by half an audience getting a
+/// gap where a link should be.
+/// </summary>
+public sealed record TemplatePlaceholder(
+    string Name,
+    string Description,
+    PlaceholderKind Kind,
+    string SampleValue,
+    bool RequiredToPublish = false)
+{
+    /// <summary>
+    /// Shown when <see cref="RequiredToPublish"/> is true and the placeholder is missing from a
+    /// draft an administrator is trying to publish. Null for every other placeholder.
+    /// </summary>
+    public string? RequiredMessage { get; init; }
+}
+
+public sealed record EmailTriggerDefinition(
+    string Trigger, string Label, string Hint, IReadOnlyList<TemplatePlaceholder> Placeholders);
+
+public sealed record SystemEmailTemplate(
+    string Key, string Name, string Description, string Trigger, string DefaultSubject, string DefaultBody);
+
+/// <summary>
+/// Everything the email-template admin area and the renderer need to know about what emails this
+/// service can send: the triggers, their placeholders, and the two templates seeded at startup.
+/// </summary>
+public static class EmailTemplateCatalogue
+{
+    public const string ListSignupConfirmationKey = "list-signup-confirmation";
+
+    public static IReadOnlyList<EmailTriggerDefinition> Triggers { get; } =
+    [
+        new EmailTriggerDefinition(
+            EmailTemplateTriggers.PagePublished,
+            "A page is published and its followers are notified",
+            "Sent to everyone following a page when an editor chooses Publish and notify.",
+            [
+                new TemplatePlaceholder(
+                    "PageTitle", "The title of the page that changed", PlaceholderKind.Text,
+                    "Key stage 4 performance tables: what has changed"),
+                new TemplatePlaceholder(
+                    "PageUrl", "A link to the page", PlaceholderKind.Url,
+                    "/guidance/key-stage-4-performance-tables"),
+                new TemplatePlaceholder(
+                    "ManageUrl", "A link to the person's email preferences", PlaceholderKind.Url,
+                    "/notifications"),
+                new TemplatePlaceholder(
+                    "UnsubscribeUrl", "A link that stops emails about this page", PlaceholderKind.Url,
+                    "/notifications/unsubscribe/sample", RequiredToPublish: true)
+                {
+                    RequiredMessage = "The email must include {{UnsubscribeUrl}} so people can stop getting these emails"
+                }
+            ]),
+        new EmailTriggerDefinition(
+            EmailTemplateTriggers.ListSignupConfirmation,
+            "Someone asks to join a mailing list and must confirm their address",
+            "Sent once, straight after someone signs up. Nothing else is sent until they confirm.",
+            [
+                new TemplatePlaceholder(
+                    "ListName", "The name of the mailing list", PlaceholderKind.Text,
+                    "Key stage 4 checking window updates"),
+                new TemplatePlaceholder(
+                    "ConfirmUrl", "The link that confirms their address", PlaceholderKind.Url,
+                    "/notifications/confirm/sample", RequiredToPublish: true)
+                {
+                    RequiredMessage = "The email must include {{ConfirmUrl}} so people can confirm their email address"
+                }
+            ])
+    ];
+
+    public static EmailTriggerDefinition? ForTrigger(string trigger) =>
+        Triggers.FirstOrDefault(t => string.Equals(t.Trigger, trigger, StringComparison.OrdinalIgnoreCase));
+
+    public static IReadOnlyList<SystemEmailTemplate> SystemTemplates { get; } =
+    [
+        new SystemEmailTemplate(
+            "page-changed",
+            "Page changed",
+            "Tells people following a page that it has been updated.",
+            EmailTemplateTriggers.PagePublished,
+            "{{PageTitle}} has been updated",
+            """
+            # {{PageTitle}} has been updated
+
+            We are emailing you because you asked to be told when this page changes.
+
+            [View the page]({{PageUrl}})
+
+            ---
+
+            ^ You can [manage your email updates]({{ManageUrl}}) or [unsubscribe]({{UnsubscribeUrl}}) at any time.
+            """),
+        new SystemEmailTemplate(
+            ListSignupConfirmationKey,
+            "Mailing list confirmation",
+            "Asks someone who signed up to a mailing list to confirm their email address.",
+            EmailTemplateTriggers.ListSignupConfirmation,
+            "Confirm you want updates about {{ListName}}",
+            """
+            Someone asked for this email address to get updates about {{ListName}} from Check performance data.
+
+            [Confirm your email address]({{ConfirmUrl}})
+
+            If this was not you, you can ignore this email. You will not get any updates unless you confirm.
+            """)
+    ];
+
+    /// <summary>
+    /// Every placeholder name across all triggers, mapped to the trigger labels it IS valid for.
+    /// Used to compose the AC-T4 "this placeholder belongs to a different kind of email" message.
+    /// </summary>
+    public static IReadOnlyList<string> TriggersOffering(string placeholderName) =>
+        Triggers
+            .Where(t => t.Placeholders.Any(p => string.Equals(p.Name, placeholderName, StringComparison.OrdinalIgnoreCase)))
+            .Select(t => t.Label)
+            .ToList();
+
+    /// <summary>
+    /// Sample values for every placeholder a trigger offers, for the preview pane and for #486's
+    /// test sends. URL samples are made absolute against <paramref name="linkBaseUrl"/> so they
+    /// pass <see cref="EmailLinkGuard"/> exactly as a real render would.
+    /// </summary>
+    public static Dictionary<string, string?> SampleValues(string trigger, string? linkBaseUrl)
+    {
+        var definition = ForTrigger(trigger);
+        if (definition is null) return [];
+
+        return definition.Placeholders.ToDictionary(
+            p => p.Name,
+            string? (p) => p.Kind == PlaceholderKind.Url
+                ? EmailLinkGuard.Absolute(p.SampleValue, linkBaseUrl)
+                : p.SampleValue);
+    }
+}

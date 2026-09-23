@@ -1,8 +1,9 @@
-using System.Text.RegularExpressions;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
@@ -10,21 +11,24 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 //
 // Notify templates cannot be created or edited through its API — read and preview only — so the
 // words live here and Notify holds one thin generic template with ((subject)) and ((body))
-// placeholders. That is what makes an administrator-owned template CMS possible at all, and it is
-// also why interpolated values are escaped on the way in: Notify renders Markdown inside
-// personalisation values, so an unescaped page title could carry a link.
-public sealed partial class EmailTemplateService : IEmailTemplateService
+// placeholders. That is what makes an administrator-owned template CMS possible at all.
+//
+// Rendering itself — placeholder matching, escaping, link checking — lives in
+// EmailTemplateRenderer, pure and trigger-aware, so it is unit-testable without Postgres. This
+// class is the database boundary around it: loading versions, saving drafts, and enforcing the
+// publish invariant (at most one live version) at the database as well as in the transaction that
+// sets it.
+public sealed class EmailTemplateService : IEmailTemplateService
 {
-    // ((name)) — Notify's own placeholder syntax, reused here so what an administrator types in our
-    // editor looks like what they would type in Notify's.
-    [GeneratedRegex(@"\(\(\s*([^()]+?)\s*\)\)", RegexOptions.CultureInvariant)]
-    private static partial Regex PlaceholderPattern();
-
     private readonly IPortalDbContext _dbContext;
+    private readonly string? _linkBaseUrl;
 
-    public EmailTemplateService(IPortalDbContext dbContext)
+    // notifySettings is optional so existing `new EmailTemplateService(ctx)` test constructions
+    // still compile; both hosts resolve IOptions<NotifySettings> through DI in practice.
+    public EmailTemplateService(IPortalDbContext dbContext, IOptions<NotifySettings>? notifySettings = null)
     {
         _dbContext = dbContext;
+        _linkBaseUrl = notifySettings?.Value.LinkBaseUrl;
     }
 
     public async Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(
@@ -33,7 +37,7 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         var rows = await _dbContext.EmailTemplates
             .Select(t => new
             {
-                t.Id, t.Key, t.Name, t.Description,
+                t.Id, t.Key, t.Name, t.Description, t.Trigger,
                 Published = t.Versions.Where(v => v.IsPublished).Select(v => (int?)v.VersionId).FirstOrDefault(),
                 Latest = t.Versions.Max(v => (int?)v.VersionId)
             })
@@ -42,7 +46,7 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         return rows
             .Select(r => new EmailTemplateSummary
             {
-                Id = r.Id, Key = r.Key, Name = r.Name, Description = r.Description,
+                Id = r.Id, Key = r.Key, Name = r.Name, Description = r.Description, Trigger = r.Trigger,
                 PublishedVersion = r.Published,
                 LatestVersion = r.Latest ?? 0
             })
@@ -59,6 +63,43 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         return all.SingleOrDefault(t => t.Key == normalised);
     }
 
+    public async Task<EmailTemplateDetail?> GetDetailAsync(
+        Guid templateId, CancellationToken cancellationToken = default)
+    {
+        var template = await _dbContext.EmailTemplates
+            .Where(t => t.Id == templateId)
+            .Select(t => new
+            {
+                t.Id, t.Key, t.Name, t.Description, t.Trigger,
+                Published = t.Versions.Where(v => v.IsPublished).Select(v => (int?)v.VersionId).FirstOrDefault(),
+                Latest = t.Versions.Max(v => (int?)v.VersionId)
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (template is null) return null;
+
+        var versions = await _dbContext.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == templateId)
+            .OrderByDescending(v => v.VersionId)
+            .ToListAsync(cancellationToken);
+
+        var published = versions.FirstOrDefault(v => v.IsPublished);
+        // Newest version, only when it is unpublished — reads as a draft without creating one.
+        var newest = versions.FirstOrDefault();
+        var draft = newest is { IsPublished: false } ? newest : null;
+
+        return new EmailTemplateDetail
+        {
+            Summary = new EmailTemplateSummary
+            {
+                Id = template.Id, Key = template.Key, Name = template.Name,
+                Description = template.Description, Trigger = template.Trigger,
+                PublishedVersion = template.Published, LatestVersion = template.Latest ?? 0
+            },
+            Draft = draft is null ? null : Map(draft),
+            Published = published is null ? null : Map(published)
+        };
+    }
+
     public async Task<IReadOnlyList<EmailTemplateVersionDto>> GetVersionsAsync(
         Guid templateId, CancellationToken cancellationToken = default)
     {
@@ -68,6 +109,16 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
             .ToListAsync(cancellationToken);
 
         return rows.Select(Map).ToList();
+    }
+
+    public async Task<EmailTemplateVersionDto?> GetVersionAsync(
+        Guid templateId, int versionId, CancellationToken cancellationToken = default)
+    {
+        var version = await _dbContext.EmailTemplateVersions
+            .SingleOrDefaultAsync(
+                v => v.EmailTemplateId == templateId && v.VersionId == versionId, cancellationToken);
+
+        return version is null ? null : Map(version);
     }
 
     public async Task<EmailTemplateVersionDto?> GetOrCreateDraftAsync(
@@ -97,6 +148,7 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
             IsPublished = false,
             Subject = published?.Subject ?? string.Empty,
             Body = published?.Body ?? string.Empty,
+            MinorVersion = 0,
             CreatedAtUtc = DateTime.UtcNow,
             CreatedBy = userId
         };
@@ -120,7 +172,10 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
 
         draft.Subject = subject ?? string.Empty;
         draft.Body = body ?? string.Empty;
-        draft.CreatedBy = userId ?? draft.CreatedBy;
+        // CreatedBy stays whoever started this version; UpdatedBy records the most recent saver.
+        draft.MinorVersion += 1;
+        draft.UpdatedAtUtc = DateTime.UtcNow;
+        draft.UpdatedBy = userId;
 
         var template = await _dbContext.EmailTemplates.SingleAsync(t => t.Id == templateId, cancellationToken);
         template.UpdatedAtUtc = DateTime.UtcNow;
@@ -129,13 +184,24 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task PublishDraftAsync(
+    public async Task<TemplatePublishOutcome> PublishDraftAsync(
         Guid templateId, string? userId, CancellationToken cancellationToken = default)
     {
         var draft = await CurrentDraftAsync(templateId, cancellationToken);
         // Nothing to publish is not an error: two clicks on the button, or two administrators
         // pressing it at once, should leave the same state as one.
-        if (draft is null) return;
+        if (draft is null) return new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish };
+
+        var trigger = await _dbContext.EmailTemplates
+            .Where(t => t.Id == templateId).Select(t => t.Trigger).SingleAsync(cancellationToken);
+
+        // Validated here too, not only in the controller: a crafted POST that skipped the form must
+        // not be able to publish an invalid template.
+        var errors = EmailTemplateValidator.Validate(trigger, draft.Subject, draft.Body, forPublish: true);
+        if (errors.Count > 0)
+        {
+            return new TemplatePublishOutcome { Status = TemplatePublishStatus.Invalid, Errors = errors };
+        }
 
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
@@ -151,8 +217,113 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
             draft.IsPublished = true;
             draft.PublishedAtUtc = DateTime.UtcNow;
             draft.PublishedBy = userId;
+            draft.MinorVersion = 0;
             await _dbContext.SaveChangesAsync(cancellationToken);
         }, cancellationToken);
+
+        return new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = draft.VersionId };
+    }
+
+    public async Task<Guid> CreateAsync(
+        string name, string? description, string trigger, string? userId,
+        CancellationToken cancellationToken = default)
+    {
+        if (EmailTemplateCatalogue.ForTrigger(trigger) is null)
+            throw new ArgumentException($"'{trigger}' is not a known trigger.", nameof(trigger));
+
+        var key = await UniqueKeyAsync(Slugify(name), cancellationToken);
+        var now = DateTime.UtcNow;
+
+        var template = new EmailTemplate
+        {
+            Id = Guid.NewGuid(),
+            Key = key,
+            Name = name,
+            Description = description,
+            Trigger = trigger,
+            CreatedAtUtc = now,
+            CreatedBy = userId,
+            UpdatedAtUtc = now,
+            UpdatedBy = userId
+        };
+
+        _dbContext.EmailTemplates.Add(template);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return template.Id;
+    }
+
+    public async Task<bool> UpdateDetailsAsync(
+        Guid templateId, string name, string? description, string? userId,
+        CancellationToken cancellationToken = default)
+    {
+        var template = await _dbContext.EmailTemplates
+            .SingleOrDefaultAsync(t => t.Id == templateId, cancellationToken);
+        if (template is null) return false;
+
+        // Key and trigger are immutable: code refers to the key, and changing the trigger would
+        // invalidate placeholders already typed into the words.
+        template.Name = name;
+        template.Description = description;
+        template.UpdatedAtUtc = DateTime.UtcNow;
+        template.UpdatedBy = userId;
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    public async Task<int> EnsureSystemTemplatesAsync(CancellationToken cancellationToken = default) =>
+        await EnsureSystemTemplatesAsync(EmailTemplateCatalogue.SystemTemplates, cancellationToken);
+
+    // Internal overload so the seeding behaviour can be tested against unique keys without
+    // colliding with other test classes' own "page-changed" rows.
+    internal async Task<int> EnsureSystemTemplatesAsync(
+        IReadOnlyList<SystemEmailTemplate> systemTemplates, CancellationToken cancellationToken = default)
+    {
+        var existingKeys = await _dbContext.EmailTemplates
+            .Where(t => systemTemplates.Select(s => s.Key).Contains(t.Key))
+            .Select(t => t.Key)
+            .ToListAsync(cancellationToken);
+        var existing = existingKeys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var created = 0;
+        foreach (var system in systemTemplates)
+        {
+            if (existing.Contains(system.Key)) continue;
+
+            var now = DateTime.UtcNow;
+            var templateId = Guid.NewGuid();
+
+            _dbContext.EmailTemplates.Add(new EmailTemplate
+            {
+                Id = templateId,
+                Key = system.Key,
+                Name = system.Name,
+                Description = system.Description,
+                Trigger = system.Trigger,
+                CreatedAtUtc = now,
+                CreatedBy = "system",
+                UpdatedAtUtc = now,
+                UpdatedBy = "system"
+            });
+
+            _dbContext.EmailTemplateVersions.Add(new EmailTemplateVersion
+            {
+                Id = Guid.NewGuid(),
+                EmailTemplateId = templateId,
+                VersionId = 1,
+                IsPublished = false,
+                Subject = system.DefaultSubject,
+                Body = system.DefaultBody,
+                MinorVersion = 0,
+                CreatedAtUtc = now,
+                CreatedBy = "system"
+            });
+
+            created++;
+        }
+
+        if (created > 0) await _dbContext.SaveChangesAsync(cancellationToken);
+        return created;
     }
 
     public async Task<RenderedTemplate?> RenderPublishedAsync(
@@ -163,10 +334,13 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         var normalised = key.Trim().ToLowerInvariant();
 
         var version = await _dbContext.EmailTemplateVersions
-            .SingleOrDefaultAsync(
-                v => v.IsPublished && v.EmailTemplate.Key == normalised, cancellationToken);
+            .Where(v => v.IsPublished && v.EmailTemplate.Key == normalised)
+            .Select(v => new { v.Subject, v.Body, v.EmailTemplate.Trigger })
+            .SingleOrDefaultAsync(cancellationToken);
 
-        return version is null ? null : Render(version, values);
+        return version is null
+            ? null
+            : EmailTemplateRenderer.Render(version.Trigger, version.Subject, version.Body, values, _linkBaseUrl);
     }
 
     public async Task<RenderedTemplate?> RenderVersionAsync(
@@ -174,10 +348,13 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         CancellationToken cancellationToken = default)
     {
         var version = await _dbContext.EmailTemplateVersions
-            .SingleOrDefaultAsync(
-                v => v.EmailTemplateId == templateId && v.VersionId == versionId, cancellationToken);
+            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId)
+            .Select(v => new { v.Subject, v.Body, v.EmailTemplate.Trigger })
+            .SingleOrDefaultAsync(cancellationToken);
 
-        return version is null ? null : Render(version, values);
+        return version is null
+            ? null
+            : EmailTemplateRenderer.Render(version.Trigger, version.Subject, version.Body, values, _linkBaseUrl);
     }
 
     public async Task<RenderedTemplate?> RenderVersionByIdAsync(
@@ -188,23 +365,13 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         // versions looking for the id — is what the outbox would otherwise have to do on every
         // single recipient.
         var version = await _dbContext.EmailTemplateVersions
-            .SingleOrDefaultAsync(v => v.Id == versionId, cancellationToken);
+            .Where(v => v.Id == versionId)
+            .Select(v => new { v.Subject, v.Body, v.EmailTemplate.Trigger })
+            .SingleOrDefaultAsync(cancellationToken);
 
-        return version is null ? null : Render(version, values);
-    }
-
-    public IReadOnlyList<string> FindUnknownPlaceholders(
-        string subject, string body, IReadOnlyCollection<string> availableNames)
-    {
-        var known = availableNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        return PlaceholderPattern()
-            .Matches($"{subject}\n{body}")
-            .Select(m => m.Groups[1].Value.Trim())
-            .Where(name => !known.Contains(name))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        return version is null
+            ? null
+            : EmailTemplateRenderer.Render(version.Trigger, version.Subject, version.Body, values, _linkBaseUrl);
     }
 
     // ── Internals ───────────────────────────────────────────────────────────
@@ -225,34 +392,25 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         return newest is { IsPublished: false } ? newest : null;
     }
 
-    private static RenderedTemplate Render(
-        EmailTemplateVersion version, IReadOnlyDictionary<string, string?> values) =>
-        new()
-        {
-            Subject = Interpolate(version.Subject, values),
-            Body = Interpolate(version.Body, values)
-        };
-
-    // Every interpolated value is escaped. The body is deliberately Markdown — an administrator
-    // writes headings and links on purpose — but the values dropped into it are not, and Notify
-    // renders Markdown inside personalisation. An unescaped page title could otherwise carry a link
-    // pointing anywhere, inside an email from a gov.uk domain.
-    //
-    // A placeholder nothing supplies renders as empty rather than being left as ((name)). Notify
-    // would reject the whole send for a genuinely missing placeholder in its own template, but this
-    // interpolation is ours, and a stray "((page title))" visible in a real email is worse than a
-    // gap.
-    private static string Interpolate(string text, IReadOnlyDictionary<string, string?> values)
+    private async Task<string> UniqueKeyAsync(string baseSlug, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(text)) return string.Empty;
-
-        return PlaceholderPattern().Replace(text, match =>
+        var candidate = baseSlug;
+        var suffix = 1;
+        while (await _dbContext.EmailTemplates.AnyAsync(t => t.Key == candidate, cancellationToken))
         {
-            var name = match.Groups[1].Value.Trim();
-            var found = values.FirstOrDefault(
-                pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase));
-            return NotifyMarkdownEscaper.Escape(found.Value);
-        });
+            suffix++;
+            candidate = $"{baseSlug}-{suffix}";
+        }
+
+        return candidate;
+    }
+
+    private static string Slugify(string name)
+    {
+        var lowered = (name ?? string.Empty).Trim().ToLowerInvariant();
+        var slug = System.Text.RegularExpressions.Regex.Replace(lowered, @"[^a-z0-9]+", "-").Trim('-');
+        if (slug.Length > 60) slug = slug[..60].Trim('-');
+        return string.IsNullOrEmpty(slug) ? "template" : slug;
     }
 
     private static EmailTemplateVersionDto Map(EmailTemplateVersion v) => new()
@@ -262,8 +420,11 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         IsPublished = v.IsPublished,
         Subject = v.Subject,
         Body = v.Body,
+        MinorVersion = v.MinorVersion,
         CreatedAtUtc = v.CreatedAtUtc,
         CreatedBy = v.CreatedBy,
+        UpdatedAtUtc = v.UpdatedAtUtc,
+        UpdatedBy = v.UpdatedBy,
         PublishedAtUtc = v.PublishedAtUtc,
         PublishedBy = v.PublishedBy
     };

@@ -16,6 +16,10 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     private readonly Guid _templateId = Guid.NewGuid();
     private string _key = string.Empty;
 
+    // Every PagePublished template must include this to be publishable (RequiredToPublish), so
+    // publish-invariant tests that don't care about the exact words append it.
+    private const string UnsubscribeSuffix = " {{UnsubscribeUrl}}";
+
     public async Task InitializeAsync()
     {
         _key = $"tmpl-{_templateId:N}"[..30];
@@ -49,7 +53,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
-        await sut.SaveDraftAsync(_templateId, "Live subject", "Live body", "admin");
+        await sut.SaveDraftAsync(_templateId, "Live subject", "Live body" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
@@ -57,7 +61,70 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
 
         var live = await sut.RenderPublishedAsync(_key, Values());
         Assert.Equal("Live subject", live!.Subject);
-        Assert.Equal("Live body", live.Body);
+        Assert.Contains("Live body", live.Body);
+    }
+
+    // ── Trigger, minor version, draft tracking (Task 1) ─────────────────────
+
+    [Fact]
+    public async Task SavingADraft_IncrementsMinorVersion_AndLeavesTheLiveWordsAlone()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var draft = await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        Assert.Equal(0, draft!.MinorVersion);
+
+        await sut.SaveDraftAsync(_templateId, "S1", "B1" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S2", "B2" + UnsubscribeSuffix, "admin");
+        await sut.SaveDraftAsync(_templateId, "S3", "B3" + UnsubscribeSuffix, "admin");
+
+        var current = (await sut.GetVersionsAsync(_templateId)).First(v => !v.IsPublished);
+        Assert.Equal(2, current.MinorVersion);
+
+        var live = await sut.RenderPublishedAsync(_key, Values());
+        Assert.Equal("S1", live!.Subject);
+    }
+
+    [Fact]
+    public async Task Publishing_ZeroesMinorVersion()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var published = (await sut.GetVersionsAsync(_templateId)).Single(v => v.IsPublished);
+        Assert.Equal(0, published.MinorVersion);
+    }
+
+    [Fact]
+    public async Task SavingADraft_RecordsWhoSavedIt_WithoutRewritingWhoCreatedIt()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "alice");
+        await sut.SaveDraftAsync(_templateId, "S", "B", "bob");
+
+        var draft = (await sut.GetVersionsAsync(_templateId)).Single();
+        Assert.Equal("alice", draft.CreatedBy);
+        Assert.Equal("bob", draft.UpdatedBy);
+        Assert.NotNull(draft.UpdatedAtUtc);
+    }
+
+    [Fact]
+    public async Task ANewTemplate_DefaultsToThePagePublishedTrigger()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var reloaded = await ctx.EmailTemplates.SingleAsync(t => t.Id == _templateId);
+
+        Assert.Equal(EmailTemplateTriggers.PagePublished, reloaded.Trigger);
     }
 
     [Fact]
@@ -66,7 +133,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
-        await sut.SaveDraftAsync(_templateId, "Published subject", "Published body", "admin");
+        await sut.SaveDraftAsync(_templateId, "Published subject", "Published body" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
         var draft = await sut.GetOrCreateDraftAsync(_templateId, "admin");
@@ -95,7 +162,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
-        await sut.SaveDraftAsync(_templateId, "S", "B", "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
 
         await sut.PublishDraftAsync(_templateId, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
@@ -113,7 +180,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         for (var i = 1; i <= 3; i++)
         {
             await sut.GetOrCreateDraftAsync(_templateId, "admin");
-            await sut.SaveDraftAsync(_templateId, $"Subject {i}", $"Body {i}", "admin");
+            await sut.SaveDraftAsync(_templateId, $"Subject {i}", $"Body {i}" + UnsubscribeSuffix, "admin");
             await sut.PublishDraftAsync(_templateId, "admin");
         }
 
@@ -135,7 +202,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
-        await sut.SaveDraftAsync(_templateId, "S", "B", "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
         ctx.EmailTemplateVersions.Add(new EmailTemplateVersion
@@ -170,13 +237,13 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         var sut = Sut(ctx);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
         await sut.SaveDraftAsync(
-            _templateId, "((page title)) has changed", "We updated ((page title)).", "admin");
+            _templateId, "{{PageTitle}} has changed", "We updated {{PageTitle}}." + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
-        var rendered = await sut.RenderPublishedAsync(_key, Values(("page title", "Exclusions")));
+        var rendered = await sut.RenderPublishedAsync(_key, Values(("PageTitle", "Exclusions")));
 
         Assert.Equal("Exclusions has changed", rendered!.Subject);
-        Assert.Equal("We updated Exclusions.", rendered.Body);
+        Assert.Contains("We updated Exclusions.", rendered.Body);
     }
 
     [Fact]
@@ -187,11 +254,11 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
-        await sut.SaveDraftAsync(_templateId, "x", "Updated: ((page title))", "admin");
+        await sut.SaveDraftAsync(_templateId, "x", "Updated: {{PageTitle}}" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
         var rendered = await sut.RenderPublishedAsync(
-            _key, Values(("page title", "[Click here](http://evil.test)")));
+            _key, Values(("PageTitle", "[Click here](http://evil.test)")));
 
         Assert.DoesNotContain("](http://evil.test)", rendered!.Body);
         Assert.Contains(@"\[Click here\]", rendered.Body);
@@ -207,7 +274,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         var sut = Sut(ctx);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
         await sut.SaveDraftAsync(
-            _templateId, "x", "# Heading\n\n[Unsubscribe](https://example.test/u)", "admin");
+            _templateId, "x", "# Heading\n\n[Unsubscribe](https://example.test/u)" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
         var rendered = await sut.RenderPublishedAsync(_key, Values());
@@ -219,42 +286,75 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     [Fact]
     public async Task Rendering_AnUnsuppliedPlaceholder_LeavesAGapNotTheRawSyntax()
     {
-        // A stray "((page title))" visible in a real email is worse than a gap.
+        // A stray "{{PageTitle}}" visible in a real email is worse than a gap.
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
-        await sut.SaveDraftAsync(_templateId, "x", "Updated: ((nobody supplies this))", "admin");
+        await sut.SaveDraftAsync(_templateId, "x", "Updated: {{PageTitle}}" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
         var rendered = await sut.RenderPublishedAsync(_key, Values());
 
-        Assert.DoesNotContain("((", rendered!.Body);
-        Assert.Equal("Updated:", rendered.Body.Trim());
-    }
-
-    // ── Placeholder validation ──────────────────────────────────────────────
-
-    [Fact]
-    public void UnknownPlaceholders_AreReportedBeforePublishing()
-    {
-        // Caught by the person writing the words, rather than as a 400 from Notify part-way through
-        // a send to four thousand people.
-        // No database access on this path — the placeholder scan is pure string work.
-        var sut = new EmailTemplateService(null!);
-
-        var unknown = sut.FindUnknownPlaceholders(
-            "((page title)) changed",
-            "Hello ((name)), see ((page title)) and ((mystery)).",
-            ["page title", "name"]);
-
-        Assert.Equal(["mystery"], unknown);
+        Assert.DoesNotContain("{{", rendered!.Body);
+        Assert.StartsWith("Updated:", rendered.Body.Trim());
     }
 
     [Fact]
-    public void PlaceholderMatching_IgnoresCaseAndSurroundingSpace()
+    public async Task RenderPublished_NeverUsesANewerUnpublishedVersion()
     {
-        var sut = new EmailTemplateService(null!);
+        // AC-T9, met by construction (D1): there is no scheduling, so the only live selector is the
+        // flag set inside the publish transaction. Saving a newer draft must never change what
+        // RenderPublishedAsync returns.
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "Live subject", "Live body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
 
-        Assert.Empty(sut.FindUnknownPlaceholders("(( Page Title ))", "((PAGE TITLE))", ["page title"]));
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "Newer draft subject", "Newer draft body", "admin");
+
+        var live = await sut.RenderPublishedAsync(_key, Values());
+        Assert.Equal("Live subject", live!.Subject);
+    }
+
+    [Fact]
+    public async Task Rendering_UsesTheTemplatesTrigger_ToDecideWhichPlaceholdersAreUrls()
+    {
+        await using var ctx = fixture.CreateContext();
+        var template = await ctx.EmailTemplates.SingleAsync(t => t.Id == _templateId);
+        template.Trigger = EmailTemplateTriggers.ListSignupConfirmation;
+        await ctx.SaveChangesAsync();
+
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(
+            _templateId, "Confirm {{ListName}}", "[Confirm]({{ConfirmUrl}})", "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var rendered = await sut.RenderPublishedAsync(
+            _key, Values(("ListName", "Weekly digest"), ("ConfirmUrl", "/notifications/confirm/abc")));
+
+        // ConfirmUrl is a Url placeholder for this trigger — inserted unescaped, not backslashed.
+        Assert.Equal("[Confirm](/notifications/confirm/abc)", rendered!.Body);
+        Assert.Equal("Confirm Weekly digest", rendered.Subject);
+    }
+
+    // ── Publish validation (Task 3) ──────────────────────────────────────────
+
+    [Fact]
+    public async Task PublishDraft_RefusesAnInvalidDraft_AndPublishesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "Subject", "{{Nope}}", "admin");
+
+        var outcome = await sut.PublishDraftAsync(_templateId, "admin");
+
+        Assert.Equal(TemplatePublishStatus.Invalid, outcome.Status);
+        Assert.NotEmpty(outcome.Errors);
+        Assert.Equal(0, await ctx.EmailTemplateVersions
+            .CountAsync(v => v.EmailTemplateId == _templateId && v.IsPublished));
     }
 }

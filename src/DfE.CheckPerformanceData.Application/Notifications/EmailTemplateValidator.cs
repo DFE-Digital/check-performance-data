@@ -1,0 +1,106 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>Field is "Subject" or "Body" — matches the form field the error should be linked to.</summary>
+public sealed record TemplateValidationError(string Field, string Message);
+
+/// <summary>
+/// Checks a draft's subject and body against the placeholders its trigger allows, before it is
+/// saved (loosely) or published (strictly — every required placeholder must be present). Replaces
+/// the old <c>IEmailTemplateService.FindUnknownPlaceholders</c>, which had no idea what a template
+/// was for and so could not tell "unknown everywhere" from "valid, just not for this email".
+/// </summary>
+public static class EmailTemplateValidator
+{
+    public const int SubjectMaxLength = 500;
+
+    public static IReadOnlyList<TemplateValidationError> Validate(
+        string trigger, string? subject, string? body, bool forPublish)
+    {
+        var errors = new List<TemplateValidationError>();
+        var definition = EmailTemplateCatalogue.ForTrigger(trigger);
+        var ownNames = definition?.Placeholders.Select(p => p.Name).ToList() ?? [];
+        var exampleName = definition?.Placeholders.FirstOrDefault()?.Name ?? "PageTitle";
+
+        if (string.IsNullOrWhiteSpace(subject))
+        {
+            errors.Add(new TemplateValidationError("Subject", "Enter a subject"));
+        }
+        else if (subject.Length > SubjectMaxLength)
+        {
+            errors.Add(new TemplateValidationError("Subject", $"Subject must be {SubjectMaxLength} characters or fewer"));
+        }
+
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            errors.Add(new TemplateValidationError("Body", "Enter the email"));
+        }
+
+        ValidateField("Subject", subject ?? string.Empty, definition, ownNames, exampleName, errors);
+        ValidateField("Body", body ?? string.Empty, definition, ownNames, exampleName, errors);
+
+        if (forPublish)
+        {
+            var combined = $"{subject}\n{body}";
+            var present = EmailTemplateRenderer.PlaceholdersIn(combined)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var placeholder in definition?.Placeholders ?? [])
+            {
+                if (!placeholder.RequiredToPublish) continue;
+                if (present.Contains(placeholder.Name)) continue;
+
+                errors.Add(new TemplateValidationError(
+                    "Body", placeholder.RequiredMessage ?? $"The email must include {{{{{placeholder.Name}}}}}"));
+            }
+        }
+
+        return errors;
+    }
+
+    private static void ValidateField(
+        string field, string text, EmailTriggerDefinition? definition, List<string> ownNames,
+        string exampleName, List<TemplateValidationError> errors)
+    {
+        foreach (var notifyName in EmailTemplateRenderer.NotifyStylePlaceholdersIn(text)
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            errors.Add(new TemplateValidationError(
+                field,
+                $"(({notifyName})) is a GOV.UK Notify placeholder and will not be filled in. " +
+                $"Use double curly brackets instead, for example {{{{{exampleName}}}}}"));
+        }
+
+        var validList = FormatList(ownNames);
+
+        foreach (var name in EmailTemplateRenderer.PlaceholdersIn(text))
+        {
+            if (ownNames.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase))) continue;
+
+            var offeredBy = EmailTemplateCatalogue.TriggersOffering(name);
+            if (offeredBy.Count > 0)
+            {
+                errors.Add(new TemplateValidationError(
+                    field,
+                    $"{{{{{name}}}}} can only be used in emails for: {string.Join(" or ", offeredBy)}. " +
+                    $"This email can use {validList}"));
+            }
+            else
+            {
+                errors.Add(new TemplateValidationError(
+                    field, $"{{{{{name}}}}} is not a placeholder. This email can use {validList}"));
+            }
+        }
+    }
+
+    // "{{A}}, {{B}}, {{C}} and {{D}}" — GDS style, no Oxford comma.
+    private static string FormatList(IReadOnlyList<string> names)
+    {
+        var wrapped = names.Select(n => $"{{{{{n}}}}}").ToList();
+        return wrapped.Count switch
+        {
+            0 => string.Empty,
+            1 => wrapped[0],
+            _ => string.Join(", ", wrapped.Take(wrapped.Count - 1)) + " and " + wrapped[^1]
+        };
+    }
+}

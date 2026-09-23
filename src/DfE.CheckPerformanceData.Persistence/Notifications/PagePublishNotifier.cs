@@ -1,7 +1,9 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
@@ -23,19 +25,22 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     private readonly IEmailTemplateService _templates;
     private readonly INotificationOutbox _outbox;
     private readonly INotificationMailer _mailer;
+    private readonly string? _linkBaseUrl;
 
     public PagePublishNotifier(
         IPortalDbContext dbContext,
         IPageNodeService pageNodes,
         IEmailTemplateService templates,
         INotificationOutbox outbox,
-        INotificationMailer mailer)
+        INotificationMailer mailer,
+        IOptions<NotifySettings> notifySettings)
     {
         _dbContext = dbContext;
         _pageNodes = pageNodes;
         _templates = templates;
         _outbox = outbox;
         _mailer = mailer;
+        _linkBaseUrl = notifySettings.Value.LinkBaseUrl;
     }
 
     public async Task<PublishAndNotifyPreview?> PreviewAsync(
@@ -51,7 +56,13 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         var rendered = template?.PublishedVersion is null
             ? null
             : await _templates.RenderPublishedAsync(
-                IPagePublishNotifier.PageChangedTemplateKey, Values(node), cancellationToken);
+                IPagePublishNotifier.PageChangedTemplateKey,
+                PageChangedEmailValues.For(node.Title, node.Path, null, _linkBaseUrl),
+                cancellationToken);
+
+        // A misconfigured LinkBaseUrl rejects a link at render time; treated the same as no
+        // published template — publish-and-notify must fail closed, not send a broken email.
+        if (rendered is { IsSendable: false }) rendered = null;
 
         Guid? versionId = null;
         if (template?.PublishedVersion is { } published)
@@ -147,10 +158,4 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         var allowance = Math.Max(DriftFloor, (int)Math.Ceiling(approved * DriftFraction));
         return Math.Abs(live - approved) > allowance;
     }
-
-    private static Dictionary<string, string?> Values(PageNodeDto node) => new()
-    {
-        ["page title"] = node.Title,
-        ["page url"] = "/" + node.Path.TrimStart('/')
-    };
 }

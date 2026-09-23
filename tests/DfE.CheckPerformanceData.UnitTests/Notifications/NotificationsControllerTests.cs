@@ -22,6 +22,8 @@ public class NotificationsControllerTests
 
     private readonly ISubscriptionService _subscriptions = Substitute.For<ISubscriptionService>();
     private readonly ISubscriberTokenService _tokens = Substitute.For<ISubscriberTokenService>();
+    private readonly IOpenSignupService _openSignup = Substitute.For<IOpenSignupService>();
+    private readonly ISubscriptionReader _reader = Substitute.For<ISubscriptionReader>();
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
 
@@ -32,7 +34,8 @@ public class NotificationsControllerTests
         _currentUser.OrganisationName.Returns("Test School");
         _currentUser.Ukprn.Returns("10001234");
 
-        var controller = new NotificationsController(_subscriptions, _tokens, _pageNodes, _currentUser);
+        var controller = new NotificationsController(
+            _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser);
         var httpContext = new DefaultHttpContext();
         if (signedIn)
         {
@@ -230,6 +233,83 @@ public class NotificationsControllerTests
 
         var model = Assert.IsType<UnsubscribeViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Null(model.Target);
+    }
+
+
+    // ── Open mailing-list signup ────────────────────────────────────────────
+
+    [Fact]
+    public async Task RequestJoinList_ForAnAcceptedRequest_AlwaysRendersTheSameCheckYourEmailPage()
+    {
+        // The response must not differ for a new address, one with a confirmation already pending,
+        // or one already on the list — otherwise the form tests whether somebody is a subscriber.
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
+        });
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.Accepted);
+
+        var result = await Sut(signedIn: false)
+            .RequestJoinList("ks4", "someone@example.test", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Contains("CheckYourEmail", view.ViewName);
+    }
+
+    [Theory]
+    [InlineData(OpenSignupOutcome.InvalidAddress)]
+    [InlineData(OpenSignupOutcome.RateLimited)]
+    [InlineData(OpenSignupOutcome.NoSuchList)]
+    public async Task RequestJoinList_ForARefusedRequest_ReturnsToTheFormWithTheReason(OpenSignupOutcome outcome)
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
+        });
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(outcome);
+
+        var result = await Sut(signedIn: false).RequestJoinList("ks4", "nope", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Contains("JoinList", view.ViewName);
+        Assert.Equal(outcome, Assert.IsType<JoinListViewModel>(view.Model).Outcome);
+    }
+
+    [Fact]
+    public async Task JoinListPage_WhenSignedIn_JoinsDirectlyWithoutAskingForAnAddress()
+    {
+        // Their address is already known and already proven by the identity provider, so asking for
+        // it again and emailing a confirmation would be pure friction.
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None);
+
+        await _subscriptions.Received(1).JoinListAsync(
+            Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), "ks4", Arg.Any<CancellationToken>());
+        Assert.IsType<RedirectToActionResult>(result);
+    }
+
+    [Fact]
+    public async Task JoinListPage_ForAnUnknownList_OffersNoForm()
+    {
+        _reader.GetListByKeyAsync("nope", Arg.Any<CancellationToken>()).Returns((MailingListDto?)null);
+
+        var result = await Sut(signedIn: false).JoinListPage("nope", CancellationToken.None);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.ListName);
+    }
+
+    [Fact]
+    public void TheOpenSignupEndpoints_AreAnonymous_ButThePostStillValidatesAntiforgery()
+    {
+        // Unlike the RFC 8058 unsubscribe POST, this one is submitted by a browser from our own
+        // form, so there is no reason to drop the token — and dropping it would make the endpoint
+        // usable cross-site to spray confirmation emails.
+        var post = typeof(NotificationsController).GetMethod(nameof(NotificationsController.RequestJoinList));
+        Assert.NotNull(post);
+        Assert.NotNull(post!.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>());
+        Assert.NotNull(post.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
     }
 
     // ── Antiforgery ─────────────────────────────────────────────────────────

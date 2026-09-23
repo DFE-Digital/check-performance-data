@@ -1,0 +1,263 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Double opt-in for the one unauthenticated endpoint that causes outbound mail. The properties
+/// pinned here are the ones that stop it being abused: nothing joins a list before the emailed link
+/// is clicked, the response never reveals whether an address is known, and the same address cannot
+/// be mailed repeatedly.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly Guid _listId = Guid.NewGuid();
+    private readonly List<string> _addresses = [];
+    private string _listKey = string.Empty;
+    private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
+
+    public async Task InitializeAsync()
+    {
+        _listKey = $"open-{_listId:N}"[..30];
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = _listId, Key = _listKey, Name = "KS4 updates",
+            IsActive = true, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        _mailer.SendListConfirmationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+    }
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var ids = await ctx.Subscribers
+            .Where(s => _addresses.Contains(s.EmailNormalised)).Select(s => s.Id).ToListAsync();
+        await ctx.ListSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.SubscriberTokens.Where(t => ids.Contains(t.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => l.Id == _listId).ExecuteDeleteAsync();
+    }
+
+    private string NewAddress()
+    {
+        var address = $"open-{Guid.NewGuid():N}@example.test";
+        _addresses.Add(address);
+        return address;
+    }
+
+    private OpenSignupService Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        NotificationAbuseSettings? abuse = null) =>
+        new(ctx,
+            new SubscriberTokenService(ctx),
+            _mailer,
+            new PostgresRateLimiter(ctx),
+            Options.Create(abuse ?? new NotificationAbuseSettings()),
+            NullLogger<OpenSignupService>.Instance);
+
+    private static string CapturedUrl(INotificationMailer mailer)
+    {
+        var call = mailer.ReceivedCalls()
+            .Last(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendListConfirmationAsync));
+        return (string)call.GetArguments()[2]!;
+    }
+
+    private static string TokenFrom(string confirmUrl) => confirmUrl.Split('/').Last();
+
+    // ── Nothing joins before the link is clicked ────────────────────────────
+
+    [Fact]
+    public async Task Request_CreatesAnUnconfirmedSubscriber_AndJoinsNothingYet()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestAsync(address, _listKey, "client-1");
+
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.Null(subscriber.UserSub);
+        Assert.Equal("Anonymous", subscriber.Origin);
+        // Unconfirmed: nothing may email this row until the link is clicked.
+        Assert.Null(subscriber.ConfirmedAtUtc);
+        Assert.False(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+    }
+
+    [Fact]
+    public async Task Confirm_JoinsTheList_AndMarksTheAddressConfirmed()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, "client-1");
+
+        var list = await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)));
+
+        Assert.NotNull(list);
+        Assert.Equal("KS4 updates", list!.Name);
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.NotNull(subscriber.ConfirmedAtUtc);
+        Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+    }
+
+    [Fact]
+    public async Task Confirm_IsSingleUse()
+    {
+        // Unlike an unsubscribe token. This one grants joining something, so a replayed link is
+        // worth having; an unsubscribe link only ever takes away.
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, "client-1");
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        Assert.NotNull(await sut.ConfirmAsync(token));
+        Assert.Null(await sut.ConfirmAsync(token));
+    }
+
+    [Fact]
+    public async Task Confirm_RejectsAnExpiredToken()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings
+        {
+            ConfirmationLifetime = TimeSpan.FromMilliseconds(-1)
+        });
+        await sut.RequestAsync(address, _listKey, "client-1");
+
+        Assert.Null(await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer))));
+    }
+
+    [Fact]
+    public async Task Confirm_RejectsAnUnsubscribeTokenReplayedAtThisEndpoint()
+    {
+        // Scope is checked on redemption, so a token minted for one purpose cannot be used for
+        // another — here, turning a link that only ever removes things into one that adds one.
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, "client-1");
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+
+        var unsubscribeToken = await new SubscriberTokenService(ctx)
+            .MintAsync(subscriber.Id, SubscriberTokenScope.UnsubscribeAll);
+
+        Assert.Null(await sut.ConfirmAsync(unsubscribeToken));
+    }
+
+    // ── The response never reveals whether an address is known ──────────────
+
+    [Fact]
+    public async Task Request_ForAnAddressAlreadyConfirmedOnTheList_SendsNothing_ButStillReportsAccepted()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, "client-1");
+        await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)));
+        _mailer.ClearReceivedCalls();
+
+        var outcome = await sut.RequestAsync(address, _listKey, "client-2");
+
+        // Same answer the caller gets for a brand-new address...
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        // ...but no second email, so the form cannot be used to mail somebody repeatedly.
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    [Theory]
+    [InlineData("not-an-address")]
+    [InlineData("missing@tld")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Request_RejectsAnImplausibleAddress_WithoutWritingAnything(string rubbish)
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestAsync(rubbish, _listKey, "client-1");
+
+        Assert.Equal(OpenSignupOutcome.InvalidAddress, outcome);
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task Request_ForAClosedList_IsRefused()
+    {
+        await using var ctx = fixture.CreateContext();
+        var list = await ctx.MailingLists.SingleAsync(l => l.Id == _listId);
+        list.IsActive = false;
+        await ctx.SaveChangesAsync();
+
+        Assert.Equal(OpenSignupOutcome.NoSuchList,
+            await Sut(ctx).RequestAsync(NewAddress(), _listKey, "client-1"));
+    }
+
+    [Fact]
+    public async Task Request_NormalisesTheAddress_SoCasingCannotCreateASecondRow()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        await sut.RequestAsync(address.ToUpperInvariant(), _listKey, "client-1");
+        await sut.RequestAsync(address, _listKey, "client-2");
+
+        Assert.Equal(1, await ctx.Subscribers.CountAsync(s => s.EmailNormalised == address));
+    }
+
+    // ── Rate limiting ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Request_StopsMailingOneAddressRepeatedly()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings { SignupsPerAddressPerWindow = 2 });
+
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(address, _listKey, "c1"));
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(address, _listKey, "c2"));
+        // Third attempt from a different client still refused: the limit is on the target inbox,
+        // not the source, so changing address does not buy another go.
+        Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, _listKey, "c3"));
+    }
+
+    [Fact]
+    public async Task Request_StopsOneSourceEnumeratingManyAddresses()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings { SignupsPerClientPerWindow = 2 });
+        var client = $"client-{Guid.NewGuid():N}";
+
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(NewAddress(), _listKey, client));
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(NewAddress(), _listKey, client));
+        Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(NewAddress(), _listKey, client));
+    }
+
+    [Fact]
+    public async Task Request_WhenNotifyFails_StillAcceptsSoTheVisitorSeesNoError()
+    {
+        // The row and the token are already written, so a link can be re-sent. A Notify outage is
+        // ours, not the visitor's.
+        _mailer.SendListConfirmationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(false);
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Equal(OpenSignupOutcome.Accepted,
+            await Sut(ctx).RequestAsync(NewAddress(), _listKey, "client-1"));
+    }
+}

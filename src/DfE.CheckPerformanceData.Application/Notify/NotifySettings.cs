@@ -32,6 +32,13 @@ public class NotifySettings
     public string ResultsEnquirySubmittedTemplateId { get; set; } = null!;
 
     /// <summary>
+    /// Confirms an address typed into an open mailing-list signup form (the double opt-in link).
+    /// Not <c>[Required]</c>: until the template exists an unset value must degrade to "no email
+    /// sent, warning logged" rather than stopping the app from starting.
+    /// </summary>
+    public string ListSignupConfirmTemplateId { get; set; } = null!;
+
+    /// <summary>
     /// Batch size at or above which a single consolidated submission email is sent instead of one
     /// email per request. Below it, individual emails are sent (parity with single submissions).
     /// </summary>

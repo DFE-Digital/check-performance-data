@@ -37,7 +37,7 @@ try
             // to appear and disappear together instead of the tile leading to a 404.
             includeSampleSearchData: builder.Environment.IsSampleDataAdminEnvironment())
         .AddCpdSearchTelemetry()
-        .AddCpdNotifications()
+        .AddCpdNotifications(builder.Configuration)
         .AddCpdAppLogSink(configuration)
         .AddCpdQueue(configuration)
         .AddCpdJourneyAndCmsServices()

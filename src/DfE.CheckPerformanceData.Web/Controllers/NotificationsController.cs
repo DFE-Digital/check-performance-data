@@ -24,17 +24,23 @@ public sealed class NotificationsController : Controller
 {
     private readonly ISubscriptionService _subscriptions;
     private readonly ISubscriberTokenService _tokens;
+    private readonly IOpenSignupService _openSignup;
+    private readonly ISubscriptionReader _reader;
     private readonly IPageNodeService _pageNodes;
     private readonly ICurrentUserService _currentUser;
 
     public NotificationsController(
         ISubscriptionService subscriptions,
         ISubscriberTokenService tokens,
+        IOpenSignupService openSignup,
+        ISubscriptionReader reader,
         IPageNodeService pageNodes,
         ICurrentUserService currentUser)
     {
         _subscriptions = subscriptions;
         _tokens = tokens;
+        _openSignup = openSignup;
+        _reader = reader;
         _pageNodes = pageNodes;
         _currentUser = currentUser;
     }
@@ -232,7 +238,97 @@ public sealed class NotificationsController : Controller
         });
     }
 
+
+    // ── Open mailing-list signup ────────────────────────────────────────────
+    //
+    // The only unauthenticated endpoint in the service that causes outbound mail, which is what the
+    // double opt-in and the two rate limits are for. Nothing joins a list until the emailed link is
+    // clicked, so an address typed by somebody else never starts receiving list mail.
+
+    [HttpGet("lists/{listKey}/join")]
+    [AllowAnonymous]
+    public async Task<IActionResult> JoinListPage(string listKey, CancellationToken cancellationToken)
+    {
+        // A signed-in visitor never needs the address form — their address is already known and
+        // already proven — so they are joined directly and sent back with a banner.
+        if (UserSub() is { } userSub)
+        {
+            await _subscriptions.JoinListAsync(await IdentityAsync(userSub), listKey, cancellationToken);
+            TempData["NotificationBanner"] = "You have been added to the mailing list.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+
+        // A list nobody created, or one that has been closed, gets the same "no longer available"
+        // page rather than a form that would be refused on submit.
+        return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
+        {
+            ListKey = listKey,
+            ListName = list?.Name
+        });
+    }
+
+    [HttpPost("lists/{listKey}/join")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> RequestJoinList(
+        string listKey, string? email, CancellationToken cancellationToken)
+    {
+        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+
+        var outcome = await _openSignup.RequestAsync(
+            email ?? string.Empty, listKey, ClientKey(), cancellationToken);
+
+        if (outcome is OpenSignupOutcome.InvalidAddress or OpenSignupOutcome.NoSuchList
+            or OpenSignupOutcome.RateLimited)
+        {
+            return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
+            {
+                ListKey = listKey,
+                ListName = list?.Name,
+                Email = email,
+                Outcome = outcome
+            });
+        }
+
+        // One page for every accepted request, whether the address was new, already pending, or
+        // already confirmed on the list. Anything else turns this form into a way of testing
+        // whether a given person is on a government mailing list.
+        return View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
+        {
+            ListKey = listKey,
+            ListName = list?.Name,
+            Email = email
+        });
+    }
+
+    [HttpGet("confirm/{token}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ConfirmSignup(string token, CancellationToken cancellationToken)
+    {
+        // A GET that mutates, which the unsubscribe flow deliberately avoids. It is warranted here:
+        // the token is single-use and short-lived, the person has just been asked by email to click
+        // exactly this, and requiring a further button turns a two-step opt-in into a three-step one
+        // that measurably loses people. A prefetch costs at most a confirmed subscription the person
+        // asked for and can undo from the same email.
+        var list = await _openSignup.ConfirmAsync(token, cancellationToken);
+
+        return View("~/Views/Notifications/SignupConfirmed.cshtml", new JoinListViewModel
+        {
+            ListKey = string.Empty,
+            ListName = list?.Name,
+            Confirmed = list is not null
+        });
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    // Identifies the caller for rate-limiting purposes only, and is hashed before it is stored.
+    // Falls back to a constant when there is no remote address, which makes every such caller share
+    // one bucket — the safe direction, since an unknown source should not get its own allowance.
+    private string ClientKey() =>
+        HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown-client";
 
     private string? UserSub()
     {

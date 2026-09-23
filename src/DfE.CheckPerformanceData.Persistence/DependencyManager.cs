@@ -81,6 +81,12 @@ public static class DependencyManager
 
         services.AddScoped<Application.Notifications.ISubscriberTokenService,
             Notifications.SubscriberTokenService>();
+
+        services.AddScoped<Application.Notifications.IRateLimiter,
+            Notifications.PostgresRateLimiter>();
+
+        services.AddScoped<Application.Notifications.IOpenSignupService,
+            Notifications.OpenSignupService>();
         services.AddScoped<Application.Analytics.ISearchAnalyticsSink,
             Analytics.DbSearchAnalyticsSink>();
         services.AddScoped<Application.Analytics.ISearchMessageService,

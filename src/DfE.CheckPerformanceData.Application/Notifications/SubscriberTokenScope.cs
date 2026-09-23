@@ -14,5 +14,13 @@ public enum SubscriberTokenScope
     UnsubscribeList,
 
     /// <summary>Stop everything.</summary>
-    UnsubscribeAll
+    UnsubscribeAll,
+
+    /// <summary>
+    /// Prove control of an address typed into an open signup form. Appended last so existing stored
+    /// values are unmoved. Unlike the unsubscribe scopes this one IS single-use and does expire:
+    /// it grants joining a list, so a leaked link is worth something, whereas an unsubscribe link
+    /// only ever takes something away.
+    /// </summary>
+    ConfirmAddress
 }

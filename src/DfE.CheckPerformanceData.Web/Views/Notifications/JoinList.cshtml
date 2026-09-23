@@ -1,0 +1,72 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.JoinListViewModel
+@using DfE.CheckPerformanceData.Application.Notifications
+@{
+    ViewData["Title"] = Model.ListName is null ? "Mailing list" : $"Join {Model.ListName}";
+    var invalid = Model.Outcome == OpenSignupOutcome.InvalidAddress;
+    var limited = Model.Outcome == OpenSignupOutcome.RateLimited;
+}
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        @if (Model.ListName is null)
+        {
+            <h1 class="govuk-heading-xl">This mailing list is not available</h1>
+            <p class="govuk-body">
+                The mailing list you tried to join does not exist, or is no longer taking sign-ups.
+            </p>
+        }
+        else
+        {
+            @if (invalid || limited)
+            {
+                @* GDS error summary: focusable, first thing in the main area, and its link moves
+                   focus to the field the error is about. *@
+                <div class="govuk-error-summary" data-module="govuk-error-summary">
+                    <div role="alert">
+                        <h2 class="govuk-error-summary__title">There is a problem</h2>
+                        <div class="govuk-error-summary__body">
+                            <ul class="govuk-list govuk-error-summary__list">
+                                @if (invalid)
+                                {
+                                    <li><a href="#email">Enter an email address in the correct format, like name@@example.com</a></li>
+                                }
+                                else
+                                {
+                                    @* Deliberately vague about the limit. Naming the threshold would
+                                       tell somebody probing it exactly how to stay under it. *@
+                                    <li><a href="#email">You have tried this too many times. Try again later.</a></li>
+                                }
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            }
+
+            <h1 class="govuk-heading-xl">Get emails about @Model.ListName</h1>
+            <p class="govuk-body">
+                We will send you an email to confirm your address. You will not be added to the
+                mailing list until you click the link in it.
+            </p>
+
+            <form method="post" action="/notifications/lists/@Model.ListKey/join">
+                @Html.AntiForgeryToken()
+                <div class="govuk-form-group @(invalid || limited ? "govuk-form-group--error" : null)">
+                    <label class="govuk-label" for="email">Email address</label>
+                    @if (invalid)
+                    {
+                        <p id="email-error" class="govuk-error-message">
+                            <span class="govuk-visually-hidden">Error:</span>
+                            Enter an email address in the correct format, like name@@example.com
+                        </p>
+                    }
+                    <input class="govuk-input @(invalid || limited ? "govuk-input--error" : null)"
+                           id="email" name="email" type="email" spellcheck="false"
+                           autocomplete="email" value="@Model.Email"
+                           aria-describedby="@(invalid ? "email-error" : null)" />
+                </div>
+                <button type="submit" class="govuk-button" data-module="govuk-button">
+                    Continue
+                </button>
+            </form>
+        }
+    </div>
+</div>

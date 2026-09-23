@@ -45,6 +45,7 @@ public interface IPortalDbContext
     DbSet<MailingList> MailingLists { get; }
     DbSet<ListSubscription> ListSubscriptions { get; }
     DbSet<SubscriberToken> SubscriberTokens { get; }
+    DbSet<NotificationRateLimit> NotificationRateLimits { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken cancellationToken = default);

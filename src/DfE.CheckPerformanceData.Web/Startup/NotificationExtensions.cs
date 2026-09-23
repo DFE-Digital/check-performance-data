@@ -1,13 +1,29 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DfE.CheckPerformanceData.Web.Startup;
 
 public static class NotificationExtensions
 {
-    public static IServiceCollection AddCpdNotifications(this IServiceCollection services)
+    public static IServiceCollection AddCpdNotifications(
+        this IServiceCollection services, IConfiguration configuration)
     {
+        // Limits on the two endpoints that let a request cause mail to an address the caller chose.
+        // Bound without validation so a missing section means the defaults rather than a service
+        // that will not start — a rate limit is a safety net, and an absent one must fail closed to
+        // the default rather than open or fatal.
+        services.Configure<NotificationAbuseSettings>(
+            configuration.GetSection(NotificationAbuseSettings.SectionName));
+
         services.AddScoped<IEmailLinkGenerator, Notify.EmailLinkGenerator>();
+
+        // The notifications module's own mail (confirmations, page-change notices). Separate from
+        // INotifyService, which carries the six transactional journey emails and has a
+        // personalisation contract shaped around change requests.
+        services.AddScoped<DfE.CheckPerformanceData.Application.Notifications.INotificationMailer,
+            DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
 
         services.AddScoped<IRequestNotificationService, DfE.CheckPerformanceData.Infrastructure.Notify.RequestNotificationService>();
 

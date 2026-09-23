@@ -186,6 +186,13 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
     private static string Hash(string token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
+    /// <summary>
+    /// The stored form of a token, for callers that need to look one up themselves. Exposed rather
+    /// than reimplemented so there is exactly one definition of how a token becomes a row.
+    /// </summary>
+    public static string? HashForLookup(string? token) =>
+        string.IsNullOrWhiteSpace(token) ? null : Hash(token);
+
     private static string Base64UrlEncode(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }

@@ -46,6 +46,7 @@ public sealed class PortalDbContext(
     public DbSet<MailingList> MailingLists => Set<MailingList>();
     public DbSet<ListSubscription> ListSubscriptions => Set<ListSubscription>();
     public DbSet<SubscriberToken> SubscriberTokens => Set<SubscriberToken>();
+    public DbSet<NotificationRateLimit> NotificationRateLimits => Set<NotificationRateLimit>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -82,6 +83,7 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new MailingListConfiguration());
         modelBuilder.ApplyConfiguration(new ListSubscriptionConfiguration());
         modelBuilder.ApplyConfiguration(new SubscriberTokenConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationRateLimitConfiguration());
     }
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

@@ -27,6 +27,13 @@ public static class StartupTasksExtensions
             await scope.ServiceProvider
                 .GetRequiredService<DfE.CheckPerformanceData.Application.Admin.DefaultAdminAccessSeeder>()
                 .SeedIfEmptyAsync();
+
+            // The outbox and publish-and-notify render by template key — a missing row makes the
+            // feature silently unusable rather than visibly broken, so this runs unconditionally in
+            // every environment, not just Development. Idempotent and never touches an existing row.
+            await scope.ServiceProvider
+                .GetRequiredService<DfE.CheckPerformanceData.Application.Notifications.IEmailTemplateService>()
+                .EnsureSystemTemplatesAsync();
         }
 
         // REVIEWED BEHAVIOURAL NOTE (spec): dev seeding moves here from its old position

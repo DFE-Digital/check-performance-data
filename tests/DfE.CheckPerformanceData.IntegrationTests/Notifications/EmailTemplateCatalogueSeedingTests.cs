@@ -1,0 +1,194 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Startup seeding of the system templates, and the admin-area service additions (create, update
+/// details, read-only detail). Uses its own unique keys throughout — the real
+/// <see cref="EmailTemplateCatalogue.SystemTemplates"/> keys (<c>page-changed</c> in particular) are
+/// inserted directly by other integration test classes, and a shared container means those rows can
+/// already exist when this class runs.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly List<string> _keys = [];
+    private readonly List<Guid> _templateIds = [];
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var ids = await ctx.EmailTemplates
+            .Where(t => _keys.Contains(t.Key) || _templateIds.Contains(t.Id))
+            .Select(t => t.Id)
+            .ToListAsync();
+        await ctx.EmailTemplateVersions.Where(v => ids.Contains(v.EmailTemplateId)).ExecuteDeleteAsync();
+        await ctx.EmailTemplates.Where(t => ids.Contains(t.Id)).ExecuteDeleteAsync();
+    }
+
+    private string UniqueKey(string suffix)
+    {
+        var key = $"{suffix}-{Guid.NewGuid():N}"[..30];
+        _keys.Add(key);
+        return key;
+    }
+
+    private static SystemEmailTemplate SystemTemplate(string key, string trigger = "PagePublished") =>
+        new(key, "Test template", "Test description", trigger, "Subject {{PageTitle}}", "Body {{UnsubscribeUrl}}");
+
+    // ── EnsureSystemTemplatesAsync ────────────────────────────────────────────
+
+    [Fact]
+    public async Task EnsureSystemTemplates_CreatesEachMissingTemplateWithAnUnpublishedDraft()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+        var key = UniqueKey("seed");
+
+        var created = await sut.EnsureSystemTemplatesAsync(new[] { SystemTemplate(key) });
+
+        Assert.Equal(1, created);
+        var summary = await sut.GetByKeyAsync(key);
+        Assert.NotNull(summary);
+        Assert.Null(summary!.PublishedVersion);
+        Assert.Equal(1, summary.LatestVersion);
+    }
+
+    [Fact]
+    public async Task EnsureSystemTemplates_IsIdempotent()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+        var key = UniqueKey("idempotent");
+        var templates = new[] { SystemTemplate(key) };
+
+        var first = await sut.EnsureSystemTemplatesAsync(templates);
+        var second = await sut.EnsureSystemTemplatesAsync(templates);
+
+        Assert.Equal(1, first);
+        Assert.Equal(0, second);
+        var summary = await sut.GetByKeyAsync(key);
+        Assert.Equal(1, summary!.LatestVersion);
+    }
+
+    [Fact]
+    public async Task EnsureSystemTemplates_NeverTouchesAnExistingTemplate()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+        var key = UniqueKey("existing");
+
+        var id = await sut.CreateAsync("Custom name", "Custom description", EmailTemplateTriggers.PagePublished, "admin");
+        // CreateAsync derives its own slug key from the name, not the one we generated — insert
+        // directly instead so the seeded key collides on purpose.
+        await using var raw = fixture.CreateContext();
+        var template = await raw.EmailTemplates.SingleAsync(t => t.Id == id);
+        template.Key = key;
+        await raw.SaveChangesAsync();
+
+        await using var ctx2 = fixture.CreateContext();
+        var created = await new EmailTemplateService(ctx2).EnsureSystemTemplatesAsync(new[] { SystemTemplate(key) });
+
+        Assert.Equal(0, created);
+        await using var verify = fixture.CreateContext();
+        var reloaded = await verify.EmailTemplates.SingleAsync(t => t.Key == key);
+        Assert.Equal("Custom name", reloaded.Name);
+    }
+
+    // ── CreateAsync ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Create_DerivesAUniqueKeyFromTheName()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+        // A GUID keeps the name unique across test runs without needing to replicate the slug
+        // algorithm here — only the shape (lowercase, hyphenated, no punctuation) and the
+        // collision behaviour are asserted.
+        var name = $"Welcome to a list! {Guid.NewGuid():N}";
+
+        var firstId = await sut.CreateAsync(name, null, EmailTemplateTriggers.PagePublished, "admin");
+        var secondId = await sut.CreateAsync(name, null, EmailTemplateTriggers.PagePublished, "admin");
+        _templateIds.Add(firstId);
+        _templateIds.Add(secondId);
+
+        await using var verify = fixture.CreateContext();
+        var first = await verify.EmailTemplates.SingleAsync(t => t.Id == firstId);
+        var second = await verify.EmailTemplates.SingleAsync(t => t.Id == secondId);
+
+        Assert.StartsWith("welcome-to-a-list-", first.Key);
+        Assert.DoesNotContain("!", first.Key);
+        Assert.Equal($"{first.Key}-2", second.Key);
+    }
+
+    [Fact]
+    public async Task Create_RefusesAnUnknownTrigger()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => sut.CreateAsync("Name", null, "NotARealTrigger", "admin"));
+    }
+
+    // ── UpdateDetailsAsync / GetDetailAsync ──────────────────────────────────
+
+    [Fact]
+    public async Task UpdateDetails_ChangesNameAndDescriptionOnly()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+        var id = await sut.CreateAsync("Original", "Original description", EmailTemplateTriggers.ListSignupConfirmation, "admin");
+        _templateIds.Add(id);
+
+        var ok = await sut.UpdateDetailsAsync(id, "Renamed", "New description", "admin2");
+
+        Assert.True(ok);
+        await using var verify = fixture.CreateContext();
+        var reloaded = await verify.EmailTemplates.SingleAsync(t => t.Id == id);
+        Assert.Equal("Renamed", reloaded.Name);
+        Assert.Equal("New description", reloaded.Description);
+        Assert.Equal(EmailTemplateTriggers.ListSignupConfirmation, reloaded.Trigger);
+    }
+
+    [Fact]
+    public async Task GetDetail_DoesNotCreateADraft()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+        var id = await sut.CreateAsync("No draft yet", null, EmailTemplateTriggers.PagePublished, "admin");
+        _templateIds.Add(id);
+
+        await sut.GetDetailAsync(id);
+        await sut.GetDetailAsync(id);
+
+        Assert.Empty(await sut.GetVersionsAsync(id));
+    }
+
+    [Fact]
+    public async Task GetDetail_ReturnsDraftAndPublishedSeparately()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+        var id = await sut.CreateAsync("Both states", null, EmailTemplateTriggers.PagePublished, "admin");
+        _templateIds.Add(id);
+
+        await sut.GetOrCreateDraftAsync(id, "admin");
+        await sut.SaveDraftAsync(id, "S", "B {{UnsubscribeUrl}}", "admin");
+        await sut.PublishDraftAsync(id, "admin");
+        await sut.GetOrCreateDraftAsync(id, "admin");
+        await sut.SaveDraftAsync(id, "S2", "B2", "admin");
+
+        var detail = await sut.GetDetailAsync(id);
+
+        Assert.NotNull(detail!.Published);
+        Assert.Equal("S", detail.Published!.Subject);
+        Assert.NotNull(detail.Draft);
+        Assert.Equal("S2", detail.Draft!.Subject);
+    }
+}

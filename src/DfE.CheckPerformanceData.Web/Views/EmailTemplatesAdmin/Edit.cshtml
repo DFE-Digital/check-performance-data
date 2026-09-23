@@ -1,0 +1,193 @@
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplateEditViewModel
+@{
+    ViewData["Title"] = Model.Name;
+    ViewData["HasError"] = Model.Errors.Count > 0;
+    var subjectError = Model.Errors.FirstOrDefault(e => e.Field == "Subject")?.Message;
+    var bodyError = Model.Errors.FirstOrDefault(e => e.Field == "Body")?.Message;
+}
+
+<a href="/admin/notifications/templates" class="govuk-back-link">Email templates</a>
+
+@if (TempData["EmailTemplateResult"] is string banner)
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="govuk-notification-banner-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="govuk-notification-banner-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@banner</p>
+        </div>
+    </div>
+}
+
+@if (Model.Errors.Count > 0)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @foreach (var error in Model.Errors)
+                    {
+                        <li><a href="#@error.Field">@error.Message</a></li>
+                    }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">Email template</span>
+<h1 class="govuk-heading-l">@Model.Name</h1>
+
+<p>
+    @if (Model.PublishedVersion is null)
+    {
+        <strong class="govuk-tag govuk-tag--red">Not published</strong>
+    }
+    else
+    {
+        <strong class="govuk-tag govuk-tag--green">Live – version @Model.PublishedVersion</strong>
+        @if (Model.HasUnpublishedDraft)
+        {
+            <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
+        }
+    }
+</p>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Key</dt>
+        <dd class="govuk-summary-list__value"><code>@Model.Key</code></dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Used for</dt>
+        <dd class="govuk-summary-list__value">@Model.TriggerLabel</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Live version</dt>
+        <dd class="govuk-summary-list__value">
+            @(Model.PublishedVersion is null ? "Not published" : $"Version {Model.PublishedVersion}")
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Draft</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.HasUnpublishedDraft)
+            {
+                @:Version @Model.DraftVersion – last saved @(Model.DraftSavedAtUtc?.ToString("dd MMM yyyy HH:mm") ?? "just now") by @(Model.DraftSavedBy ?? "unknown")
+            }
+            else
+            {
+                @:No unpublished changes
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Description</dt>
+        <dd class="govuk-summary-list__value">@(Model.Description ?? "—")</dd>
+    </div>
+</dl>
+
+<p class="govuk-body">
+    <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/details">Change name and description</a>
+    ·
+    <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions">Version history</a>
+</p>
+
+<form method="post" action="/admin/notifications/templates/@Model.Id/save">
+    @Html.AntiForgeryToken()
+
+    <div class="govuk-form-group @(subjectError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Subject">Subject</label>
+        <div id="Subject-hint" class="govuk-hint">Keep it short so it is not cut off in an inbox.</div>
+        @if (subjectError is not null)
+        {
+            <p class="govuk-error-message" id="Subject-error"><span class="govuk-visually-hidden">Error:</span> @subjectError</p>
+        }
+        <div class="govuk-character-count" data-module="govuk-character-count" data-maxlength="500">
+            <input class="govuk-input govuk-js-character-count" id="Subject" name="Subject" value="@Model.Subject"
+                   aria-describedby="Subject-hint" />
+        </div>
+    </div>
+
+    <div class="govuk-form-group @(bodyError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Body">Email</label>
+        <div id="Body-hint" class="govuk-hint">
+            Written in GOV.UK Notify formatting. Placeholders in double curly brackets are filled in for each person.
+        </div>
+        @if (bodyError is not null)
+        {
+            <p class="govuk-error-message" id="Body-error"><span class="govuk-visually-hidden">Error:</span> @bodyError</p>
+        }
+        <textarea class="govuk-textarea" id="Body" name="Body" rows="18" aria-describedby="Body-hint">@Model.Body</textarea>
+    </div>
+
+    <details class="govuk-details" data-module="govuk-details">
+        <summary class="govuk-details__summary">
+            <span class="govuk-details__summary-text">Placeholders you can use in this email</span>
+        </summary>
+        <div class="govuk-details__text">
+            <table class="govuk-table">
+                <thead class="govuk-table__head">
+                    <tr class="govuk-table__row">
+                        <th scope="col" class="govuk-table__header">Placeholder</th>
+                        <th scope="col" class="govuk-table__header">What it becomes</th>
+                        <th scope="col" class="govuk-table__header">Required</th>
+                    </tr>
+                </thead>
+                <tbody class="govuk-table__body">
+                    @foreach (var placeholder in Model.Placeholders)
+                    {
+                        <tr class="govuk-table__row">
+                            <td class="govuk-table__cell"><code>{{@placeholder.Name}}</code></td>
+                            <td class="govuk-table__cell">@placeholder.Description</td>
+                            <td class="govuk-table__cell">@(placeholder.RequiredToPublish ? "Yes" : "")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+
+    <details class="govuk-details" data-module="govuk-details">
+        <summary class="govuk-details__summary">
+            <span class="govuk-details__summary-text">How to format the email</span>
+        </summary>
+        <div class="govuk-details__text">
+            <ul class="govuk-list govuk-list--bullet">
+                <li><code># </code> heading</li>
+                <li><code>* </code> bullet</li>
+                <li><code>[link text](address)</code> link</li>
+                <li><code>^ </code> inset text</li>
+                <li><code>---</code> horizontal line</li>
+            </ul>
+        </div>
+    </details>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Save draft</button>
+        <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit"
+                formaction="/admin/notifications/templates/@Model.Id/save-and-preview">Save and preview</button>
+        @if (Model.CanPublish)
+        {
+            <button class="govuk-button" data-module="govuk-button" type="submit"
+                    formaction="/admin/notifications/templates/@Model.Id/publish">Publish</button>
+        }
+    </div>
+
+    @if (Model.CanPublish)
+    {
+        <p class="govuk-hint">
+            Publishing saves what is on this page and uses it for every email sent from now on. Emails already sent are not affected.
+        </p>
+    }
+    else
+    {
+        <div class="govuk-inset-text">
+            You can save drafts of this email. Someone with permission to publish email templates needs to publish it before it is sent.
+        </div>
+    }
+</form>

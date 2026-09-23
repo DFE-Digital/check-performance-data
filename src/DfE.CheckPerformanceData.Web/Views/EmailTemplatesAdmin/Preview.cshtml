@@ -1,0 +1,50 @@
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplatePreviewViewModel
+@{
+    ViewData["Title"] = $"Preview version {Model.VersionId}";
+}
+
+<a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+
+<span class="govuk-caption-l">@Model.Name</span>
+<h1 class="govuk-heading-l">Preview version @Model.VersionId@(Model.IsDraft ? " (draft)" : "")</h1>
+
+<div class="govuk-inset-text">
+    This preview uses sample details, for example a page called 'Key stage 4 performance tables: what has changed'.
+</div>
+
+@if (Model.Preview.Composed.RejectedLinks.Count > 0)
+{
+    <div class="govuk-warning-text">
+        <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+        <strong class="govuk-warning-text__text">
+            <span class="govuk-visually-hidden">Warning</span>
+            Some links could not be checked and have been left out: @string.Join(", ", Model.Preview.Composed.RejectedLinks.Select(n => $"{{{{{n}}}}}")).
+            Check the service's link address setting.
+        </strong>
+    </div>
+}
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Subject</dt>
+        <dd class="govuk-summary-list__value">@(Model.Preview.NotifySubject ?? Model.Preview.Composed.Subject)</dd>
+    </div>
+</dl>
+
+@if (Model.Preview.LiveAvailable && Model.Preview.NotifyHtml is not null)
+{
+    <h2 class="govuk-heading-m">How it will look</h2>
+    <iframe sandbox="" title="Email preview from GOV.UK Notify" srcdoc="@Model.Preview.NotifyHtml"
+            class="app-email-preview" style="width:100%; min-height:30rem; border:1px solid #b1b4b6;"></iframe>
+}
+else
+{
+    <div class="govuk-inset-text">
+        The preview from GOV.UK Notify is not available right now, so this shows the email before Notify
+        formats it. Headings, links and other formatting will look different in the real email.
+    </div>
+}
+
+<h2 class="govuk-heading-m">What is sent to GOV.UK Notify</h2>
+<pre class="govuk-body" style="white-space: pre-wrap;">@Model.Preview.Composed.Body</pre>

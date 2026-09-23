@@ -1,0 +1,55 @@
+@using DfE.CheckPerformanceData.Application.PageTree
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplateVersionsViewModel
+@{
+    ViewData["Title"] = "Version history";
+}
+
+<a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+
+<span class="govuk-caption-l">@Model.Name</span>
+<h1 class="govuk-heading-l">Version history</h1>
+
+<table class="govuk-table">
+    <thead class="govuk-table__head">
+        <tr class="govuk-table__row">
+            <th scope="col" class="govuk-table__header">Version</th>
+            <th scope="col" class="govuk-table__header">Status</th>
+            <th scope="col" class="govuk-table__header">Last saved</th>
+            <th scope="col" class="govuk-table__header">Saved by</th>
+            <th scope="col" class="govuk-table__header">Published</th>
+            <th scope="col" class="govuk-table__header">Published by</th>
+            <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Preview</span></th>
+            <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Edit</span></th>
+        </tr>
+    </thead>
+    <tbody class="govuk-table__body">
+        @foreach (var version in Model.Versions)
+        {
+            var status = PageVersionStatus.Of(version.IsPublished, version.PublishedAtUtc, DateTime.UtcNow);
+            <tr class="govuk-table__row">
+                <td class="govuk-table__cell">@version.VersionId</td>
+                <td class="govuk-table__cell">
+                    <strong class="govuk-tag @status.TagClass">@status.Label</strong>
+                </td>
+                <td class="govuk-table__cell">
+                    @((version.UpdatedAtUtc ?? version.CreatedAtUtc).ToString("dd MMM yyyy HH:mm"))
+                </td>
+                <td class="govuk-table__cell">@(version.UpdatedBy ?? version.CreatedBy ?? "—")</td>
+                <td class="govuk-table__cell">
+                    @(version.PublishedAtUtc?.ToString("dd MMM yyyy HH:mm") ?? "—")
+                </td>
+                <td class="govuk-table__cell">@(version.PublishedBy ?? "—")</td>
+                <td class="govuk-table__cell">
+                    <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/preview">Preview</a>
+                </td>
+                <td class="govuk-table__cell">
+                    @if (!version.IsPublished && version.VersionId == Model.Versions.Where(v => !v.IsPublished).Select(v => v.VersionId).DefaultIfEmpty(0).Max())
+                    {
+                        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">Edit</a>
+                    }
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>

@@ -1,0 +1,55 @@
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplateDetailsViewModel
+@{
+    ViewData["Title"] = "Change name and description";
+    ViewData["HasError"] = Model.Errors.Count > 0;
+}
+
+<a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+
+@if (Model.Errors.Count > 0)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @foreach (var error in Model.Errors) { <li>@error</li> }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<h1 class="govuk-heading-xl">Change name and description</h1>
+
+<form method="post" action="/admin/notifications/templates/@Model.Id/details">
+    @Html.AntiForgeryToken()
+
+    <div class="govuk-form-group">
+        <label class="govuk-label govuk-label--s" for="Name">Name</label>
+        <input class="govuk-input" id="Name" name="name" value="@Model.Name" />
+    </div>
+
+    <div class="govuk-form-group">
+        <label class="govuk-label govuk-label--s" for="Description">Description (optional)</label>
+        <textarea class="govuk-textarea" id="Description" name="description" rows="2">@Model.Description</textarea>
+    </div>
+
+    <dl class="govuk-summary-list">
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Key</dt>
+            <dd class="govuk-summary-list__value"><code>@Model.Key</code></dd>
+        </div>
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Used for</dt>
+            <dd class="govuk-summary-list__value">@Model.TriggerLabel</dd>
+        </div>
+    </dl>
+    <p class="govuk-hint">These cannot be changed.</p>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit">Save</button>
+        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">Cancel</a>
+    </div>
+</form>

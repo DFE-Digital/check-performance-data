@@ -17,13 +17,14 @@ public sealed class AdminNavRegistryTests
 		using var provider = services.BuildServiceProvider();
 		var entries = provider.GetServices<IAdminNavEntry>().ToList();
 
-		// 32: the Amendment requests group and its single Uncommitted requests tile were retired
+		// 34: the Amendment requests group and its single Uncommitted requests tile were retired
 		// (the requests page is per window now, reached from the windows table) and the Storage
 		// administration group went when the blob browser moved under Danger zone; the Danger
 		// zone group and that browser are registered unconditionally, Reset seed data is not
 		// (includeResetSeedData defaults to false) — plus the Data egress group and its
-		// Start a new egress tile (AB#294553).
-		Assert.Equal(32, entries.Count);
+		// Start a new egress tile (AB#294553); plus the Notifications group and its Email
+		// templates tile.
+		Assert.Equal(34, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -73,6 +74,42 @@ public sealed class AdminNavRegistryTests
 		Assert.Contains("Window administration", titles);
 		Assert.Contains("Create new window", titles);
 		Assert.Contains("Manage windows", titles);
+		Assert.Contains("Notifications", titles);
+		Assert.Contains("Email templates", titles);
+	}
+
+	// --- NotificationsGroup_IsATopLevelContainer ---
+
+	[Fact]
+	public void NotificationsGroup_IsATopLevelContainer()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.NotificationsGroup);
+
+		Assert.Null(entry.ParentKey);
+		Assert.Equal(string.Empty, entry.Url);
+		Assert.Equal(15, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- EmailTemplatesEntry_SitsUnderNotifications ---
+
+	[Fact]
+	public void EmailTemplatesEntry_SitsUnderNotifications()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.NotificationTemplates);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("/admin/notifications/templates", entry.Url);
+		Assert.Equal(20, entry.Order);
+		Assert.True(entry.Enabled);
 	}
 
 	// --- Tiles_Within_Each_Group_Have_Distinct_Orders_Per_UI_Spec ---

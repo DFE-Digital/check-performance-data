@@ -1,0 +1,76 @@
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplateIndexViewModel
+@{
+    ViewData["Title"] = "Email templates";
+}
+
+<a href="/admin" class="govuk-back-link">Back to administration</a>
+
+<h1 class="govuk-heading-xl">Email templates</h1>
+
+<partial name="_NotifyIdentity" />
+
+@if (TempData["EmailTemplateResult"] is string banner)
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="govuk-notification-banner-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="govuk-notification-banner-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@banner</p>
+        </div>
+    </div>
+}
+
+<p class="govuk-body">
+    The words of the emails this service sends. Edit a draft as often as you like — nothing
+    changes for recipients until it is published.
+</p>
+
+<a class="govuk-button govuk-button--secondary" data-module="govuk-button" href="/admin/notifications/templates/new">
+    Create a template
+</a>
+
+@if (Model.Templates.Count == 0)
+{
+    <p class="govuk-body">There are no email templates yet.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Template</th>
+                <th scope="col" class="govuk-table__header">Used for</th>
+                <th scope="col" class="govuk-table__header">Status</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var template in Model.Templates)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        <a class="govuk-link" href="/admin/notifications/templates/@template.Id">@template.Name</a>
+                        <div class="govuk-hint">@template.Key</div>
+                    </td>
+                    <td class="govuk-table__cell">@EmailTemplateIndexViewModel.TriggerLabel(template.Trigger)</td>
+                    <td class="govuk-table__cell">
+                        @if (template.PublishedVersion is null)
+                        {
+                            <strong class="govuk-tag govuk-tag--red">Not published</strong>
+                        }
+                        else
+                        {
+                            <strong class="govuk-tag govuk-tag--green">Live – version @template.PublishedVersion</strong>
+                            @if (template.HasUnpublishedDraft)
+                            {
+                                <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
+                            }
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}

@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Common;
 using System.Globalization;
 using System.Text;
 using DfE.CheckPerformanceData.Application.Logging;
@@ -133,13 +134,9 @@ public sealed class AppLogsController(
             }
         }
 
-        // Excel-friendly CSV: quote when the field contains a delimiter, quote, or newline;
-        // double any embedded quotes.
-        private static string Csv(string? field)
-        {
-            if (field is null) return string.Empty;
-            var needsQuoting = field.IndexOfAny([',', '"', '\n', '\r']) >= 0;
-            return needsQuoting ? "\"" + field.Replace("\"", "\"\"") + "\"" : field;
-        }
+        // Delegates to the shared escaper. The local version quoted correctly but did nothing
+        // about formula injection: a log Message or StateJson beginning "=" becomes a live formula
+        // when the download is opened in Excel, and log content is by definition not ours.
+        private static string Csv(string? field) => CsvField.Escape(field);
     }
 }

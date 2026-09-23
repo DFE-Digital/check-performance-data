@@ -1432,39 +1432,26 @@ public sealed class PageTreeAdminControllerTests
     // ── POST /admin/pages/{id}/content/save-draft ────────────────────────────
 
     [Fact]
-    public async Task ContentSaveDraft_KnownNode_CallsSaveWorkingContentAsync_AndRedirectsToEdit()
+    public async Task ContentSaveDraft_KnownNode_DelegatesToTheContentEditor_AndRedirectsToEdit()
     {
+        // Save goes through the content editor rather than straight to the service. It used to hand
+        // the service an empty plain-text body, which blanked the page's search text; the editor
+        // derives it from the widget tree. Asserting the delegation is what keeps that true.
         var id = Guid.NewGuid();
         _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
             { Id = id, Segment = "p", Path = "p", Title = "P", PageType = "content" });
-        _service.GetWorkingOrLatestContentAsync(id).Returns("[{\"kind\":\"widget\"}]");
 
         var result = await Sut().ContentSaveDraft(id);
 
-        await _service.Received(1).SaveWorkingContentAsync(
-            id, "[{\"kind\":\"widget\"}]", string.Empty, Arg.Any<string?>());
+        await _contentEditor.Received(1).SaveDraftAsync(id, Arg.Any<string?>());
+        await _service.DidNotReceiveWithAnyArgs().SaveWorkingContentAsync(
+            default, default!, default!, default);
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal($"/admin/pages/{id}/edit", redirect.Url);
     }
 
     [Fact]
-    public async Task ContentSaveDraft_NullContent_SavesEmptyArray_AndRedirectsToEdit()
-    {
-        var id = Guid.NewGuid();
-        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
-            { Id = id, Segment = "p", Path = "p", Title = "P", PageType = "content" });
-        _service.GetWorkingOrLatestContentAsync(id).Returns((string?)null);
-
-        var result = await Sut().ContentSaveDraft(id);
-
-        await _service.Received(1).SaveWorkingContentAsync(
-            id, "[]", string.Empty, Arg.Any<string?>());
-        var redirect = Assert.IsType<RedirectResult>(result);
-        Assert.Equal($"/admin/pages/{id}/edit", redirect.Url);
-    }
-
-    [Fact]
-    public async Task ContentSaveDraft_UnknownNode_ReturnsNotFound_DoesNotCallSave()
+    public async Task ContentSaveDraft_UnknownNode_ReturnsNotFound_DoesNotSave()
     {
         var id = Guid.NewGuid();
         _service.GetNodeByIdAsync(id).Returns((PageNodeDto?)null);
@@ -1472,6 +1459,7 @@ public sealed class PageTreeAdminControllerTests
         var result = await Sut().ContentSaveDraft(id);
 
         Assert.IsType<NotFoundResult>(result);
+        await _contentEditor.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default);
         await _service.DidNotReceive().SaveWorkingContentAsync(
             Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>());
     }

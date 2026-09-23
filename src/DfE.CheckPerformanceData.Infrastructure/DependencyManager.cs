@@ -35,6 +35,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Notify.Client;
+using Notify.Interfaces;
 using Refit;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 
@@ -486,11 +487,14 @@ public static class DependencyManager
             return new NotificationClient(notifySettings.ApiKey);
         });
 
+        // NotificationClient implements the SDK's own IAsyncNotificationClient. Registering it under
+        // that interface keeps the single concrete instance (and its HttpClient) while letting
+        // NotifyEmailClient depend on the abstraction.
+        services.AddSingleton<IAsyncNotificationClient>(
+            sp => sp.GetRequiredService<NotificationClient>());
+
         services.AddSingleton<INotifyEmailClient>(sp =>
-        {
-            var client = sp.GetRequiredService<NotificationClient>();
-            return new NotifyEmailClient(client);
-        });
+            new NotifyEmailClient(sp.GetRequiredService<IAsyncNotificationClient>()));
 
         services.AddSingleton<ResiliencePipeline>(sp =>
         {

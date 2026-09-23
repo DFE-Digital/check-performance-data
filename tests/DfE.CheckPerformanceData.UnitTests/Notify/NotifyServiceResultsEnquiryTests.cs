@@ -172,7 +172,7 @@ public sealed class NotifyServiceResultsEnquiryTests
         // Existing behaviour that must survive: one bad address does not stop the others.
         var service = Build();
         _client.SendEmailAsync("bad@school.test", Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
-            .Returns<Task>(_ => throw new InvalidOperationException("Notify rejected it"));
+            .Returns<NotifySendResult>(_ => throw new InvalidOperationException("Notify rejected it"));
 
         await service.SendNotificationsAsync(
             "CYPMD_16to19_RE_4F9C2A1", string.Empty, ["bad@school.test", "good@school.test"],

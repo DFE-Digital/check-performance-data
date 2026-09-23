@@ -9,6 +9,10 @@ namespace DfE.CheckPerformanceData.UnitTests.Notify;
 public sealed class NotifyServiceTests
 {
     private readonly INotifyEmailClient _client = Substitute.For<INotifyEmailClient>();
+
+    /// <summary>A minimal "Notify accepted it" response, for stubs that only care that the send worked.</summary>
+    private static NotifySendResult Accepted() =>
+        new() { Id = "00000000-0000-0000-0000-000000000001" };
     private readonly NotifySettings _settings = new()
     {
         ApiKey = "fake-api-key",
@@ -248,7 +252,7 @@ public sealed class NotifyServiceTests
     {
         var recipients = new[] { "fail@school.edu" };
         _client.SendEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
-            .Returns(x => throw new InvalidOperationException("Notify API failure"));
+            .Returns<NotifySendResult>(x => throw new InvalidOperationException("Notify API failure"));
 
         var exception = await Record.ExceptionAsync(() =>
             _sut.SendNotificationsAsync("REF001", DeadlineText, recipients, NotificationType.SubmissionConfirmed, Substitutions));
@@ -261,7 +265,7 @@ public sealed class NotifyServiceTests
     {
         var recipients = new[] { "fail@school.edu" };
         _client.SendEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
-            .Returns(x => throw new InvalidOperationException("Notify API failure"));
+            .Returns<NotifySendResult>(x => throw new InvalidOperationException("Notify API failure"));
 
         await _sut.SendNotificationsAsync("REF001", DeadlineText, recipients, NotificationType.SubmissionConfirmed, Substitutions);
 
@@ -278,9 +282,9 @@ public sealed class NotifyServiceTests
     {
         var recipients = new[] { "fail@school.edu", "success@school.edu" };
         _client.SendEmailAsync(recipients[0], Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
-            .Returns(x => throw new InvalidOperationException("First email fails"));
+            .Returns<NotifySendResult>(x => throw new InvalidOperationException("First email fails"));
         _client.SendEmailAsync(recipients[1], Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
-            .Returns(Task.CompletedTask);
+            .Returns(Accepted());
 
         await _sut.SendNotificationsAsync("REF001", DeadlineText, recipients, NotificationType.SubmissionConfirmed, Substitutions);
 
@@ -291,7 +295,7 @@ public sealed class NotifyServiceTests
     public async Task SendDlqThresholdEmailAsync_CatchesException_DoesNotRethrow()
     {
         _client.SendEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
-            .Returns(x => throw new InvalidOperationException("Notify API failure"));
+            .Returns<NotifySendResult>(x => throw new InvalidOperationException("Notify API failure"));
 
         var exception = await Record.ExceptionAsync(() =>
             _sut.SendDlqThresholdEmailAsync("ops@school.edu", 10, 5));
@@ -307,12 +311,12 @@ public sealed class NotifyServiceTests
         var recipients = new[] { "retry@school.edu" };
         var callCount = 0;
         _client.SendEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
-            .Returns(x =>
+            .Returns<NotifySendResult>(x =>
             {
                 callCount++;
                 if (callCount <= 2)
                     throw new HttpRequestException("Transient network error");
-                return Task.CompletedTask;
+                return Accepted();
             });
 
         await sut.SendNotificationsAsync("REF001", DeadlineText, recipients, NotificationType.SubmissionConfirmed, Substitutions);
@@ -326,7 +330,7 @@ public sealed class NotifyServiceTests
         var recipients = new[] { "noretry@school.edu" };
         var callCount = 0;
         _client.SendEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
-            .Returns(x =>
+            .Returns<NotifySendResult>(x =>
             {
                 callCount++;
                 throw new HttpRequestException("Transient network error");

@@ -6,10 +6,9 @@ using NSubstitute;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
-// Backfill: NotificationMailer had no tests before this ticket. Constructed directly with a
-// substitute client rather than through DI, so these pin the mailer's own contract regardless of
-// how AddNotifyService wires it together (that wiring is covered separately, by
-// NotifyServiceCompositionTests).
+// Constructed directly with a substitute client rather than through DI, so these pin the
+// mailer's own contract regardless of how AddNotifyService wires it together (that wiring is
+// covered separately, by NotifyServiceCompositionTests).
 public sealed class NotificationMailerTests
 {
     private readonly INotifyEmailClient _client = Substitute.For<INotifyEmailClient>();

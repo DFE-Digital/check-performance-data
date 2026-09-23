@@ -20,10 +20,9 @@ public interface INotifyIdentity
 }
 
 /// <summary>
-/// Immutable snapshot of <see cref="INotifyIdentity"/>, built once by
-/// <see cref="Infrastructure.DependencyManager.AddNotifyService"/> and registered as a singleton —
-/// the identity cannot change without restarting the process, because it is derived from
-/// configuration read at startup.
+/// Immutable snapshot of <see cref="INotifyIdentity"/>, built once by <c>AddNotifyService</c> and
+/// registered as a singleton — the identity cannot change without restarting the process, because
+/// it is derived from configuration read at startup.
 /// </summary>
 public sealed record NotifyIdentity(bool IsFake, string ServiceLabel) : INotifyIdentity
 {

@@ -8,15 +8,21 @@ how to add a new one.
 
 `Notify:UseFake` (default `true`) selects between two implementations of the email client:
 
-- **The console fake** — never contacts Notify. It logs what it would have sent (recipient domain
-  only, template id, personalisation) with an `[Notify:Fake]` prefix, and every notification feature
-  works against it: subscribing, confirming a mailing-list signup, publish-and-notify, the outbox
-  drain. This is the default everywhere a real Notify identity has not been configured.
+- **The console fake** — never contacts Notify. It logs a summary (recipient domain only, template
+  id) at Information level with an `[Notify:Fake]` prefix, and logs the personalisation values
+  themselves — confirmation tokens, unsubscribe links, rendered subject/body — at Debug, so a
+  confirmation or unsubscribe link can still be followed locally without those values shipping at
+  a deployed environment's default log level. Every notification feature works against it:
+  subscribing, confirming a mailing-list signup, publish-and-notify, the outbox drain. This is the
+  default everywhere a real Notify identity has not been configured, and a hosted service logs a
+  warning naming the fake as the host starts. (The six existing transactional journey emails use a
+  separate fake, `DevConsoleNotifyService`, which logs the full recipient address rather than the
+  domain only — its emails carry no confirmation tokens or unsubscribe links.)
 - **The real client** — sends through Notify using the API key and template configured for the
   environment.
 
-Every admin surface that sends notification email shows which of the two is in use, and tags the
-fake clearly, so nobody mistakes a logged send for a delivered one.
+The notification admin screens show which of the two is in use, and tag the fake clearly, so
+nobody mistakes a logged send for a delivered one.
 
 ## Settings
 
@@ -28,9 +34,11 @@ fake clearly, so nobody mistakes a logged send for a delivered one.
 | `Notify:ReplyToId` | `terraform/application/config/<env>.yml`; `${NOTIFY_REPLY_TO_ID}` locally | No — blank means the service's default reply-to applies |
 | `Notify:ServiceLabel` | `terraform/application/config/<env>.yml`; `${NOTIFY_SERVICE_LABEL}` locally | No — a missing label falls back to a generic display value, never to a startup failure |
 
-`Notify:ReplyToId` and `Notify:ServiceLabel` are read only by the module's own mail (subscription
-confirmations, page-change notices) — they do not change the handful of existing transactional
-emails elsewhere in the service.
+`Notify:ReplyToId` is used only by the module's own mail (subscription confirmations, page-change
+notices) — it does not change the handful of existing transactional emails elsewhere in the
+service. `Notify:ServiceLabel` is display-only: it is never passed to Notify or read by any mail,
+only shown on the notification admin screens so an operator can tell which Notify service is
+configured.
 
 ## The generic template
 

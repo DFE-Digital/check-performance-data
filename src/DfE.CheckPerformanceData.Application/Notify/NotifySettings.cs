@@ -36,8 +36,8 @@ public class NotifySettings
     /// ((subject)) and ((body)); everything an administrator writes travels in those. Needed because
     /// Notify templates cannot be created or edited through its API, so the content has to live
     /// here and be injected at send time. Required and validated as a GUID on the real path — see
-    /// <see cref="Infrastructure.DependencyManager.AddNotifyService"/> — because a missing or
-    /// mistyped id means no administrator-authored email can ever be sent. Never validated on the
+    /// <c>AddNotifyService</c> — because a missing or mistyped id means no administrator-authored
+    /// email can ever be sent. Never validated on the
     /// fake path: the fake never talks to Notify, so it never needs a template id at all.
     /// </summary>
     [Required(ErrorMessage = "Notify:GenericEmailTemplateId must be the id of the GOV.UK Notify template that carries ((subject)) and ((body)).")]
@@ -45,7 +45,7 @@ public class NotifySettings
 
     /// <summary>
     /// The reply-to address configured on this environment's GOV.UK Notify service, used only by
-    /// the module's own mail (<see cref="NotifySendOutcome"/> sends). Optional — blank means
+    /// the module's own mail (<c>NotifySendOutcome</c> sends). Optional — blank means
     /// Notify's own default reply-to for the service applies. Per environment, because reply-to
     /// addresses belong to a Notify service, not to the application.
     /// </summary>

@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
-// AC-E2: no GOV.UK Notify template id, reply-to id or API key may ever be written into src/ — every
+// No GOV.UK Notify template id, reply-to id or API key may ever be written into src/ — every
 // one of those values is per-environment configuration and belongs only in
 // terraform/application/config/*.yml (ids) or Key Vault (the key). This guard scans the tracked
 // source tree for the ids that ARE configured today and for the shape any future one would take.
@@ -27,6 +27,13 @@ public sealed class NotifyIdentifierLiteralGuardTests
         @"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
         RegexOptions.Compiled);
 
+    // Matches a Notify__*TemplateId / Notify__*ReplyToId line in terraform/application/config/*.yml,
+    // whether the value is bare, single- or double-quoted (matching how other values in these files
+    // are quoted), and whether it carries a trailing comment.
+    private static readonly Regex HarvestRegex = new(
+        @"^Notify__\w*(TemplateId|ReplyToId):\s*[""']?([0-9a-fA-F-]{36})[""']?\s*(#.*)?$",
+        RegexOptions.Compiled | RegexOptions.Multiline);
+
     private static readonly string[] ScannedExtensions =
         [".cs", ".cshtml", ".json", ".yml", ".yaml", ".js", ".ts", ".config", ".xml"];
 
@@ -47,6 +54,15 @@ public sealed class NotifyIdentifierLiteralGuardTests
         Assert.Matches(NamedIdRegex, $"var replyTo = \"{guid1}\"; // ReplyToId");
         Assert.Matches(ApiKeyShapedRegex, $"my-service-{guid1}-{guid2}");
         Assert.Matches(GuidRegex, guid1);
+
+        // The harvest regex specifically: it has to survive the three shapes a value in
+        // terraform/application/config/*.yml can actually take — bare, quoted the same way
+        // other values in these files are, and carrying a trailing comment — not just the
+        // bare unquoted shape every configured id happens to use today.
+        Assert.Matches(HarvestRegex, $"Notify__GenericEmailTemplateId: {guid1}");
+        Assert.Matches(HarvestRegex, $"Notify__GenericEmailTemplateId: \"{guid1}\"");
+        Assert.Matches(HarvestRegex, $"Notify__GenericEmailTemplateId: '{guid1}'");
+        Assert.Matches(HarvestRegex, $"Notify__ReplyToId: {guid1}  # set once QA has its own service");
     }
 
     [Fact]
@@ -55,6 +71,50 @@ public sealed class NotifyIdentifierLiteralGuardTests
         var harvested = HarvestConfiguredNotifyIds();
 
         Assert.NotEmpty(harvested);
+    }
+
+    // Pins the file walk itself: EnumerateScannedFiles silently yields nothing (and every
+    // Src_* fact below passes vacuously) if src/ ever moves or the exclusion filter widens
+    // enough to drop everything. The count is a floor, not a pin, so it survives the tree
+    // growing without becoming its own maintenance burden.
+    [Fact]
+    public void Scanner_SeesTheSourceTree()
+    {
+        var files = EnumerateScannedFiles().Select(RelativePath).ToList();
+
+        Assert.Contains(
+            "src/DfE.CheckPerformanceData.Infrastructure/DependencyManager.cs",
+            files);
+        Assert.True(
+            files.Count > 100,
+            $"Expected the scan to see well over 100 source files; saw {files.Count}.");
+    }
+
+    // Pins the harvest regex's coverage against the config files themselves: every line that
+    // looks like a Notify template/reply-to id assignment (loosely — no quote/comment shape
+    // assumed) must be one the harvest regex actually captured. A future id written in a shape
+    // the harvest regex doesn't recognise would otherwise leave Src_ContainsNoNotifyIdFromAnyEnvironmentConfig
+    // silently checking for fewer ids than the config file actually sets.
+    [Fact]
+    public void Harvest_CoversEveryNotifyGuidLine()
+    {
+        var looseLineRegex = new Regex(
+            @"^Notify__\w*(TemplateId|ReplyToId):.*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            RegexOptions.Compiled | RegexOptions.Multiline);
+
+        var configDir = Path.Combine(RepoRoot(), "terraform", "application", "config");
+        foreach (var file in Directory.EnumerateFiles(configDir, "*.yml"))
+        {
+            var text = File.ReadAllText(file);
+            var looseCount = looseLineRegex.Matches(text).Count;
+            var harvestedCount = HarvestRegex.Matches(text).Count;
+
+            Assert.True(
+                looseCount == harvestedCount,
+                $"{RelativePath(file)}: {looseCount} line(s) look like a Notify template/reply-to " +
+                $"id but only {harvestedCount} were harvested — a line's shape isn't recognised by " +
+                "the harvest regex.");
+        }
     }
 
     [Fact]
@@ -127,14 +187,11 @@ public sealed class NotifyIdentifierLiteralGuardTests
     private static IEnumerable<string> HarvestConfiguredNotifyIds()
     {
         var configDir = Path.Combine(RepoRoot(), "terraform", "application", "config");
-        var harvestRegex = new Regex(
-            @"^Notify__\w*(TemplateId|ReplyToId):\s*([0-9a-fA-F-]{36})\s*$",
-            RegexOptions.Compiled | RegexOptions.Multiline);
 
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in Directory.EnumerateFiles(configDir, "*.yml"))
         {
-            foreach (Match match in harvestRegex.Matches(File.ReadAllText(file)))
+            foreach (Match match in HarvestRegex.Matches(File.ReadAllText(file)))
             {
                 ids.Add(match.Groups[2].Value);
             }

@@ -1,0 +1,35 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>
+/// Mints and redeems the opaque capabilities that go in an email's unsubscribe link.
+///
+/// The security shape mirrors the existing share tokens: 32 random bytes, base64url in the URL, only
+/// the SHA-256 hash stored, and a constant-time comparison on redemption. A database read can never
+/// reveal a live token.
+/// </summary>
+public interface ISubscriberTokenService
+{
+    /// <summary>
+    /// Mints a token and returns the plaintext, which is the only time it exists outside an inbox.
+    /// </summary>
+    Task<string> MintAsync(
+        Guid subscriberId,
+        SubscriberTokenScope scope,
+        Guid? pageNodeId = null,
+        Guid? mailingListId = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Resolves a token for the confirmation page without changing anything. Null for a token that
+    /// is unknown, revoked or expired — the caller must render one identical page for all three, so
+    /// a guess cannot be told apart from a genuine expired link.
+    /// </summary>
+    Task<UnsubscribeTarget?> DescribeAsync(string token, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Acts on a token. Returns false only when the token was never valid; a token that has already
+    /// been used returns true, because a mail client is entitled to fire the request twice and the
+    /// end state is the one that was asked for.
+    /// </summary>
+    Task<bool> RedeemAsync(string token, CancellationToken cancellationToken = default);
+}

@@ -23,15 +23,18 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 public sealed class NotificationsController : Controller
 {
     private readonly ISubscriptionService _subscriptions;
+    private readonly ISubscriberTokenService _tokens;
     private readonly IPageNodeService _pageNodes;
     private readonly ICurrentUserService _currentUser;
 
     public NotificationsController(
         ISubscriptionService subscriptions,
+        ISubscriberTokenService tokens,
         IPageNodeService pageNodes,
         ICurrentUserService currentUser)
     {
         _subscriptions = subscriptions;
+        _tokens = tokens;
         _pageNodes = pageNodes;
         _currentUser = currentUser;
     }
@@ -173,6 +176,60 @@ public sealed class NotificationsController : Controller
             ? "You were not signed up to anything."
             : "You have been unsubscribed from everything.";
         return RedirectToAction(nameof(Index));
+    }
+
+
+    // ── One-click unsubscribe (RFC 8058) ────────────────────────────────────
+    //
+    // These two are the only endpoints in the service reachable with no authentication, no cookie
+    // and no antiforgery token, and that is required rather than an oversight. The URL goes in the
+    // List-Unsubscribe header, and RFC 8058 says a mail provider acting on it must not be expected
+    // to hold a session, follow a redirect chain, or render a confirmation. Anything we demanded
+    // beyond the token would simply make the button fail silently in Gmail and Outlook.
+    //
+    // What makes that safe is the token: 256 bits, stored only as a hash, scoped to one subscriber
+    // and one target, and capable of exactly one thing — removing a subscription. It cannot read an
+    // address, reveal who the subscriber is, or change anything else.
+
+    /// <summary>
+    /// The human path. A person clicking the link in an email gets a page describing what they are
+    /// about to stop, with a POST form — because a GET must not mutate when a human is driving, and
+    /// mail clients and security scanners prefetch links.
+    /// </summary>
+    [HttpGet("unsubscribe/{token}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ConfirmUnsubscribe(string token, CancellationToken cancellationToken)
+    {
+        var target = await _tokens.DescribeAsync(token, cancellationToken);
+
+        // Unknown, revoked and expired all render the same page. Distinguishing them would turn this
+        // endpoint into an oracle for guessing valid tokens.
+        return View("~/Views/Notifications/Unsubscribe.cshtml", new UnsubscribeViewModel
+        {
+            Token = token,
+            Target = target
+        });
+    }
+
+    /// <summary>
+    /// The machine path, and the one the form above posts to. No antiforgery token: a mail provider
+    /// firing a List-Unsubscribe POST has no session to carry one, and requiring it would break
+    /// exactly the button this exists to support.
+    /// </summary>
+    [HttpPost("unsubscribe/{token}")]
+    [AllowAnonymous]
+    [IgnoreAntiforgeryToken]
+    public async Task<IActionResult> Unsubscribe(string token, CancellationToken cancellationToken)
+    {
+        var succeeded = await _tokens.RedeemAsync(token, cancellationToken);
+
+        // 200 either way, with the same page. A mail provider reads a non-2xx as "the unsubscribe
+        // failed" and may keep showing the button or flag the sender; and a token that has already
+        // been used is a success, because the end state is the one that was asked for.
+        return View("~/Views/Notifications/Unsubscribed.cshtml", new UnsubscribedViewModel
+        {
+            Succeeded = succeeded
+        });
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

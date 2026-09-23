@@ -1,0 +1,348 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The unsubscribe capability. These tokens are the one thing in the service that grants an action
+/// with no login, so the properties pinned here are the ones holding that up: the plaintext is never
+/// stored, an invalid token is indistinguishable from an expired one, and a scoped token can only
+/// remove the one thing it names.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly Guid _subscriberId = Guid.NewGuid();
+    private readonly List<Guid> _pageIds = [];
+    private readonly List<Guid> _listIds = [];
+
+    public async Task InitializeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = _subscriberId,
+            UserSub = $"dsi-{_subscriberId:N}",
+            EmailNormalised = $"{_subscriberId:N}@school.test",
+            Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.PageSubscriptions.Where(s => s.SubscriberId == _subscriberId).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(s => s.SubscriberId == _subscriberId).ExecuteDeleteAsync();
+        await ctx.SubscriberTokens.Where(t => t.SubscriberId == _subscriberId).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => s.Id == _subscriberId).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageIds.Contains(p.Id)).ExecuteDeleteAsync();
+    }
+
+    private SubscriberTokenService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
+
+    private async Task<Guid> SeedFollowedPageAsync(string title = "Followed page")
+    {
+        var id = Guid.NewGuid();
+        _pageIds.Add(id);
+        var slug = id.ToString("N")[..12];
+        await using var ctx = fixture.CreateContext();
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = id, Segment = slug, Path = $"tok-test-{slug}", Title = title,
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = _subscriberId, PageNodeId = id,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> SeedJoinedListAsync(string name = "KS4 updates")
+    {
+        var id = Guid.NewGuid();
+        _listIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = id, Key = $"tok-test-{id:N}"[..30], Name = name,
+            IsActive = true, CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = _subscriberId, MailingListId = id,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    // ── The token itself ────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task TheStoredValueIsNeverTheTokenThatGoesInTheUrl()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        var stored = await ctx.SubscriberTokens
+            .Where(t => t.SubscriberId == _subscriberId)
+            .Select(t => t.TokenHash)
+            .SingleAsync();
+
+        Assert.NotEqual(token, stored);
+        Assert.DoesNotContain(token, stored);
+        // SHA-256 as hex.
+        Assert.Equal(64, stored.Length);
+    }
+
+    [Fact]
+    public async Task TokensAreUrlSafeAndLongEnoughToBeUnguessable()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        // base64url of 32 bytes, unpadded: 43 characters, none of which need escaping in a URL.
+        Assert.Equal(43, token.Length);
+        Assert.DoesNotContain('+', token);
+        Assert.DoesNotContain('/', token);
+        Assert.DoesNotContain('=', token);
+    }
+
+    [Fact]
+    public async Task TwoMintedTokensDiffer()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var first = await sut.MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+        var second = await sut.MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        Assert.NotEqual(first, second);
+    }
+
+    // ── Describe ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Describe_NamesThePage()
+    {
+        var pageId = await SeedFollowedPageAsync("Exclusions guidance");
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+
+        var target = await Sut(ctx).DescribeAsync(token);
+
+        Assert.NotNull(target);
+        Assert.Equal("Exclusions guidance", target!.Description);
+        Assert.False(target.AlreadyUnsubscribed);
+    }
+
+    [Fact]
+    public async Task Describe_StillNamesAPageAnEditorHasDeleted()
+    {
+        var pageId = await SeedFollowedPageAsync("Deleted guidance");
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+
+        var node = await ctx.PageNodes.IgnoreQueryFilters().SingleAsync(p => p.Id == pageId);
+        node.DeletedDate = DateTime.UtcNow;
+        await ctx.SaveChangesAsync();
+
+        var target = await Sut(ctx).DescribeAsync(token);
+
+        Assert.Equal("Deleted guidance", target!.Description);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("not-a-real-token")]
+    public async Task Describe_ForAnythingInvalid_ReturnsNull(string rubbish)
+    {
+        // The caller renders one page for null, so unknown, revoked and expired are
+        // indistinguishable to whoever is guessing.
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).DescribeAsync(rubbish));
+    }
+
+    [Fact]
+    public async Task Describe_ForARevokedToken_ReturnsNull()
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        var row = await ctx.SubscriberTokens.SingleAsync(t => t.SubscriberId == _subscriberId);
+        row.RevokedAtUtc = DateTime.UtcNow;
+        await ctx.SaveChangesAsync();
+
+        Assert.Null(await Sut(ctx).DescribeAsync(token));
+    }
+
+    [Fact]
+    public async Task Describe_ForAnExpiredToken_ReturnsNull()
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        var row = await ctx.SubscriberTokens.SingleAsync(t => t.SubscriberId == _subscriberId);
+        row.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(-1);
+        await ctx.SaveChangesAsync();
+
+        Assert.Null(await Sut(ctx).DescribeAsync(token));
+    }
+
+    // ── Redeem ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Redeem_ForAPageScope_RemovesOnlyThatPage()
+    {
+        var dropped = await SeedFollowedPageAsync("Dropped");
+        var kept = await SeedFollowedPageAsync("Kept");
+        var listId = await SeedJoinedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: dropped);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == dropped));
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == kept));
+        Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.MailingListId == listId));
+    }
+
+    [Fact]
+    public async Task Redeem_ForAListScope_RemovesOnlyThatList()
+    {
+        var pageId = await SeedFollowedPageAsync();
+        var listId = await SeedJoinedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribeList, mailingListId: listId);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.False(await ctx.ListSubscriptions.AnyAsync(s => s.MailingListId == listId));
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == pageId));
+    }
+
+    [Fact]
+    public async Task Redeem_ForAnAllScope_RemovesEverything_ButKeepsTheSubscriber()
+    {
+        await SeedFollowedPageAsync();
+        await SeedJoinedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId));
+        Assert.False(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId));
+        Assert.True(await ctx.Subscribers.AnyAsync(s => s.Id == _subscriberId));
+    }
+
+    [Fact]
+    public async Task Redeem_Twice_StillSucceeds()
+    {
+        // A mail client acting on List-Unsubscribe may fire the request more than once. Telling
+        // somebody their unsubscribe link is invalid immediately after they used it is the failure
+        // GOV.UK Notify's terms exist to prevent.
+        await SeedFollowedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+        var sut = Sut(ctx);
+
+        Assert.True(await sut.RedeemAsync(token));
+        Assert.True(await sut.RedeemAsync(token));
+    }
+
+    [Fact]
+    public async Task Redeem_StampsUsedAtOnce_AndDescribeThenSaysAlreadyUnsubscribed()
+    {
+        await SeedFollowedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+        var sut = Sut(ctx);
+
+        await sut.RedeemAsync(token);
+        var firstStamp = await ctx.SubscriberTokens
+            .Where(t => t.SubscriberId == _subscriberId).Select(t => t.UsedAtUtc).SingleAsync();
+        await sut.RedeemAsync(token);
+        var secondStamp = await ctx.SubscriberTokens
+            .Where(t => t.SubscriberId == _subscriberId).Select(t => t.UsedAtUtc).SingleAsync();
+
+        Assert.NotNull(firstStamp);
+        // The first use is the one recorded; a replay must not move the timestamp.
+        Assert.Equal(firstStamp, secondStamp);
+
+        var target = await sut.DescribeAsync(token);
+        Assert.True(target!.AlreadyUnsubscribed);
+    }
+
+    [Fact]
+    public async Task Redeem_ForAnUnknownToken_ReturnsFalseAndChangesNothing()
+    {
+        var pageId = await SeedFollowedPageAsync();
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).RedeemAsync("not-a-real-token"));
+
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == pageId));
+    }
+
+    [Fact]
+    public async Task Redeem_CannotTouchAnotherSubscribersRows()
+    {
+        // The token names its own subscriber; there is no parameter to point it elsewhere. This pins
+        // that a page-scoped token removes the subscription of its own subscriber only.
+        var pageId = await SeedFollowedPageAsync();
+        var otherId = Guid.NewGuid();
+
+        await using var seed = fixture.CreateContext();
+        seed.Subscribers.Add(new Subscriber
+        {
+            Id = otherId, UserSub = $"dsi-other-{otherId:N}",
+            EmailNormalised = $"{otherId:N}@school.test", Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        seed.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = otherId, PageNodeId = pageId,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await seed.SaveChangesAsync();
+
+        try
+        {
+            await using var ctx = fixture.CreateContext();
+            var token = await Sut(ctx).MintAsync(
+                _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+
+            Assert.True(await Sut(ctx).RedeemAsync(token));
+
+            Assert.True(await ctx.PageSubscriptions
+                .AnyAsync(s => s.SubscriberId == otherId && s.PageNodeId == pageId));
+            Assert.False(await ctx.PageSubscriptions
+                .AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
+        }
+        finally
+        {
+            await using var cleanup = fixture.CreateContext();
+            await cleanup.PageSubscriptions.Where(s => s.SubscriberId == otherId).ExecuteDeleteAsync();
+            await cleanup.Subscribers.Where(s => s.Id == otherId).ExecuteDeleteAsync();
+        }
+    }
+}

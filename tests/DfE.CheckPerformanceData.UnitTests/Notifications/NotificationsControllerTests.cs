@@ -21,6 +21,7 @@ public class NotificationsControllerTests
     private const string UserSub = "dsi-caller";
 
     private readonly ISubscriptionService _subscriptions = Substitute.For<ISubscriptionService>();
+    private readonly ISubscriberTokenService _tokens = Substitute.For<ISubscriberTokenService>();
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
 
@@ -31,7 +32,7 @@ public class NotificationsControllerTests
         _currentUser.OrganisationName.Returns("Test School");
         _currentUser.Ukprn.Returns("10001234");
 
-        var controller = new NotificationsController(_subscriptions, _pageNodes, _currentUser);
+        var controller = new NotificationsController(_subscriptions, _tokens, _pageNodes, _currentUser);
         var httpContext = new DefaultHttpContext();
         if (signedIn)
         {
@@ -162,6 +163,73 @@ public class NotificationsControllerTests
         var result = await Sut().JoinList("a-list", "/guidance/ks4", CancellationToken.None);
 
         Assert.Equal("/guidance/ks4", Assert.IsType<RedirectResult>(result).Url);
+    }
+
+
+    // ── One-click unsubscribe (RFC 8058) ────────────────────────────────────
+
+    [Fact]
+    public void TheOneClickUnsubscribePost_IsAnonymousAndSkipsAntiforgery()
+    {
+        // Required by RFC 8058, not an oversight: a mail provider firing List-Unsubscribe holds no
+        // session and cannot carry an antiforgery token. Demanding either would make the button fail
+        // silently in Gmail and Outlook. A regression here would be invisible until senders complained.
+        var method = typeof(NotificationsController).GetMethod(nameof(NotificationsController.Unsubscribe));
+        Assert.NotNull(method);
+        Assert.NotNull(method!.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>());
+        Assert.NotNull(method.GetCustomAttribute<IgnoreAntiforgeryTokenAttribute>());
+        Assert.Null(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+
+    [Fact]
+    public void TheUnsubscribeConfirmationGet_IsAnonymous()
+    {
+        var method = typeof(NotificationsController).GetMethod(nameof(NotificationsController.ConfirmUnsubscribe));
+        Assert.NotNull(method);
+        Assert.NotNull(method!.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>());
+    }
+
+    [Fact]
+    public async Task ConfirmUnsubscribe_DoesNotMutate()
+    {
+        // Mail clients and security scanners prefetch links in messages, so the GET has to be inert.
+        _tokens.DescribeAsync("tok", Arg.Any<CancellationToken>()).Returns(new UnsubscribeTarget
+        {
+            Scope = SubscriberTokenScope.UnsubscribeAll, Description = "all email notifications"
+        });
+
+        await Sut(signedIn: false).ConfirmUnsubscribe("tok", CancellationToken.None);
+
+        await _tokens.DidNotReceiveWithAnyArgs().RedeemAsync(default!, default);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unsubscribe_Always200s_SoAMailProviderDoesNotReadItAsAFailure(bool valid)
+    {
+        // A non-2xx tells a mail provider the unsubscribe failed; it may keep showing the button or
+        // flag the sender. An invalid token is reported in the page, not the status code.
+        _tokens.RedeemAsync("tok", Arg.Any<CancellationToken>()).Returns(valid);
+
+        var result = await Sut(signedIn: false).Unsubscribe("tok", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal(valid, Assert.IsType<UnsubscribedViewModel>(view.Model).Succeeded);
+        Assert.Null(view.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConfirmUnsubscribe_ForAnUnknownToken_RendersTheSamePageAsAnExpiredOne()
+    {
+        // Distinguishing them would make the endpoint an oracle for guessing valid tokens.
+        _tokens.DescribeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns((UnsubscribeTarget?)null);
+
+        var result = await Sut(signedIn: false).ConfirmUnsubscribe("nonsense", CancellationToken.None);
+
+        var model = Assert.IsType<UnsubscribeViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.Target);
     }
 
     // ── Antiforgery ─────────────────────────────────────────────────────────

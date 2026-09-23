@@ -1,0 +1,191 @@
+using System.Security.Cryptography;
+using System.Text;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+// Mints and redeems the unsubscribe capabilities that travel in emails.
+//
+// The design is lifted deliberately from ShareTokenService, because the threat is the same: an
+// opaque string in a URL that grants an action without a login.
+//
+//  - 32 bytes (256 bits) from RandomNumberGenerator, base64url encoded. Not a Guid, not a sequence.
+//  - Only the SHA-256 hash is stored, so a database read cannot reveal a live token.
+//  - Redemption compares with CryptographicOperations.FixedTimeEquals, so a timing side channel
+//    cannot leak how many leading bytes of a guess were right.
+//
+// One deliberate difference from share tokens: an unsubscribe token is not single-use. A mail client
+// acting on List-Unsubscribe may fire the request more than once, and the second attempt has to
+// report success — telling somebody their unsubscribe link is invalid immediately after they used it
+// is the failure mode GOV.UK Notify's terms exist to prevent.
+public sealed class SubscriberTokenService : ISubscriberTokenService
+{
+    private const int TokenByteLength = 32;
+
+    private readonly IPortalDbContext _dbContext;
+
+    public SubscriberTokenService(IPortalDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
+    public async Task<string> MintAsync(
+        Guid subscriberId,
+        SubscriberTokenScope scope,
+        Guid? pageNodeId = null,
+        Guid? mailingListId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var token = Base64UrlEncode(RandomNumberGenerator.GetBytes(TokenByteLength));
+
+        _dbContext.SubscriberTokens.Add(new SubscriberToken
+        {
+            Id = Guid.NewGuid(),
+            SubscriberId = subscriberId,
+            TokenHash = Hash(token),
+            Scope = scope.ToString(),
+            PageNodeId = pageNodeId,
+            MailingListId = mailingListId,
+            CreatedAtUtc = DateTime.UtcNow,
+            // No expiry. An email lives in an inbox indefinitely and its unsubscribe link has to
+            // keep working for as long as the email exists.
+            ExpiresAtUtc = null
+        });
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        // The plaintext is returned once here and never persisted.
+        return token;
+    }
+
+    public async Task<UnsubscribeTarget?> DescribeAsync(
+        string token, CancellationToken cancellationToken = default)
+    {
+        var row = await FindAsync(token, cancellationToken);
+        if (row is null) return null;
+
+        var scope = ParseScope(row.Scope);
+        return new UnsubscribeTarget
+        {
+            Scope = scope,
+            Description = await DescribeTargetAsync(scope, row, cancellationToken),
+            AlreadyUnsubscribed = row.UsedAtUtc is not null
+        };
+    }
+
+    public async Task<bool> RedeemAsync(string token, CancellationToken cancellationToken = default)
+    {
+        var row = await FindAsync(token, cancellationToken);
+        if (row is null) return false;
+
+        switch (ParseScope(row.Scope))
+        {
+            case SubscriberTokenScope.UnsubscribePage when row.PageNodeId is { } pageId:
+                await _dbContext.PageSubscriptions
+                    .Where(s => s.SubscriberId == row.SubscriberId && s.PageNodeId == pageId)
+                    .ExecuteDeleteAsync(cancellationToken);
+                break;
+
+            case SubscriberTokenScope.UnsubscribeList when row.MailingListId is { } listId:
+                await _dbContext.ListSubscriptions
+                    .Where(s => s.SubscriberId == row.SubscriberId && s.MailingListId == listId)
+                    .ExecuteDeleteAsync(cancellationToken);
+                break;
+
+            case SubscriberTokenScope.UnsubscribeAll:
+                await _dbContext.PageSubscriptions
+                    .Where(s => s.SubscriberId == row.SubscriberId)
+                    .ExecuteDeleteAsync(cancellationToken);
+                await _dbContext.ListSubscriptions
+                    .Where(s => s.SubscriberId == row.SubscriberId)
+                    .ExecuteDeleteAsync(cancellationToken);
+                break;
+
+            default:
+                // A targeted scope with no target: the row is malformed rather than the request
+                // being wrong. Marked used so it stops being retried, and reported as success so the
+                // person is not told their link is broken.
+                break;
+        }
+
+        // Stamped, not deleted. The row is what lets a second firing of the same List-Unsubscribe
+        // request answer "already done" instead of "no longer valid".
+        row.UsedAtUtc ??= DateTime.UtcNow;
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    // ── Internals ───────────────────────────────────────────────────────────
+
+    private async Task<SubscriberToken?> FindAsync(string token, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return null;
+
+        var hash = Hash(token);
+
+        // The hash column is unique, so this is a single index seek. The constant-time comparison
+        // below is belt and braces over that: the lookup already cannot be probed byte by byte, but
+        // the comparison costs nothing and keeps the pattern identical to the share-token path.
+        var candidate = await _dbContext.SubscriberTokens
+            .SingleOrDefaultAsync(t => t.TokenHash == hash, cancellationToken);
+
+        if (candidate is null || candidate.RevokedAtUtc is not null) return null;
+
+        if (candidate.ExpiresAtUtc is { } expiry && expiry <= DateTime.UtcNow) return null;
+
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(candidate.TokenHash), Encoding.UTF8.GetBytes(hash))
+            ? candidate
+            : null;
+    }
+
+    private async Task<string> DescribeTargetAsync(
+        SubscriberTokenScope scope, SubscriberToken row, CancellationToken cancellationToken)
+    {
+        switch (scope)
+        {
+            case SubscriberTokenScope.UnsubscribePage when row.PageNodeId is { } pageId:
+            {
+                // IgnoreQueryFilters: an editor may have deleted the page since the email went out,
+                // and "a page that no longer exists" is still a truthful thing to name.
+                var title = await _dbContext.PageNodes
+                    .IgnoreQueryFilters()
+                    .Where(p => p.Id == pageId)
+                    .Select(p => p.Title)
+                    .SingleOrDefaultAsync(cancellationToken);
+                return string.IsNullOrWhiteSpace(title) ? "a page you were following" : title;
+            }
+
+            case SubscriberTokenScope.UnsubscribeList when row.MailingListId is { } listId:
+            {
+                var name = await _dbContext.MailingLists
+                    .Where(l => l.Id == listId)
+                    .Select(l => l.Name)
+                    .SingleOrDefaultAsync(cancellationToken);
+                return string.IsNullOrWhiteSpace(name) ? "a mailing list you joined" : name;
+            }
+
+            case SubscriberTokenScope.UnsubscribeAll:
+                return "all email notifications";
+
+            default:
+                return "these emails";
+        }
+    }
+
+    // Persisted as a name, so an unknown value means a row written by a newer build. Treated as
+    // "stop everything", which is the safe reading of an unsubscribe request we cannot parse.
+    private static SubscriberTokenScope ParseScope(string stored) =>
+        Enum.TryParse<SubscriberTokenScope>(stored, ignoreCase: true, out var scope)
+            ? scope
+            : SubscriberTokenScope.UnsubscribeAll;
+
+    private static string Hash(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    private static string Base64UrlEncode(byte[] bytes) =>
+        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}

@@ -1,0 +1,47 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.UnsubscribeViewModel
+@{
+    ViewData["Title"] = "Stop these emails";
+}
+@*
+    Reached from the unsubscribe link in an email, by a person. The action itself is a POST: a GET
+    must not mutate when a human is driving, and mail clients and security scanners routinely
+    prefetch links in messages.
+*@
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        @if (Model.Target is null)
+        {
+            @* One page for unknown, revoked and expired alike. Telling them apart would make this
+               endpoint an oracle for guessing valid tokens. *@
+            <h1 class="govuk-heading-xl">This link is no longer valid</h1>
+            <p class="govuk-body">
+                The unsubscribe link you used has expired or is not recognised.
+            </p>
+            <p class="govuk-body">
+                If you are signed in you can manage your email notifications at
+                <a class="govuk-link" href="/notifications">your notification settings</a>.
+            </p>
+        }
+        else if (Model.Target.AlreadyUnsubscribed)
+        {
+            <h1 class="govuk-heading-xl">You have already unsubscribed</h1>
+            <p class="govuk-body">
+                You are no longer getting emails about <strong>@Model.Target.Description</strong>.
+            </p>
+        }
+        else
+        {
+            <h1 class="govuk-heading-xl">Stop these emails</h1>
+            <p class="govuk-body">
+                You will stop getting emails about <strong>@Model.Target.Description</strong>.
+            </p>
+            <form method="post" action="/notifications/unsubscribe/@Model.Token">
+                @* No antiforgery token by design — see the controller. The same URL has to accept a
+                   POST from a mail provider that holds no session. *@
+                <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button">
+                    Unsubscribe
+                </button>
+            </form>
+        }
+    </div>
+</div>

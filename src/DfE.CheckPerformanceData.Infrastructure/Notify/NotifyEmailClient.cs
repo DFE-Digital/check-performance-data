@@ -42,6 +42,17 @@ public sealed class NotifyEmailClient : INotifyEmailClient
         return ToSendResult(response);
     }
 
+    public async Task<NotifyPreviewResult> GeneratePreviewAsync(
+        string templateId, Dictionary<string, object> personalisation)
+    {
+        var response = await _inner.GenerateTemplatePreviewAsync(templateId, personalisation);
+
+        // GovukNotify 8.1.0's TemplatePreviewResponse carries only subject and body — no rendered
+        // HTML field exists on this SDK version. Html stays null; the preview view falls back to
+        // its Markdown pane when that happens.
+        return new NotifyPreviewResult { Subject = response.subject, Body = response.body, Html = null };
+    }
+
     // The SDK's response exposes public fields with no null guards, and its own Equals override
     // dereferences content unconditionally. The email has already been accepted by the time we get
     // here, so a thin response must map to nulls rather than throw and make a successful send look

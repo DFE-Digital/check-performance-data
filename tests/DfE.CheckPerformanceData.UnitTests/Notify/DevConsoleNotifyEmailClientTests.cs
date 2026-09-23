@@ -140,4 +140,16 @@ public sealed class DevConsoleNotifyEmailClientTests
             Arg.Any<Exception>(),
             Arg.Any<Func<object, Exception?, string>>());
     }
+
+    [Fact]
+    public async Task GeneratePreviewAsync_EchoesSubjectAndBody_WithNoHtml()
+    {
+        var result = await _sut.GeneratePreviewAsync(
+            "template-id",
+            new Dictionary<string, object> { ["subject"] = "Hello", ["body"] = "World" });
+
+        Assert.Equal("Hello", result.Subject);
+        Assert.Equal("World", result.Body);
+        Assert.Null(result.Html);
+    }
 }

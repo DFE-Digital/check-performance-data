@@ -125,4 +125,45 @@ public class NotifyEmailClientTests
         Assert.Null(result.RenderedSubject);
         Assert.Null(result.SanitisedContent);
     }
+
+    // ── GeneratePreviewAsync ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task Preview_ForwardsTemplateAndPersonalisation()
+    {
+        _sdk.GenerateTemplatePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
+            .Returns(new TemplatePreviewResponse { subject = "s", body = "b" });
+
+        var personalisation = new Dictionary<string, object> { ["subject"] = "Hello" };
+        await Sut().GeneratePreviewAsync("template-abc", personalisation);
+
+        await _sdk.Received(1).GenerateTemplatePreviewAsync("template-abc", personalisation);
+    }
+
+    [Fact]
+    public async Task Preview_MapsSubjectBodyAndHtml()
+    {
+        _sdk.GenerateTemplatePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
+            .Returns(new TemplatePreviewResponse { subject = "Rendered subject", body = "Rendered body" });
+
+        var result = await Sut().GeneratePreviewAsync("template-abc", []);
+
+        Assert.Equal("Rendered subject", result.Subject);
+        Assert.Equal("Rendered body", result.Body);
+        // This SDK version's TemplatePreviewResponse carries no rendered-HTML field.
+        Assert.Null(result.Html);
+    }
+
+    [Fact]
+    public async Task Preview_AThinResponse_MapsToNulls()
+    {
+        _sdk.GenerateTemplatePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
+            .Returns(new TemplatePreviewResponse());
+
+        var result = await Sut().GeneratePreviewAsync("template-abc", []);
+
+        Assert.Null(result.Subject);
+        Assert.Null(result.Body);
+        Assert.Null(result.Html);
+    }
 }

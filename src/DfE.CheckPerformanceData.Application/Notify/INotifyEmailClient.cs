@@ -36,4 +36,12 @@ public interface INotifyEmailClient
         string? emailReplyToId = null,
         string? oneClickUnsubscribeUrl = null,
         IReadOnlyList<string>? sanitiseContentFor = null);
+
+    /// <summary>
+    /// Asks GOV.UK Notify to render a template with the given personalisation, without sending
+    /// anything. What the email-template admin area's preview pane uses so an administrator sees
+    /// the same rendering Notify would actually produce.
+    /// </summary>
+    Task<NotifyPreviewResult> GeneratePreviewAsync(
+        string templateId, Dictionary<string, object> personalisation);
 }

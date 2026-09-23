@@ -69,6 +69,24 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
         });
     }
 
+    public Task<NotifyPreviewResult> GeneratePreviewAsync(
+        string templateId, Dictionary<string, object> personalisation)
+    {
+        personalisation.TryGetValue("subject", out var subject);
+        personalisation.TryGetValue("body", out var body);
+
+        _logger.LogDebug(
+            "[Notify:Fake] Preview requested for template {TemplateId}; echoing subject/body with no HTML.",
+            string.IsNullOrWhiteSpace(templateId) ? "(none)" : templateId);
+
+        return Task.FromResult(new NotifyPreviewResult
+        {
+            Subject = subject as string,
+            Body = body as string,
+            Html = null
+        });
+    }
+
     private static string DomainOnly(string email)
     {
         // A malformed address (no "@" at all, or one right at the end) must not fall back to a

@@ -19,6 +19,10 @@ public static class NotificationExtensions
 
         services.AddScoped<IEmailLinkGenerator, Notify.EmailLinkGenerator>();
 
+        // The email-template admin area's preview pane. Web only — the worker never previews
+        // anything, it only sends. AddMemoryCache is already registered by Persistence.
+        services.AddScoped<IEmailTemplatePreviewService, DfE.CheckPerformanceData.Infrastructure.Notify.NotifyTemplatePreviewService>();
+
         // The notifications module's own mail (confirmations, page-change notices) is registered by
         // AddNotifyService, alongside the INotifyEmailClient it depends on — so no host can resolve
         // one without the other. Separate from INotifyService, which carries the six transactional

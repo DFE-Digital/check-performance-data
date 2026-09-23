@@ -46,6 +46,15 @@ public interface IEmailTemplateService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Renders one version by its own id. What the outbox uses: a send records the version it was
+    /// authorised against, so a reword part-way through a fan-out cannot give half the audience
+    /// different words. Null when the version no longer exists.
+    /// </summary>
+    Task<RenderedTemplate?> RenderVersionByIdAsync(
+        Guid versionId, IReadOnlyDictionary<string, string?> values,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Placeholders in <paramref name="body"/> or <paramref name="subject"/> that nothing will
     /// ever supply. Empty means the template is safe to publish.
     /// </summary>

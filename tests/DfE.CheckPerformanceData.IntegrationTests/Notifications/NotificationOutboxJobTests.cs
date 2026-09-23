@@ -1,0 +1,264 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.PageTree;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The drain, end to end: a queued send becomes real emails with working unsubscribe links, and
+/// the rows record what happened. This is the only test that exercises the whole module in one
+/// pass, so it is also where the properties that only emerge in combination are pinned.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly Guid _pageId = Guid.NewGuid();
+    private readonly Guid _templateId = Guid.NewGuid();
+    private readonly List<Guid> _subscriberIds = [];
+    private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
+    private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
+
+    public async Task InitializeAsync()
+    {
+        var slug = _pageId.ToString("N")[..12];
+        await using var ctx = fixture.CreateContext();
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = _pageId, Segment = slug, Path = $"job-{slug}", Title = "Exclusions guidance",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        ctx.EmailTemplates.Add(new EmailTemplate
+        {
+            Id = _templateId, Key = IPagePublishNotifier.PageChangedTemplateKey, Name = "Page changed",
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        _pageNodes.GetNodeByIdAsync(_pageId).Returns(new PageNodeDto
+        {
+            Id = _pageId, Segment = slug, Path = $"job-{slug}",
+            Title = "Exclusions guidance", PageType = "content"
+        });
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = true, MessageId = "notify-abc" });
+    }
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sendIds = await ctx.NotificationSends
+            .Where(s => s.PageNodeId == _pageId).Select(s => s.Id).ToListAsync();
+        await ctx.NotificationSendRecipients
+            .Where(r => sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.EmailTemplateVersions.Where(v => v.EmailTemplateId == _templateId).ExecuteDeleteAsync();
+        await ctx.EmailTemplates.Where(t => t.Id == _templateId).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+    }
+
+    // A minimal container holding exactly what the job resolves, so the drain is exercised through
+    // its real entry point rather than by calling its internals.
+    private ServiceProvider BuildServices()
+    {
+        var services = new ServiceCollection();
+        services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
+            _ => fixture.CreateContext());
+        services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.IPortalDbContext>(
+            sp => sp.GetRequiredService<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>());
+        services.AddScoped<INotificationOutbox, NotificationOutbox>();
+        services.AddScoped<IEmailTemplateService, EmailTemplateService>();
+        services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
+        services.AddSingleton(_mailer);
+        services.AddSingleton(_pageNodes);
+        services.AddSingleton<ILogger<NotificationOutboxJob>>(_ => NullLogger<NotificationOutboxJob>.Instance);
+        return services.BuildServiceProvider();
+    }
+
+    private async Task<Guid> SeedSendAsync(int watchers = 2)
+    {
+        await using var ctx = fixture.CreateContext();
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(_templateId, "admin");
+        await templates.SaveDraftAsync(
+            _templateId, "((page title)) has changed", "We updated ((page title)).", "admin");
+        await templates.PublishDraftAsync(_templateId, "admin");
+
+        for (var i = 0; i < watchers; i++)
+        {
+            var id = Guid.NewGuid();
+            _subscriberIds.Add(id);
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = $"{id:N}@school.test",
+                Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = id, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+            });
+        }
+        await ctx.SaveChangesAsync();
+
+        var versionId = await ctx.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == _templateId && v.IsPublished)
+            .Select(v => v.Id).SingleAsync();
+
+        var sendId = await new NotificationOutbox(ctx).EnqueuePageChangeAsync(
+            _pageId, "Exclusions guidance has changed", versionId, "editor");
+
+        return sendId!.Value;
+    }
+
+    [Fact]
+    public async Task ADrainSendsOneEmailPerRecipient_AndMarksThemSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+        await using var services = BuildServices();
+
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(2, processed);
+        await _mailer.Received(2).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(2, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent"));
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task TheRenderedSubjectAndBodyComeFromTheTemplate()
+    {
+        await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(),
+            "Exclusions guidance has changed",
+            "We updated Exclusions guidance.",
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EveryEmailCarriesAWorkingUnsubscribeLinkScopedToThatPerson()
+    {
+        // The property GOV.UK Notify's terms actually require: the List-Unsubscribe link has to
+        // unsubscribe the person who received the email, from the thing they followed.
+        await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var call = _mailer.ReceivedCalls()
+            .Single(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync));
+        var unsubscribeUrl = (string?)call.GetArguments()[3];
+
+        Assert.NotNull(unsubscribeUrl);
+        Assert.StartsWith("/notifications/unsubscribe/", unsubscribeUrl);
+
+        // It genuinely works, and it removes the right subscription.
+        var token = unsubscribeUrl!.Split('/').Last();
+        await using var ctx = fixture.CreateContext();
+        Assert.True(await new SubscriberTokenService(ctx).RedeemAsync(token));
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(
+            s => s.PageNodeId == _pageId && _subscriberIds.Contains(s.SubscriberId)));
+    }
+
+    [Fact]
+    public async Task TheSendIdTravelsAsTheClientReference()
+    {
+        // What makes reconciling delivery statuses cost one Notify call per 250 recipients rather
+        // than one per recipient.
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(),
+            sendId.ToString(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ANonRetryableRejectionParksTheRecipient()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome
+            {
+                Succeeded = false, Error = "400 ValidationError", Retryable = false
+            });
+
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Failed", row.Status);
+        // Not left pending for a retry that would fail identically.
+        Assert.Null(row.NextAttemptAtUtc);
+    }
+
+    [Fact]
+    public async Task ARetryableFailureLeavesTheRecipientForAnotherPass()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = "503", Retryable = true });
+
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Pending", row.Status);
+        Assert.NotNull(row.NextAttemptAtUtc);
+    }
+
+    [Fact]
+    public async Task ADrainWithAnEmptyOutboxDoesNothing()
+    {
+        await using var services = BuildServices();
+
+        Assert.Equal(0, await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None));
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task ASecondDrainSendsNothingMore()
+    {
+        // Idempotence at the level that matters: running the loop twice must not email anybody
+        // twice, which is what the claim's status transition buys.
+        await SeedSendAsync(watchers: 2);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        _mailer.ClearReceivedCalls();
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+}

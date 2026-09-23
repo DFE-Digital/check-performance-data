@@ -1,13 +1,17 @@
 using DfE.CheckPerformanceData.Application.Analytics;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Observability;
 using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure;
+using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Infrastructure.Queue;
 using DfE.CheckPerformanceData.Persistence.Analytics;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Persistence.Observability;
 using DfE.CheckPerformanceData.Persistence.Repositories;
 using DfE.CheckPerformanceData.RulesEngineWorker;
@@ -67,6 +71,17 @@ try
     builder.Services.AddInfrastructureDependencies(builder.Configuration);
     builder.Services.AddNotifyService(builder.Configuration);
 
+    // The notification module's own services. Registered explicitly for the same reason as the
+    // analytics sinks above — the worker opts out of the shared persistence bundle, so anything it
+    // needs from that layer is named here rather than arriving by accident.
+    builder.Services.AddScoped<IEmailTemplateService, EmailTemplateService>();
+    builder.Services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
+    builder.Services.AddScoped<INotificationOutbox, NotificationOutbox>();
+    builder.Services.AddScoped<ISubscriptionReader, SubscriptionReader>();
+    builder.Services.AddScoped<IPageNodeService, PageNodeService>();
+    builder.Services.AddScoped<IPageNodeRepository, PageNodeRepository>();
+    builder.Services.AddScoped<INotificationMailer, NotificationMailer>();
+
     // When Zendesk:UseFake is set the real Zendesk service is replaced with a fake that captures
     // "created" tickets into the shared dev outbox table, so the rules-engine pipeline can be
     // driven and observed without a real Zendesk. The flag defaults to true so a fresh dev or test
@@ -101,6 +116,15 @@ try
         new ContentStagingSessionRetentionJob(
             sp.GetRequiredService<IServiceScopeFactory>(),
             sp.GetRequiredService<ILogger<ContentStagingSessionRetentionJob>>()));
+
+    // Drains the notification outbox. Lives here rather than in the web app: a fan-out in a
+    // request-serving process competes with requests for threads and dies with the pod, whereas
+    // this loop's only job is to empty a table and a restart resumes from the rows. Both worker
+    // replicas run it safely — the claim is FOR UPDATE SKIP LOCKED.
+    builder.Services.AddHostedService(sp =>
+        new NotificationOutboxJob(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetRequiredService<ILogger<NotificationOutboxJob>>()));
 
     builder.Services.AddWorkerHealthChecks();
 

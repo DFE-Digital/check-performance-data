@@ -1,0 +1,189 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
+
+/// <summary>
+/// Drains the notification outbox: claims a batch of pending recipients, renders each one's email
+/// from the template version recorded on the send, and hands it to GOV.UK Notify.
+///
+/// Runs in the worker rather than the web app deliberately. A fan-out that lives in a request-
+/// serving process competes with requests for threads and dies with the pod; here it is a
+/// background loop whose only job is to drain a table, and a restart resumes from the rows rather
+/// than losing them.
+///
+/// Both production replicas run this loop. That is safe because the claim is a single
+/// FOR UPDATE SKIP LOCKED statement — see NotificationOutbox — so each worker takes a disjoint
+/// batch and neither waits on the other. It is also why the batch size is modest: two workers at
+/// this rate stay well inside Notify's 3,000-per-minute ceiling.
+///
+/// Mirrors the retention jobs' two-overload shape (an IServiceProvider entry point forwarding to a
+/// directly-injected overload) so the drain can be tested without spinning a DI container.
+/// </summary>
+public sealed class NotificationOutboxJob : BackgroundService
+{
+    // Idle cadence. A send enqueued just after a tick waits at most this long, which is well inside
+    // what anybody expects of "you will get an email when this page changes".
+    private static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(30);
+
+    // When a batch comes back full there is more waiting, so the next pass follows immediately
+    // rather than sleeping through a backlog.
+    private static readonly TimeSpan BusyInterval = TimeSpan.FromSeconds(1);
+
+    private const int BatchSize = 50;
+
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<NotificationOutboxJob> _logger;
+    private readonly TimeSpan? _intervalOverride;
+
+    public NotificationOutboxJob(
+        IServiceScopeFactory scopeFactory,
+        ILogger<NotificationOutboxJob> logger,
+        TimeSpan? interval = null)
+    {
+        _scopeFactory = scopeFactory;
+        _logger = logger;
+        _intervalOverride = interval;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            var interval = _intervalOverride ?? IdleInterval;
+
+            try
+            {
+                await using var scope = _scopeFactory.CreateAsyncScope();
+                var drained = await RunOnceAsync(scope.ServiceProvider, stoppingToken);
+
+                if (_intervalOverride is null && drained >= BatchSize)
+                    interval = BusyInterval;
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                // Never let a bad pass kill the loop: the rows are still in the table and the next
+                // tick will try again. A crash here would stop every notification in the service
+                // until somebody noticed the pod had gone quiet.
+                _logger.LogError(ex, "Notification outbox drain failed; will retry on the next tick.");
+            }
+
+            try
+            {
+                await Task.Delay(interval, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>One pass. Returns how many recipients were processed.</summary>
+    public static async Task<int> RunOnceAsync(
+        IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var outbox = services.GetRequiredService<INotificationOutbox>();
+        var templates = services.GetRequiredService<IEmailTemplateService>();
+        var tokens = services.GetRequiredService<ISubscriberTokenService>();
+        var mailer = services.GetRequiredService<INotificationMailer>();
+        var pages = services.GetRequiredService<Application.PageTree.IPageNodeService>();
+        var logger = services.GetRequiredService<ILogger<NotificationOutboxJob>>();
+
+        var claimed = await outbox.ClaimAsync(BatchSize, cancellationToken);
+        if (claimed.Count == 0) return 0;
+
+        foreach (var recipient in claimed)
+        {
+            if (cancellationToken.IsCancellationRequested) break;
+
+            try
+            {
+                await SendOneAsync(recipient, outbox, templates, tokens, mailer, pages, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // A row that throws unexpectedly is backed off rather than left Sending forever,
+                // so one poisonous recipient cannot stall the send it belongs to.
+                logger.LogError(ex, "Unexpected failure sending a notification; it will be retried.");
+                await outbox.MarkFailedAsync(
+                    recipient.RecipientId, ex.Message, retryable: true, cancellationToken);
+            }
+        }
+
+        return claimed.Count;
+    }
+
+    private static async Task SendOneAsync(
+        ClaimedRecipient recipient,
+        INotificationOutbox outbox,
+        IEmailTemplateService templates,
+        ISubscriberTokenService tokens,
+        INotificationMailer mailer,
+        Application.PageTree.IPageNodeService pages,
+        CancellationToken cancellationToken)
+    {
+        if (recipient.EmailTemplateVersionId is null || recipient.PageNodeId is null)
+        {
+            await outbox.MarkSkippedAsync(recipient.RecipientId, "NoTemplate", cancellationToken);
+            return;
+        }
+
+        // IgnoreQueryFilters is not available through the service, so a page deleted between
+        // enqueue and drain comes back null. Skipped rather than failed: there is nothing wrong
+        // with the send, the thing it was about has gone.
+        var page = await pages.GetNodeByIdAsync(recipient.PageNodeId.Value);
+        if (page is null)
+        {
+            await outbox.MarkSkippedAsync(recipient.RecipientId, "PageRemoved", cancellationToken);
+            return;
+        }
+
+        // Rendered from the version recorded on the send, not the currently published one, so a
+        // reword part-way through a fan-out cannot give half the audience different words.
+        var rendered = await templates.RenderVersionByIdAsync(
+            recipient.EmailTemplateVersionId.Value,
+            new Dictionary<string, string?>
+            {
+                ["page title"] = page.Title,
+                ["page url"] = "/" + page.Path.TrimStart('/')
+            },
+            cancellationToken);
+
+        if (rendered is null)
+        {
+            await outbox.MarkSkippedAsync(recipient.RecipientId, "TemplateMissing", cancellationToken);
+            return;
+        }
+
+        // A token per recipient per send, scoped to the page they followed. That is what makes the
+        // List-Unsubscribe header actually unsubscribe them from the right thing.
+        var token = await tokens.MintAsync(
+            recipient.SubscriberId, SubscriberTokenScope.UnsubscribePage,
+            pageNodeId: recipient.PageNodeId, cancellationToken: cancellationToken);
+
+        var outcome = await mailer.SendRenderedAsync(
+            recipient.Email,
+            rendered.Subject,
+            rendered.Body,
+            unsubscribeUrl: $"/notifications/unsubscribe/{token}",
+            // The send id, so reconciling delivery statuses later costs one Notify call per 250
+            // recipients rather than one per recipient.
+            clientReference: recipient.SendId.ToString(),
+            cancellationToken);
+
+        if (outcome.Succeeded)
+        {
+            await outbox.MarkSentAsync(recipient.RecipientId, outcome.MessageId ?? string.Empty, cancellationToken);
+            return;
+        }
+
+        await outbox.MarkFailedAsync(
+            recipient.RecipientId, outcome.Error ?? "Unknown error", outcome.Retryable, cancellationToken);
+    }
+
+}

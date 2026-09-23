@@ -180,6 +180,19 @@ public sealed partial class EmailTemplateService : IEmailTemplateService
         return version is null ? null : Render(version, values);
     }
 
+    public async Task<RenderedTemplate?> RenderVersionByIdAsync(
+        Guid versionId, IReadOnlyDictionary<string, string?> values,
+        CancellationToken cancellationToken = default)
+    {
+        // A single indexed lookup on the primary key. The alternative — walking every template's
+        // versions looking for the id — is what the outbox would otherwise have to do on every
+        // single recipient.
+        var version = await _dbContext.EmailTemplateVersions
+            .SingleOrDefaultAsync(v => v.Id == versionId, cancellationToken);
+
+        return version is null ? null : Render(version, values);
+    }
+
     public IReadOnlyList<string> FindUnknownPlaceholders(
         string subject, string body, IReadOnlyCollection<string> availableNames)
     {

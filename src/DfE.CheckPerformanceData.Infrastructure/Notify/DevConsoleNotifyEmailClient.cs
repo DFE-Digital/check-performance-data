@@ -29,19 +29,30 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
         IReadOnlyList<string>? sanitiseContentFor = null)
     {
         var domain = DomainOnly(email);
-        var personalisationText = personalisation is { Count: > 0 }
-            ? string.Join(", ", personalisation.Select(kv => $"{kv.Key}={kv.Value}"))
-            : "(none)";
 
+        // Information-level summary only: recipient domain (never the local part), template
+        // and reference ids, and whether a reply-to/unsubscribe link is present — safe for a
+        // deployed environment's default log level. The personalisation values themselves
+        // (confirmation tokens, unsubscribe URLs, rendered subject/body) go to Debug, below.
         _logger.LogInformation(
             "[Notify:Fake] Sending email\n  To: ***@{Domain}\n  Template: {TemplateId}\n  " +
             "Reference: {ClientReference}\n  ReplyTo: {ReplyToId}\n  " +
-            "OneClickUnsubscribe: {HasUnsubscribeUrl}\n  Personalisation: {Personalisation}",
+            "OneClickUnsubscribe: {HasUnsubscribeUrl}",
             domain,
             string.IsNullOrWhiteSpace(templateId) ? "(none)" : templateId,
             clientReference ?? "(none)",
             emailReplyToId ?? "(none)",
-            !string.IsNullOrWhiteSpace(oneClickUnsubscribeUrl),
+            !string.IsNullOrWhiteSpace(oneClickUnsubscribeUrl));
+
+        // Everything a developer needs to follow a confirmation or unsubscribe link locally,
+        // gated to Debug so it never ships at a deployed environment's default Information
+        // level (see docs/notify-configuration.md and NotifyFakeStartupWarning).
+        var personalisationText = personalisation is { Count: > 0 }
+            ? string.Join(", ", personalisation.Select(kv => $"{kv.Key}={kv.Value}"))
+            : "(none)";
+        _logger.LogDebug(
+            "[Notify:Fake] Personalisation for ***@{Domain}: {Personalisation}",
+            domain,
             personalisationText);
 
         personalisation ??= new Dictionary<string, object>();
@@ -60,7 +71,10 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
 
     private static string DomainOnly(string email)
     {
+        // A malformed address (no "@" at all, or one right at the end) must not fall back to a
+        // real-looking domain — "***@example.org" reads exactly like a normal send and hides the
+        // one thing worth noticing about it.
         var at = email.LastIndexOf('@');
-        return at >= 0 && at < email.Length - 1 ? email[(at + 1)..] : "example.org";
+        return at >= 0 && at < email.Length - 1 ? email[(at + 1)..] : "(no domain)";
     }
 }

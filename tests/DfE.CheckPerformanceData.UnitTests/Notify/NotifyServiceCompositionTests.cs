@@ -5,14 +5,15 @@ using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Web.Startup;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
-// The regression guard for the bug this ticket fixes: with nothing configured, every host that
-// calls AddNotifyService must be able to resolve the full mailer graph. Before this ticket,
-// INotifyEmailClient was registered only on the real path while INotificationMailer was registered
-// unconditionally by each host — so the fake path built without ever detecting the gap.
+// Guards the composition: with nothing configured, every host that calls AddNotifyService must
+// resolve the full mailer graph — the email client and the mailer are registered together so
+// neither can exist without the other, whichever host calls in and whatever else that host
+// registers around it.
 public sealed class NotifyServiceCompositionTests
 {
     private static readonly string ValidTemplateId = Guid.NewGuid().ToString();
@@ -133,5 +134,31 @@ public sealed class NotifyServiceCompositionTests
         var count = services.Count(d => d.ServiceType == typeof(INotificationMailer));
 
         Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public void FakeMode_RegistersTheStartupWarning()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNotifyService(FakeConfig());
+
+        Assert.Contains(
+            services,
+            d => d.ServiceType == typeof(IHostedService)
+                && d.ImplementationType == typeof(NotifyFakeStartupWarning));
+    }
+
+    [Fact]
+    public void RealMode_DoesNotRegisterTheStartupWarning()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNotifyService(RealConfig());
+
+        Assert.DoesNotContain(
+            services,
+            d => d.ServiceType == typeof(IHostedService)
+                && d.ImplementationType == typeof(NotifyFakeStartupWarning));
     }
 }

@@ -27,6 +27,11 @@ services:
       - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
       - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
       - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
+      # The console fake logs its summary at Information and the personalisation values
+      # (confirmation tokens, unsubscribe links) at Debug, so a confirmation or unsubscribe
+      # link can still be followed locally without those values shipping at a deployed
+      # environment's default Information level.
+      - Logging__LogLevel__DfE.CheckPerformanceData.Infrastructure.Notify=Debug
       # AB#294553 review B1: the code/appsettings default is now the real Zendesk client (matching
       # the worker), so the local/E2E stack must opt in to the dev outbox fake explicitly here.
       - Zendesk__UseFake=${ZENDESK_USE_FAKE:-true}
@@ -70,6 +75,9 @@ services:
       - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
       - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
       - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
+      # See the matching comment on the web service: keeps personalisation values (tokens,
+      # unsubscribe links) followable locally without shipping at Information level.
+      - Logging__LogLevel__DfE.CheckPerformanceData.Infrastructure.Notify=Debug
       - ConnectionStrings__Postgres=${POSTGRES_CONNECTION_STRING:-Host=db;Database=cypd;Username=postgres;Password=postgres}
       - ConnectionStrings__AzureStorage=${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;}
       - DfeSignIn__BaseUrl=${DFESIGNIN_BASEURL:-https://test-api.signin.education.gov.uk/}

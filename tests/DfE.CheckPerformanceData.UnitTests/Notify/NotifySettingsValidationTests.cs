@@ -52,6 +52,23 @@ public sealed class NotifySettingsValidationTests
         Assert.Contains("GenericEmailTemplateId", ex.Message);
     }
 
+    // A blank value is one problem ("it's required"), not two: the [Required] annotation and
+    // the Guid-format check used to both fire for the same blank string, reporting the same
+    // setting wrong twice in one exception.
+    [Fact]
+    public void RealPath_MissingGenericEmailTemplateId_ReportsExactlyOneFailure()
+    {
+        var provider = Build(RealPathConfig(new Dictionary<string, string?>
+        {
+            ["Notify:GenericEmailTemplateId"] = null
+        }));
+
+        var ex = Assert.Throws<OptionsValidationException>(
+            () => provider.GetRequiredService<IOptions<NotifySettings>>().Value);
+
+        Assert.Single(ex.Failures, f => f.Contains("GenericEmailTemplateId"));
+    }
+
     [Fact]
     public void RealPath_NonGuidGenericEmailTemplateId_FailsValidation()
     {
@@ -122,24 +139,12 @@ public sealed class NotifySettingsValidationTests
         using var scope = provider.CreateScope();
         var validator = scope.ServiceProvider.GetService<IStartupValidator>();
 
-        if (validator is not null)
-        {
-            Assert.Throws<OptionsValidationException>(() => validator.Validate());
-        }
-        else
-        {
-            // .NET version without a resolvable IStartupValidator: fall back to proving the
-            // validation is wired to run at host start via a minimal host build.
-            var builder = Host.CreateApplicationBuilder();
-            builder.Configuration.AddConfiguration(RealPathConfig(new Dictionary<string, string?>
-            {
-                ["Notify:GenericEmailTemplateId"] = null
-            }));
-            builder.Services.AddNotifyService(builder.Configuration);
-
-            using var host = builder.Build();
-            Assert.Throws<OptionsValidationException>(host.Start);
-        }
+        // Resolvable on every .NET version this project targets. Asserted rather than
+        // silently falling back to a different proof, so a future runtime change that removes
+        // it is a visible test failure instead of this test quietly exercising a different
+        // code path than the one its name describes.
+        Assert.NotNull(validator);
+        Assert.Throws<OptionsValidationException>(() => validator.Validate());
     }
 
     [Fact]

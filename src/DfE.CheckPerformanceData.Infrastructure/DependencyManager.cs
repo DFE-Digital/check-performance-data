@@ -516,6 +516,11 @@ public static class DependencyManager
             services.AddSingleton<INotifyIdentity>(sp =>
                 NotifyIdentity.From(sp.GetRequiredService<IOptions<NotifySettings>>().Value, isFake: true));
 
+            // Every environment that ends up here — including a deployed one whose Key Vault
+            // doesn't set UseFake — gets a warning naming the fake instead of silently looking
+            // like a working mail system. Fake-path-only, alongside the client it describes.
+            services.AddHostedService<NotifyFakeStartupWarning>();
+
             return services;
         }
 
@@ -523,7 +528,10 @@ public static class DependencyManager
             .Bind(config.GetSection(NotifySettings.SectionName))
             .ValidateDataAnnotations()
             .Validate(
-                s => Guid.TryParse(s.GenericEmailTemplateId, out _),
+                // A blank value is already reported once by [Required], above — this only adds
+                // a second failure for a non-blank value that isn't a GUID, so a missing id is
+                // never reported twice.
+                s => string.IsNullOrWhiteSpace(s.GenericEmailTemplateId) || Guid.TryParse(s.GenericEmailTemplateId, out _),
                 "Notify:GenericEmailTemplateId must be the id of the GOV.UK Notify template that carries ((subject)) and ((body)).")
             .Validate(
                 s => string.IsNullOrWhiteSpace(s.ReplyToId) || Guid.TryParse(s.ReplyToId, out _),

@@ -56,6 +56,20 @@ public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repos
         // Own-key grant for the search-data seed tile so FilterByAccess (which checks each
         // tile's own Key when it has a Url) shows the tile in the sidebar for admins.
         "seed-sample-search-data",
+        // Notifications & mailing lists. Every key here has a matching const in AdminNavKeys; the
+        // two lists are kept in step by a table-driven test rather than by inspection, because a
+        // key present in one and missing from the other 404s for everyone, permanently, with no
+        // visible cause. "notifications-group" is deliberately absent: it is a container, and
+        // access to a container is implied by access to any of its children.
+        "notification-templates",
+        "notification-template-publish",
+        "notification-template-test-send",
+        "mailing-lists",
+        "mailing-list-export",
+        "notification-rules",
+        "notification-send",
+        "notification-sends",
+        "notification-stats",
     };
 
     public async Task SeedIfEmptyAsync()
@@ -79,6 +93,16 @@ public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repos
             grants.Add(new RoleSectionAccessGrant(EditorRole, "content-staging"));
             grants.Add(new RoleSectionAccessGrant(EditorRole, "deleted-pages"));
             grants.Add(new RoleSectionAccessGrant(EditorRole, "seed-sample-pages"));
+
+            // Editors get the send capability and the two read-only notification surfaces, but not
+            // templates, lists, export or rules. The person publishing a page is the one who knows
+            // whether the change is worth an email, and routing every notification through an
+            // administrator would make the feature unusable. Templates and lists stay with
+            // administrators per the client's decision; a dedicated communications role is a
+            // foreseeable later addition, and these keys are shaped so it can simply be granted them.
+            grants.Add(new RoleSectionAccessGrant(EditorRole, "notification-send"));
+            grants.Add(new RoleSectionAccessGrant(EditorRole, "notification-sends"));
+            grants.Add(new RoleSectionAccessGrant(EditorRole, "notification-stats"));
         }
 
         // Repository SeedAsync is idempotent — skips rows that already exist — so re-running

@@ -246,8 +246,11 @@ public sealed class PageTreeAdminController(
     public async Task<IActionResult> ContentSaveDraft(Guid id)
     {
         if (await pageNodeService.GetNodeByIdAsync(id) is null) return NotFound();
-        var json = await pageNodeService.GetWorkingOrLatestContentAsync(id) ?? "[]";
-        await pageNodeService.SaveWorkingContentAsync(id, json, string.Empty, User?.Identity?.Name);
+
+        // Goes through the content editor rather than straight to the service: the editor derives
+        // the plain-text search body from the widget tree. Saving the JSON directly wrote an empty
+        // body, which blanked the page's FTS SearchVector until the next widget mutation.
+        await nodeContentEditor.SaveDraftAsync(id, User?.Identity?.Name);
         return Redirect($"/admin/pages/{id}/edit");
     }
 

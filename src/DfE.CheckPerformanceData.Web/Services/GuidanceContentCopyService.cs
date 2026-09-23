@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.PageTree;
@@ -23,11 +24,14 @@ public sealed class GuidanceContentCopyService
 {
     private readonly IPageNodeService _pageNodes;
     private readonly IContentBlockService _blocks;
+    private readonly IHtmlRenderingService _htmlRenderer;
 
-    public GuidanceContentCopyService(IPageNodeService pageNodes, IContentBlockService blocks)
+    public GuidanceContentCopyService(
+        IPageNodeService pageNodes, IContentBlockService blocks, IHtmlRenderingService htmlRenderer)
     {
         _pageNodes = pageNodes;
         _blocks = blocks;
+        _htmlRenderer = htmlRenderer;
     }
 
     public async Task<GuidanceContentCopyResult> CopyAsync(string? userId)
@@ -73,7 +77,9 @@ public sealed class GuidanceContentCopyService
         // the normal editor does this in PageNodeContentEditor.MutateAsync; the copy path must too.
         HeadingAnchorizer.Apply(tree);
         var json = ContentPageJson.Serialize(tree);
-        await _pageNodes.SaveWorkingContentAsync(nodeId, json, "", userId);
+        // Same derivation the editor uses — a copied page must be as findable as an authored one.
+        var plain = ContentPagePlainText.Extract(tree, _htmlRenderer);
+        await _pageNodes.SaveWorkingContentAsync(nodeId, json, plain, userId);
         await _pageNodes.PublishDraftAsync(nodeId, userId);
     }
 }

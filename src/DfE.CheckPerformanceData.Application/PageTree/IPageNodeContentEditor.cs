@@ -21,4 +21,10 @@ public interface IPageNodeContentEditor
     Task UpdateWidgetAsync(Guid nodeId, IReadOnlyList<TreeStep> path, JsonObject props, string? userId);
 
     Task MoveToAsync(Guid nodeId, IReadOnlyList<TreeStep> fromPath, IReadOnlyList<TreeStep> toPath, string? userId);
+
+    /// <summary>
+    /// Persists the working draft unchanged, re-deriving the plain-text search body and heading
+    /// anchors. Used by the editor's Save button, which changes no widget.
+    /// </summary>
+    Task SaveDraftAsync(Guid nodeId, string? userId);
 }

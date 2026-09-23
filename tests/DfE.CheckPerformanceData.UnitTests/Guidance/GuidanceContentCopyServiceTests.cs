@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Web.Services;
@@ -12,8 +13,9 @@ public class GuidanceContentCopyServiceTests
 {
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly IContentBlockService _blocks = Substitute.For<IContentBlockService>();
+    private readonly IHtmlRenderingService _htmlRenderer = Substitute.For<IHtmlRenderingService>();
 
-    private GuidanceContentCopyService CreateService() => new(_pageNodes, _blocks);
+    private GuidanceContentCopyService CreateService() => new(_pageNodes, _blocks, _htmlRenderer);
 
     private static PageNodeDto Node(Guid id, string segment, string path, string pageType) =>
         new() { Id = id, Segment = segment, Path = path, Title = segment, PageType = pageType };
@@ -58,9 +60,9 @@ public class GuidanceContentCopyServiceTests
         await _pageNodes.Received(1)
             .CreatePageAsync(guidanceId, "ks4-test", "KS4 test", "content", "editor");
 
-        await _pageNodes.Received(1).SaveWorkingContentAsync(landingId, Arg.Any<string>(), "", "editor");
+        await _pageNodes.Received(1).SaveWorkingContentAsync(landingId, Arg.Any<string>(), Arg.Any<string>(), "editor");
         await _pageNodes.Received(1).PublishDraftAsync(landingId, "editor");
-        await _pageNodes.Received(1).SaveWorkingContentAsync(ks4Id, Arg.Any<string>(), "", "editor");
+        await _pageNodes.Received(1).SaveWorkingContentAsync(ks4Id, Arg.Any<string>(), Arg.Any<string>(), "editor");
         await _pageNodes.Received(1).PublishDraftAsync(ks4Id, "editor");
     }
 
@@ -85,9 +87,38 @@ public class GuidanceContentCopyServiceTests
         await _pageNodes.DidNotReceiveWithAnyArgs()
             .CreatePageAsync(default, default!, default!, default!, default);
 
-        await _pageNodes.Received(1).SaveWorkingContentAsync(landingId, Arg.Any<string>(), "", "editor");
+        await _pageNodes.Received(1).SaveWorkingContentAsync(landingId, Arg.Any<string>(), Arg.Any<string>(), "editor");
         await _pageNodes.Received(1).PublishDraftAsync(landingId, "editor");
-        await _pageNodes.Received(1).SaveWorkingContentAsync(ks4Id, Arg.Any<string>(), "", "editor");
+        await _pageNodes.Received(1).SaveWorkingContentAsync(ks4Id, Arg.Any<string>(), Arg.Any<string>(), "editor");
         await _pageNodes.Received(1).PublishDraftAsync(ks4Id, "editor");
+    }
+
+    [Fact]
+    public async Task Copy_DerivesThePlainTextSearchBodyFromTheTree()
+    {
+        // A copied page has to be as findable as an authored one. This path used to pass "" for the
+        // plain-text body, so the two guidance pages were published with an empty FTS SearchVector
+        // and could never be found by their own prose.
+        var guidanceId = Guid.NewGuid();
+        var ks4Id = Guid.NewGuid();
+
+        _pageNodes.GetNodeByPathAsync("guidance")
+            .Returns(Node(guidanceId, "guidance", "guidance", "folder"));
+        _pageNodes.GetNodeByPathAsync("guidance/landing-test").Returns((PageNodeDto?)null);
+        _pageNodes.GetNodeByPathAsync("guidance/ks4-test")
+            .Returns(Node(ks4Id, "ks4-test", "guidance/ks4-test", "content"));
+        _pageNodes.CreatePageAsync(guidanceId, "landing-test", "Landing test", "content", "editor")
+            .Returns(Node(Guid.NewGuid(), "landing-test", "guidance/landing-test", "content"));
+
+        string? captured = null;
+        await _pageNodes.SaveWorkingContentAsync(
+            ks4Id, Arg.Any<string>(), Arg.Do<string>(p => captured = p), "editor");
+
+        await CreateService().CopyAsync("editor");
+
+        Assert.False(string.IsNullOrWhiteSpace(captured));
+        // Section nav titles are literals on GuidancePage, so they land in the body without any
+        // content block being stubbed.
+        Assert.Contains("Key dates", captured);
     }
 }

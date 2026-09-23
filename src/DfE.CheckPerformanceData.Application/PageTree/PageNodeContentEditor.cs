@@ -45,6 +45,12 @@ public sealed class PageNodeContentEditor(
     public Task MoveToAsync(Guid nodeId, IReadOnlyList<TreeStep> fromPath, IReadOnlyList<TreeStep> toPath, string? userId) =>
         MutateAsync(nodeId, userId, tree => ContentTreeEditor.MoveTo(tree, fromPath, toPath));
 
+    // Persists the working draft without changing it. Routed through MutateAsync with a no-op edit
+    // deliberately: the plain-text body and the heading anchors are derived there, and a save that
+    // skipped that derivation would write an empty body over the page's search text.
+    public Task SaveDraftAsync(Guid nodeId, string? userId) =>
+        MutateAsync(nodeId, userId, _ => { });
+
     private async Task MutateAsync(Guid nodeId, string? userId, Action<List<ContentNode>> edit)
     {
         // Load draft if one exists, else the latest published version's content.
@@ -56,41 +62,9 @@ public sealed class PageNodeContentEditor(
         HeadingAnchorizer.Apply(tree);
 
         var newJson = ContentPageJson.Serialize(tree);
-        var bodyPlainText = ExtractPlainText(tree);
+        var bodyPlainText = ContentPagePlainText.Extract(tree, htmlRenderer);
 
         await pageNodes.SaveWorkingContentAsync(nodeId, newJson, bodyPlainText, userId);
-    }
-
-    // Derives a searchable plain-text body from the widget tree for FTS indexing.
-    // No content-page → plain-text helper existed in the codebase; IHtmlRenderingService.StripTagsToPlainText
-    // is reused for richtext HTML. Concatenates heading text, stripped richtext HTML, card title+body,
-    // and published callout text. Dividers and summary-lists contribute nothing (no prose content).
-    private string ExtractPlainText(IReadOnlyList<ContentNode> tree)
-    {
-        var parts = new List<string>();
-
-        foreach (var widget in ContentTreeWalker.AllWidgets(tree))
-        {
-            var text = widget.Type switch
-            {
-                "heading"   => widget.GetString("text"),
-                "richtext"  => htmlRenderer.StripTagsToPlainText(widget.GetString("html")),
-                "card"      => JoinNonEmpty(widget.GetString("title"), widget.GetString("body")),
-                "published" => widget.GetString("text"),
-                _           => null
-            };
-
-            if (!string.IsNullOrWhiteSpace(text))
-                parts.Add(text);
-        }
-
-        return string.Join(" ", parts);
-    }
-
-    private static string? JoinNonEmpty(params string?[] values)
-    {
-        var joined = string.Join(" ", values.Where(s => !string.IsNullOrWhiteSpace(s)));
-        return string.IsNullOrEmpty(joined) ? null : joined;
     }
 
     private static List<List<ContentNode>> EmptyColumns(RegionLayout layout) =>

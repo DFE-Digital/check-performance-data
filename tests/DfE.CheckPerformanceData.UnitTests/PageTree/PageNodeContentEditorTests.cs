@@ -173,9 +173,64 @@ public class PageNodeContentEditorTests
     // GetWorkingOrLatestContentAsync. Simulates both "has working draft" and
     // "published-only, no draft" states: in both cases the fake returns whatever was last
     // stored, mirroring the real service's draft-or-latest fallback.
+    // ── SaveDraft ────────────────────────────────────────────────────────────
+    //
+    // The "Save" button on the content editor persists the working draft without changing it.
+    // It must still re-derive the plain-text body, because that column feeds the page's FTS
+    // SearchVector: saving with an empty body silently makes the page unfindable by its own text.
+
+    [Fact]
+    public async Task SaveDraft_DerivesPlainTextFromTheExistingTree()
+    {
+        await Sut().AddWidgetAsync(_nodeId, [new TreeStep(0, 0)], "heading", null);
+        await Sut().UpdateWidgetAsync(
+            _nodeId, [new TreeStep(0, 0)],
+            new JsonObject { ["level"] = 2, ["text"] = "Exclusions guidance" }, null);
+
+        await Sut().SaveDraftAsync(_nodeId, null);
+
+        Assert.Equal("Exclusions guidance", _service.ReadPlainText(_nodeId));
+    }
+
+    [Fact]
+    public async Task SaveDraft_OnAnEmptyPage_SavesAnEmptyBodyRatherThanFailing()
+    {
+        await Sut().SaveDraftAsync(_nodeId, null);
+
+        Assert.Equal(string.Empty, _service.ReadPlainText(_nodeId));
+    }
+
+    [Fact]
+    public async Task SaveDraft_LeavesTheWidgetTreeUnchanged()
+    {
+        await Sut().AddWidgetAsync(_nodeId, [new TreeStep(0, 0)], "heading", null);
+        await Sut().AddWidgetAsync(_nodeId, [new TreeStep(0, 1)], "divider", null);
+        var before = _service.ReadContent(_nodeId);
+
+        await Sut().SaveDraftAsync(_nodeId, null);
+
+        Assert.Equal(before, _service.ReadContent(_nodeId));
+    }
+
+    [Fact]
+    public async Task SaveDraft_AnchorizesAHeadingImportedWithoutAnAnchor()
+    {
+        // A tree that arrived from an import or a hand-edited bundle can carry a heading with no
+        // anchor. Save is the cheapest moment to repair it, and MutateAsync already does.
+        _service.Seed(_nodeId, """
+            [{"kind":"widget","type":"heading","props":{"text":"Appeals","level":2}}]
+            """);
+
+        await Sut().SaveDraftAsync(_nodeId, null);
+
+        var widget = Assert.IsType<WidgetNode>(Assert.Single(CurrentTree()));
+        Assert.False(string.IsNullOrWhiteSpace(widget.Anchor));
+    }
+
     private sealed class FakePageNodeService : IPageNodeService
     {
         private readonly Dictionary<Guid, string> _content = new();
+        private readonly Dictionary<Guid, string> _plainText = new();
 
         /// <summary>Seeds initial JSON for a node (optional — empty node starts as "[]").</summary>
         public void Seed(Guid nodeId, string json) => _content[nodeId] = json;
@@ -184,6 +239,13 @@ public class PageNodeContentEditorTests
         public string ReadContent(Guid nodeId) =>
             _content.TryGetValue(nodeId, out var c) ? c : "[]";
 
+        /// <summary>
+        /// Returns the plain-text body last handed to SaveWorkingContentAsync. Null means the node
+        /// has never been saved — distinct from "" which means it was saved with an empty body.
+        /// </summary>
+        public string? ReadPlainText(Guid nodeId) =>
+            _plainText.TryGetValue(nodeId, out var p) ? p : null;
+
         public Task<string?> GetWorkingOrLatestContentAsync(Guid nodeId) =>
             Task.FromResult<string?>(ReadContent(nodeId));
 
@@ -191,6 +253,7 @@ public class PageNodeContentEditorTests
             Guid nodeId, string content, string bodyPlainText, string? userId)
         {
             _content[nodeId] = content;
+            _plainText[nodeId] = bodyPlainText;
             return Task.CompletedTask;
         }
 

@@ -85,7 +85,9 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
             var bodyField = Page.Locator("#Body");
             var original = await bodyField.InputValueAsync();
             await bodyField.FillAsync(original + " {{NotAPlaceholder}}");
-            await Page.Locator("button[type=submit]").First.ClickAsync();
+            // Scoped to the edit form: the admin nav tree's "Seed sample CMS pages" tile is also a
+            // type=submit button and would otherwise satisfy an unscoped locator first.
+            await Page.Locator("form[action$='/save'] button[type=submit]").First.ClickAsync();
 
             var summary = Page.Locator(".govuk-error-summary");
             await Expect(summary).ToBeVisibleAsync();

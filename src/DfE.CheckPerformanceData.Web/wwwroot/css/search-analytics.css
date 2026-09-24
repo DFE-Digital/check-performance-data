@@ -365,7 +365,13 @@
    with every column at its narrowest — wrapping it lets the table itself scroll horizontally
    rather than the whole page, which is what happens without a wrapper: the table sets the page's
    minimum width and every other row-width element on the page (health checks, tiles, charts)
-   gets dragged sideways with it. */
+   gets dragged sideways with it.
+   overflow-x alone clips what is drawn on screen but is not enough on its own: a <table>'s
+   scrollable overflow can still be counted towards the page's own scrollWidth by the layout
+   engine even though nothing overflowing is actually visible, so the page still gains a
+   horizontal scrollbar with no visible cause. contain: layout makes this element's box fully
+   self-contained, so its contents can never affect an ancestor's size or scrollable area. */
 .sa-table-scroll {
     overflow-x: auto;
+    contain: layout;
 }

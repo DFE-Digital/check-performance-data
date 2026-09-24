@@ -690,7 +690,11 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         var client = new RecordingStatusClient { Delay = TimeSpan.FromMilliseconds(300) };
         await using var ctx = fixture.CreateContext();
         var subscriberId = await SeedSubscriberAsync(ctx);
-        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1), attempts: 1);
+        // completed: false — a send that has not (yet) fully drained is the send a cancel can
+        // actually act on: CancelAsync's own header stamp is conditional on the send not already
+        // being finished, so a send that is genuinely done offers nothing for this race to prove.
+        var (sendId, messageId) = await SeedSendAsync(
+            ctx, subscriberId, now.AddHours(-1), attempts: 1, completed: false);
         client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.TechnicalFailure, now)];
 
         var reconcileTask = Sut(ctx, client).ReconcileDueAsync(now);

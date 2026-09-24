@@ -138,6 +138,15 @@ public sealed class NotificationOutboxJob : BackgroundService
         {
             if (cancellationToken.IsCancellationRequested) break;
 
+            // A send can be stopped while this batch is being worked through. Checking each row
+            // keeps what goes out after a stop down to the one email already handed to Notify for
+            // the row this worker had already reached, rather than the rest of the batch.
+            if (await outbox.IsSendCancelledAsync(recipient.SendId, cancellationToken))
+            {
+                await outbox.MarkSkippedAsync(recipient.RecipientId, "SendCancelled", cancellationToken);
+                continue;
+            }
+
             try
             {
                 await SendOneAsync(recipient, outbox, templates, tokens, mailer, pages, notifySettings, cancellationToken);

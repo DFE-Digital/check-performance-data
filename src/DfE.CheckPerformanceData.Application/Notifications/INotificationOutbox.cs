@@ -64,12 +64,37 @@ public interface INotificationOutbox
 
     Task MarkSkippedAsync(Guid recipientId, string reason, CancellationToken cancellationToken = default);
 
-    /// <summary>Stops the undelivered remainder of a send. Already-sent emails cannot be recalled.</summary>
-    Task<int> CancelAsync(Guid sendId, string? userId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Stops the undelivered remainder of a send that has not already finished. Already-sent
+    /// emails cannot be recalled, and stopping a send twice, or one that has already finished, is
+    /// reported rather than treated as an error.
+    /// </summary>
+    Task<SendStopOutcome> CancelAsync(Guid sendId, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Whether a send has been stopped. Used by the drain so a stop lets through at most
+    /// the one email already being handed to Notify, not the rest of the batch.</summary>
+    Task<bool> IsSendCancelledAsync(Guid sendId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Fails a row a dead worker has held past its lease too many times already, so it does not
-    /// crash-loop both replicas forever. Returns how many rows were settled.
+    /// Recovers rows the claim will otherwise never offer again on its own: one that has stopped a
+    /// worker too many times, and one left waiting or in flight on a send that has since been
+    /// stopped. Returns how many rows were settled.
     /// </summary>
     Task<int> SettleAsync(CancellationToken cancellationToken = default);
 }
+
+/// <summary>What happened when a stop was attempted.</summary>
+public enum SendStopResult
+{
+    Stopped,
+    AlreadyStopped,
+    AlreadyFinished,
+    NotFound
+}
+
+/// <summary>
+/// The outcome of a stop attempt. <paramref name="Stopped"/>, <paramref name="InFlight"/> and
+/// <paramref name="AlreadySent"/> are only meaningful when <paramref name="Result"/> is
+/// <see cref="SendStopResult.Stopped"/> — every other result changed nothing.
+/// </summary>
+public sealed record SendStopOutcome(SendStopResult Result, int Stopped, int InFlight, int AlreadySent);

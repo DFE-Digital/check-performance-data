@@ -460,6 +460,65 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.Empty(_mailer.ReceivedCalls());
     }
 
+    // ── Stopping mid-batch ──────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ADrainAfterAStop_SendsNothing()
+    {
+        var sendId = await SeedSendAsync(watchers: 3);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new NotificationOutbox(ctx).CancelAsync(sendId, "admin");
+        }
+
+        await using var services = BuildServices();
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(0, processed);
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task EachDrainSettlesStoppedSendsFirst()
+    {
+        // A row re-queued to Pending on a stopped send by a race elsewhere must not be sent — the
+        // settle sweep at the top of every pass catches it before the claim ever sees it.
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new NotificationOutbox(ctx).CancelAsync(sendId, "admin");
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, "Pending"));
+        }
+
+        await using var services = BuildServices();
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(0, processed);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("SendCancelled", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task AStoppedSend_MintsNoUnsubscribeTokens_ForRowsItSkips()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+        var subscriberIds = _subscriberIds.ToList();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new NotificationOutbox(ctx).CancelAsync(sendId, "admin");
+        }
+
+        await using var services = BuildServices();
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.SubscriberTokens.AnyAsync(t => subscriberIds.Contains(t.SubscriberId)));
+    }
+
     // ── The send-rate budget ────────────────────────────────────────────────
 
     [Fact]

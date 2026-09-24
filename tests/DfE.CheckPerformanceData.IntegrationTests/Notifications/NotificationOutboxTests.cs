@@ -734,13 +734,280 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var claimed = await ClaimAsync(sut, 1);
         await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
 
-        var stopped = await sut.CancelAsync(sendId!.Value, "admin");
+        var outcome = await sut.CancelAsync(sendId!.Value, "admin");
 
-        Assert.Equal(1, stopped);
+        Assert.Equal(SendStopResult.Stopped, outcome.Result);
+        Assert.Equal(1, outcome.Stopped);
         await using var verify = Fresh();
         Assert.Equal(1, await verify.NotificationSendRecipients
             .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent"));
         Assert.Equal(1, await verify.NotificationSendRecipients
             .CountAsync(r => r.NotificationSendId == sendId && r.SkipReason == "SendCancelled"));
+    }
+
+    // ── Stopping a send ─────────────────────────────────────────────────────
+
+    private async Task<Guid> SeedStoppableSendAsync(int watchers)
+    {
+        for (var i = 0; i < watchers; i++) await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        return (await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null))!.Value;
+    }
+
+    [Fact]
+    public async Task Stop_PartWayThroughASend_StopsWaitingRows_AndLeavesSentAndFailedRowsExactlyAsTheyWere()
+    {
+        var sendId = await SeedStoppableSendAsync(6);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var claimed = await ClaimAsync(sut, 3);
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
+        await sut.MarkFailedAsync(claimed[1].RecipientId, "Bad personalisation", retryable: false);
+        // claimed[2] is left Sending: the row already handed to a worker.
+
+        var outcome = await sut.CancelAsync(sendId, "admin@school.test");
+
+        Assert.Equal(SendStopResult.Stopped, outcome.Result);
+        Assert.Equal(3, outcome.Stopped);
+        Assert.Equal(1, outcome.InFlight);
+        Assert.Equal(1, outcome.AlreadySent);
+        await using var verify = Fresh();
+        var sent = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
+        Assert.Equal("Sent", sent.Status);
+        Assert.Equal("notify-1", sent.NotifyMessageId);
+        Assert.Null(sent.SkipReason);
+        var failed = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[1].RecipientId);
+        Assert.Equal("Failed", failed.Status);
+        Assert.Equal("Bad personalisation", failed.LastError);
+        var sending = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[2].RecipientId);
+        Assert.Equal("Sending", sending.Status);
+        Assert.Equal(3, await verify.NotificationSendRecipients.CountAsync(
+            r => r.NotificationSendId == sendId && r.Status == "Skipped" && r.SkipReason == "SendCancelled"));
+    }
+
+    [Fact]
+    public async Task Stop_RecordsWhoStoppedItAndWhen()
+    {
+        var sendId = await SeedStoppableSendAsync(1);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).CancelAsync(sendId, "admin@school.test");
+
+        var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Equal("admin@school.test", send.CancelledBy);
+        Assert.NotNull(send.CancelledAtUtc);
+        Assert.True(send.CancelledAtUtc > DateTime.UtcNow.AddHours(-1));
+    }
+
+    [Fact]
+    public async Task Stop_AFinishedSend_ChangesNothing_AndIsNotAudited()
+    {
+        var sendId = await SeedStoppableSendAsync(1);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var claimed = await ClaimAsync(sut, 1);
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
+        Assert.NotNull((await ctx.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+
+        var outcome = await sut.CancelAsync(sendId, "admin");
+
+        Assert.Equal(SendStopResult.AlreadyFinished, outcome.Result);
+        await using var verify = Fresh();
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Null(send.CancelledAtUtc);
+        Assert.False(await verify.AuditEntries.AnyAsync(
+            a => a.EntityType == "NotificationSend" && a.EntityId == sendId.ToString() && a.Action == "Stop"));
+    }
+
+    [Fact]
+    public async Task Stop_WithNothingInFlight_MarksTheSendFinished()
+    {
+        var sendId = await SeedStoppableSendAsync(2);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).CancelAsync(sendId, "admin");
+
+        var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.NotNull(send.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task Stop_WithEmailsInFlight_LeavesFinishingToThoseEmails()
+    {
+        var sendId = await SeedStoppableSendAsync(2);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var claimed = await ClaimAsync(sut, 1);
+
+        await sut.CancelAsync(sendId, "admin");
+
+        Assert.Null((await ctx.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
+
+        await using var verify = Fresh();
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task ARetryableFailureAfterAStop_IsNotPutBackInTheQueue()
+    {
+        var sendId = await SeedStoppableSendAsync(2);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var claimed = await ClaimAsync(sut, 1);
+        await sut.CancelAsync(sendId, "admin");
+
+        await sut.MarkFailedAsync(claimed[0].RecipientId, "503", retryable: true);
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("SendCancelled", row.SkipReason);
+        Assert.Equal("503", row.LastError);
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.NotNull(send.CompletedAtUtc);
+        Assert.Empty(await ClaimAsync(sut, 10));
+    }
+
+    [Fact]
+    public async Task ARetryableFailureRacingAStop_NeverLeavesTheRowPendingOnAStoppedSend()
+    {
+        // Both transactions start from the same claimed row and run concurrently; whichever the
+        // database serialises first, the row must never end up Pending on a send the claim will
+        // never offer again.
+        var sendId = await SeedStoppableSendAsync(1);
+        Guid recipientId;
+        await using (var ctx = fixture.CreateContext())
+        {
+            var sut = Sut(ctx);
+            recipientId = (await ClaimAsync(sut, 1))[0].RecipientId;
+        }
+
+        await using var ctxA = fixture.CreateContext();
+        await using var ctxB = fixture.CreateContext();
+        var failTask = Sut(ctxA).MarkFailedAsync(recipientId, "503", retryable: true);
+        var stopTask = Sut(ctxB).CancelAsync(sendId, "admin");
+        await Task.WhenAll(failTask, stopTask);
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
+        Assert.NotEqual("Pending", row.Status);
+    }
+
+    [Fact]
+    public async Task TwoStopsAtOnce_StopTheSendOnce()
+    {
+        var sendId = await SeedStoppableSendAsync(4);
+        await using var ctxA = fixture.CreateContext();
+        await using var ctxB = fixture.CreateContext();
+
+        var results = await Task.WhenAll(
+            Sut(ctxA).CancelAsync(sendId, "admin-a"),
+            Sut(ctxB).CancelAsync(sendId, "admin-b"));
+
+        Assert.Single(results, r => r.Result == SendStopResult.Stopped);
+        Assert.Single(results, r => r.Result == SendStopResult.AlreadyStopped);
+        await using var verify = Fresh();
+        Assert.Equal(1, await verify.AuditEntries.CountAsync(
+            a => a.EntityType == "NotificationSend" && a.EntityId == sendId.ToString() && a.Action == "Stop"));
+        var stopped = results.Single(r => r.Result == SendStopResult.Stopped);
+        Assert.Equal(4, stopped.Stopped);
+    }
+
+    [Fact]
+    public async Task Stop_WritesAnAuditEntryWithCountsAndNoAddress()
+    {
+        var email = $"{Guid.NewGuid():N}@school.test";
+        var subscriberId = await FollowerAsync(email: email);
+        await using var ctx = fixture.CreateContext();
+        var sendId = (await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null))!.Value;
+
+        await Sut(ctx).CancelAsync(sendId, "admin@school.test");
+
+        var audit = await ctx.AuditEntries.SingleAsync(
+            a => a.EntityType == "NotificationSend" && a.EntityId == sendId.ToString() && a.Action == "Stop");
+        Assert.Equal("admin@school.test", audit.UserId);
+        Assert.Contains("\"stopped\":1", audit.NewValues);
+        Assert.DoesNotContain(email, audit.NewValues);
+        Assert.DoesNotContain(subscriberId.ToString(), audit.NewValues);
+    }
+
+    [Fact]
+    public async Task Stop_UnknownSend_ReportsNotFound_AndWritesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var unknownSendId = Guid.NewGuid();
+
+        var outcome = await Sut(ctx).CancelAsync(unknownSendId, "admin");
+
+        Assert.Equal(SendStopResult.NotFound, outcome.Result);
+        Assert.False(await ctx.AuditEntries.AnyAsync(
+            a => a.Action == "Stop" && a.EntityId == unknownSendId.ToString()));
+    }
+
+    [Fact]
+    public async Task IsSendCancelled_ReflectsTheSend()
+    {
+        var sendId = await SeedStoppableSendAsync(1);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        Assert.False(await sut.IsSendCancelledAsync(sendId));
+        await sut.CancelAsync(sendId, "admin");
+        Assert.True(await sut.IsSendCancelledAsync(sendId));
+        Assert.False(await sut.IsSendCancelledAsync(Guid.NewGuid()));
+    }
+
+    // ── Settling a stopped send ─────────────────────────────────────────────
+
+    [Fact]
+    public async Task Settle_TurnsRowsLeftWaitingOnAStoppedSendIntoNotSent_AndFinishesTheSend()
+    {
+        var sendId = await SeedStoppableSendAsync(2);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.CancelAsync(sendId, "admin");
+        // Reproduces the race where a row is re-queued to Pending after the stop has already run.
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, "Pending"));
+
+        var settled = await sut.SettleAsync();
+
+        Assert.True(settled >= 1);
+        await using var verify = Fresh();
+        Assert.False(await verify.NotificationSendRecipients.AnyAsync(
+            r => r.NotificationSendId == sendId && r.Status == "Pending"));
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task Settle_IsSafeToRunTwiceAtOnce()
+    {
+        var sendId = await SeedStoppableSendAsync(3);
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).CancelAsync(sendId, "admin");
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, "Pending"));
+
+        await using var ctxA = fixture.CreateContext();
+        await using var ctxB = fixture.CreateContext();
+        await Task.WhenAll(Sut(ctxA).SettleAsync(), Sut(ctxB).SettleAsync());
+
+        await using var verify = Fresh();
+        Assert.False(await verify.NotificationSendRecipients.AnyAsync(
+            r => r.NotificationSendId == sendId && r.Status == "Pending"));
+    }
+
+    [Fact]
+    public async Task Settle_LeavesSendsThatWereNotStoppedAlone()
+    {
+        var sendId = await SeedStoppableSendAsync(1);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).SettleAsync();
+
+        var row = await ctx.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Pending", row.Status);
     }
 }

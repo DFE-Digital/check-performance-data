@@ -25,14 +25,16 @@ public sealed class PostgresRateLimiter : IRateLimiter
         _dbContext = dbContext;
     }
 
-    public async Task<bool> TryAcquireAsync(
+    public async Task<RateLimitDecision> AcquireAsync(
         string key, int limit, TimeSpan window, CancellationToken cancellationToken = default)
     {
-        // A limit of zero or less disables the check rather than blocking everything — an operator
-        // clearing a setting should not take the feature offline.
-        if (limit <= 0) return true;
-
         var now = DateTime.UtcNow;
+
+        // A limit of zero or less disables the check rather than blocking everything — an operator
+        // clearing a setting should not take the feature offline. Nothing is written, so a disabled
+        // limit costs no row.
+        if (limit <= 0) return new RateLimitDecision(true, 0, now, now);
+
         var cutoff = now - window;
         var hashed = HashKey(key);
 
@@ -40,8 +42,8 @@ public sealed class PostgresRateLimiter : IRateLimiter
         // slide back under it the moment their earliest attempt ages out.
         // ToListAsync rather than SingleAsync: an INSERT ... RETURNING is not composable, and
         // SingleAsync would wrap it in a subquery with a LIMIT, which Postgres rejects.
-        var counts = await _dbContext.Database
-            .SqlQuery<int>($"""
+        var rows = await _dbContext.Database
+            .SqlQuery<RateLimitRow>($"""
                 INSERT INTO notification_rate_limits (key, window_start_utc, count)
                 VALUES ({hashed}, {now}, 1)
                 ON CONFLICT (key) DO UPDATE SET
@@ -53,12 +55,23 @@ public sealed class PostgresRateLimiter : IRateLimiter
                         WHEN notification_rate_limits.window_start_utc <= {cutoff} THEN {now}
                         ELSE notification_rate_limits.window_start_utc
                     END
-                RETURNING count AS "Value"
+                RETURNING count AS "Count", window_start_utc AS "WindowStartUtc"
                 """)
             .ToListAsync(cancellationToken);
 
-        return counts.Count == 0 || counts[0] <= limit;
+        var row = rows[0];
+        var windowStart = DateTime.SpecifyKind(row.WindowStartUtc, DateTimeKind.Utc);
+        return new RateLimitDecision(row.Count <= limit, row.Count, windowStart, windowStart + window);
     }
+
+    public async Task<bool> TryAcquireAsync(
+        string key, int limit, TimeSpan window, CancellationToken cancellationToken = default) =>
+        (await AcquireAsync(key, limit, window, cancellationToken)).Allowed;
+
+    // Npgsql maps "timestamp with time zone" back with Kind Utc already, but SqlQuery<T>'s raw
+    // ADO.NET mapping does not carry that through — DateTime.SpecifyKind above is what actually
+    // fixes it up; this record is just the shape RETURNING is projected into.
+    private sealed record RateLimitRow(int Count, DateTime WindowStartUtc);
 
     // The key can be an email address, so it is hashed before it reaches the table. A rate-limit
     // counter is not a place to accumulate a list of addresses people have tried to sign up.

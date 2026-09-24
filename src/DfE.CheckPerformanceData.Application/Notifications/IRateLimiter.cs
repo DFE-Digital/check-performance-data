@@ -1,6 +1,13 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
+/// What one rate-limit attempt found: whether it was allowed, the count it reached, and the window
+/// it was counted against. <see cref="ResetsAtUtc"/> is what lets a refused caller be told exactly
+/// when to try again, instead of just "not now".
+/// </summary>
+public sealed record RateLimitDecision(bool Allowed, int Count, DateTime WindowStartUtc, DateTime ResetsAtUtc);
+
+/// <summary>
 /// A rolling-window counter keyed by an arbitrary string.
 ///
 /// Deliberately not ASP.NET Core's rate-limiting middleware: the limits here are per email address
@@ -10,9 +17,17 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 public interface IRateLimiter
 {
     /// <summary>
+    /// Records an attempt against <paramref name="key"/> and reports the outcome, including the
+    /// count reached and when the window resets. Keeps counting past the limit deliberately, so a
+    /// caller who keeps hammering does not slide back under it early.
+    /// </summary>
+    Task<RateLimitDecision> AcquireAsync(
+        string key, int limit, TimeSpan window, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Records an attempt against <paramref name="key"/> and reports whether it is within the limit.
-    /// Returns false once the limit is reached, and keeps counting so a caller who keeps hammering
-    /// does not slide back under the limit early.
+    /// A thin wrapper over <see cref="AcquireAsync"/> for callers that have nothing to tell an
+    /// operator about when the window resets.
     /// </summary>
     Task<bool> TryAcquireAsync(
         string key, int limit, TimeSpan window, CancellationToken cancellationToken = default);

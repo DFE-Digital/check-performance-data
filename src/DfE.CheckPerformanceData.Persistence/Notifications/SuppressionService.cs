@@ -64,31 +64,42 @@ public sealed class SuppressionService : ISuppressionService
             // Locked and snapshotted in one statement, inside the transaction: a second admin
             // lifting the same address, or the reconciler suppressing another row for it, is
             // resolved by Postgres's own row locking rather than a race between separate
-            // autocommitted reads, updates and audit writes. Whichever call gets here first holds
-            // every row for the address until it commits; the other blocks here, and once
+            // autocommitted reads, updates and audit writes. Every row for the address is locked,
+            // in id order, not just the ones currently suppressed — a row the reconciler suppresses
+            // between this lock and the update below must wait for this transaction to finish
+            // first, rather than being picked up by the update's own (separately re-evaluated)
+            // WHERE clause with no lock and no audit of its own. Whichever call gets here first
+            // holds every row for the address until it commits; the other blocks here, and once
             // unblocked sees the rows this call already cleared and finds nothing left to lift.
             var rows = await _dbContext.Database
                 .SqlQuery<SuppressedRow>($"""
                     SELECT id AS "Id", suppression_reason AS "SuppressionReason",
                            suppressed_at_utc AS "SuppressedAtUtc"
                     FROM subscribers
-                    WHERE email_normalised = {email} AND suppressed_at_utc IS NOT NULL
+                    WHERE email_normalised = {email}
+                    ORDER BY id
                     FOR UPDATE
                     """)
                 .ToListAsync(cancellationToken);
 
-            if (rows.Count == 0) return false;
+            var suppressedRows = rows.Where(r => r.SuppressedAtUtc is not null).ToList();
+            if (suppressedRows.Count == 0) return false;
 
             var now = DateTime.UtcNow;
+            var ids = suppressedRows.Select(r => r.Id).ToList();
 
+            // Updated by the exact ids this transaction locked and snapshotted above, not by
+            // re-evaluating the address predicate against whatever is committed by the time this
+            // statement runs — that second, later read is what let an address-level row locked
+            // above but suppressed only after the snapshot slip through uncounted.
             await _dbContext.Subscribers
-                .Where(s => s.EmailNormalised == email && s.SuppressedAtUtc != null)
+                .Where(s => ids.Contains(s.Id) && s.SuppressedAtUtc != null)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(s => s.SuppressedAtUtc, (DateTime?)null)
                     .SetProperty(s => s.SuppressionReason, (string?)null)
                     .SetProperty(s => s.SuppressionClearedAtUtc, now), cancellationToken);
 
-            foreach (var row in rows)
+            foreach (var row in suppressedRows)
             {
                 _dbContext.AuditEntries.Add(new AuditEntry
                 {

@@ -178,9 +178,11 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
         var rowB = await SeedSuppressedAsync(seed, email, signedIn: false);
 
         // A third, plain ADO.NET connection holds the address locked so both calls below are still
-        // genuinely in flight when it releases — an artificial delay would only ever prove they were
-        // scheduled back to back, not that they actually overlapped inside the database. EF's own
-        // retrying execution strategy refuses a user-managed transaction, hence going around it here.
+        // genuinely in flight when it releases. EF's own retrying execution strategy refuses a
+        // user-managed transaction, hence going around it here. Released only once both calls are
+        // confirmed actually queued behind it (polled, not assumed from a fixed delay) — a fixed
+        // delay only ever proves the calls were scheduled back to back, not that they overlapped
+        // inside the database, so a regression that stopped them overlapping would still go green.
         await using var lockConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
         await lockConnection.OpenAsync();
         await using var lockTx = await lockConnection.BeginTransactionAsync();
@@ -197,7 +199,7 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
         var taskA = Sut(ctxA).UnsuppressAsync(rowA, "admin-a");
         var taskB = Sut(ctxB).UnsuppressAsync(rowB, "admin-b");
 
-        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await WaitUntilWaitingOnSubscribersAsync(expectedWaiters: 2);
         await lockTx.CommitAsync();
 
         var resultA = await taskA;
@@ -214,6 +216,70 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
             a => a.EntityType == "Subscriber" && a.Action == "Unsuppress" && a.EntityId == rowB.ToString()));
         Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == rowA)).SuppressedAtUtc);
         Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == rowB)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Unsuppress_LocksEveryRowForTheAddress_NotJustTheCurrentlySuppressedOnes()
+    {
+        // Two rows share an address: rowA is suppressed (what the lift is asked to clear), rowB is
+        // not — the shape a re-address or a second signed-in account can leave behind. A raw
+        // connection holds a lock on rowB specifically, the row with nothing to lift. If
+        // UnsuppressAsync only locks currently-suppressed rows, it never needs rowB's lock and
+        // completes without ever touching it — the exact gap that lets a concurrent suppression of
+        // rowB race past the lift unlocked. If it locks every row sharing the address, it must
+        // queue behind this hold regardless of rowB's own state.
+        var email = $"lock-scope-{Guid.NewGuid():N}@school.test";
+        await using var seed = fixture.CreateContext();
+        var rowA = await SeedSuppressedAsync(seed, email);
+        var rowB = Guid.NewGuid();
+        _subscriberIds.Add(rowB);
+        seed.Subscribers.Add(new Subscriber
+        {
+            Id = rowB, UserSub = null, EmailNormalised = email, Origin = "Anonymous",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await seed.SaveChangesAsync();
+
+        await using var holdConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await holdConnection.OpenAsync();
+        await using var holdTx = await holdConnection.BeginTransactionAsync();
+        await using (var lockCommand = new Npgsql.NpgsqlCommand(
+            "SELECT id FROM subscribers WHERE id = @id FOR UPDATE", holdConnection, holdTx))
+        {
+            lockCommand.Parameters.AddWithValue("id", rowB);
+            await using var reader = await lockCommand.ExecuteReaderAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var liftTask = Sut(ctx).UnsuppressAsync(rowA, "admin-sub");
+
+        var completedWithoutWaitingOnRowB =
+            await Task.WhenAny(liftTask, Task.Delay(TimeSpan.FromMilliseconds(2000))) == liftTask;
+        Assert.False(completedWithoutWaitingOnRowB,
+            "UnsuppressAsync completed without ever needing rowB's lock — it is not locking every row for the address");
+
+        await holdTx.CommitAsync();
+
+        Assert.True(await liftTask);
+    }
+
+    // Polls pg_stat_activity for at least the given number of backends genuinely blocked waiting
+    // for a lock on subscribers, rather than trusting a fixed delay to mean a task has reached that
+    // point. Bounded so a real regression fails the test instead of hanging it.
+    private async Task WaitUntilWaitingOnSubscribersAsync(int expectedWaiters)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            await using var pollConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await pollConnection.OpenAsync();
+            await using var poll = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%subscribers%'",
+                pollConnection);
+            var waiting = (long)(await poll.ExecuteScalarAsync())!;
+            if (waiting >= expectedWaiters) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.Fail($"Timed out waiting for {expectedWaiters} backend(s) blocked on subscribers");
     }
 
     [Fact]

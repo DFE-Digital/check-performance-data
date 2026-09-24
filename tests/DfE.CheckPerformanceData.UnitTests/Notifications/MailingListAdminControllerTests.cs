@@ -8,10 +8,15 @@ using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
+using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
@@ -88,12 +93,54 @@ public sealed class MailingListAdminControllerTests
     }
 
     [Fact]
-    public void Detail_IsNeverCached()
+    public void DetailAndExport_AreNeverCached()
     {
-        var method = typeof(MailingListAdminController).GetMethod(nameof(MailingListAdminController.Detail));
-        var cache = method!.GetCustomAttribute<ResponseCacheAttribute>();
-        Assert.NotNull(cache);
-        Assert.True(cache!.NoStore);
+        foreach (var name in new[] { nameof(MailingListAdminController.Detail), nameof(MailingListAdminController.Export) })
+        {
+            var method = typeof(MailingListAdminController).GetMethod(name);
+            var cache = method!.GetCustomAttribute<ResponseCacheAttribute>();
+            Assert.True(cache?.NoStore, $"{name} should carry NoStore.");
+        }
+    }
+
+    [Fact]
+    public void Export_IsAdditionallyGatedByTheExportSection()
+    {
+        var method = typeof(MailingListAdminController).GetMethod(nameof(MailingListAdminController.Export));
+        var gate = method!.GetCustomAttribute<RequireAdminSectionAttribute>();
+        Assert.NotNull(gate);
+        Assert.Equal(AdminNavKeys.MailingListExport, gate!.SectionKey);
+
+        var otherMethods = typeof(MailingListAdminController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.Name != nameof(MailingListAdminController.Export));
+        Assert.All(otherMethods, m => Assert.Null(m.GetCustomAttribute<RequireAdminSectionAttribute>()));
+    }
+
+    [Fact]
+    public async Task ExportGate_HolderOfListsButNotExport_Gets404_WhileTheDetailGateLetsThemIn()
+    {
+        var fakeAccess = Substitute.For<IAdminAccessPolicy>();
+        fakeAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.MailingLists).Returns(true);
+        fakeAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.MailingListExport).Returns(false);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(fakeAccess);
+        var httpContext = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+        httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "someone")], "TestAuth"));
+        var actionContext = new ActionContext(httpContext, new RouteData(), new ActionDescriptor());
+
+        var classGate = typeof(MailingListAdminController).GetCustomAttribute<RequireAdminSectionAttribute>()!;
+        var classContext = new Microsoft.AspNetCore.Mvc.Filters.AuthorizationFilterContext(actionContext, []);
+        await classGate.OnAuthorizationAsync(classContext);
+        Assert.Null(classContext.Result);
+
+        var exportGate = typeof(MailingListAdminController)
+            .GetMethod(nameof(MailingListAdminController.Export))!.GetCustomAttribute<RequireAdminSectionAttribute>()!;
+        var exportContext = new Microsoft.AspNetCore.Mvc.Filters.AuthorizationFilterContext(actionContext, []);
+        await exportGate.OnAuthorizationAsync(exportContext);
+        Assert.IsType<NotFoundResult>(exportContext.Result);
     }
 
     // ── Index ───────────────────────────────────────────────────────────────
@@ -455,5 +502,141 @@ public sealed class MailingListAdminControllerTests
 
         var model = Assert.IsType<MailingListDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal("/admin/notifications/lists/ks4/export.csv" + query.ToQueryString(), model.ExportUrl);
+    }
+
+    // ── Export ──────────────────────────────────────────────────────────────
+
+    private static async IAsyncEnumerable<MailingListMember> Members(params MailingListMember[] members)
+    {
+        foreach (var member in members)
+        {
+            yield return member;
+        }
+
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Export_RecordsTheAuditBeforeStreaming()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(0);
+        _lists.StreamMembersAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<CancellationToken>())
+            .Returns(Members());
+
+        await Build().Export("ks4", new MailingListFilterQuery(), CancellationToken.None);
+
+        Received.InOrder(() =>
+        {
+            _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>());
+            _lists.StreamMembersAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<CancellationToken>());
+        });
+    }
+
+    [Fact]
+    public async Task Export_WhenTheAuditFails_NothingIsStreamed()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("boom"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Build().Export("ks4", new MailingListFilterQuery(), CancellationToken.None));
+
+        _lists.DidNotReceiveWithAnyArgs().StreamMembersAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task Export_UnknownKey_Returns404_AndAuditsNothing()
+    {
+        _lists.GetByKeyAsync("nope", Arg.Any<CancellationToken>()).Returns((MailingListSummary?)null);
+
+        var result = await Build().Export("nope", new MailingListFilterQuery(), CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _lists.DidNotReceiveWithAnyArgs().RecordExportAsync(default, default!, default, default);
+    }
+
+    [Fact]
+    public async Task Export_InvalidFilter_RedirectsToTheListWithTheSameQuery_AndAuditsNothing()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        var query = new MailingListFilterQuery { La = "9x" };
+
+        var result = await Build().Export("ks4", query, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("/admin/notifications/lists/ks4" + query.ToQueryString(), redirect.Url);
+        await _lists.DidNotReceiveWithAnyArgs().RecordExportAsync(default, default!, default, default);
+    }
+
+    [Fact]
+    public async Task Export_WritesABomHeaderAndOneRowPerMember()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(2);
+        _lists.StreamMembersAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<CancellationToken>())
+            .Returns(Members(
+                new MailingListMember { Email = "a@school.test", JoinedAtUtc = DateTime.UtcNow, Confirmed = true, Suppressed = false },
+                new MailingListMember { Email = "b@school.test", JoinedAtUtc = DateTime.UtcNow, Confirmed = true, Suppressed = false }));
+
+        var result = await Build().Export("ks4", new MailingListFilterQuery(), CancellationToken.None);
+
+        var httpContext = new DefaultHttpContext();
+        var body = new MemoryStream();
+        httpContext.Response.Body = body;
+        await result.ExecuteResultAsync(new ActionContext(httpContext, new RouteData(), new ActionDescriptor()));
+
+        Assert.StartsWith("text/csv", httpContext.Response.ContentType);
+        Assert.Contains("attachment; filename=\"mailing-list-ks4-", httpContext.Response.Headers["Content-Disposition"].ToString());
+        Assert.Equal("no-store", httpContext.Response.Headers["Cache-Control"].ToString());
+
+        var bytes = body.ToArray();
+        Assert.Equal(Encoding.UTF8.GetPreamble(), bytes.Take(3).ToArray());
+        var text = Encoding.UTF8.GetString(bytes);
+        Assert.Equal(3, text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
+    [Fact]
+    public async Task Export_NeutralisesAFormulaInTheStreamedFile()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(1);
+        _lists.StreamMembersAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<CancellationToken>())
+            .Returns(Members(new MailingListMember
+            {
+                Email = "a@school.test", DisplayName = "=SUM(A1)", JoinedAtUtc = DateTime.UtcNow,
+                Confirmed = true, Suppressed = false
+            }));
+
+        var result = await Build().Export("ks4", new MailingListFilterQuery(), CancellationToken.None);
+
+        var httpContext = new DefaultHttpContext { Response = { Body = new MemoryStream() } };
+        await result.ExecuteResultAsync(new ActionContext(httpContext, new RouteData(), new ActionDescriptor()));
+
+        httpContext.Response.Body.Position = 0;
+        var text = await new StreamReader(httpContext.Response.Body).ReadToEndAsync();
+        Assert.Contains("'=SUM(A1)", text);
+        Assert.DoesNotContain(",=SUM", text);
+    }
+
+    [Fact]
+    public async Task Export_LeavesTheResponseBodyOpen()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(0);
+        _lists.StreamMembersAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<CancellationToken>())
+            .Returns(Members());
+
+        var result = await Build().Export("ks4", new MailingListFilterQuery(), CancellationToken.None);
+
+        var httpContext = new DefaultHttpContext { Response = { Body = new MemoryStream() } };
+        await result.ExecuteResultAsync(new ActionContext(httpContext, new RouteData(), new ActionDescriptor()));
+
+        Assert.True(httpContext.Response.Body.CanWrite);
     }
 }

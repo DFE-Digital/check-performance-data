@@ -1,3 +1,4 @@
+using System.Text;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
@@ -195,6 +196,30 @@ public sealed class MailingListAdminController(
         return Redirect($"/admin/notifications/lists/{summary.Key}");
     }
 
+    [HttpGet("/admin/notifications/lists/{key}/export.csv")]
+    [RequireAdminSection(AdminNavKeys.MailingListExport)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Export(
+        string key, [FromQuery] MailingListFilterQuery query, CancellationToken cancellationToken)
+    {
+        var summary = await lists.GetByKeyAsync(key, cancellationToken);
+        if (summary is null) return NotFound();
+
+        if (!query.TryParse(out var filter, out _))
+        {
+            // No audit, no file: an export can never leave carrying a filter the admin never
+            // actually applied.
+            return Redirect($"/admin/notifications/lists/{summary.Key}{query.ToQueryString()}");
+        }
+
+        // Counted and written to the audit trail before a single byte streams — see
+        // IMailingListAdminService.RecordExportAsync.
+        await lists.RecordExportAsync(summary.Id, filter, currentUser.UserId, cancellationToken);
+
+        var fileName = $"mailing-list-{summary.Key}-{DateTime.UtcNow:yyyyMMdd-HHmmss}.csv";
+        return new StreamedCsvResult(lists.StreamMembersAsync(summary.Id, filter, cancellationToken), fileName);
+    }
+
     // ── Internals ───────────────────────────────────────────────────────────
 
     private void ValidateKeyForCreate(MailingListFormViewModel form)
@@ -237,5 +262,26 @@ public sealed class MailingListAdminController(
     {
         var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
         return size > 0 ? size : DefaultPageSize;
+    }
+
+    // Streams the query results straight to the response body as CSV — no intermediate string
+    // buffer, so an unbounded list stays well under the working set.
+    private sealed class StreamedCsvResult(IAsyncEnumerable<MailingListMember> members, string fileName) : IActionResult
+    {
+        public async Task ExecuteResultAsync(ActionContext context)
+        {
+            var response = context.HttpContext.Response;
+            response.ContentType = "text/csv; charset=utf-8";
+            response.Headers.Append("Content-Disposition", $"attachment; filename=\"{fileName}\"");
+            response.Headers.Append("Cache-Control", "no-store");
+
+            // leaveOpen: true keeps the response body open for downstream middleware — the dev
+            // diagnostic footer middleware wraps every response in a MemoryStream and reads it
+            // back after the pipeline unwinds, which fails with "Cannot access a closed Stream"
+            // when a StreamWriter disposes the body by default.
+            await using var writer = new StreamWriter(
+                response.Body, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), bufferSize: 4096, leaveOpen: true);
+            await MailingListCsv.WriteAsync(writer, members, context.HttpContext.RequestAborted);
+        }
     }
 }

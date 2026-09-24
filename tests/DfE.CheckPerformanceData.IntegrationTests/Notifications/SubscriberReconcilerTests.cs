@@ -284,8 +284,42 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
-    public async Task SignIn_RefreshesTheOrganisationSegments_AndKeepsOldValuesWhenAClaimIsMissing()
+    public async Task SignIn_OverwritesTheWholeOrganisationSnapshotTogether()
     {
+        var id = await SignedInAsync();
+        await using (var seed = fixture.CreateContext())
+        {
+            var row = await seed.Subscribers.SingleAsync(s => s.Id == id);
+            row.OrganisationName = "Old School";
+            row.OrganisationUrn = "100000";
+            row.OrganisationLaestab = "9331111";
+            row.OrganisationTypeId = "11";
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        // The organisation is one fact about the subscriber, not four independent ones: a later
+        // sign-in with a full new snapshot replaces every field of it together.
+        await Sut(ctx).ReconcileAsync(Identity() with
+        {
+            OrganisationName = "New School", OrganisationUrn = "200000",
+            OrganisationLaestab = "9339999", OrganisationTypeId = "28"
+        });
+
+        var row2 = await ctx.Subscribers.SingleAsync(s => s.Id == id);
+        Assert.Equal("New School", row2.OrganisationName);
+        Assert.Equal("200000", row2.OrganisationUrn);
+        Assert.Equal("9339999", row2.OrganisationLaestab);
+        Assert.Equal("28", row2.OrganisationTypeId);
+    }
+
+    [Fact]
+    public async Task SignIn_WithNoOrganisationUrnLaestabOrTypeClaim_ClearsTheOldValues()
+    {
+        // The case this exists for: someone moves from a school to a trust with no URN, LAESTAB or
+        // type. The row must not stay filed under the old school's segments once it carries the
+        // trust's name — an admin filtering by local authority, or an export, would otherwise still
+        // count them as a School A contact.
         var id = await SignedInAsync();
         await using (var seed = fixture.CreateContext())
         {
@@ -297,43 +331,19 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         }
         await using var ctx = fixture.CreateContext();
 
-        // A later sign-in whose token carries a new URN and type but no laestab: the missing claim
-        // must not blank out a value that was there before.
+        // Claims enrichment emits organisation_urn and organisation_laestab as empty strings for an
+        // organisation with neither, and leaves organisation_type_id off the identity entirely, so
+        // both forms of "the org has none" are exercised here.
         await Sut(ctx).ReconcileAsync(Identity() with
         {
-            OrganisationUrn = "200000", OrganisationLaestab = null, OrganisationTypeId = "28"
+            OrganisationName = string.Empty, OrganisationUrn = string.Empty,
+            OrganisationLaestab = null, OrganisationTypeId = null
         });
 
         var row2 = await ctx.Subscribers.SingleAsync(s => s.Id == id);
-        Assert.Equal("200000", row2.OrganisationUrn);
-        Assert.Equal("9331111", row2.OrganisationLaestab);
-        Assert.Equal("28", row2.OrganisationTypeId);
-    }
-
-    [Fact]
-    public async Task SignIn_WithABlankUrnOrTypeClaim_KeepsTheOldValue()
-    {
-        var id = await SignedInAsync();
-        await using (var seed = fixture.CreateContext())
-        {
-            var row = await seed.Subscribers.SingleAsync(s => s.Id == id);
-            row.OrganisationUrn = "100000";
-            row.OrganisationTypeId = "11";
-            await seed.SaveChangesAsync();
-        }
-        await using var ctx = fixture.CreateContext();
-
-        // DfE Sign-in always sends an organisation_urn claim, even for a trust or LA organisation
-        // that has none — it arrives as an empty string, not a missing claim. Treating "" the same
-        // as a real value would overwrite a URN the subscriber joined with on their very next
-        // sign-in from such an organisation.
-        await Sut(ctx).ReconcileAsync(Identity() with
-        {
-            OrganisationUrn = string.Empty, OrganisationTypeId = string.Empty
-        });
-
-        var row2 = await ctx.Subscribers.SingleAsync(s => s.Id == id);
-        Assert.Equal("100000", row2.OrganisationUrn);
-        Assert.Equal("11", row2.OrganisationTypeId);
+        Assert.Null(row2.OrganisationName);
+        Assert.Null(row2.OrganisationUrn);
+        Assert.Null(row2.OrganisationLaestab);
+        Assert.Null(row2.OrganisationTypeId);
     }
 }

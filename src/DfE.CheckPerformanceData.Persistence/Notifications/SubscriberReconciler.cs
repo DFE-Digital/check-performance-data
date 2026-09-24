@@ -117,11 +117,17 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
     {
         subscriber.EmailNormalised = email;
         subscriber.DisplayName = identity.DisplayName ?? subscriber.DisplayName;
-        subscriber.OrganisationName = identity.OrganisationName ?? subscriber.OrganisationName;
         subscriber.Ukprn = identity.Ukprn ?? subscriber.Ukprn;
-        subscriber.OrganisationUrn = Blank(identity.OrganisationUrn) ?? subscriber.OrganisationUrn;
-        subscriber.OrganisationLaestab = NormaliseLaestab(identity.OrganisationLaestab) ?? subscriber.OrganisationLaestab;
-        subscriber.OrganisationTypeId = Blank(identity.OrganisationTypeId) ?? subscriber.OrganisationTypeId;
+
+        // The organisation is one fact about the subscriber, not four independent ones: every
+        // sign-in replaces the whole snapshot with what the identity provider says now, rather than
+        // keeping each field's old value when its claim happens to be blank. Someone who moved from
+        // a school to a trust with no URN must be filed under the trust, not left with the school's
+        // URN and LA attached to a new name.
+        subscriber.OrganisationName = Blank(identity.OrganisationName);
+        subscriber.OrganisationUrn = Blank(identity.OrganisationUrn);
+        subscriber.OrganisationLaestab = NormaliseLaestab(identity.OrganisationLaestab);
+        subscriber.OrganisationTypeId = Blank(identity.OrganisationTypeId);
         subscriber.LastSeenAtUtc = DateTime.UtcNow;
 
         // Signing in proves the address as well as any confirmation click would, so a row that was
@@ -198,17 +204,18 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
     }
 
     // Digits only, so the local-authority filter can match a prefix regardless of how the claim
-    // was punctuated. Blank becomes null, so an absent claim never overwrites a real value via the
-    // caller's "?? existing" fallback.
+    // was punctuated. Blank becomes null, matching Blank() below, so Refresh can store the
+    // organisation snapshot it was given without an empty string leaking into the database.
     private static string? NormaliseLaestab(string? laestab)
     {
         var digits = LaestabNormaliser.Normalise(laestab);
         return digits.Length == 0 ? null : digits;
     }
 
-    // DfE Sign-in always sends organisation_urn and organisation_type claims, even for an
-    // organisation that has neither — as an empty string, not a missing claim. Without this, an
-    // empty claim would satisfy the "?? existing" fallback above and overwrite a real value the
-    // subscriber already had.
+    // Claims enrichment (not DfE Sign-in itself) turns a missing organisation_name,
+    // organisation_urn or organisation_laestab into an empty string, and leaves
+    // organisation_type_id off the identity altogether when the organisation has no type. Blank()
+    // treats an empty string and a missing claim the same way, as null, so both forms of "this
+    // organisation has none" land the same way in the stored snapshot.
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

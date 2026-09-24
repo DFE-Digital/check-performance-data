@@ -180,6 +180,23 @@ public sealed class EmailTemplateTestSendControllerTests
     }
 
     [Fact]
+    public async Task SendToMe_RateLimited_ReRendersWithTheLimitMessage()
+    {
+        _testSends.SendToSelfAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendResult
+            {
+                Status = TemplateTestSendStatus.RateLimited, Limit = TemplateTestLimit.UserHour, LimitValue = 20,
+                ResetsAtUtc = DateTime.UtcNow.AddMinutes(45)
+            });
+
+        var result = await Sut().SendToMe(_templateId, 2, CancellationToken.None);
+
+        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.NotNull(model.SelfError);
+        Assert.Contains("20 test emails", model.SelfError);
+    }
+
+    [Fact]
     public async Task SendToMe_UnknownVersion_Returns404()
     {
         _testSends.SendToSelfAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), Arg.Any<CancellationToken>())

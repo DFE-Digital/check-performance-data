@@ -23,6 +23,12 @@ public sealed class TemplateTestSendViewModel
 
     public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
     public string? AddressError { get; init; }
+
+    /// <summary>A "send to me" failure — a rate limit, most likely, since it needs no typed input
+    /// to go wrong. Shown next to the "Send to yourself" section, separately from the typed-address
+    /// error above.</summary>
+    public string? SelfError { get; init; }
+
     public string? BannerHeading { get; init; }
     public string? BannerBody { get; init; }
     public bool BannerIsSuccess { get; init; }

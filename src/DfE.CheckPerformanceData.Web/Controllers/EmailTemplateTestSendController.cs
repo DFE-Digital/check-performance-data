@@ -88,19 +88,23 @@ public sealed class EmailTemplateTestSendController(
 
         // Every other status re-renders the page with an error — no banner, the typed address kept
         // so it is not lost, and never anything written to TempData that could carry it across a
-        // redirect (there is no redirect on this path, so nothing to keep).
+        // redirect (there is no redirect on this path, so nothing to keep). A "send to me" failure
+        // (address is null) has no field to attach an inline error to, so it goes on SelfError
+        // instead of AddressError — dropping it silently here would mean the only limit an
+        // administrator can hit with no typed input ever explains itself.
         var context = await testSends.GetContextAsync(id, version, cancellationToken);
         if (context is null) return NotFound();
 
         var message = TemplateTestSendMessages.For(result, "test-address");
         var addressError = address is not null ? message?.Message : null;
+        var selfError = address is null ? message?.Message : null;
 
-        return View("Index", await BuildViewModelAsync(context, cancellationToken, address, addressError));
+        return View("Index", await BuildViewModelAsync(context, cancellationToken, address, addressError, selfError));
     }
 
     private async Task<TemplateTestSendViewModel> BuildViewModelAsync(
         TemplateTestSendContext context, CancellationToken cancellationToken,
-        string? address = null, string? addressError = null)
+        string? address = null, string? addressError = null, string? selfError = null)
     {
         var canSendToAddress = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTemplateTestSend);
         var recent = await testSends.RecentAsync(context.TemplateId, cancellationToken: cancellationToken);
@@ -119,6 +123,7 @@ public sealed class EmailTemplateTestSendController(
             Recent = recent,
             Address = address,
             AddressError = addressError,
+            SelfError = selfError,
             BannerHeading = TempData[BannerHeadingKey] as string,
             BannerBody = TempData[BannerBodyKey] as string,
             BannerIsSuccess = TempData[BannerIsSuccessKey] is true

@@ -17,14 +17,15 @@ public sealed class AdminNavRegistryTests
 		using var provider = services.BuildServiceProvider();
 		var entries = provider.GetServices<IAdminNavEntry>().ToList();
 
-		// 35: the Amendment requests group and its single Uncommitted requests tile were retired
+		// 38: the Amendment requests group and its single Uncommitted requests tile were retired
 		// (the requests page is per window now, reached from the windows table) and the Storage
 		// administration group went when the blob browser moved under Danger zone; the Danger
 		// zone group and that browser are registered unconditionally, Reset seed data is not
 		// (includeResetSeedData defaults to false) — plus the Data egress group and its
 		// Start a new egress tile (AB#294553); plus the Notifications group, its Email
-		// templates tile, its Mailing lists tile, its Email rules tile and its Statistics tile.
-		Assert.Equal(37, entries.Count);
+		// templates tile, its Mailing lists tile, its Email rules tile, its Statistics tile and
+		// its Send history tile.
+		Assert.Equal(38, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -79,6 +80,43 @@ public sealed class AdminNavRegistryTests
 		Assert.Contains("Mailing lists", titles);
 		Assert.Contains("Email rules", titles);
 		Assert.Contains("Statistics", titles);
+		Assert.Contains("Send history", titles);
+	}
+
+	// --- SendHistoryTile_SitsUnderNotifications_AndLinksToTheSendHistory ---
+
+	[Fact]
+	public void SendHistoryTile_SitsUnderNotifications_AndLinksToTheSendHistory()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.NotificationSends);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("/admin/notifications/sends", entry.Url);
+		Assert.Equal(50, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- NotificationsGroup_ChildrenAreInTheirIntendedOrder ---
+
+	[Fact]
+	public void NotificationsGroup_ChildrenAreInTheirIntendedOrder()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var children = provider.GetServices<IAdminNavEntry>()
+			.Where(e => e.ParentKey == AdminNavKeys.NotificationsGroup)
+			.OrderBy(e => e.Order)
+			.Select(e => e.Title)
+			.ToList();
+
+		Assert.Equal(
+			["Statistics", "Email templates", "Mailing lists", "Email rules", "Send history"], children);
 	}
 
 	// --- NotificationsGroup_IsATopLevelContainer ---
@@ -207,15 +245,14 @@ public sealed class AdminNavRegistryTests
 			.ToArray();
 		Assert.Equal(new[] { 10, 20 }, messagesOrders);
 
-		// Notifications group has four children: Statistics (10), Email templates (20),
-		// Mailing lists (30) and Email rules (40). Send history has no owner yet, so order 50
-		// is reserved but nothing registers it.
+		// Notifications group has five children: Statistics (10), Email templates (20),
+		// Mailing lists (30), Email rules (40) and Send history (50).
 		var notificationsOrders = entries
 			.Where(e => e.ParentKey == AdminNavKeys.NotificationsGroup)
 			.Select(e => e.Order)
 			.OrderBy(o => o)
 			.ToArray();
-		Assert.Equal(new[] { 10, 20, 30, 40 }, notificationsOrders);
+		Assert.Equal(new[] { 10, 20, 30, 40, 50 }, notificationsOrders);
 	}
 
 	// --- DeletedPages_Tile_Links_To_Admin_Route ---

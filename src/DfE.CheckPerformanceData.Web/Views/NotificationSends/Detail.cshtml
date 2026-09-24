@@ -1,0 +1,301 @@
+@using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Application.Notifications.Statistics
+@model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationSendDetailViewModel
+@{
+    ViewData["Title"] = Model.Send.Subject;
+    ViewData["AdminWide"] = true;
+    var send = Model.Send;
+    var flash = TempData["SendHistoryResult"] as string;
+    var flashKind = TempData["SendHistoryResultKind"] as string;
+    var stateOptions = new (string Value, string Label)[]
+    {
+        ("", "Everyone"), ("failed", "Failed"), ("not-sent", "Not sent"),
+        ("waiting", "Waiting or being sent"), ("sent", "Sent")
+    };
+    var currentState = NotificationRecipientStates.ToQueryValue(Model.Filter);
+    if (currentState == "all") currentState = "";
+}
+
+<a href="/admin/notifications/sends" class="govuk-back-link">Back to send history</a>
+
+@if (!string.IsNullOrEmpty(flash))
+{
+    var bannerClass = flashKind == "success" ? "govuk-notification-banner--success" : "";
+    <div class="govuk-notification-banner @bannerClass" role="@(flashKind == "success" ? "alert" : "region")"
+         aria-labelledby="send-detail-flash-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="send-detail-flash-title">
+                @(flashKind == "success" ? "Success" : "Important")
+            </h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@flash</p>
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">Send history</span>
+<h1 class="govuk-heading-l">@send.Subject</h1>
+<strong class="govuk-tag @NotificationSendProgresses.TagModifier(send.Progress) govuk-!-margin-bottom-4">
+    @NotificationSendProgresses.Label(send.Progress)
+</strong>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Status</dt>
+        <dd class="govuk-summary-list__value">
+            @NotificationSendProgresses.Label(send.Progress)
+            @if (send.Progress == NotificationSendProgress.Sending)
+            {
+                <text> &middot; @send.Counts.Processed.ToString("N0") of @send.RecipientCount.ToString("N0") processed</text>
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Sent</dt>
+        <dd class="govuk-summary-list__value">@send.QueuedAtUtc.ToString("d MMM yyyy, HH:mm")</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Sent by</dt>
+        <dd class="govuk-summary-list__value">@(send.SentBy ?? "Unknown")</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Page</dt>
+        <dd class="govuk-summary-list__value">
+            @if (send.PageDeleted)
+            {
+                <text>@(send.PageTitle ?? "Page no longer exists") <strong class="govuk-tag govuk-tag--grey">Deleted</strong></text>
+            }
+            else if (send.PageNodeId is null || send.PageTitle is null)
+            {
+                <text>Page no longer exists</text>
+            }
+            else if (Model.CanOpenPages)
+            {
+                <a class="govuk-link" href="/admin/pages/@send.PageNodeId/edit">@send.PageTitle</a>
+            }
+            else
+            {
+                @send.PageTitle
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Email template</dt>
+        <dd class="govuk-summary-list__value">
+            @if (send.TemplateName is not null)
+            {
+                if (Model.CanOpenTemplates && send.TemplateId is not null)
+                {
+                    <a class="govuk-link" href="/admin/notifications/templates/@send.TemplateId">@send.TemplateName</a>
+                }
+                else
+                {
+                    @send.TemplateName
+                }
+                <text>, version @send.TemplateVersion</text>
+            }
+            else
+            {
+                <text>Not recorded</text>
+            }
+        </dd>
+    </div>
+    @if (send.RuleKey is not null)
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Rule</dt>
+            <dd class="govuk-summary-list__value">
+                @if (send.RuleName is not null)
+                {
+                    if (Model.CanOpenRules)
+                    {
+                        <a class="govuk-link" href="/admin/notifications/rules">@send.RuleName</a>
+                    }
+                    else
+                    {
+                        @send.RuleName
+                    }
+                    <div><code>@send.RuleKey</code></div>
+                }
+                else
+                {
+                    <text><code>@send.RuleKey</code> (this rule has since been deleted)</text>
+                }
+            </dd>
+        </div>
+    }
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Recipients</dt>
+        <dd class="govuk-summary-list__value">@send.RecipientCount.ToString("N0") when the send was queued</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Delivery</dt>
+        <dd class="govuk-summary-list__value">
+            @send.Counts.Delivery.Delivered.ToString("N0") delivered &middot;
+            @send.Counts.Delivery.Failed.ToString("N0") failed &middot;
+            @send.Counts.Delivery.Unknown.ToString("N0") unknown
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Finished</dt>
+        <dd class="govuk-summary-list__value">
+            @(send.FinishedAtUtc is not null ? send.FinishedAtUtc.Value.ToString("d MMM yyyy, HH:mm") : "Not finished")
+        </dd>
+    </div>
+    @if (send.StoppedAtUtc is not null)
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Stopped</dt>
+            <dd class="govuk-summary-list__value">
+                @send.StoppedAtUtc.Value.ToString("d MMM yyyy, HH:mm") by @(send.StoppedBy ?? "Unknown")
+            </dd>
+        </div>
+    }
+</dl>
+
+@if (send.CanBeStopped)
+{
+    if (Model.CanStop)
+    {
+        <h2 class="govuk-heading-m">Stop this send</h2>
+        <p class="govuk-body">
+            @send.Counts.Waiting.ToString("N0") emails are still waiting to be sent.
+            @if (send.Counts.InFlight > 0)
+            {
+                @(send.Counts.InFlight.ToString("N0") + " are being sent now and may still arrive.")
+            }
+        </p>
+        <div class="govuk-warning-text">
+            <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+            <strong class="govuk-warning-text__text">
+                <span class="govuk-visually-hidden">Warning</span>
+                Emails that have already been sent cannot be recalled.
+            </strong>
+        </div>
+        <button type="button" class="govuk-button govuk-button--warning" data-module="govuk-button"
+                data-confirm-trigger="confirm-stop-send" aria-haspopup="dialog" aria-controls="confirm-stop-send">
+            Stop this send
+        </button>
+        <noscript>
+            <a class="govuk-button govuk-button--warning" href="/admin/notifications/sends/@send.Id/stop">Stop this send</a>
+        </noscript>
+        <govuk-confirm-modal id="confirm-stop-send"
+            title="Stop sending this email?"
+            warning-text="Emails that have already been sent cannot be recalled."
+            body="@($"The {send.Counts.Waiting:N0} emails still waiting will not be sent. A stopped send cannot be restarted.")"
+            confirm-label="Yes, stop sending"
+            destructive="true"
+            form-action="/admin/notifications/sends/@send.Id/stop"
+            form-method="post">
+            @Html.AntiForgeryToken()
+        </govuk-confirm-modal>
+    }
+    else
+    {
+        <div class="govuk-inset-text">Somebody who can send notifications can stop this send.</div>
+    }
+}
+else
+{
+    <div class="govuk-inset-text">Emails that have been sent cannot be recalled.</div>
+}
+
+<h2 class="govuk-heading-m">Recipients</h2>
+<p class="govuk-hint">
+    Addresses are partly hidden. This page shows whether each email was sent and delivered, not
+    who received it.
+</p>
+
+<form method="get" action="/admin/notifications/sends/@send.Id" class="govuk-form-group">
+    <div class="govuk-form-group">
+        <label class="govuk-label" for="state">Show</label>
+        <select class="govuk-select" id="state" name="state">
+            @foreach (var option in stateOptions)
+            {
+                <option value="@option.Value" selected="@(option.Value == currentState)">@option.Label</option>
+            }
+        </select>
+    </div>
+    <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">Show</button>
+</form>
+
+@if (Model.Recipients.Total == 0)
+{
+    <p class="govuk-body">No recipients match.</p>
+}
+else
+{
+    var first = (Model.CurrentPage - 1) * Model.Recipients.Rows.Count + 1;
+    var last = (Model.CurrentPage - 1) * Model.Recipients.Rows.Count + Model.Recipients.Rows.Count;
+    <p class="govuk-body">Showing @first&ndash;@last of @Model.Recipients.Total.ToString("N0")</p>
+
+    <table class="govuk-table govuk-!-font-size-16">
+        <caption class="govuk-table__caption govuk-visually-hidden">Recipients of this send</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Recipient</th>
+                <th scope="col" class="govuk-table__header">Status</th>
+                <th scope="col" class="govuk-table__header">Delivery</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Attempts</th>
+                <th scope="col" class="govuk-table__header">Last error</th>
+                <th scope="col" class="govuk-table__header">Sent</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var row in Model.Recipients.Rows)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">@row.MaskedEmail</td>
+                    <td class="govuk-table__cell">
+                        <strong class="govuk-tag @NotificationRecipientStates.StateTag(row.Status)">
+                            @NotificationRecipientStates.StateLabel(row.Status)
+                        </strong>
+                        @{ var reasonText = NotificationRecipientStates.SkipReasonText(row.SkipReason); }
+                        @if (reasonText is not null)
+                        {
+                            <div class="govuk-hint govuk-!-font-size-14">
+                                @if (row.SkipReason == "Suppressed" && Model.CanOpenSuppressions)
+                                {
+                                    <a class="govuk-link" href="/admin/notifications/suppressions">@reasonText</a>
+                                }
+                                else
+                                {
+                                    @reasonText
+                                }
+                            </div>
+                        }
+                    </td>
+                    <td class="govuk-table__cell">
+                        @(row.Delivery is not null ? DeliveryOutcomes.Label(row.Delivery.Value) : "—")
+                    </td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@row.Attempts</td>
+                    <td class="govuk-table__cell">@(row.LastError ?? "—")</td>
+                    <td class="govuk-table__cell">
+                        @if (row.SentAtUtc is not null)
+                        {
+                            @row.SentAtUtc.Value.ToString("d MMM yyyy, HH:mm")
+                        }
+                        else if (row.NextAttemptAtUtc is not null)
+                        {
+                            @("Retrying after " + row.NextAttemptAtUtc.Value.ToString("HH:mm"))
+                        }
+                        else
+                        {
+                            <text>—</text>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <p class="govuk-hint">Times are UTC.</p>
+
+    @await Component.InvokeAsync("Pager", new
+    {
+        currentPage = Model.CurrentPage,
+        totalPages = Model.TotalPages,
+        urlBuilder = (Func<int, string>)(p => $"/admin/notifications/sends/{send.Id}?state={currentState}&page={p}")
+    })
+}

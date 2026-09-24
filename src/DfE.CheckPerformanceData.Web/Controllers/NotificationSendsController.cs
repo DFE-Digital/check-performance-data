@@ -1,0 +1,156 @@
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DfE.CheckPerformanceData.Web.Controllers;
+
+// The record of every email sent to subscribers and how far each got. Read-only for anyone
+// holding the send-history grant; stopping a send additionally needs the grant that lets someone
+// start one, because whoever may start a send may stop one.
+[RequireAdminSection(AdminNavKeys.NotificationSends)]
+public sealed class NotificationSendsController(
+    INotificationSendHistory history,
+    INotificationOutbox outbox,
+    ISettingService settings,
+    IAdminAccessPolicy access) : Controller
+{
+    private const string ResultBannerKey = "SendHistoryResult";
+    private const string ResultBannerKindKey = "SendHistoryResultKind";
+    private const int DefaultPageSize = 20;
+
+    [HttpGet("/admin/notifications/sends")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Index(string? page, CancellationToken ct)
+    {
+        var pageSize = await ResolvePageSizeAsync();
+        var pageNumber = ParsePage(page);
+
+        var result = await history.ListAsync(pageNumber, pageSize, ct);
+        var totalPages = TotalPages(result.Total, pageSize);
+        if (pageNumber > totalPages && totalPages > 0)
+        {
+            result = await history.ListAsync(totalPages, pageSize, ct);
+            pageNumber = totalPages;
+        }
+
+        var model = new NotificationSendsIndexViewModel
+        {
+            Page = result,
+            CurrentPage = pageNumber,
+            TotalPages = totalPages,
+            CanOpenPages = await access.CanAccessAsync(User, AdminNavKeys.ContentPages),
+            CanOpenTemplates = await access.CanAccessAsync(User, AdminNavKeys.NotificationTemplates)
+        };
+        ViewData["AdminWide"] = true;
+        return View(model);
+    }
+
+    [HttpGet("/admin/notifications/sends/{id:guid}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Detail(Guid id, string? state, string? page, CancellationToken ct)
+    {
+        var send = await history.GetAsync(id, ct);
+        if (send is null) return NotFound();
+
+        var pageSize = await ResolvePageSizeAsync();
+        var filter = NotificationRecipientStates.ParseFilter(state);
+        var pageNumber = ParsePage(page);
+
+        var recipients = await history.GetRecipientsAsync(id, filter, pageNumber, pageSize, ct);
+        var totalPages = TotalPages(recipients.Total, pageSize);
+        if (pageNumber > totalPages && totalPages > 0)
+        {
+            recipients = await history.GetRecipientsAsync(id, filter, totalPages, pageSize, ct);
+            pageNumber = totalPages;
+        }
+
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send,
+            Recipients = recipients,
+            Filter = filter,
+            CurrentPage = pageNumber,
+            TotalPages = totalPages,
+            CanStop = send.CanBeStopped && await access.CanAccessAsync(User, AdminNavKeys.NotificationSend),
+            CanOpenPages = await access.CanAccessAsync(User, AdminNavKeys.ContentPages),
+            CanOpenTemplates = await access.CanAccessAsync(User, AdminNavKeys.NotificationTemplates),
+            CanOpenRules = await access.CanAccessAsync(User, AdminNavKeys.NotificationRules),
+            CanOpenSuppressions = await access.CanAccessAsync(User, AdminNavKeys.MailingLists)
+        };
+        ViewData["AdminWide"] = true;
+        return View(model);
+    }
+
+    // The no-JavaScript fallback for the stop confirmation modal: a plain GET page that posts to
+    // the same action the modal's form does. Stopping a mistaken send is the one admin action here
+    // that must always work, whether or not the browser runs the modal's script.
+    [HttpGet("/admin/notifications/sends/{id:guid}/stop")]
+    [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ConfirmStop(Guid id, CancellationToken ct)
+    {
+        var send = await history.GetAsync(id, ct);
+        if (send is null) return NotFound();
+        if (!send.CanBeStopped) return Redirect($"/admin/notifications/sends/{id}");
+
+        return View(new NotificationSendStopViewModel { Send = send });
+    }
+
+    [HttpPost("/admin/notifications/sends/{id:guid}/stop")]
+    [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Stop(Guid id, CancellationToken ct)
+    {
+        var outcome = await outbox.CancelAsync(id, User?.Identity?.Name, ct);
+
+        switch (outcome.Result)
+        {
+            case SendStopResult.NotFound:
+                return NotFound();
+
+            case SendStopResult.AlreadyFinished:
+                TempData[ResultBannerKey] = "This send had already finished, so there was nothing left to stop.";
+                TempData[ResultBannerKindKey] = "info";
+                break;
+
+            case SendStopResult.AlreadyStopped:
+                TempData[ResultBannerKey] = "This send had already been stopped.";
+                TempData[ResultBannerKindKey] = "info";
+                break;
+
+            default:
+                var message = $"Sending stopped. {outcome.Stopped:N0} emails will not be sent.";
+                if (outcome.InFlight > 0)
+                {
+                    message += $" {outcome.InFlight:N0} were already being handed to GOV.UK Notify and may still arrive.";
+                }
+                if (outcome.AlreadySent > 0)
+                {
+                    message += $" {outcome.AlreadySent:N0} had already been sent and cannot be recalled.";
+                }
+                TempData[ResultBannerKey] = message;
+                TempData[ResultBannerKindKey] = "success";
+                break;
+        }
+
+        return Redirect($"/admin/notifications/sends/{id}");
+    }
+
+    // Floored at 1, no upper clamp: an admin setting is trusted, the same convention every other
+    // paged-rows setting in this codebase already follows.
+    private async Task<int> ResolvePageSizeAsync()
+    {
+        var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
+        return size > 0 ? size : DefaultPageSize;
+    }
+
+    private static int ParsePage(string? value) =>
+        int.TryParse(value, out var parsed) && parsed > 0 ? parsed : 1;
+
+    private static int TotalPages(int total, int pageSize) =>
+        pageSize <= 0 ? 0 : Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+}

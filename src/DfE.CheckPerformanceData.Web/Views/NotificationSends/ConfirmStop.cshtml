@@ -1,0 +1,53 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationSendStopViewModel
+@{
+    ViewData["Title"] = "Stop sending this email?";
+    var send = Model.Send;
+}
+
+<a href="/admin/notifications/sends/@send.Id" class="govuk-back-link">Back to the send</a>
+
+<h1 class="govuk-heading-l">Stop sending this email?</h1>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Email</dt>
+        <dd class="govuk-summary-list__value">@send.Subject</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Page</dt>
+        <dd class="govuk-summary-list__value">@(send.PageTitle ?? "Page no longer exists")</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Sent</dt>
+        <dd class="govuk-summary-list__value">@send.QueuedAtUtc.ToString("d MMM yyyy, HH:mm")</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Still waiting</dt>
+        <dd class="govuk-summary-list__value">@send.Counts.Waiting.ToString("N0")</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Already sent</dt>
+        <dd class="govuk-summary-list__value">@send.Counts.Sent.ToString("N0")</dd>
+    </div>
+</dl>
+
+<div class="govuk-warning-text">
+    <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+    <strong class="govuk-warning-text__text">
+        <span class="govuk-visually-hidden">Warning</span>
+        Emails that have already been sent cannot be recalled.
+    </strong>
+</div>
+
+<p class="govuk-body">The emails still waiting will not be sent. A stopped send cannot be restarted.</p>
+
+<form method="post" action="/admin/notifications/sends/@send.Id/stop">
+    @Html.AntiForgeryToken()
+    <div class="govuk-button-group">
+        <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
+                data-prevent-double-click="true">
+            Yes, stop sending
+        </button>
+        <a class="govuk-link" href="/admin/notifications/sends/@send.Id">Cancel</a>
+    </div>
+</form>

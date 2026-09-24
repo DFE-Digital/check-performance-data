@@ -1,0 +1,203 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.AspNetCore.Mvc.ViewEngines;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using GovUk.Frontend.AspNetCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Renders the send history views through the real Razor view engine. Harness copied from
+/// <c>MailingListAdminViewRenderTests</c>: a bare MVC host with no layout applied, because what is
+/// worth pinning here is the markup itself — that no address ever appears in full, and that the
+/// stop control and its no-JavaScript fallback are both present.
+/// </summary>
+public sealed class NotificationSendsViewRenderTests
+{
+    private static NotificationSendSummary Send(
+        bool cancelled = false, int waiting = 3, int inFlight = 0, int sent = 5, string? ruleKey = "page-change") => new()
+        {
+            Id = Guid.NewGuid(), QueuedAtUtc = DateTime.UtcNow, Subject = "KS4 checking window: dates changed",
+            Kind = "PageChanged", PageNodeId = Guid.NewGuid(), PageTitle = "KS4 guidance", PagePath = "ks4-guidance",
+            RecipientCount = waiting + inFlight + sent,
+            Counts = new NotificationSendCounts(waiting, inFlight, sent, 0, 0, new DeliveryBreakdown(sent, 0, 0)),
+            StoppedAtUtc = cancelled ? DateTime.UtcNow : null, StoppedBy = cancelled ? "admin@school.test" : null,
+            RuleKey = ruleKey, RuleName = ruleKey is not null ? "Page change" : null
+        };
+
+    [Fact]
+    public async Task Index_WithNoSends_ExplainsWhereSendsComeFrom()
+    {
+        var model = new NotificationSendsIndexViewModel
+        {
+            Page = new NotificationSendPage([], 0), CurrentPage = 1, TotalPages = 0,
+            CanOpenPages = false, CanOpenTemplates = false
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("No emails have been sent yet.", html);
+    }
+
+    [Fact]
+    public async Task Index_ShowsEachSendsProgressTag()
+    {
+        var send = Send();
+        var model = new NotificationSendsIndexViewModel
+        {
+            Page = new NotificationSendPage([send], 1), CurrentPage = 1, TotalPages = 1,
+            CanOpenPages = false, CanOpenTemplates = false
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("Sending", html);
+        Assert.Contains(send.Subject, html);
+    }
+
+    [Fact]
+    public async Task Detail_NeverRendersAFullAddress()
+    {
+        var send = Send(waiting: 0, inFlight: 0, sent: 1);
+        var recipients = new NotificationRecipientPage(
+            [new NotificationRecipientRow(
+                Guid.NewGuid(), "j•••@s•••.test", "Sent", null, DeliveryOutcome.Delivered, 1, null, DateTime.UtcNow, null)],
+            1);
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send, Recipients = recipients, Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 1, CanStop = false,
+            CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        // Razor HTML-encodes the bullet as a numeric entity, so the mask is checked for its
+        // encoded form; what actually matters — that the raw address never appears — is asserted
+        // directly against it.
+        Assert.DoesNotContain("jane", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("j&#x2022;&#x2022;&#x2022;@s&#x2022;&#x2022;&#x2022;.test", html);
+    }
+
+    [Fact]
+    public async Task Detail_StopButton_OpensAConfirmModal_AndHasANoScriptFallback()
+    {
+        var send = Send();
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send, Recipients = new NotificationRecipientPage([], 0), Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 0, CanStop = true,
+            CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains("data-confirm-trigger=\"confirm-stop-send\"", html);
+        Assert.Contains($"action=\"/admin/notifications/sends/{send.Id}/stop\"", html);
+        Assert.Contains("<noscript>", html);
+        Assert.Contains($"href=\"/admin/notifications/sends/{send.Id}/stop\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
+    }
+
+    [Fact]
+    public async Task Detail_SaysSentEmailsCannotBeRecalled()
+    {
+        var send = Send(waiting: 0, inFlight: 0, sent: 5);
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send, Recipients = new NotificationRecipientPage([], 0), Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 0, CanStop = false,
+            CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains("cannot be recalled", html);
+    }
+
+    [Fact]
+    public async Task Detail_StoppedSend_ShowsWhoStoppedItAndWhen_AndOffersNoStop()
+    {
+        var send = Send(cancelled: true);
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send, Recipients = new NotificationRecipientPage([], 0), Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 0, CanStop = false,
+            CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains("admin@school.test", html);
+        Assert.DoesNotContain("data-confirm-trigger=\"confirm-stop-send\"", html);
+    }
+
+    [Fact]
+    public async Task ConfirmStop_RepeatsTheFiguresAndPostsWithAnAntiforgeryToken()
+    {
+        var send = Send();
+        var model = new NotificationSendStopViewModel { Send = send };
+
+        var html = await RenderAsync("ConfirmStop", model);
+
+        Assert.Contains(send.Counts.Waiting.ToString(), html);
+        Assert.Contains($"action=\"/admin/notifications/sends/{send.Id}/stop\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
+    }
+
+    private static async Task<string> RenderAsync(string viewName, object model)
+    {
+        using var host = await new HostBuilder()
+            .ConfigureWebHost(web =>
+            {
+                web.UseTestServer();
+                web.ConfigureServices(services =>
+                {
+                    services.AddControllersWithViews()
+                        .AddApplicationPart(typeof(NotificationSendsController).Assembly);
+                    services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
+                });
+                web.Configure(_ => { });
+            })
+            .StartAsync();
+
+        using var scope = host.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var viewEngine = sp.GetRequiredService<ICompositeViewEngine>();
+        var tempDataProvider = sp.GetRequiredService<ITempDataProvider>();
+
+        var httpContext = new DefaultHttpContext { RequestServices = sp };
+        var routeData = new RouteData();
+        routeData.Values["controller"] = "NotificationSends";
+        var actionContext = new ActionContext(httpContext, routeData, new ActionDescriptor());
+
+        var view = viewEngine.FindView(actionContext, viewName, isMainPage: false);
+        Assert.True(view.Success,
+            $"Could not locate {viewName} view. Searched: {string.Join(", ", view.SearchedLocations ?? [])}");
+
+        var viewData = new ViewDataDictionary(new EmptyModelMetadataProvider(), new ModelStateDictionary())
+        {
+            Model = model
+        };
+        var tempData = new TempDataDictionary(httpContext, tempDataProvider);
+
+        await using var writer = new StringWriter();
+        var viewContext = new ViewContext(
+            actionContext, view.View, viewData, tempData, writer, new HtmlHelperOptions());
+        await view.View.RenderAsync(viewContext);
+
+        return writer.ToString();
+    }
+}

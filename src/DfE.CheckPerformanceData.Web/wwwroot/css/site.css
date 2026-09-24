@@ -52,6 +52,29 @@
   margin-bottom: 20px;
 }
 
+/* Measured live at 375px: a table inside a plain .moj-scrollable-pane still added its own
+   width to the page's own scrollWidth in Chromium, even though nothing overflowing was
+   visibly drawn outside the pane — the same effect search-analytics.css's .sa-table-scroll
+   already works around. contain: layout gives the pane its own formatting context so its
+   contents can never affect an ancestor's size or scrollable area. Opt-in via this second
+   class, rather than added to .moj-scrollable-pane itself, so the existing pupil-data tables
+   that already rely on the plain pane are untouched. */
+.moj-scrollable-pane--contained {
+  contain: layout;
+}
+
+/* contain: layout on the pane above is not enough on its own once the page is reached by
+   navigating between two other pages first, rather than loading it directly: measured live,
+   .admin-main's own scrollWidth still picked up the wide table's full width in that case,
+   even though the pane's own box (and everything the reader can actually see) stayed within
+   the viewport throughout. Clipping .admin-main itself removes the only place that width had
+   left to leak through. Scoped with :has() to the pages that opt into the contained pane, so
+   admin-wide pages that render something else here (the Pipeline dashboard, Debug pipeline)
+   are unaffected. */
+.admin-main:has(.moj-scrollable-pane--contained) {
+  overflow-x: hidden;
+}
+
 .dfe-card-container{
   .govuk-heading-m {
     color: #347CA9;

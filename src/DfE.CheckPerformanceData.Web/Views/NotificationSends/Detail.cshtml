@@ -230,7 +230,7 @@ else
     var last = first + Model.Recipients.Rows.Count - 1;
     <p class="govuk-body">Showing @first&ndash;@last of @Model.Recipients.Total.ToString("N0")</p>
 
-    <div class="moj-scrollable-pane" role="region" tabindex="0" aria-label="Recipients of this send">
+    <div class="moj-scrollable-pane moj-scrollable-pane--contained" role="region" tabindex="0" aria-label="Recipients of this send">
     <table class="govuk-table govuk-!-font-size-16">
         <caption class="govuk-table__caption govuk-visually-hidden">Recipients of this send</caption>
         <thead class="govuk-table__head">

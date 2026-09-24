@@ -38,12 +38,23 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
 
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
-            // Both candidates are locked, ordered by Id, before anything is written. Two concurrent
+            // EnableRetryOnFailure re-runs this whole delegate on a transient fault (a deadlock
+            // among them). Without clearing first, a prior attempt's Modified and Deleted entities
+            // would still be tracked, and this attempt's own changes would be applied on top of
+            // them rather than against a clean read.
+            _dbContext.ChangeTracker.Clear();
+
+            // Both candidates are locked, ordered by id, before anything is written. Two concurrent
             // sign-ins for the same person — two tabs, or a retry — would otherwise be able to take
-            // the two rows in opposite orders and deadlock.
+            // the two rows in opposite orders and deadlock with each other, or with something else
+            // locking the same rows in id order (the suppressions admin lift does).
             var candidates = await _dbContext.Subscribers
-                .Where(s => s.UserSub == identity.UserSub || s.EmailNormalised == email)
-                .OrderBy(s => s.Id)
+                .FromSql($"""
+                    SELECT * FROM subscribers
+                    WHERE user_sub = {identity.UserSub} OR email_normalised = {email}
+                    ORDER BY id
+                    FOR UPDATE
+                    """)
                 .ToListAsync(cancellationToken);
 
             var mine = candidates.FirstOrDefault(s => s.UserSub == identity.UserSub);
@@ -80,9 +91,12 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
 
                 // A second anonymous row for the same address should be impossible — there is a
                 // partial unique index on it — but if one exists, fold it in rather than leave it.
+                // MergeIntoAsync saves on its own, but only when there is one to call; the ordinary,
+                // single-row claim above has nothing else to run, so it must save for itself here.
                 foreach (var extra in byAddress.Skip(1))
                     await MergeIntoAsync(extra, claimed, cancellationToken);
 
+                await _dbContext.SaveChangesAsync(cancellationToken);
                 return;
             }
 

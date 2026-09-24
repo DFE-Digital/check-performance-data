@@ -197,6 +197,25 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task Claiming_ActuallyPersists_VisibleFromAFreshContext()
+    {
+        // Every other claim test in this file reads back through the same context the claim ran
+        // on, which EF's identity map serves from the tracked in-memory instance regardless of
+        // whether anything was ever written to the database. A fresh context has no tracked
+        // instance to fall back on, so this is the one check that proves the row on disk changed.
+        var anonId = await AnonymousAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            var outcome = await Sut(ctx).ReconcileAsync(Identity());
+            Assert.Equal(ReconcileOutcome.Claimed, outcome);
+        }
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.Subscribers.SingleAsync(s => s.Id == anonId);
+        Assert.Equal(_sub, row.UserSub);
+    }
+
+    [Fact]
     public async Task ClaimingAnUnconfirmedRow_ConfirmsIt()
     {
         // Signing in proves the address at least as well as clicking a link we emailed to it.

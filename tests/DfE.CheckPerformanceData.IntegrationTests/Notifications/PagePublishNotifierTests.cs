@@ -103,6 +103,24 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await ctx.SaveChangesAsync();
     }
 
+    private async Task<Guid> AddWatcherAsync(string email)
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = email,
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = id, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
     // ── CountRecipientsAsync ────────────────────────────────────────────────
 
     [Fact]
@@ -114,6 +132,33 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
             await ctx.Subscribers.Where(s => s.Id == _subscriberIds[0])
                 .ExecuteUpdateAsync(set => set.SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow));
         }
+        await using var readCtx = fixture.CreateContext();
+
+        var count = await Sut(readCtx).CountRecipientsAsync(_pageId);
+
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task CountRecipients_ExcludesAFollowerSharingAnAddressWithASuppressedRow()
+    {
+        // Matches what the outbox will actually write rows for: the button must promise the number
+        // of people who will really be emailed, address suppression included.
+        var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";
+        await AddWatcherAsync(sharedEmail);
+        var suppressedId = Guid.NewGuid();
+        _subscriberIds.Add(suppressedId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = suppressedId, UserSub = null, EmailNormalised = sharedEmail, Origin = "Anonymous",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+            });
+            await seed.SaveChangesAsync();
+        }
+        await AddWatcherAsync($"{Guid.NewGuid():N}@school.test");
         await using var readCtx = fixture.CreateContext();
 
         var count = await Sut(readCtx).CountRecipientsAsync(_pageId);

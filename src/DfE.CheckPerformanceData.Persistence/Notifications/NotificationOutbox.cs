@@ -24,13 +24,16 @@ public sealed class NotificationOutbox : INotificationOutbox
         Guid pageNodeId, string subject, Guid? templateVersionId, string? userId,
         CancellationToken cancellationToken = default)
     {
-        // Suppressed subscribers are excluded here rather than at send time, so the recipient count
-        // recorded on the send is the number of people who will actually be emailed. Unconfirmed
-        // rows are excluded for the same reason — nothing may email an address nobody has proven.
+        // Suppressed addresses are excluded here rather than at send time, so the recipient count
+        // recorded on the send is the number of people who will actually be emailed. The check is
+        // address-level (see AddressSuppression), not just this row's own flag, so a row that shares
+        // a suppressed mailbox with another subscriber row is excluded too. Unconfirmed rows are
+        // excluded for the same reason as suppression — nothing may email an address nobody has
+        // proven.
         var subscriberIds = await _dbContext.PageSubscriptions
             .Where(s => s.PageNodeId == pageNodeId
-                     && s.Subscriber.SuppressedAtUtc == null
-                     && s.Subscriber.ConfirmedAtUtc != null)
+                     && s.Subscriber.ConfirmedAtUtc != null
+                     && !AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised))
             .Select(s => s.SubscriberId)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -116,7 +119,10 @@ public sealed class NotificationOutbox : INotificationOutbox
                     s.email_template_version_id AS "EmailTemplateVersionId",
                     s.page_node_id              AS "PageNodeId",
                     r.attempts                  AS "Attempts",
-                    sub.suppressed_at_utc IS NOT NULL AS "Suppressed"
+                    EXISTS (
+                        SELECT 1 FROM subscribers x
+                        WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
+                    ) AS "Suppressed"
                 """)
             .ToListAsync(cancellationToken);
 

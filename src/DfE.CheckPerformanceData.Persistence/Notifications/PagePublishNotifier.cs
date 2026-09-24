@@ -147,14 +147,15 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
 
     // ── Internals ───────────────────────────────────────────────────────────
 
-    // Matches the audience the outbox will actually write rows for: suppressed and unconfirmed
-    // subscribers are excluded here too, so the number the editor approves is the number of people
-    // who receive an email.
+    // Matches the audience the outbox will actually write rows for: an address-level suppression
+    // (see AddressSuppression) and unconfirmed subscribers are excluded here too, so the number the
+    // editor approves is the number of people who receive an email.
     private Task<int> CountWatchersAsync(Guid pageNodeId, CancellationToken cancellationToken) =>
         _dbContext.PageSubscriptions
             .CountAsync(s => s.PageNodeId == pageNodeId
-                          && s.Subscriber.SuppressedAtUtc == null
-                          && s.Subscriber.ConfirmedAtUtc != null, cancellationToken);
+                          && s.Subscriber.ConfirmedAtUtc != null
+                          && !AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised),
+                cancellationToken);
 
     private static bool HasDrifted(int approved, int live)
     {

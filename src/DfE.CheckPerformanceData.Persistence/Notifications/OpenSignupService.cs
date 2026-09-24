@@ -66,10 +66,12 @@ public sealed class OpenSignupService : IOpenSignupService
 
         var subscriber = await FindOrCreateAnonymousAsync(normalised, cancellationToken);
 
-        // A suppressed address gets no confirmation email: nothing may be sent to it. The page must
-        // stay indistinguishable from an ordinary signup either way, so this is accepted the same
-        // as any other request rather than answered differently.
-        if (subscriber.SuppressedAtUtc is not null)
+        // A suppressed address gets no confirmation email: nothing may be sent to it. Checked at the
+        // address level (see AddressSuppression), not this row's own flag — FindOrCreateAnonymousAsync
+        // prefers a signed-in row for the address, which need not be the row a bounce was recorded
+        // against. The page must stay indistinguishable from an ordinary signup either way, so this
+        // is accepted the same as any other request rather than answered differently.
+        if (await AddressSuppression.IsSuppressedAsync(_dbContext, normalised, cancellationToken))
         {
             _logger.LogInformation(
                 "A mailing-list signup request for list {ListKey} matched a suppressed address; " +

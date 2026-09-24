@@ -49,14 +49,14 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     // report a failure that is not there — so every verification goes through a fresh context.
     private DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext Fresh() => fixture.CreateContext();
 
-    private async Task<Guid> FollowerAsync(bool confirmed = true, bool suppressed = false)
+    private async Task<Guid> FollowerAsync(bool confirmed = true, bool suppressed = false, string? email = null)
     {
         var id = Guid.NewGuid();
         _subscriberIds.Add(id);
         await using var ctx = fixture.CreateContext();
         ctx.Subscribers.Add(new Subscriber
         {
-            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = $"{id:N}@school.test",
+            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = email ?? $"{id:N}@school.test",
             Origin = "SignedIn",
             ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
             SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
@@ -111,6 +111,39 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
         var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
         Assert.Equal(1, send.RecipientCount);
+    }
+
+    [Fact]
+    public async Task Enqueue_ExcludesAFollowerSharingAnAddressWithASuppressedRow()
+    {
+        // The address is the unit of suppression: a bounce recorded against one row must stop a
+        // second row for the same address being mailed too, even though that row was never itself
+        // marked suppressed.
+        var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";
+        var suppressedId = Guid.NewGuid();
+        _subscriberIds.Add(suppressedId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = suppressedId, UserSub = null, EmailNormalised = sharedEmail, Origin = "Anonymous",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+            });
+            await seed.SaveChangesAsync();
+        }
+        var sharingFollower = await FollowerAsync(email: sharedEmail);
+        var otherFollower = await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Equal(1, send.RecipientCount);
+        Assert.False(await ctx.NotificationSendRecipients.AnyAsync(
+            r => r.NotificationSendId == sendId && r.SubscriberId == sharingFollower));
+        Assert.True(await ctx.NotificationSendRecipients.AnyAsync(
+            r => r.NotificationSendId == sendId && r.SubscriberId == otherFollower));
     }
 
     // ── Claiming ────────────────────────────────────────────────────────────
@@ -183,6 +216,33 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
         Assert.True(claimed.Single(r => r.SubscriberId == suppressedId).Suppressed);
         Assert.False(claimed.Single(r => r.SubscriberId == mailableId).Suppressed);
+    }
+
+    [Fact]
+    public async Task Claim_ReportsSuppressedWhenADifferentRowSharesTheSuppressedAddress()
+    {
+        // Suppression lands on whichever row the reconciler resolved a bounce against, which need
+        // not be the row a pending recipient was written for. The claim has to see the address, not
+        // just this row's own flag.
+        var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";
+        var followerId = await FollowerAsync(email: sharedEmail);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        var otherRowId = Guid.NewGuid();
+        _subscriberIds.Add(otherRowId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = otherRowId, UserSub = null, EmailNormalised = sharedEmail, Origin = "Anonymous",
+            CreatedAtUtc = DateTime.UtcNow,
+            SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+        });
+        await ctx.SaveChangesAsync();
+
+        var claimed = await sut.ClaimAsync(10);
+
+        Assert.True(claimed.Single(r => r.SubscriberId == followerId).Suppressed);
     }
 
     [Fact]

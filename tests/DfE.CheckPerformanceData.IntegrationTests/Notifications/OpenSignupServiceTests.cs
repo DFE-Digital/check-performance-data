@@ -203,6 +203,36 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
             t => t.Subscriber.EmailNormalised == address));
     }
 
+    [Fact]
+    public async Task Request_ForAnAddressSuppressedOnlyOnAnotherRow_SendsNoConfirmation()
+    {
+        // FindOrCreateAnonymousAsync prefers a signed-in row for the address, so the row this
+        // request resolves to is not the one carrying the suppression. The check has to be on the
+        // address, not the row it happened to pick.
+        var address = NewAddress();
+        await using (var seedCtx = fixture.CreateContext())
+        {
+            seedCtx.Subscribers.Add(new Subscriber
+            {
+                Id = Guid.NewGuid(), UserSub = null, EmailNormalised = address, Origin = "Anonymous",
+                CreatedAtUtc = DateTime.UtcNow, SuppressedAtUtc = DateTime.UtcNow,
+                SuppressionReason = "permanent-failure"
+            });
+            seedCtx.Subscribers.Add(new Subscriber
+            {
+                Id = Guid.NewGuid(), UserSub = $"dsi-{Guid.NewGuid():N}", EmailNormalised = address,
+                Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            await seedCtx.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestAsync(address, _listKey, "client-1");
+
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
     [Theory]
     [InlineData("not-an-address")]
     [InlineData("missing@tld")]

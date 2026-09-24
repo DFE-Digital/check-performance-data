@@ -116,6 +116,23 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
     }
 
     [Fact]
+    public async Task ADeletedPagesWidget_IsIgnored()
+    {
+        // The page carries a genuinely misconfigured widget, but the page itself is gone — there is
+        // nobody left for an editor to fix it for, so it must not appear on the "needs attention"
+        // list.
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var pageId = await SubscribeWidgetPageAsync(ctx, "missing-list-key", now);
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == pageId)
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.DeletedDate, now));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Empty(report.Widgets);
+    }
+
+    [Fact]
     public async Task AKeyDifferingOnlyInCase_Matches()
     {
         var now = DateTime.UtcNow;
@@ -287,11 +304,11 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
 
     // ── Seeding helpers ─────────────────────────────────────────────────────
 
-    private static async Task SubscribeWidgetPageAsync(
+    private static Task<Guid> SubscribeWidgetPageAsync(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, string? listKey, DateTime now) =>
-        await WidgetPageAsync(ctx, "list", listKey, isCurrent: true, now);
+        WidgetPageAsync(ctx, "list", listKey, isCurrent: true, now);
 
-    private static async Task WidgetPageAsync(
+    private static async Task<Guid> WidgetPageAsync(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
         string mode, string? listKey, bool isCurrent, DateTime now)
     {
@@ -314,6 +331,7 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
             CreatedDate = now, UpdatedDate = now
         });
         await ctx.SaveChangesAsync();
+        return pageId;
     }
 
     private static async Task TemplateWithVersionsAsync(

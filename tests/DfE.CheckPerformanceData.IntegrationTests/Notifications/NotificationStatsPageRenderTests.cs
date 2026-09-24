@@ -33,7 +33,7 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
 
     private static async Task<string> RenderAsync(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now, bool isFake = true,
-        NotificationStatsWindow? windowOverride = null)
+        NotificationStatsWindow? windowOverride = null, bool canOpenPages = true)
     {
         var stats = new NotificationStatsService(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
         var health = new NotificationHealthService(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
@@ -122,7 +122,7 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
             LargestLists = largestLists,
             RecentSends = recentSends,
             StaleWatchedPages = stalePages,
-            CanOpenPages = true,
+            CanOpenPages = canOpenPages,
             CanOpenLists = true,
             CanOpenTemplates = true,
             CanOpenSuppression = true,
@@ -235,6 +235,25 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
 
         var toInputValue = Regex.Match(html, "id=\"to\"[\\s\\S]*?value=\"([^\"]*)\"").Groups[1].Value;
         Assert.Equal(now.Date.ToString("yyyy-MM-dd"), toInputValue);
+    }
+
+    [Fact]
+    public async Task WithoutPageAccess_PageNamesAreNotLinks()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx, now);
+        var sub = await SubscriberAsync(ctx, now, "no-grant@school.test");
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = sub, PageNodeId = page, CreatedAtUtc = now
+        });
+        await ctx.SaveChangesAsync();
+
+        var html = await RenderAsync(ctx, now, canOpenPages: false);
+
+        Assert.Contains("Render page", html);
+        Assert.DoesNotContain($"/admin/pages/{page}/edit", html);
     }
 
     [Fact]

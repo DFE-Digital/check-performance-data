@@ -111,7 +111,7 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     public async Task FollowPage_ForAnExistingSubscriber_DoesNotOverwriteTheStoredAddress()
     {
         // Address reconciliation belongs to the sign-in path (SubscriberReconciler), which runs
-        // before any page-follow request reaches this service and already applied the DECIDED
+        // before any page-follow request reaches this service and already applies the
         // clear-on-move rule. A page-follow finding the row already there must not silently move
         // the address a second time from whatever claims happen to be on this request's session.
         var pageId = await SeedPageAsync();

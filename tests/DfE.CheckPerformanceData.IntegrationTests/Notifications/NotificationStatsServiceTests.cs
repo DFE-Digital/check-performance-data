@@ -340,6 +340,33 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task SubscriptionTrend_AccountsForEventsAfterACustomWindow()
+    {
+        // The live count reflects everything that has ever happened, including a join after a
+        // custom window's own end — the tail read is what walks that back off again so every
+        // bucket inside the window shows the count as it stood at the time, not today's.
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var subA = await SubscriberAsync(ctx, signedIn: true);
+        var subB = await SubscriberAsync(ctx, signedIn: true);
+        await WatchAsync(ctx, subA, page, now.AddDays(-25));
+        // Joins after the window's own end (day -10): must not be visible at any bucket inside it,
+        // even though the live count includes it.
+        await WatchAsync(ctx, subB, page, now.AddDays(-2));
+
+        var window = NotificationStatsWindow.Resolve("custom", now.AddDays(-30).Date, now.AddDays(-10).Date, now);
+        var trend = await Sut(ctx, now).GetSubscriptionTrendAsync(window);
+
+        Assert.NotEmpty(trend);
+        foreach (var point in trend)
+        {
+            var daysAgo = (now.Date - point.BucketStartUtc.Date).Days;
+            Assert.Equal(daysAgo <= 25 ? 1 : 0, point.PageWatches);
+        }
+    }
+
+    [Fact]
     public async Task EmailsSent_BucketsBySentTime()
     {
         var now = DateTime.UtcNow;
@@ -436,9 +463,9 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
         await using var ctx = fixture.CreateContext();
         var page = await PageAsync(ctx);
 
-        // The newest send has no recipient rows at all — for example, cancelled before the drain
-        // wrote any — and must not occupy the one slot `limit` allows, or the older send with real
-        // recipients never gets picked up.
+        // The newest send has no recipient rows at all — every recipient row removed along with
+        // its subscriber — and must not occupy the one slot `limit` allows, or the older send with
+        // real recipients never gets picked up.
         await SendAsync(ctx, page, now.AddHours(-1));
 
         var older = await SendAsync(ctx, page, now.AddHours(-2));
@@ -548,6 +575,28 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
         Assert.Equal(newer, rows[0].SendId);
         Assert.Equal(older, rows[1].SendId);
         Assert.Equal(1, rows[0].Delivery.Delivered);
+    }
+
+    [Fact]
+    public async Task RecentSends_CountsSendingRowsAsInFlight_SeparatelyFromPending()
+    {
+        // The send history screen calls a row "Sending" once any recipient is in flight, so this
+        // read has to keep the two apart too, or the two screens disagree about the same send.
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddHours(-1));
+        var waiting = await SubscriberAsync(ctx, true);
+        var sending = await SubscriberAsync(ctx, true);
+        await RecipientAsync(ctx, send, waiting, "Pending", null, null);
+        await RecipientAsync(ctx, send, sending, "Sending", null, null);
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rows = await Sut(ctx, now).GetRecentSendsAsync(window, 10);
+
+        var row = rows.Single(r => r.SendId == send);
+        Assert.Equal(1, row.Pending);
+        Assert.Equal(1, row.InFlight);
     }
 
     [Fact]

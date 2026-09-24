@@ -385,7 +385,7 @@
     <partial name="~/Views/Shared/Charts/_MultiSeriesChart.cshtml" model="Model.UnsubscribeRateChart" />
     @if (Model.UnsubscribeRateRows.Count > 0)
     {
-        <div class="sa-table-scroll">
+        <div class="sa-table-scroll" role="region" tabindex="0" aria-label="Unsubscribe rate after each send">
         <table class="govuk-table">
             <thead class="govuk-table__head">
                 <tr class="govuk-table__row">
@@ -553,9 +553,9 @@ else
                     <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.Recipients)</td>
                     <td class="govuk-table__cell">
                         @N(row.Delivery.Delivered) delivered &middot; @N(row.Delivery.Failed) failed &middot; @N(row.Delivery.Unknown) unknown
-                        @if (row.Pending > 0)
+                        @if (row.Pending + row.InFlight > 0)
                         {
-                            <text>&middot; @N(row.Pending) pending</text>
+                            <text>&middot; @N(row.Pending + row.InFlight) pending</text>
                         }
                         @if (row.Skipped > 0)
                         {
@@ -564,12 +564,12 @@ else
                     </td>
                     <td class="govuk-table__cell">
                         @{
-                            // The row has no separate in-flight count, so its "Pending" figure — the
-                            // rows not yet in a terminal state — stands in for waiting plus in flight.
-                            // One word across this page and the send history: see
+                            // Waiting and in flight are passed through separately so a send whose
+                            // only outstanding rows are being sent right now reads "Sending" here,
+                            // the same word the send history uses for it — see
                             // NotificationSendProgresses.
                             var progress = NotificationSendProgresses.Derive(
-                                row.Cancelled ? DateTime.UtcNow : null, row.Pending, 0,
+                                row.Cancelled ? DateTime.UtcNow : null, row.Pending, row.InFlight,
                                 row.Delivery.Attempted + row.Skipped);
                         }
                         <strong class="govuk-tag @NotificationSendProgresses.TagModifier(progress)">

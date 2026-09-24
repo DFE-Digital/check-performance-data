@@ -430,11 +430,13 @@ public sealed class NotificationStatsService : INotificationStatsService
             var failed = 0;
             var unknown = 0;
             var pending = 0;
+            var inFlight = 0;
             var skipped = 0;
 
             foreach (var row in rows)
             {
-                if (row.Status is "Pending" or "Sending") { pending += row.Count; continue; }
+                if (row.Status == "Pending") { pending += row.Count; continue; }
+                if (row.Status == "Sending") { inFlight += row.Count; continue; }
                 if (row.Status == "Skipped") { skipped += row.Count; continue; }
                 if (row.Status is not ("Sent" or "Failed")) continue;
 
@@ -452,7 +454,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                 send.Id, send.CreatedAtUtc, send.Subject, send.PageNodeId,
                 send.PageNodeId is { } pid && pageTitles.TryGetValue(pid, out var title) ? title : null,
                 triggeredBy, send.RecipientCount, new DeliveryBreakdown(delivered, failed, unknown),
-                pending, skipped, send.Cancelled, send.Completed));
+                pending, inFlight, skipped, send.Cancelled, send.Completed));
         }
 
         return result;

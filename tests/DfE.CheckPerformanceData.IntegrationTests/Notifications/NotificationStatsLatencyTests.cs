@@ -425,12 +425,17 @@ public sealed class NotificationStatsLatencyTests
                 ORDER BY w.watchers DESC, n."Path"
                 LIMIT 20;
                 """),
+            // Kept as a literal copy of NotificationStatsService.GetUnsubscribeRatesAsync's own SQL
+            // rather than a shared constant, because this file's harness runs every plan through a
+            // plain, unparameterised NpgsqlCommand — a shared string still has to be checked against
+            // the service by eye whenever either one changes.
             ("Unsubscribe rate (per-send correlated EXISTS)", $"""
                 EXPLAIN (ANALYZE, BUFFERS)
                 WITH windowed_sends AS (
                     SELECT id, created_at_utc, subject, page_node_id
-                    FROM notification_sends
+                    FROM notification_sends s
                     WHERE created_at_utc >= '{window.FromUtc:O}' AND created_at_utc < '{window.ToUtc:O}'
+                      AND EXISTS (SELECT 1 FROM notification_send_recipients r WHERE r.notification_send_id = s.id)
                     ORDER BY created_at_utc DESC
                     LIMIT 50
                 )
@@ -442,7 +447,8 @@ public sealed class NotificationStatsLatencyTests
                              AND e.kind = 'Removed' AND e.source <> 'merge'
                              AND e.target = 'Page' AND e.page_node_id = s.page_node_id
                              AND e.occurred_at_utc >= r.sent_at_utc
-                             AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed
+                             AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed,
+                       max(r.sent_at_utc) AS last_sent_at_utc
                 FROM windowed_sends s
                 JOIN notification_send_recipients r ON r.notification_send_id = s.id
                 GROUP BY s.id, s.created_at_utc, s.subject

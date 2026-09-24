@@ -39,6 +39,7 @@ public sealed record RecentSendRow(
     int Recipients,
     DeliveryBreakdown Delivery,
     int Pending,
+    int InFlight,
     int Skipped,
     bool Cancelled,
     bool Completed);

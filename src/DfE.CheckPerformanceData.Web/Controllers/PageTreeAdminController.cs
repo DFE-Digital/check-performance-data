@@ -27,7 +27,6 @@ public sealed class PageTreeAdminController(
     IPageNodeContentEditor nodeContentEditor,
     ISettingService settingService,
     IPagePublishNotifier publishNotifier,
-    ISubscriptionReader subscriptionReader,
     IAdminAccessPolicy adminAccess,
     ICurrentUserService currentUser,
     SamplePageNodeSeeder samplePageSeeder,
@@ -706,10 +705,12 @@ public sealed class PageTreeAdminController(
         var versions = await pageNodeService.GetVersionsAsync(id);
 
         // Zero when the editor has no send grant, so the notify button is simply absent rather than
-        // shown and then refused. One indexed count, added to a page load that already makes
-        // several queries.
+        // shown and then refused. Uses the notifier's own recipient count, not
+        // ISubscriptionReader.CountPageFollowersAsync (which deliberately counts suppressed
+        // followers for a different purpose) — the button must show the same figure the
+        // confirmation page and the actual send will use.
         var watchers = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationSend)
-            ? await subscriptionReader.CountPageFollowersAsync(id)
+            ? await publishNotifier.CountRecipientsAsync(id)
             : 0;
 
         return View("~/Views/ContentPage/Edit.cshtml", new ContentPageEditViewModel

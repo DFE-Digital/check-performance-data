@@ -56,6 +56,14 @@ public interface IPagePublishNotifier
         Guid pageNodeId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// How many people would actually be emailed if this page were published and notified now —
+    /// suppressed and unconfirmed subscribers excluded, the same audience the send itself will
+    /// write rows for. What the page editor shows on its publish button, so the number there
+    /// matches the one on the confirmation page.
+    /// </summary>
+    Task<int> CountRecipientsAsync(Guid pageNodeId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Publishes the draft and queues the send, in that order and in one transaction, so a page
     /// can never be announced without actually going live.
     /// </summary>

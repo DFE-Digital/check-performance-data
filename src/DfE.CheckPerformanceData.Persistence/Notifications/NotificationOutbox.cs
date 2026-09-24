@@ -115,7 +115,8 @@ public sealed class NotificationOutbox : INotificationOutbox
                     sub.email_normalised        AS "Email",
                     s.email_template_version_id AS "EmailTemplateVersionId",
                     s.page_node_id              AS "PageNodeId",
-                    r.attempts                  AS "Attempts"
+                    r.attempts                  AS "Attempts",
+                    sub.suppressed_at_utc IS NOT NULL AS "Suppressed"
                 """)
             .ToListAsync(cancellationToken);
 
@@ -128,7 +129,8 @@ public sealed class NotificationOutbox : INotificationOutbox
                 Email = r.Email,
                 EmailTemplateVersionId = r.EmailTemplateVersionId,
                 PageNodeId = r.PageNodeId,
-                Attempts = r.Attempts
+                Attempts = r.Attempts,
+                Suppressed = r.Suppressed
             })
             .ToList();
     }
@@ -175,9 +177,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             .Select(r => r.Attempts)
             .SingleOrDefaultAsync(cancellationToken);
 
-        const int maxAttempts = 5;
-
-        if (attempts >= maxAttempts)
+        if (attempts >= MaxAttempts)
         {
             await _dbContext.NotificationSendRecipients
                 .Where(r => r.Id == recipientId)
@@ -271,5 +271,10 @@ public sealed class NotificationOutbox : INotificationOutbox
         public Guid? EmailTemplateVersionId { get; set; }
         public Guid? PageNodeId { get; set; }
         public int Attempts { get; set; }
+        public bool Suppressed { get; set; }
     }
+
+    // Shared with the reconciler's technical-failure re-queue, which needs the same ceiling to
+    // decide when a re-send attempt should stop and write a terminal status instead.
+    internal const int MaxAttempts = 5;
 }

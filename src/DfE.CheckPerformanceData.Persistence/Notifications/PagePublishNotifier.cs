@@ -43,6 +43,9 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         _linkBaseUrl = notifySettings.Value.LinkBaseUrl;
     }
 
+    public Task<int> CountRecipientsAsync(Guid pageNodeId, CancellationToken cancellationToken = default) =>
+        CountWatchersAsync(pageNodeId, cancellationToken);
+
     public async Task<PublishAndNotifyPreview?> PreviewAsync(
         Guid pageNodeId, CancellationToken cancellationToken = default)
     {

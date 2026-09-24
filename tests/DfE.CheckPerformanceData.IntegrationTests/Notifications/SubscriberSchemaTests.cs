@@ -341,15 +341,28 @@ public sealed class SubscriberSchemaTests(PostgresFixture fixture) : IAsyncLifet
 
         await ctx.SaveChangesAsync();
 
-        await using var verify = fixture.CreateContext();
-        var readBackSend = await verify.NotificationSends.SingleAsync(s => s.Id == send.Id);
-        var readBackRecipient = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipient.Id);
-        var readBackSubscriber = await verify.Subscribers.SingleAsync(s => s.Id == subscriber.Id);
+        // Compared against a second, independent read rather than the in-memory value written
+        // above: Postgres stores timestamptz at microsecond precision, one tick finer than .NET's
+        // DateTime, so the value this process holds is never bit-identical to what comes back.
+        await using var firstRead = fixture.CreateContext();
+        var firstSend = await firstRead.NotificationSends.SingleAsync(s => s.Id == send.Id);
+        var firstRecipient = await firstRead.NotificationSendRecipients.SingleAsync(r => r.Id == recipient.Id);
+        var firstSubscriber = await firstRead.Subscribers.SingleAsync(s => s.Id == subscriber.Id);
 
-        Assert.Equal(send.DeliveryNextCheckAtUtc, readBackSend.DeliveryNextCheckAtUtc);
-        Assert.Equal(send.DeliveryReconciledAtUtc, readBackSend.DeliveryReconciledAtUtc);
-        Assert.Equal(recipient.DeliveryStatusAtUtc, readBackRecipient.DeliveryStatusAtUtc);
-        Assert.Equal(subscriber.SuppressionClearedAtUtc, readBackSubscriber.SuppressionClearedAtUtc);
+        await using var secondRead = fixture.CreateContext();
+        var secondSend = await secondRead.NotificationSends.SingleAsync(s => s.Id == send.Id);
+        var secondRecipient = await secondRead.NotificationSendRecipients.SingleAsync(r => r.Id == recipient.Id);
+        var secondSubscriber = await secondRead.Subscribers.SingleAsync(s => s.Id == subscriber.Id);
+
+        Assert.NotNull(firstSend.DeliveryNextCheckAtUtc);
+        Assert.NotNull(firstSend.DeliveryReconciledAtUtc);
+        Assert.NotNull(firstRecipient.DeliveryStatusAtUtc);
+        Assert.NotNull(firstSubscriber.SuppressionClearedAtUtc);
+
+        Assert.Equal(firstSend.DeliveryNextCheckAtUtc, secondSend.DeliveryNextCheckAtUtc);
+        Assert.Equal(firstSend.DeliveryReconciledAtUtc, secondSend.DeliveryReconciledAtUtc);
+        Assert.Equal(firstRecipient.DeliveryStatusAtUtc, secondRecipient.DeliveryStatusAtUtc);
+        Assert.Equal(firstSubscriber.SuppressionClearedAtUtc, secondSubscriber.SuppressionClearedAtUtc);
     }
 
     [Fact]

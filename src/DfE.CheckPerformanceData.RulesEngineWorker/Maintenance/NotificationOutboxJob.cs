@@ -131,6 +131,16 @@ public sealed class NotificationOutboxJob : BackgroundService
         IOptions<NotifySettings> notifySettings,
         CancellationToken cancellationToken)
     {
+        // A bounce recorded against an earlier send can land in the gap between the rows for this
+        // one being written and this one being claimed, so the enqueue-time suppression check
+        // cannot see it — the claim itself has to be asked again here, before anything is rendered,
+        // a token minted, or Notify called.
+        if (recipient.Suppressed)
+        {
+            await outbox.MarkSkippedAsync(recipient.RecipientId, "Suppressed", cancellationToken);
+            return;
+        }
+
         if (recipient.EmailTemplateVersionId is null || recipient.PageNodeId is null)
         {
             await outbox.MarkSkippedAsync(recipient.RecipientId, "NoTemplate", cancellationToken);

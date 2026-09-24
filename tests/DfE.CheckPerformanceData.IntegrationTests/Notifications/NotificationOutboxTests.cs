@@ -164,6 +164,28 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
+    public async Task Claim_ReportsWhetherTheSubscriberIsNowSuppressed()
+    {
+        // A bounce recorded against an earlier send can land between the moment a row is written
+        // and the moment it is claimed. The claim has to see that, not just what enqueue saw.
+        var suppressedId = await FollowerAsync();
+        var mailableId = await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        await ctx.Subscribers.Where(s => s.Id == suppressedId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow)
+                .SetProperty(s => s.SuppressionReason, "permanent-failure"));
+
+        var claimed = await sut.ClaimAsync(10);
+
+        Assert.True(claimed.Single(r => r.SubscriberId == suppressedId).Suppressed);
+        Assert.False(claimed.Single(r => r.SubscriberId == mailableId).Suppressed);
+    }
+
+    [Fact]
     public async Task Claim_SkipsACancelledSend()
     {
         // A cancel has to stop the remainder even if a drain is already running.

@@ -13,6 +13,12 @@ public sealed record ClaimedRecipient
 
     public Guid? PageNodeId { get; init; }
     public required int Attempts { get; init; }
+
+    /// <summary>
+    /// Whether the subscriber is suppressed as of the claim, not as of the enqueue. A bounce
+    /// recorded against an earlier send can land in the gap between the two.
+    /// </summary>
+    public bool Suppressed { get; init; }
 }
 
 /// <summary>

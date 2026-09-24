@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.ContentStaging;
@@ -66,7 +67,6 @@ public sealed class PageTreeAdminControllerTests
             .Returns(result);
 
     private readonly IPagePublishNotifier _publishNotifier = Substitute.For<IPagePublishNotifier>();
-    private readonly ISubscriptionReader _subscriptionReader = Substitute.For<ISubscriptionReader>();
     private readonly IAdminAccessPolicy _adminAccess = Substitute.For<IAdminAccessPolicy>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
 
@@ -126,7 +126,7 @@ public sealed class PageTreeAdminControllerTests
 
         var controller = new PageTreeAdminController(
             _service, validator ?? OpenValidator(), _renderer, _contentEditor, _settings,
-            _publishNotifier, _subscriptionReader, _adminAccess, _currentUser,
+            _publishNotifier, _adminAccess, _currentUser,
             new SamplePageNodeSeeder(_sampleStaging),
             new TestFixturePageNodeSeeder(_fixturePages, _fixtureRepository, _fixtureStaging),
             environment);
@@ -836,6 +836,30 @@ public sealed class PageTreeAdminControllerTests
         Assert.Equal($"/admin/pages/{id}/content", vm.ActionBase);
         Assert.False(vm.ShowInlinePublish);
         Assert.Single(vm.Content);
+    }
+
+    [Fact]
+    public async Task Edit_ButtonCount_ComesFromTheNotifierCount()
+    {
+        // CountPageFollowersAsync deliberately counts suppressed people too (it is used elsewhere,
+        // for a different purpose) — the editor's own publish button must not show that figure, or
+        // "publish and notify 5" on the button and "4" on the confirmation page would routinely
+        // disagree once anything gets suppressed automatically.
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(true);
+        _publishNotifier.CountRecipientsAsync(id).Returns(4);
+
+        var result = await Sut().Edit(id);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<ContentPageEditViewModel>(view.Model);
+        Assert.Equal(4, vm.WatcherCount);
     }
 
     [Fact]

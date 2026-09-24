@@ -270,6 +270,43 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     }
 
     [Fact]
+    public async Task Drain_SubscriberSuppressedAfterEnqueue_IsSkippedAndNeverSent()
+    {
+        // Enqueue-time filtering cannot see a bounce recorded on an earlier send after the rows for
+        // this one were already written — the drain has to check again.
+        var sendId = await SeedSendAsync(watchers: 2);
+        var suppressedId = _subscriberIds[0];
+        var suppressedEmail = $"{suppressedId:N}@school.test";
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.Subscribers.Where(s => s.Id == suppressedId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow));
+        }
+
+        await using var services = BuildServices();
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(2, processed);
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _mailer.DidNotReceive().SendRenderedAsync(
+            suppressedEmail, Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+
+        await using var verify = fixture.CreateContext();
+        var suppressedRow = await verify.NotificationSendRecipients
+            .SingleAsync(r => r.NotificationSendId == sendId && r.SubscriberId == suppressedId);
+        Assert.Equal("Skipped", suppressedRow.Status);
+        Assert.Equal("Suppressed", suppressedRow.SkipReason);
+        Assert.False(await verify.SubscriberTokens.AnyAsync(t => t.SubscriberId == suppressedId));
+
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.NotNull(send.CompletedAtUtc);
+    }
+
+    [Fact]
     public async Task ASecondDrainSendsNothingMore()
     {
         // Idempotence at the level that matters: running the loop twice must not email anybody

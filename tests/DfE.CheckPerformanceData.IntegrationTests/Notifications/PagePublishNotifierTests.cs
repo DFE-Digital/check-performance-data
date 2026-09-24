@@ -103,6 +103,24 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await ctx.SaveChangesAsync();
     }
 
+    // ── CountRecipientsAsync ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task CountRecipients_ExcludesSuppressedFollowers()
+    {
+        await AddWatchersAsync(2);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.Subscribers.Where(s => s.Id == _subscriberIds[0])
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow));
+        }
+        await using var readCtx = fixture.CreateContext();
+
+        var count = await Sut(readCtx).CountRecipientsAsync(_pageId);
+
+        Assert.Equal(1, count);
+    }
+
     // ── Preview ─────────────────────────────────────────────────────────────
 
     [Fact]

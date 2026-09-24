@@ -78,4 +78,19 @@ public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
         Assert.True(await sut.TryAcquireAsync(key, limit: 1, TimeSpan.FromMinutes(30)));
         Assert.False(await sut.TryAcquireAsync(key, limit: 1, TimeSpan.FromMinutes(30)));
     }
+
+    [Fact]
+    public async Task Acquire_TenParallelCallsOnOneKey_GiveDistinctCountsWithExactlyTheLimitAllowed()
+    {
+        // Each caller gets its own context (a shared one is not thread-safe), but the same hashed
+        // key, so this exercises the same row-lock serialisation a real deployment relies on.
+        var key = UniqueKey();
+        var window = TimeSpan.FromMinutes(30);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 10)
+            .Select(_ => new PostgresRateLimiter(fixture.CreateContext()).AcquireAsync(key, limit: 4, window)));
+
+        Assert.Equal(Enumerable.Range(1, 10), results.Select(r => r.Count).OrderBy(c => c));
+        Assert.Equal(4, results.Count(r => r.Allowed));
+    }
 }

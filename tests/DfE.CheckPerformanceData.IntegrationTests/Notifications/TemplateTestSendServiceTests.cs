@@ -393,6 +393,40 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         Assert.Equal(TemplateTestLimit.Environment, fourth.Limit);
     }
 
+    [Fact]
+    public async Task EnvironmentCap_HoldsUnderParallelSends()
+    {
+        // Sequential alternation never overlaps, so it cannot catch a read-modify-write regression
+        // in the cap. Six genuinely concurrent sends, each on its own context and sender, pin the
+        // property the AC is actually about: exactly three succeed, no more, no fewer.
+        var environment = new NotificationHostEnvironment($"env-par-{Guid.NewGuid():N}", false);
+        var abuse = new NotificationAbuseSettings
+        {
+            TestSendsPerUserPerWindow = 1000, TestSendsPerUserPerDay = 1000, TestSendsPerEnvironmentPerDay = 3
+        };
+
+        var senders = Enumerable.Range(0, 6).Select(_ => Sender()).ToList();
+        var contexts = Enumerable.Range(0, 6).Select(_ => _fixture.CreateContext()).ToList();
+        try
+        {
+            var services = contexts.Select(c => Sut(c, abuse: abuse, environment: environment)).ToList();
+
+            var results = await Task.WhenAll(
+                services.Zip(senders, (sut, sender) => sut.SendToSelfAsync(_templateId, 2, sender)));
+
+            Assert.Equal(3, results.Count(r => r.Status == TemplateTestSendStatus.Sent));
+            var refused = results.Where(r => r.Status == TemplateTestSendStatus.RateLimited).ToList();
+            Assert.Equal(3, refused.Count);
+            Assert.All(refused, r => Assert.Equal(TemplateTestLimit.Environment, r.Limit));
+            await _mailer.Received(3).SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        }
+        finally
+        {
+            foreach (var c in contexts) await c.DisposeAsync();
+        }
+    }
+
     // ── Audited by hash, never the address ──────────────────────────────
 
     [Fact]

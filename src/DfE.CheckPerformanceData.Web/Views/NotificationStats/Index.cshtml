@@ -374,6 +374,7 @@
     <partial name="~/Views/Shared/Charts/_MultiSeriesChart.cshtml" model="Model.UnsubscribeRateChart" />
     @if (Model.UnsubscribeRateRows.Count > 0)
     {
+        <div class="sa-table-scroll">
         <table class="govuk-table">
             <thead class="govuk-table__head">
                 <tr class="govuk-table__row">
@@ -404,6 +405,7 @@
                 }
             </tbody>
         </table>
+        </div>
     }
 </section>
 
@@ -455,6 +457,7 @@ else
 }
 else
 {
+    <div class="sa-table-scroll">
     <table class="govuk-table">
         <thead class="govuk-table__head">
             <tr class="govuk-table__row">
@@ -487,6 +490,7 @@ else
             }
         </tbody>
     </table>
+    </div>
 }
 
 <h3 class="govuk-heading-m">Recent sends</h3>
@@ -496,6 +500,7 @@ else
 }
 else
 {
+    <div class="sa-table-scroll">
     <table class="govuk-table">
         <thead class="govuk-table__head">
             <tr class="govuk-table__row">
@@ -555,6 +560,7 @@ else
             }
         </tbody>
     </table>
+    </div>
 }
 
 <h3 class="govuk-heading-m">Watched pages not updated in 180 days</h3>

@@ -360,3 +360,12 @@
     overflow-wrap: anywhere;
     word-break: break-word;
 }
+
+/* A wide table (several text and numeric columns together) does not fit a phone viewport even
+   with every column at its narrowest — wrapping it lets the table itself scroll horizontally
+   rather than the whole page, which is what happens without a wrapper: the table sets the page's
+   minimum width and every other row-width element on the page (health checks, tiles, charts)
+   gets dragged sideways with it. */
+.sa-table-scroll {
+    overflow-x: auto;
+}

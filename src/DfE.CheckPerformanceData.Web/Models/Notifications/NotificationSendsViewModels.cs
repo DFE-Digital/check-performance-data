@@ -18,6 +18,7 @@ public sealed class NotificationSendDetailViewModel
     public required RecipientStateFilter Filter { get; init; }
     public required int CurrentPage { get; init; }
     public required int TotalPages { get; init; }
+    public required int PageSize { get; init; }
     public required bool CanStop { get; init; }
     public required bool CanOpenPages { get; init; }
     public required bool CanOpenTemplates { get; init; }

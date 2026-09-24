@@ -207,7 +207,7 @@ else
     who received it.
 </p>
 
-<form method="get" action="/admin/notifications/sends/@send.Id" class="govuk-form-group">
+<form method="get" action="/admin/notifications/sends/@send.Id">
     <div class="govuk-form-group">
         <label class="govuk-label" for="state">Show</label>
         <select class="govuk-select" id="state" name="state">
@@ -226,10 +226,11 @@ else
 }
 else
 {
-    var first = (Model.CurrentPage - 1) * Model.Recipients.Rows.Count + 1;
-    var last = (Model.CurrentPage - 1) * Model.Recipients.Rows.Count + Model.Recipients.Rows.Count;
+    var first = (Model.CurrentPage - 1) * Model.PageSize + 1;
+    var last = first + Model.Recipients.Rows.Count - 1;
     <p class="govuk-body">Showing @first&ndash;@last of @Model.Recipients.Total.ToString("N0")</p>
 
+    <div class="moj-scrollable-pane" role="region" tabindex="0" aria-label="Recipients of this send">
     <table class="govuk-table govuk-!-font-size-16">
         <caption class="govuk-table__caption govuk-visually-hidden">Recipients of this send</caption>
         <thead class="govuk-table__head">
@@ -276,7 +277,7 @@ else
                         {
                             @row.SentAtUtc.Value.ToString("d MMM yyyy, HH:mm")
                         }
-                        else if (row.NextAttemptAtUtc is not null)
+                        else if (row.Status == "Pending" && row.NextAttemptAtUtc is not null)
                         {
                             @("Retrying after " + row.NextAttemptAtUtc.Value.ToString("HH:mm"))
                         }
@@ -289,6 +290,7 @@ else
             }
         </tbody>
     </table>
+    </div>
 
     <p class="govuk-hint">Times are UTC.</p>
 

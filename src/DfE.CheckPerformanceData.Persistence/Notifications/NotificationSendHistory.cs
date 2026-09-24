@@ -132,8 +132,12 @@ public sealed class NotificationSendHistory : INotificationSendHistory
 
         var countRows = await _dbContext.NotificationSendRecipients
             .Where(r => sendIds.Contains(r.NotificationSendId))
-            .GroupBy(r => new { r.NotificationSendId, r.Status, r.DeliveryStatus })
-            .Select(g => new { g.Key.NotificationSendId, g.Key.Status, g.Key.DeliveryStatus, Count = g.Count() })
+            .GroupBy(r => new { r.NotificationSendId, r.Status, r.DeliveryStatus, r.SkipReason })
+            .Select(g => new
+            {
+                g.Key.NotificationSendId, g.Key.Status, g.Key.DeliveryStatus, g.Key.SkipReason,
+                Count = g.Count()
+            })
             .ToListAsync(ct);
 
         var versionIds = headers.Where(h => h.EmailTemplateVersionId is not null)
@@ -142,7 +146,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
             ? []
             : await _dbContext.EmailTemplateVersions
                 .Where(v => versionIds.Contains(v.Id))
-                .Select(v => new { v.Id, v.VersionId, v.EmailTemplate.Name })
+                .Select(v => new { v.Id, v.EmailTemplateId, v.VersionId, v.EmailTemplate.Name })
                 .ToListAsync(ct);
 
         var pageIds = headers.Where(h => h.PageNodeId is not null)
@@ -168,6 +172,9 @@ public sealed class NotificationSendHistory : INotificationSendHistory
         {
             var forSend = countRows.Where(c => c.NotificationSendId == header.Id).ToList();
             int CountOf(string status) => forSend.Where(c => c.Status == status).Sum(c => c.Count);
+            var duplicates = forSend
+                .Where(c => c.Status == "Skipped" && c.SkipReason == "DuplicateAddress")
+                .Sum(c => c.Count);
 
             var delivery = DeliveryBreakdown.From(forSend
                 .Where(c => c.Status is "Sent" or "Failed")
@@ -175,7 +182,12 @@ public sealed class NotificationSendHistory : INotificationSendHistory
 
             var counts = new NotificationSendCounts(
                 Waiting: CountOf("Pending"), InFlight: CountOf("Sending"),
-                Sent: CountOf("Sent"), Failed: CountOf("Failed"), Skipped: CountOf("Skipped"),
+                Sent: CountOf("Sent"), Failed: CountOf("Failed"),
+                // A duplicate-address row was never a candidate to send — it is recorded so the
+                // audit shows the address was seen, not because the drain had anything left to do
+                // with it — so it is not part of what "processed" or "not sent" mean here.
+                Skipped: CountOf("Skipped") - duplicates,
+                Duplicates: duplicates,
                 Delivery: delivery);
 
             var version = header.EmailTemplateVersionId is { } vId
@@ -194,7 +206,9 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 PageTitle = page?.Title,
                 PagePath = page?.Path,
                 PageDeleted = header.PageNodeId is not null && (page is null || page.Deleted),
-                TemplateId = header.EmailTemplateVersionId,
+                // The template's own id, so the drill-in's link resolves the admin template route —
+                // that route is keyed on the template, not on any one of its versions.
+                TemplateId = version?.EmailTemplateId,
                 TemplateName = version?.Name,
                 TemplateVersion = version?.VersionId,
                 RuleKey = header.RuleKey,

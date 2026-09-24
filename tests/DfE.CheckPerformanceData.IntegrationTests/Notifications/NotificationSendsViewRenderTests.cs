@@ -32,7 +32,7 @@ public sealed class NotificationSendsViewRenderTests
             Id = Guid.NewGuid(), QueuedAtUtc = DateTime.UtcNow, Subject = "KS4 checking window: dates changed",
             Kind = "PageChanged", PageNodeId = Guid.NewGuid(), PageTitle = "KS4 guidance", PagePath = "ks4-guidance",
             RecipientCount = waiting + inFlight + sent,
-            Counts = new NotificationSendCounts(waiting, inFlight, sent, 0, 0, new DeliveryBreakdown(sent, 0, 0)),
+            Counts = new NotificationSendCounts(waiting, inFlight, sent, 0, 0, 0, new DeliveryBreakdown(sent, 0, 0)),
             StoppedAtUtc = cancelled ? DateTime.UtcNow : null, StoppedBy = cancelled ? "admin@school.test" : null,
             RuleKey = ruleKey, RuleName = ruleKey is not null ? "Page change" : null
         };
@@ -78,7 +78,7 @@ public sealed class NotificationSendsViewRenderTests
         var model = new NotificationSendDetailViewModel
         {
             Send = send, Recipients = recipients, Filter = RecipientStateFilter.All,
-            CurrentPage = 1, TotalPages = 1, CanStop = false,
+            CurrentPage = 1, TotalPages = 1, CanStop = false, PageSize = 20,
             CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
         };
 
@@ -98,7 +98,7 @@ public sealed class NotificationSendsViewRenderTests
         var model = new NotificationSendDetailViewModel
         {
             Send = send, Recipients = new NotificationRecipientPage([], 0), Filter = RecipientStateFilter.All,
-            CurrentPage = 1, TotalPages = 0, CanStop = true,
+            CurrentPage = 1, TotalPages = 0, CanStop = true, PageSize = 20,
             CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
         };
 
@@ -118,7 +118,7 @@ public sealed class NotificationSendsViewRenderTests
         var model = new NotificationSendDetailViewModel
         {
             Send = send, Recipients = new NotificationRecipientPage([], 0), Filter = RecipientStateFilter.All,
-            CurrentPage = 1, TotalPages = 0, CanStop = false,
+            CurrentPage = 1, TotalPages = 0, CanStop = false, PageSize = 20,
             CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
         };
 
@@ -134,7 +134,7 @@ public sealed class NotificationSendsViewRenderTests
         var model = new NotificationSendDetailViewModel
         {
             Send = send, Recipients = new NotificationRecipientPage([], 0), Filter = RecipientStateFilter.All,
-            CurrentPage = 1, TotalPages = 0, CanStop = false,
+            CurrentPage = 1, TotalPages = 0, CanStop = false, PageSize = 20,
             CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
         };
 

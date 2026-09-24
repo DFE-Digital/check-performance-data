@@ -49,7 +49,7 @@ public sealed class NotificationSendsControllerTests
         {
             Id = id ?? Guid.NewGuid(), QueuedAtUtc = DateTime.UtcNow, Subject = "Page updated", Kind = "PageChanged",
             RecipientCount = waiting + inFlight + processed,
-            Counts = new NotificationSendCounts(waiting, inFlight, processed, 0, 0, new DeliveryBreakdown(processed, 0, 0)),
+            Counts = new NotificationSendCounts(waiting, inFlight, processed, 0, 0, 0, new DeliveryBreakdown(processed, 0, 0)),
             StoppedAtUtc = cancelledAtUtc
         };
 

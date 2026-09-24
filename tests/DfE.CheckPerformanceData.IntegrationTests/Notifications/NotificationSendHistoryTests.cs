@@ -132,6 +132,27 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
     }
 
     [Fact]
+    public async Task List_ProcessedExcludesDuplicateAddressRows()
+    {
+        // A duplicate-address row is recorded so the audit shows the address was seen, but it was
+        // never a candidate to send — it must not count as "processed" or as one of the recipients
+        // still waiting on the progress line.
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Duplicates", [
+            new SeededRow("Sent"),
+            new SeededRow("Skipped", SkipReason: "DuplicateAddress"),
+            new SeededRow("Skipped", SkipReason: "DuplicateAddress"),
+            new SeededRow("Pending"), new SeededRow("Pending")
+        ]);
+        await using var ctx = fixture.CreateContext();
+
+        var summary = await Sut(ctx).GetAsync(sendId);
+
+        Assert.Equal(2, summary!.Counts.Duplicates);
+        Assert.Equal(0, summary.Counts.Skipped);
+        Assert.Equal(1, summary.Counts.Processed);
+    }
+
+    [Fact]
     public async Task List_DeliveryUsesTheSharedClassifier()
     {
         var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Delivery", [
@@ -183,6 +204,9 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
 
             Assert.Equal("Page changed", summary!.TemplateName);
             Assert.Equal(3, summary.TemplateVersion);
+            // The drill-in links /admin/notifications/templates/{TemplateId} — that route is keyed
+            // on the template, not on the version the send actually rendered from.
+            Assert.Equal(templateId, summary.TemplateId);
         }
         finally
         {

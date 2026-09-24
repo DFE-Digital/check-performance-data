@@ -75,6 +75,7 @@ public sealed class NotificationSendsController(
             Filter = filter,
             CurrentPage = pageNumber,
             TotalPages = totalPages,
+            PageSize = pageSize,
             CanStop = send.CanBeStopped && await access.CanAccessAsync(User, AdminNavKeys.NotificationSend),
             CanOpenPages = await access.CanAccessAsync(User, AdminNavKeys.ContentPages),
             CanOpenTemplates = await access.CanAccessAsync(User, AdminNavKeys.NotificationTemplates),

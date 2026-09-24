@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
@@ -12,6 +13,14 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// </summary>
 internal static class PageChangeAudience
 {
+    // The eligibility rule itself, shared by both reads below so there is exactly one place that
+    // decides who counts: confirmed, and not on a suppressed address (see AddressSuppression).
+    private static IQueryable<PageSubscription> Eligible(IPortalDbContext dbContext, Guid pageNodeId) =>
+        dbContext.PageSubscriptions
+            .Where(s => s.PageNodeId == pageNodeId
+                     && s.Subscriber.ConfirmedAtUtc != null
+                     && !AddressSuppression.SuppressedEmails(dbContext).Contains(s.Subscriber.EmailNormalised));
+
     /// <summary>
     /// Confirmed followers of the page whose address is not suppressed (see AddressSuppression),
     /// one row per <c>PageSubscription</c>, before deduplication by address.
@@ -19,10 +28,7 @@ internal static class PageChangeAudience
     public static async Task<IReadOnlyList<AudienceMember>> LoadAsync(
         IPortalDbContext dbContext, Guid pageNodeId, CancellationToken cancellationToken = default)
     {
-        var rows = await dbContext.PageSubscriptions
-            .Where(s => s.PageNodeId == pageNodeId
-                     && s.Subscriber.ConfirmedAtUtc != null
-                     && !AddressSuppression.SuppressedEmails(dbContext).Contains(s.Subscriber.EmailNormalised))
+        var rows = await Eligible(dbContext, pageNodeId)
             .Select(s => new
             {
                 s.SubscriberId,
@@ -41,10 +47,7 @@ internal static class PageChangeAudience
     /// approves and what the outbox actually writes rows for.</summary>
     public static Task<int> CountAsync(
         IPortalDbContext dbContext, Guid pageNodeId, CancellationToken cancellationToken = default) =>
-        dbContext.PageSubscriptions
-            .Where(s => s.PageNodeId == pageNodeId
-                     && s.Subscriber.ConfirmedAtUtc != null
-                     && !AddressSuppression.SuppressedEmails(dbContext).Contains(s.Subscriber.EmailNormalised))
+        Eligible(dbContext, pageNodeId)
             .Select(s => s.Subscriber.EmailNormalised)
             .Distinct()
             .CountAsync(cancellationToken);

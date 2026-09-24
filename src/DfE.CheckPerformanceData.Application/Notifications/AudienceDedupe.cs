@@ -2,16 +2,15 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
 /// One follower of a page, as far as a send needs to know: which address it is, whether it is a
-/// signed-in account, and when the follow was created (the tie-break for which of two rows on one
-/// address keeps the email).
+/// signed-in account, and when the subscriber row was created (the tie-break for which of two rows
+/// on one address keeps the email).
 /// </summary>
 public sealed record AudienceMember(Guid SubscriberId, string Email, bool SignedIn, DateTime CreatedAtUtc);
 
 /// <summary>
-/// Collapses an audience to one row per address. Two DfE Sign-in accounts, or a signed-in account
-/// and an unmerged anonymous sign-up, can share a mailbox — the partial unique indexes on
-/// <c>subscribers</c> allow it deliberately — and a send must put one email in that mailbox, not one
-/// per row that happens to point at it.
+/// Collapses an audience to one row per address. Two DfE Sign-in accounts can share a mailbox — the
+/// partial unique indexes on <c>subscribers</c> allow it deliberately — and a send must put one
+/// email in that mailbox, not one per row that happens to point at it.
 /// </summary>
 public static class AudienceDedupe
 {

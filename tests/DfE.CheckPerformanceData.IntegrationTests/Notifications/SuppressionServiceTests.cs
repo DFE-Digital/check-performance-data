@@ -170,6 +170,53 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
+    public async Task Unsuppress_CalledConcurrentlyForTheSameAddress_WritesExactlyOneAuditPerRow()
+    {
+        var email = $"concurrent-lift-{Guid.NewGuid():N}@school.test";
+        await using var seed = fixture.CreateContext();
+        var rowA = await SeedSuppressedAsync(seed, email);
+        var rowB = await SeedSuppressedAsync(seed, email, signedIn: false);
+
+        // A third, plain ADO.NET connection holds the address locked so both calls below are still
+        // genuinely in flight when it releases — an artificial delay would only ever prove they were
+        // scheduled back to back, not that they actually overlapped inside the database. EF's own
+        // retrying execution strategy refuses a user-managed transaction, hence going around it here.
+        await using var lockConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await lockConnection.OpenAsync();
+        await using var lockTx = await lockConnection.BeginTransactionAsync();
+        await using (var lockCommand = new Npgsql.NpgsqlCommand(
+            "SELECT id FROM subscribers WHERE email_normalised = @email AND suppressed_at_utc IS NOT NULL FOR UPDATE",
+            lockConnection, lockTx))
+        {
+            lockCommand.Parameters.AddWithValue("email", email);
+            await using var reader = await lockCommand.ExecuteReaderAsync();
+        }
+
+        await using var ctxA = fixture.CreateContext();
+        await using var ctxB = fixture.CreateContext();
+        var taskA = Sut(ctxA).UnsuppressAsync(rowA, "admin-a");
+        var taskB = Sut(ctxB).UnsuppressAsync(rowB, "admin-b");
+
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await lockTx.CommitAsync();
+
+        var resultA = await taskA;
+        var resultB = await taskB;
+
+        // Exactly one of the two overlapping calls does the actual lift; the other, once it gets the
+        // lock, finds nothing left suppressed for the address and writes nothing.
+        Assert.NotEqual(resultA, resultB);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.AuditEntries.CountAsync(
+            a => a.EntityType == "Subscriber" && a.Action == "Unsuppress" && a.EntityId == rowA.ToString()));
+        Assert.Equal(1, await verify.AuditEntries.CountAsync(
+            a => a.EntityType == "Subscriber" && a.Action == "Unsuppress" && a.EntityId == rowB.ToString()));
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == rowA)).SuppressedAtUtc);
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == rowB)).SuppressedAtUtc);
+    }
+
+    [Fact]
     public async Task Unsuppress_NotSuppressedOrUnknown_ReturnsFalse_AndWritesNoAudit()
     {
         await using var ctx = fixture.CreateContext();

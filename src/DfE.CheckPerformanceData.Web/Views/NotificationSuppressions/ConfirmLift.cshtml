@@ -1,0 +1,41 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model ConfirmLiftViewModel
+@{
+    ViewData["Title"] = "Lift suppression?";
+}
+
+<a href="/admin/notifications/suppressions" class="govuk-back-link">Back to suppressed addresses</a>
+
+<h1 class="govuk-heading-l">Lift suppression?</h1>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Email address</dt>
+        <dd class="govuk-summary-list__value">@Model.Email</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Reason</dt>
+        <dd class="govuk-summary-list__value">@Model.ReasonText</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Suppressed since</dt>
+        <dd class="govuk-summary-list__value">@Model.SuppressedAtUtc.ToString("d MMMM yyyy")</dd>
+    </div>
+</dl>
+
+<div class="govuk-warning-text">
+    <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+    <strong class="govuk-warning-text__text">
+        <span class="govuk-visually-hidden">Warning</span>
+        Only do this once you know the address can receive email. If it bounces again it will be
+        suppressed again.
+    </strong>
+</div>
+
+<form method="post" action="/admin/notifications/suppressions/@Model.SubscriberId/lift">
+    @Html.AntiForgeryToken()
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit">Lift suppression</button>
+        <a class="govuk-link" href="/admin/notifications/suppressions">Cancel</a>
+    </div>
+</form>

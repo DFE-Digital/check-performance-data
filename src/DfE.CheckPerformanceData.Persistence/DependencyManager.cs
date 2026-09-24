@@ -102,6 +102,9 @@ public static class DependencyManager
 
         services.AddScoped<Application.Notifications.IMailingListAdminService,
             Notifications.MailingListAdminService>();
+
+        services.AddScoped<Application.Notifications.ISuppressionService,
+            Notifications.SuppressionService>();
         services.AddScoped<Application.Analytics.ISearchAnalyticsSink,
             Analytics.DbSearchAnalyticsSink>();
         services.AddScoped<Application.Analytics.ISearchMessageService,

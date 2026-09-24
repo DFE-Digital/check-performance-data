@@ -25,6 +25,7 @@ public sealed class MailingListAdminControllerTests
     private static readonly Guid ListId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
     private readonly IMailingListAdminService _lists = Substitute.For<IMailingListAdminService>();
+    private readonly ISuppressionService _suppressions = Substitute.For<ISuppressionService>();
     private readonly ISettingService _settings = Substitute.For<ISettingService>();
     private readonly IAdminAccessPolicy _access = Substitute.For<IAdminAccessPolicy>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
@@ -39,7 +40,7 @@ public sealed class MailingListAdminControllerTests
         httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, "admin-sub")], "TestAuth"));
 
-        var controller = new MailingListAdminController(_lists, _settings, _access, _currentUser)
+        var controller = new MailingListAdminController(_lists, _suppressions, _settings, _access, _currentUser)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -168,12 +169,14 @@ public sealed class MailingListAdminControllerTests
     public async Task Index_ShowsEveryListWithItsTotals()
     {
         _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns([Summary(total: 5)]);
+        _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(3);
 
         var result = await Build().Index(CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<MailingListIndexViewModel>(view.Model);
         Assert.Equal(5, Assert.Single(model.Lists).TotalMembers);
+        Assert.Equal(3, model.SuppressedCount);
     }
 
     // ── Create ──────────────────────────────────────────────────────────────

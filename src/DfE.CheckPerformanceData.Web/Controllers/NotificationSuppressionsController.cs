@@ -1,0 +1,75 @@
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DfE.CheckPerformanceData.Web.Controllers;
+
+// Reviewing and lifting the addresses the delivery-status reconciler has automatically suppressed.
+// Gated by the mailing-lists grant, not a key of its own: the people who manage list membership are
+// the people who deal with an address that stops working. The route sits outside
+// /admin/notifications/lists/... on purpose — a list keyed "suppressed" would otherwise shadow it.
+[RequireAdminSection(AdminNavKeys.MailingLists)]
+public sealed class NotificationSuppressionsController(
+    ISuppressionService suppressions, ICurrentUserService currentUser) : Controller
+{
+    private const int PageSize = 50;
+    private const string ResultBannerKey = "SuppressionsResult";
+
+    [HttpGet("admin/notifications/suppressions")]
+    public async Task<IActionResult> Index([FromQuery] int page, CancellationToken cancellationToken)
+    {
+        var pageNumber = page < 1 ? 1 : page;
+        var total = await suppressions.CountAsync(cancellationToken);
+        var rows = await suppressions.ListAsync(pageNumber, PageSize, cancellationToken);
+
+        return View(new SuppressionsIndexViewModel
+        {
+            Rows = rows.Select(ToRow).ToList(),
+            Total = total,
+            Page = pageNumber,
+            PageSize = PageSize
+        });
+    }
+
+    [HttpGet("admin/notifications/suppressions/{subscriberId:guid}/lift")]
+    public async Task<IActionResult> ConfirmLift(Guid subscriberId, CancellationToken cancellationToken)
+    {
+        var row = await suppressions.GetAsync(subscriberId, cancellationToken);
+        if (row is null) return NotFound();
+
+        return View(new ConfirmLiftViewModel
+        {
+            SubscriberId = row.SubscriberId,
+            Email = row.Email,
+            ReasonText = SuppressionReasonText.For(row.Reason),
+            SuppressedAtUtc = row.SuppressedAtUtc
+        });
+    }
+
+    [HttpPost("admin/notifications/suppressions/{subscriberId:guid}/lift")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Lift(Guid subscriberId, CancellationToken cancellationToken)
+    {
+        // Read before lifting, so the success banner can still name the address once it is no
+        // longer suppressed.
+        var email = (await suppressions.GetAsync(subscriberId, cancellationToken))?.Email;
+
+        var lifted = await suppressions.UnsuppressAsync(subscriberId, currentUser.UserId, cancellationToken);
+        if (!lifted) return NotFound();
+
+        TempData[ResultBannerKey] = $"Suppression lifted for {email}. They will be included in the next send.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    private static SuppressedRowViewModel ToRow(SuppressedSubscriber s) => new()
+    {
+        SubscriberId = s.SubscriberId,
+        Email = s.Email,
+        ReasonText = SuppressionReasonText.For(s.Reason),
+        SuppressedAtUtc = s.SuppressedAtUtc,
+        SignedIn = s.SignedIn
+    };
+}

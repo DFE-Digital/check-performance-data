@@ -29,6 +29,10 @@
 
 <a class="govuk-button" data-module="govuk-button" href="/admin/notifications/lists/new">Create a mailing list</a>
 
+<p class="govuk-body">
+    <a class="govuk-link" href="/admin/notifications/suppressions">Suppressed addresses (@Model.SuppressedCount)</a>
+</p>
+
 @if (Model.Lists.Count == 0)
 {
     <p class="govuk-body">There are no mailing lists yet.</p>

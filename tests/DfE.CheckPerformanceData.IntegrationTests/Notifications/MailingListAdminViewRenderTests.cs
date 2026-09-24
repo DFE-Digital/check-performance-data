@@ -43,7 +43,8 @@ public sealed class MailingListAdminViewRenderTests
     {
         var model = new MailingListIndexViewModel
         {
-            Lists = [Summary(total: 12, isActive: true), Summary(key: "closed", name: "Closed list", isActive: false)]
+            Lists = [Summary(total: 12, isActive: true), Summary(key: "closed", name: "Closed list", isActive: false)],
+            SuppressedCount = 0
         };
 
         var html = await RenderAsync("Index", model);
@@ -56,10 +57,21 @@ public sealed class MailingListAdminViewRenderTests
     [Fact]
     public async Task Index_WithNoLists_OffersToCreateOne()
     {
-        var html = await RenderAsync("Index", new MailingListIndexViewModel { Lists = [] });
+        var html = await RenderAsync("Index", new MailingListIndexViewModel { Lists = [], SuppressedCount = 0 });
 
         Assert.Contains("There are no mailing lists yet.", html);
         Assert.Contains("/admin/notifications/lists/new", html);
+    }
+
+    [Fact]
+    public async Task Index_ShowsTheSuppressedAddressesLinkWithItsCount()
+    {
+        var model = new MailingListIndexViewModel { Lists = [], SuppressedCount = 4 };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("Suppressed addresses (4)", html);
+        Assert.Contains("href=\"/admin/notifications/suppressions\"", html);
     }
 
     [Fact]

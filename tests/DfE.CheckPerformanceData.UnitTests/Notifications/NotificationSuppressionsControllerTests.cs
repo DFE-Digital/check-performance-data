@@ -1,0 +1,120 @@
+using System.Reflection;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class NotificationSuppressionsControllerTests
+{
+    private readonly ISuppressionService _suppressions = Substitute.For<ISuppressionService>();
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+
+    private NotificationSuppressionsController Sut()
+    {
+        _currentUser.UserId.Returns("admin-sub");
+        var controller = new NotificationSuppressionsController(_suppressions, _currentUser);
+        controller.TempData = new TempDataDictionary(
+            new Microsoft.AspNetCore.Http.DefaultHttpContext(), Substitute.For<ITempDataProvider>());
+        return controller;
+    }
+
+    private static SuppressedSubscriber Row(
+        Guid? id = null, string email = "head@school.test", string reason = "permanent-failure",
+        bool signedIn = true) => new(
+            id ?? Guid.NewGuid(), email, reason, DateTime.UtcNow, signedIn, null);
+
+    [Fact]
+    public void Controller_IsGatedOnTheMailingListsSection()
+    {
+        var gate = typeof(NotificationSuppressionsController).GetCustomAttribute<RequireAdminSectionAttribute>();
+        Assert.NotNull(gate);
+        Assert.Equal(AdminNavKeys.MailingLists, gate!.SectionKey);
+    }
+
+    [Fact]
+    public async Task Index_ReturnsTheSuppressedPage()
+    {
+        var row = Row(email: "bounced@school.test", reason: SuppressionReasons.PermanentFailure);
+        _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(1);
+        _suppressions.ListAsync(1, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([row]);
+
+        var result = await Sut().Index(0, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<SuppressionsIndexViewModel>(view.Model);
+        Assert.Equal(1, model.Total);
+        var only = Assert.Single(model.Rows);
+        Assert.Equal("bounced@school.test", only.Email);
+        Assert.Equal("Email address does not exist (permanent failure)", only.ReasonText);
+    }
+
+    [Fact]
+    public async Task ConfirmLift_ForANonSuppressedSubscriber_Returns404()
+    {
+        var id = Guid.NewGuid();
+        _suppressions.GetAsync(id, Arg.Any<CancellationToken>()).Returns((SuppressedSubscriber?)null);
+
+        var result = await Sut().ConfirmLift(id, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task ConfirmLift_ForASuppressedSubscriber_ShowsTheDetail()
+    {
+        var id = Guid.NewGuid();
+        var row = Row(id, reason: SuppressionReasons.RepeatedTemporaryFailure);
+        _suppressions.GetAsync(id, Arg.Any<CancellationToken>()).Returns(row);
+
+        var result = await Sut().ConfirmLift(id, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<ConfirmLiftViewModel>(view.Model);
+        Assert.Equal("Three failed deliveries in a row", model.ReasonText);
+    }
+
+    [Fact]
+    public async Task Lift_Post_CallsUnsuppressWithTheCurrentUser_SetsTheBanner_AndRedirects()
+    {
+        var id = Guid.NewGuid();
+        var row = Row(id, email: "lifted@school.test");
+        _suppressions.GetAsync(id, Arg.Any<CancellationToken>()).Returns(row);
+        _suppressions.UnsuppressAsync(id, "admin-sub", Arg.Any<CancellationToken>()).Returns(true);
+
+        var controller = Sut();
+        var result = await controller.Lift(id, CancellationToken.None);
+
+        await _suppressions.Received(1).UnsuppressAsync(id, "admin-sub", Arg.Any<CancellationToken>());
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(NotificationSuppressionsController.Index), redirect.ActionName);
+        Assert.Contains("lifted@school.test", (string)controller.TempData["SuppressionsResult"]!);
+    }
+
+    [Fact]
+    public async Task Lift_Post_WhenNothingToLift_Returns404()
+    {
+        var id = Guid.NewGuid();
+        _suppressions.GetAsync(id, Arg.Any<CancellationToken>()).Returns((SuppressedSubscriber?)null);
+        _suppressions.UnsuppressAsync(id, Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await Sut().Lift(id, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public void Lift_Post_RequiresAntiforgery()
+    {
+        var method = typeof(NotificationSuppressionsController).GetMethod(
+            nameof(NotificationSuppressionsController.Lift));
+        Assert.NotNull(method);
+        Assert.NotNull(method!.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+}

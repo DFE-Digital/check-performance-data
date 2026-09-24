@@ -1,0 +1,275 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Reviewing and lifting an automatic suppression. Lifting is address-wide, audited without the
+/// address, and its next send is the proof it actually restored sending.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly Guid _pageId = Guid.NewGuid();
+    private readonly List<Guid> _subscriberIds = [];
+
+    public async Task InitializeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var slug = _pageId.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = _pageId, Segment = slug, Path = $"suppress-svc-{slug}", Title = "Suppression service page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+    }
+
+    private SuppressionService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
+
+    private async Task<Guid> SeedSuppressedAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        string? email = null, DateTime? suppressedAtUtc = null, string reason = "permanent-failure",
+        bool signedIn = true)
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = signedIn ? $"dsi-{id:N}" : null,
+            EmailNormalised = email ?? $"{id:N}@school.test",
+            Origin = signedIn ? "SignedIn" : "Anonymous",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            SuppressedAtUtc = suppressedAtUtc ?? DateTime.UtcNow, SuppressionReason = reason
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    [Fact]
+    public async Task List_ReturnsSuppressedSubscribersNewestFirst_WithReasonAndDate()
+    {
+        await using var ctx = fixture.CreateContext();
+        var older = await SeedSuppressedAsync(ctx, suppressedAtUtc: DateTime.UtcNow.AddHours(-2));
+        var newer = await SeedSuppressedAsync(ctx, suppressedAtUtc: DateTime.UtcNow.AddHours(-1));
+
+        var page = await Sut(ctx).ListAsync(1, 50);
+
+        var ids = page.Select(s => s.SubscriberId).ToList();
+        Assert.True(ids.IndexOf(newer) < ids.IndexOf(older));
+        var newerRow = page.Single(s => s.SubscriberId == newer);
+        Assert.Equal("permanent-failure", newerRow.Reason);
+        Assert.True(newerRow.SignedIn);
+    }
+
+    [Fact]
+    public async Task List_Pages()
+    {
+        await using var ctx = fixture.CreateContext();
+        for (var i = 0; i < 3; i++) await SeedSuppressedAsync(ctx, suppressedAtUtc: DateTime.UtcNow.AddMinutes(-i));
+
+        var firstPage = await Sut(ctx).ListAsync(1, 2);
+        Assert.Equal(2, firstPage.Count);
+    }
+
+    [Fact]
+    public async Task Count_CountsOnlySuppressedRows()
+    {
+        await using var ctx = fixture.CreateContext();
+        var before = await Sut(ctx).CountAsync();
+        await SeedSuppressedAsync(ctx);
+        var mailableId = Guid.NewGuid();
+        _subscriberIds.Add(mailableId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = mailableId, UserSub = $"dsi-{mailableId:N}", EmailNormalised = $"{mailableId:N}@school.test",
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        var after = await Sut(ctx).CountAsync();
+
+        Assert.Equal(before + 1, after);
+    }
+
+    [Fact]
+    public async Task Unsuppress_ClearsEveryRowForTheAddress_AndStampsClearedAt()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sharedEmail = $"shared-lift-{Guid.NewGuid():N}@school.test";
+        var rowA = await SeedSuppressedAsync(ctx, sharedEmail);
+        var rowB = await SeedSuppressedAsync(ctx, sharedEmail, signedIn: false);
+
+        var result = await Sut(ctx).UnsuppressAsync(rowA, "admin-sub");
+
+        Assert.True(result);
+        await using var verify = fixture.CreateContext();
+        var a = await verify.Subscribers.SingleAsync(s => s.Id == rowA);
+        var b = await verify.Subscribers.SingleAsync(s => s.Id == rowB);
+        Assert.Null(a.SuppressedAtUtc);
+        Assert.Null(a.SuppressionReason);
+        Assert.NotNull(a.SuppressionClearedAtUtc);
+        Assert.Null(b.SuppressedAtUtc);
+        Assert.NotNull(b.SuppressionClearedAtUtc);
+    }
+
+    [Fact]
+    public async Task Unsuppress_WritesAnAuditEntryPerRow_WithTheAdminUserAndNoAddress()
+    {
+        await using var ctx = fixture.CreateContext();
+        var email = $"audit-lift-{Guid.NewGuid():N}@school.test";
+        var subscriberId = await SeedSuppressedAsync(ctx, email);
+
+        await Sut(ctx).UnsuppressAsync(subscriberId, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        var audit = await verify.AuditEntries.SingleAsync(
+            a => a.EntityType == "Subscriber" && a.Action == "Unsuppress" && a.EntityId == subscriberId.ToString());
+        Assert.Equal("admin-sub", audit.UserId);
+        Assert.DoesNotContain('@', audit.OldValues ?? string.Empty);
+        Assert.Contains("permanent-failure", audit.OldValues);
+    }
+
+    [Fact]
+    public async Task Unsuppress_RestoresSendingOnTheNextSend()
+    {
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSuppressedAsync(ctx);
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        await Sut(ctx).UnsuppressAsync(subscriberId, "admin-sub");
+
+        await using var enqueueCtx = fixture.CreateContext();
+        var sendId = await new NotificationOutbox(enqueueCtx)
+            .EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+
+        Assert.NotNull(sendId);
+        var wroteRow = await enqueueCtx.NotificationSendRecipients
+            .AnyAsync(r => r.NotificationSendId == sendId && r.SubscriberId == subscriberId);
+        Assert.True(wroteRow);
+
+        await enqueueCtx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId).ExecuteDeleteAsync();
+        await enqueueCtx.NotificationSends.Where(s => s.Id == sendId).ExecuteDeleteAsync();
+    }
+
+    [Fact]
+    public async Task Unsuppress_NotSuppressedOrUnknown_ReturnsFalse_AndWritesNoAudit()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).UnsuppressAsync(Guid.NewGuid(), "admin-sub"));
+
+        var mailableId = Guid.NewGuid();
+        _subscriberIds.Add(mailableId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = mailableId, UserSub = $"dsi-{mailableId:N}", EmailNormalised = $"{mailableId:N}@school.test",
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        Assert.False(await Sut(ctx).UnsuppressAsync(mailableId, "admin-sub"));
+        Assert.False(await ctx.AuditEntries.AnyAsync(
+            a => a.EntityId == mailableId.ToString() && a.Action == "Unsuppress"));
+    }
+
+    // Confirms the reconciler's un-suppress boundary end to end: three temporary failures before a
+    // lift must not count towards three after it.
+    [Fact]
+    public async Task Reconcile_AfterUnsuppress_OldTemporaryFailuresDoNotCount()
+    {
+        var now = DateTime.UtcNow;
+        var currentUser = Substitute.For<DfE.CheckPerformanceData.Application.CurrentUser.ICurrentUserService>();
+        currentUser.UserId.Returns("rules-engine-worker");
+
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = Guid.NewGuid();
+        _subscriberIds.Add(subscriberId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = subscriberId, UserSub = $"dsi-{subscriberId:N}", EmailNormalised = $"{subscriberId:N}@school.test",
+            Origin = "SignedIn", ConfirmedAtUtc = now, CreatedAtUtc = now
+        });
+        await ctx.SaveChangesAsync();
+
+        (Guid SendId, string MessageId) SeedOne(DateTime sentAtUtc)
+        {
+            var sendId = Guid.NewGuid();
+            var messageId = Guid.NewGuid().ToString();
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Subject",
+                CreatedAtUtc = sentAtUtc, RecipientCount = 1
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+                Status = "Sent", CreatedAtUtc = sentAtUtc, SentAtUtc = sentAtUtc,
+                NotifyMessageId = messageId, Attempts = 1
+            });
+            return (sendId, messageId);
+        }
+
+        var (send1, msg1) = SeedOne(now.AddHours(-3));
+        var (send2, msg2) = SeedOne(now.AddHours(-2));
+        var (send3, msg3) = SeedOne(now.AddHours(-1));
+        await ctx.SaveChangesAsync();
+
+        var client = new RecordingClient();
+        client.Statuses[send1.ToString()] = [new NotifyMessageStatus(msg1, NotifyDeliveryStatus.TemporaryFailure, now)];
+        client.Statuses[send2.ToString()] = [new NotifyMessageStatus(msg2, NotifyDeliveryStatus.TemporaryFailure, now)];
+        client.Statuses[send3.ToString()] = [new NotifyMessageStatus(msg3, NotifyDeliveryStatus.TemporaryFailure, now)];
+
+        var reconciler = new DeliveryStatusReconciler(
+            ctx, client, currentUser, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeliveryStatusReconciler>.Instance);
+        await reconciler.ReconcileDueAsync(now);
+
+        await using (var check = fixture.CreateContext())
+        {
+            Assert.NotNull((await check.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+        }
+
+        await Sut(ctx).UnsuppressAsync(subscriberId, "admin-sub");
+
+        var pass2 = now.AddMinutes(11);
+        var (send4, msg4) = SeedOne(pass2.AddMinutes(-1));
+        await ctx.SaveChangesAsync();
+        client.Statuses[send4.ToString()] = [new NotifyMessageStatus(msg4, NotifyDeliveryStatus.TemporaryFailure, pass2)];
+
+        await reconciler.ReconcileDueAsync(pass2);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    private sealed class RecordingClient : INotifyDeliveryStatusClient
+    {
+        public readonly Dictionary<string, List<NotifyMessageStatus>> Statuses = new();
+
+        public Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(
+            string reference, string? olderThanId, CancellationToken cancellationToken = default)
+        {
+            if (!Statuses.TryGetValue(reference, out var all) || all.Count == 0)
+                return Task.FromResult(new NotifyStatusPage([], false));
+
+            return Task.FromResult(new NotifyStatusPage(all, false));
+        }
+    }
+}

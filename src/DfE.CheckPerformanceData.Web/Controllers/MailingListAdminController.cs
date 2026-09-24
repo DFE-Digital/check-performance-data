@@ -16,6 +16,7 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 [RequireAdminSection(AdminNavKeys.MailingLists)]
 public sealed class MailingListAdminController(
     IMailingListAdminService lists,
+    ISuppressionService suppressions,
     ISettingService settings,
     IAdminAccessPolicy access,
     ICurrentUserService currentUser) : Controller
@@ -41,7 +42,8 @@ public sealed class MailingListAdminController(
     public async Task<IActionResult> Index(CancellationToken cancellationToken)
     {
         var all = await lists.GetAllAsync(cancellationToken);
-        return View(new MailingListIndexViewModel { Lists = all });
+        var suppressedCount = await suppressions.CountAsync(cancellationToken);
+        return View(new MailingListIndexViewModel { Lists = all, SuppressedCount = suppressedCount });
     }
 
     [HttpGet("/admin/notifications/lists/new")]

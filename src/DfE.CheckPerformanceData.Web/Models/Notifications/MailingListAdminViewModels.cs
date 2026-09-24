@@ -5,6 +5,9 @@ namespace DfE.CheckPerformanceData.Web.Models.Notifications;
 public sealed record MailingListIndexViewModel
 {
     public required IReadOnlyList<MailingListSummary> Lists { get; init; }
+
+    /// <summary>How many addresses are currently suppressed, for the link to that screen.</summary>
+    public required int SuppressedCount { get; init; }
 }
 
 /// <summary>Create and edit share one view (<c>Edit.cshtml</c>) and one bound shape. In edit mode

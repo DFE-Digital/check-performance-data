@@ -52,6 +52,7 @@ public sealed class NotificationStatsController(
             Window = window,
             Tiles = tiles,
             Health = health,
+            NowUtc = now,
             SubscriptionTrendChart = BuildTrendChart(trend),
             JoinsLeavesChart = BuildJoinsLeavesChart(joinsLeaves),
             EmailsSentChart = new SingleSeriesChartModel

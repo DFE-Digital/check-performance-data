@@ -120,11 +120,11 @@
             else
             {
                 var oldestHours = health.OldestUnconfirmedSignupUtc is { } oldest
-                    ? (DateTime.UtcNow - oldest).TotalHours : 0;
+                    ? (Model.NowUtc - oldest).TotalHours : 0;
                 <text>@N(health.UnconfirmedSignups) waiting</text>
                 @if (health.OldestUnconfirmedSignupUtc is not null)
                 {
-                    <text>, oldest @((DateTime.UtcNow - health.OldestUnconfirmedSignupUtc.Value).Days) day(s)</text>
+                    <text>, oldest @((Model.NowUtc - health.OldestUnconfirmedSignupUtc.Value).Days) day(s)</text>
                 }
                 <strong class="govuk-tag @(oldestHours > 48 ? "govuk-tag--yellow" : "govuk-tag--grey")">
                     @(oldestHours > 48 ? "Check" : "Information")
@@ -221,7 +221,7 @@
     </table>
 }
 
-<h2 class="govuk-heading-l">Last 30 days</h2>
+<h2 class="govuk-heading-l">Right now</h2>
 <div class="govuk-grid-row sa-tiles">
     <div class="govuk-grid-column-one-quarter">
         <div class="sa-tile sa-tile--static">
@@ -250,6 +250,7 @@
         </div>
     </div>
 </div>
+<h2 class="govuk-heading-l">Last 30 days</h2>
 <div class="govuk-grid-row sa-tiles">
     <div class="govuk-grid-column-one-quarter">
         <div class="sa-tile sa-tile--static">
@@ -383,7 +384,7 @@
                     <th scope="col" class="govuk-table__header govuk-table__header--numeric">Emailed</th>
                     <th scope="col" class="govuk-table__header govuk-table__header--numeric">Unsubscribed</th>
                     <th scope="col" class="govuk-table__header govuk-table__header--numeric">Rate</th>
-                    <th scope="col" class="govuk-table__header"></th>
+                    <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Status</span></th>
                 </tr>
             </thead>
             <tbody class="govuk-table__body">

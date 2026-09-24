@@ -351,11 +351,11 @@ public sealed class NotificationStatsService : INotificationStatsService
             .ToList();
     }
 
-    public Task<IReadOnlyList<ListSizeRow>> GetLargestListsAsync(int limit, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ListSizeRow>> GetLargestListsAsync(int limit, CancellationToken ct = default)
     {
         var d30 = _timeProvider.GetUtcNow().UtcDateTime.AddDays(-30);
 
-        return _dbContext.MailingLists
+        return await _dbContext.MailingLists
             .Select(l => new
             {
                 l.Id,
@@ -369,8 +369,7 @@ public sealed class NotificationStatsService : INotificationStatsService
             .ThenBy(x => x.Name)
             .Take(limit)
             .Select(x => new ListSizeRow(x.Id, x.Key, x.Name, x.IsActive, x.Members, x.Recent))
-            .ToListAsync(ct)
-            .ContinueWith(t => (IReadOnlyList<ListSizeRow>)t.Result, ct);
+            .ToListAsync(ct);
     }
 
     public async Task<IReadOnlyList<RecentSendRow>> GetRecentSendsAsync(

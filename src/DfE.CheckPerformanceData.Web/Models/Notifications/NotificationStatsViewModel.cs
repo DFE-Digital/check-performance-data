@@ -9,6 +9,10 @@ public sealed class NotificationStatsViewModel
     public required NotificationStatsTiles Tiles { get; init; }
     public required NotificationHealthReport Health { get; init; }
 
+    /// <summary>The clock instant the page was built from — every "how long ago" on this page reads
+    /// this rather than the wall clock, so the whole page is reproducible from one captured time.</summary>
+    public required DateTime NowUtc { get; init; }
+
     public required MultiSeriesChartModel SubscriptionTrendChart { get; init; }
     public required MultiSeriesChartModel JoinsLeavesChart { get; init; }
     public required SingleSeriesChartModel EmailsSentChart { get; init; }

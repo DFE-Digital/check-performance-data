@@ -56,6 +56,7 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
             Window = window,
             Tiles = tiles,
             Health = report,
+            NowUtc = now,
             SubscriptionTrendChart = new DfE.CheckPerformanceData.Web.Controllers.ViewModels.MultiSeriesChartModel
             {
                 Points = trend.Select(p => p.BucketStartUtc).ToList(),

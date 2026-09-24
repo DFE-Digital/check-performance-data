@@ -161,6 +161,46 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             r => r.NotificationSendId == sendId && r.SubscriberId == otherFollower));
     }
 
+    [Fact]
+    public async Task Enqueue_TwoAccountsOnOneAddress_EmailsItOnce_AndRecordsTheOther()
+    {
+        // Page-following requires a signed-in subscriber (SubscriberSchemaTests), so the address
+        // this collapses on this surface is always two DfE Sign-in accounts — the partial unique
+        // indexes allow two accounts to share a mailbox deliberately. The earlier-created row is
+        // kept, and the later one is recorded rather than silently dropped.
+        var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";
+        var earlier = await FollowerAsync(email: sharedEmail);
+        var later = await FollowerAsync(email: sharedEmail);
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+
+        var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Equal(1, send.RecipientCount);
+        var kept = await ctx.NotificationSendRecipients.SingleAsync(
+            r => r.NotificationSendId == sendId && r.Status == "Pending");
+        Assert.Equal(earlier, kept.SubscriberId);
+        var duplicate = await ctx.NotificationSendRecipients.SingleAsync(
+            r => r.NotificationSendId == sendId && r.SubscriberId == later);
+        Assert.Equal("Skipped", duplicate.Status);
+        Assert.Equal("DuplicateAddress", duplicate.SkipReason);
+    }
+
+    [Fact]
+    public async Task AOnlyDuplicateAudience_StillWritesTheSend()
+    {
+        var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";
+        await FollowerAsync(email: sharedEmail);
+        await FollowerAsync(email: sharedEmail);
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+
+        Assert.NotNull(sendId);
+        Assert.Equal(1, await ctx.NotificationSendRecipients.CountAsync(
+            r => r.NotificationSendId == sendId && r.Status == "Pending"));
+    }
+
     // ── Claiming ────────────────────────────────────────────────────────────
 
     [Fact]

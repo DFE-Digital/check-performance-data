@@ -84,8 +84,19 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         switch (ParseScope(row.Scope))
         {
             case SubscriberTokenScope.UnsubscribePage when row.PageNodeId is { } pageId:
+                // Every row sharing the token holder's address, not just the row the token was
+                // minted for — two DfE Sign-in accounts (or an unmerged anonymous sign-up) on one
+                // mailbox can both follow the page, and the person who clicked the link in their
+                // inbox means "stop emailing me about this", not "stop emailing whichever account
+                // this token happened to name". Widening only ever reduces mail to that mailbox, so
+                // it is the safe direction for a link that needs no sign-in to use.
+                var address = await _dbContext.Subscribers
+                    .Where(s => s.Id == row.SubscriberId)
+                    .Select(s => s.EmailNormalised)
+                    .SingleAsync(cancellationToken);
+
                 await _dbContext.PageSubscriptions
-                    .Where(s => s.SubscriberId == row.SubscriberId && s.PageNodeId == pageId)
+                    .Where(s => s.PageNodeId == pageId && s.Subscriber.EmailNormalised == address)
                     .ExecuteDeleteAsync(cancellationToken);
                 break;
 

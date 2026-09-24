@@ -381,6 +381,32 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task PublishAndNotify_ADuplicateAddress_DoesNotTripTheDriftCheck()
+    {
+        // The preview, the approved count and the rows actually queued all read the same
+        // deduplicated audience, so a duplicate address never looks like drift between them.
+        await AddWatchersAsync(2);
+        var sharedEmail = $"{Guid.NewGuid():N}@school.test";
+        await AddWatcherAsync(sharedEmail);
+        await AddWatcherAsync(sharedEmail);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+
+        Assert.Equal(3, preview!.WatcherCount);
+        var result = await Sut(ctx).PublishAndNotifyAsync(
+            _pageId, approvedCount: preview.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.Published, result);
+        var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
+        Assert.Equal(3, send.RecipientCount);
+        Assert.Equal(3, await ctx.NotificationSendRecipients.CountAsync(
+            r => r.NotificationSendId == send.Id && r.Status == "Pending"));
+        Assert.Equal(1, await ctx.NotificationSendRecipients.CountAsync(
+            r => r.NotificationSendId == send.Id && r.SkipReason == "DuplicateAddress"));
+    }
+
+    [Fact]
     public async Task PublishAndNotify_WhenTheApprovedRuleNoLongerApplies_ReturnsRuleChanged_AndDoesNothing()
     {
         await AddWatchersAsync(2);

@@ -36,18 +36,14 @@ public sealed class NotificationOutbox : INotificationOutbox
         // address-level (see AddressSuppression), not just this row's own flag, so a row that shares
         // a suppressed mailbox with another subscriber row is excluded too. Unconfirmed rows are
         // excluded for the same reason as suppression — nothing may email an address nobody has
-        // proven.
-        var subscriberIds = await _dbContext.PageSubscriptions
-            .Where(s => s.PageNodeId == pageNodeId
-                     && s.Subscriber.ConfirmedAtUtc != null
-                     && !AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised))
-            .Select(s => s.SubscriberId)
-            .Distinct()
-            .ToListAsync(cancellationToken);
+        // proven. What comes back is one row per PageSubscription; two rows can still share an
+        // address, which Dedupe resolves next.
+        var audience = await PageChangeAudience.LoadAsync(_dbContext, pageNodeId, cancellationToken);
+        var (keep, duplicates) = AudienceDedupe.Dedupe(audience);
 
         // Nobody to tell. Writing an empty send would put a row in the history that says an email
         // went out when none did.
-        if (subscriberIds.Count == 0) return null;
+        if (keep.Count == 0) return null;
 
         var sendId = Guid.NewGuid();
         var now = _clock.GetUtcNow().UtcDateTime;
@@ -62,17 +58,35 @@ public sealed class NotificationOutbox : INotificationOutbox
             Subject = subject,
             CreatedAtUtc = now,
             CreatedBy = userId,
-            RecipientCount = subscriberIds.Count
+            // The number of inboxes reached, not the number of rows: this is the figure the editor
+            // approved, and it has to agree with the recipient ceiling and the drift check, which
+            // read the same audience.
+            RecipientCount = keep.Count
         });
 
-        foreach (var subscriberId in subscriberIds)
+        foreach (var member in keep)
         {
             _dbContext.NotificationSendRecipients.Add(new NotificationSendRecipient
             {
                 Id = Guid.NewGuid(),
                 NotificationSendId = sendId,
-                SubscriberId = subscriberId,
+                SubscriberId = member.SubscriberId,
                 Status = "Pending",
+                CreatedAtUtc = now
+            });
+        }
+
+        // Recorded rather than silently dropped, so the audit and the send history both show that
+        // a second row on this address existed and was not mailed twice.
+        foreach (var member in duplicates)
+        {
+            _dbContext.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(),
+                NotificationSendId = sendId,
+                SubscriberId = member.SubscriberId,
+                Status = "Skipped",
+                SkipReason = "DuplicateAddress",
                 CreatedAtUtc = now
             });
         }

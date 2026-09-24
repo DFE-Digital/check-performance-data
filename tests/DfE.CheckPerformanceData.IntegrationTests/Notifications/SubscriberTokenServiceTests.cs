@@ -18,6 +18,7 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
     private readonly Guid _subscriberId = Guid.NewGuid();
     private readonly List<Guid> _pageIds = [];
     private readonly List<Guid> _listIds = [];
+    private readonly List<Guid> _otherSubscriberIds = [];
 
     public async Task InitializeAsync()
     {
@@ -41,6 +42,8 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         await ctx.ListSubscriptions.Where(s => s.SubscriberId == _subscriberId).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => t.SubscriberId == _subscriberId).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => s.Id == _subscriberId).ExecuteDeleteAsync();
+        await ctx.PageSubscriptions.Where(s => _otherSubscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _otherSubscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageIds.Contains(p.Id)).ExecuteDeleteAsync();
     }
@@ -222,6 +225,96 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == dropped));
         Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == kept));
         Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.MailingListId == listId));
+    }
+
+    [Fact]
+    public async Task RedeemingAPageUnsubscribe_StopsThatPageForEveryRowWithTheSameAddress()
+    {
+        // An unsubscribe link has to stop email to the mailbox that clicked it, not just to the one
+        // account the email happened to be sent for — the mailbox may follow the same page through
+        // a second, duplicate row (two DfE Sign-in accounts sharing an address).
+        var email = _subscriberId.ToString("N") + "-shared@school.test";
+        await using (var seed = fixture.CreateContext())
+        {
+            await seed.Subscribers.Where(s => s.Id == _subscriberId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, email));
+        }
+        var sharedPageId = await SeedFollowedPageAsync("Shared page");
+
+        var otherAccountId = Guid.NewGuid();
+        _otherSubscriberIds.Add(otherAccountId);
+        var onlyForOtherAccountPageId = Guid.NewGuid();
+        _pageIds.Add(onlyForOtherAccountPageId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = otherAccountId, UserSub = $"dsi-{otherAccountId:N}", EmailNormalised = email,
+                Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            seed.PageNodes.Add(new PageNode
+            {
+                Id = onlyForOtherAccountPageId, Segment = onlyForOtherAccountPageId.ToString("N")[..12],
+                Path = $"tok-test-other-{onlyForOtherAccountPageId:N}"[..40], Title = "Other account only page",
+                PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+            });
+            seed.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = otherAccountId, PageNodeId = sharedPageId,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            seed.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = otherAccountId, PageNodeId = onlyForOtherAccountPageId,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: sharedPageId);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(
+            s => s.PageNodeId == sharedPageId && s.SubscriberId == _subscriberId));
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(
+            s => s.PageNodeId == sharedPageId && s.SubscriberId == otherAccountId));
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(
+            s => s.PageNodeId == onlyForOtherAccountPageId && s.SubscriberId == otherAccountId));
+    }
+
+    [Fact]
+    public async Task RedeemingAPageUnsubscribe_LeavesOtherAddressesAlone()
+    {
+        var sharedPageId = await SeedFollowedPageAsync("Shared page");
+        var otherAccountId = Guid.NewGuid();
+        _otherSubscriberIds.Add(otherAccountId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = otherAccountId, UserSub = $"dsi-{otherAccountId:N}",
+                EmailNormalised = $"unrelated-{otherAccountId:N}@school.test",
+                Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            seed.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = otherAccountId, PageNodeId = sharedPageId,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: sharedPageId);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(
+            s => s.PageNodeId == sharedPageId && s.SubscriberId == otherAccountId));
     }
 
     [Fact]

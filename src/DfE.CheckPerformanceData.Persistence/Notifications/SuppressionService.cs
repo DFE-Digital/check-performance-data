@@ -97,8 +97,8 @@ public sealed class SuppressionService : ISuppressionService
 
             // Updated by the exact ids this transaction locked and snapshotted above, not by
             // re-evaluating the address predicate against whatever is committed by the time this
-            // statement runs — that second, later read is what let an address-level row locked
-            // above but suppressed only after the snapshot slip through uncounted.
+            // statement runs — re-evaluating could match a row that was locked above but only
+            // became suppressed after the snapshot was taken, and neither update it nor audit it.
             await _dbContext.Subscribers
                 .Where(s => ids.Contains(s.Id) && s.SuppressedAtUtc != null)
                 .ExecuteUpdateAsync(set => set

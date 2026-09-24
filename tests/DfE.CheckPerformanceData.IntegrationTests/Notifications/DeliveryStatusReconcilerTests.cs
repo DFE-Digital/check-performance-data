@@ -678,7 +678,7 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
     [Fact]
     public async Task Reconcile_TechnicalFailure_WaitsForAConcurrentCancelRatherThanRequeuingPastIt()
     {
-        // Forces the exact interleaving the bug depended on: the reconciler's ApplyAsync wins the
+        // Forces the exact interleaving this guards against: the reconciler's ApplyAsync wins the
         // send row's lock first and re-queues the recipient to Pending, and only then does a real
         // NotificationOutbox.CancelAsync get the same lock. A raw connection takes that lock first
         // (after the claim, so it does not stop the claim itself) and holds it while both the

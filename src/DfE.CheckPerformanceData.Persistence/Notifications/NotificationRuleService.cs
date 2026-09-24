@@ -358,10 +358,9 @@ public sealed class NotificationRuleService : INotificationRuleService
     }
 
     // A failed save must not leave the change tracker lying about what was actually written: a
-    // rejected Create's entity is detached (it was never persisted, so "Unchanged" would claim a row
-    // exists that does not), and a rejected Update/SetEnabled's entity is reloaded from the database
-    // it actually still holds, rather than forced to "Unchanged" against the in-memory values that
-    // failed to save.
+    // rejected Create's entity is detached ("Unchanged" would otherwise claim a row exists that does
+    // not), and a rejected Update/SetEnabled's entity reloads from the database it actually still
+    // holds, so this context's in-memory values match what is really there.
     private void DetachOrReloadFailedEntry(NotificationRule rule)
     {
         var entry = _dbContext.ChangeTracker.Entries<NotificationRule>().Single(e => e.Entity == rule);

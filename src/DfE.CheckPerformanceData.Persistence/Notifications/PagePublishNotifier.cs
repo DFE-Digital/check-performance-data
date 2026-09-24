@@ -119,9 +119,9 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         if (preview.RuleKey is null) return PublishAndNotifyResult.NoRule;
 
         // The editor approved the rule — and the exact words behind it — shown on the confirmation
-        // screen. A missing or blank key means the confirmation page never carried one (a stale
-        // render from before this field existed, or a client that dropped it), and must not be
-        // treated as "nothing to compare against": it is refused the same as a genuine mismatch.
+        // screen. A missing or blank key means the confirmation page did not carry one at all (a
+        // client that dropped the field), and must not be treated as "nothing to compare against":
+        // it is refused the same as a genuine mismatch.
         if (string.IsNullOrWhiteSpace(approvedRuleKey) ||
             !string.Equals(approvedRuleKey, preview.RuleKey, StringComparison.Ordinal))
             return PublishAndNotifyResult.RuleChanged;

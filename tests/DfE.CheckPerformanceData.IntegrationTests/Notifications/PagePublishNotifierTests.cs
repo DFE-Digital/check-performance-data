@@ -489,8 +489,8 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     [Fact]
     public async Task PublishAndNotify_WithNoApprovedRuleKey_ReturnsRuleChanged_AndDoesNothing()
     {
-        // A confirmation page rendered before the hidden field existed, or one a client dropped it
-        // from, must not silently fall through to whatever rule now resolves.
+        // A confirmation page with no approved-rule field at all — a client that dropped it — must
+        // not silently fall through to whatever rule now resolves.
         await AddWatchersAsync(2);
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();

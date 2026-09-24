@@ -56,10 +56,10 @@
                             else if (ruleChanged)
                             {
                                 <li>
-                                    The email rule for this page changed while this screen was open.
+                                    The email for this page changed while this screen was open.
                                     @if (preview.RuleName is not null)
                                     {
-                                        <text>It is now &lsquo;@preview.RuleName&rsquo;, using the @preview.TemplateName template.</text>
+                                        <text>It is now &lsquo;@preview.RuleName&rsquo;, using version @preview.TemplateVersion of the @preview.TemplateName template.</text>
                                     }
                                     Check the email below and confirm again.
                                 </li>

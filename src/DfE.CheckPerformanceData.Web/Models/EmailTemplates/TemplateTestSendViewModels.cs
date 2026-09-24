@@ -21,7 +21,6 @@ public sealed class TemplateTestSendViewModel
     /// <summary>Echoed back on a failed typed-address POST, so the value is not lost.</summary>
     public string? Address { get; init; }
 
-    public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
     public string? AddressError { get; init; }
 
     /// <summary>A "send to me" failure — a rate limit, most likely, since it needs no typed input

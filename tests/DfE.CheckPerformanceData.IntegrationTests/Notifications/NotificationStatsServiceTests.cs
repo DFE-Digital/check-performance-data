@@ -220,6 +220,33 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task JoinsAndLeaves_PlacesEachEventInItsOwnDayBucket_NotJustTheOverallSum()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+
+        await RawEventAsync(ctx, "Added", "Page", sub, null, "user", now.AddDays(-10));
+        await RawEventAsync(ctx, "Added", "Page", sub, null, "user", now.AddDays(-10));
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "user", now.AddDays(-3));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var points = await Sut(ctx, now).GetJoinsAndLeavesAsync(window);
+
+        var day10 = points.Single(p => p.BucketStartUtc.Date == now.AddDays(-10).Date);
+        var day3 = points.Single(p => p.BucketStartUtc.Date == now.AddDays(-3).Date);
+        Assert.Equal(2, day10.Joins);
+        Assert.Equal(0, day10.Leaves);
+        Assert.Equal(0, day3.Joins);
+        Assert.Equal(1, day3.Leaves);
+        Assert.All(points.Where(p => p != day10 && p != day3), p =>
+        {
+            Assert.Equal(0, p.Joins);
+            Assert.Equal(0, p.Leaves);
+        });
+    }
+
+    [Fact]
     public async Task JoinsAndLeaves_MonthBuckets_AlignToUtc_EvenWhenTheSessionTimeZoneIsNotUtc()
     {
         await using var ctx = fixture.CreateContext();
@@ -269,6 +296,47 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
         var trend = await Sut(ctx, now).GetSubscriptionTrendAsync(window);
 
         Assert.Equal(2, trend[^1].PageWatches);
+    }
+
+    [Fact]
+    public async Task SubscriptionTrend_ReconstructsTheFullPerBucketSeries_SteppingBackThroughEvents()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var subA = await SubscriberAsync(ctx, signedIn: true);
+        var subB = await SubscriberAsync(ctx, signedIn: true);
+
+        // Two joins that stay, plus a leave recorded directly (see RawEventAsync's own comment):
+        // the live count only reflects the two joins, so the reconstruction must step back through
+        // all three events to land on the right level at every bucket in between, not just at the
+        // most recent one.
+        await WatchAsync(ctx, subA, page, now.AddDays(-25));
+        await WatchAsync(ctx, subB, page, now.AddDays(-20));
+        await RawEventAsync(ctx, "Removed", "Page", subA, page, "user", now.AddDays(-5));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var trend = await Sut(ctx, now).GetSubscriptionTrendAsync(window);
+
+        // currentTotal (live page_subscriptions rows) = 2; walking back from "now":
+        //   after day -5's removal (inclusive):            2
+        //   between day -20's join and day -5's removal:   3
+        //   between day -25's join and day -20's join:      2
+        //   before day -25's join:                          1
+        int ExpectedAt(int daysAgo) => daysAgo switch
+        {
+            <= 5 => 2,
+            > 5 and <= 20 => 3,
+            > 20 and <= 25 => 2,
+            _ => 1
+        };
+
+        foreach (var point in trend)
+        {
+            var daysAgo = (now.Date - point.BucketStartUtc.Date).Days;
+            Assert.True(daysAgo >= 0, "A bucket should never be in the future.");
+            Assert.Equal(ExpectedAt(daysAgo), point.PageWatches);
+        }
     }
 
     [Fact]

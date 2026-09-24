@@ -1,0 +1,129 @@
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model TemplateTestSendViewModel
+@{
+    ViewData["Title"] = Model.AddressError is not null ? "Error: Send a test email" : "Send a test email";
+}
+
+<a href="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/preview" class="govuk-back-link">Back to version @Model.VersionNumber</a>
+
+@if (Model.BannerHeading is not null)
+{
+    <div class="govuk-notification-banner @(Model.BannerIsSuccess ? "govuk-notification-banner--success" : "")" role="alert"
+         aria-labelledby="test-send-banner-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="test-send-banner-title">
+                @(Model.BannerIsSuccess ? "Success" : "Important")
+            </h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@Model.BannerHeading</p>
+            @if (Model.BannerBody is not null)
+            {
+                <p class="govuk-body">@Model.BannerBody</p>
+            }
+        </div>
+    </div>
+}
+
+@if (Model.AddressError is not null)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    <li><a href="#test-address">@Model.AddressError</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">@Model.TemplateName</span>
+<h1 class="govuk-heading-l">Send a test email</h1>
+
+@if (Model.IsFakeNotify)
+{
+    <div class="govuk-inset-text">
+        Emails from this environment are written to the application log. They are not sent to anyone.
+    </div>
+}
+
+<partial name="_NotifyIdentity" />
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Version</dt>
+        <dd class="govuk-summary-list__value">
+            @Model.VersionNumber
+            @if (Model.IsPublished)
+            {
+                <strong class="govuk-tag govuk-tag--green">Published</strong>
+            }
+            else
+            {
+                <strong class="govuk-tag govuk-tag--grey">Draft</strong>
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Subject</dt>
+        <dd class="govuk-summary-list__value">@Model.PreviewSubject</dd>
+    </div>
+</dl>
+
+<partial name="_TemplateMarkdownWarnings" model="Model.MarkdownWarnings" />
+
+<div class="govuk-inset-text">
+    Test emails use sample data, never a real subscriber's details. The subject starts with [TEST] and
+    the email opens with a line saying it is a test and who sent it.
+</div>
+
+<h2 class="govuk-heading-m">Send to yourself</h2>
+<form method="post" action="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/test/me">
+    @Html.AntiForgeryToken()
+    @if (string.IsNullOrWhiteSpace(Model.YourEmail))
+    {
+        <button type="submit" class="govuk-button" data-module="govuk-button" id="send-to-me" disabled aria-disabled="true">
+            Send a test to me
+        </button>
+        <p class="govuk-hint">Your account has no email address, so a test cannot be sent to you.</p>
+    }
+    else
+    {
+        <button type="submit" class="govuk-button" data-module="govuk-button" data-prevent-double-click="true" id="send-to-me">
+            Send a test to me
+        </button>
+        <p class="govuk-hint">Sends one email to @Model.YourEmail.</p>
+    }
+</form>
+
+@if (Model.CanSendToAddress)
+{
+    <h2 class="govuk-heading-m">Send to another address</h2>
+    <form method="post" action="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/test/address">
+        @Html.AntiForgeryToken()
+        <div class="govuk-form-group @(Model.AddressError is not null ? "govuk-form-group--error" : "")">
+            <label class="govuk-label" for="test-address">Email address</label>
+            <div id="test-address-hint" class="govuk-hint">
+                Use this to check how the email looks in other inboxes, such as Outlook, Gmail or Hotmail.
+            </div>
+            @if (Model.AddressError is not null)
+            {
+                <p id="test-address-error" class="govuk-error-message">
+                    <span class="govuk-visually-hidden">Error:</span> @Model.AddressError
+                </p>
+            }
+            <input class="govuk-input govuk-!-width-two-thirds" id="test-address" name="address" type="email"
+                   spellcheck="false" autocomplete="off"
+                   aria-describedby="test-address-hint@(Model.AddressError is not null ? " test-address-error" : "")"
+                   value="@Model.Address" />
+        </div>
+        <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button" data-prevent-double-click="true">
+            Send a test to this address
+        </button>
+    </form>
+}
+
+<h2 class="govuk-heading-m">Recent test sends</h2>
+<partial name="_RecentTemplateTestSends" model="Model.Recent" />

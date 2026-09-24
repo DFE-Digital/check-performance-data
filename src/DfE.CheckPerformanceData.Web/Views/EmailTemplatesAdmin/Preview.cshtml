@@ -58,3 +58,8 @@ else
 
 <h2 class="govuk-heading-m">What is sent to GOV.UK Notify</h2>
 <pre class="govuk-body" style="white-space: pre-wrap;">@Model.Preview.Composed.Body</pre>
+
+<p class="govuk-body">
+    <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
+       href="/admin/notifications/templates/@Model.Id/versions/@Model.VersionId/test">Send a test email</a>
+</p>

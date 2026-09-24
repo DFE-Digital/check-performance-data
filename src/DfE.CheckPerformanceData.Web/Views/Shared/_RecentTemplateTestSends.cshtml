@@ -1,0 +1,44 @@
+@using DfE.CheckPerformanceData.Application.Notifications
+@model IReadOnlyList<TemplateTestSendRecord>
+@if (Model.Count == 0)
+{
+    <p class="govuk-body">No test emails have been sent from this template.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <caption class="govuk-visually-hidden">Test emails sent from this template, newest first</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Sent</th>
+                <th scope="col" class="govuk-table__header">Sent by</th>
+                <th scope="col" class="govuk-table__header">Version</th>
+                <th scope="col" class="govuk-table__header">Recipient</th>
+                <th scope="col" class="govuk-table__header">Result</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var send in Model)
+            {
+                var tagClass = send.Outcome switch
+                {
+                    "Sent" => "govuk-tag--green",
+                    "Logged" => "govuk-tag--grey",
+                    _ => "govuk-tag--red"
+                };
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">@send.SentAtUtc.ToLondonString(LondonTime.Friendly)</td>
+                    <td class="govuk-table__cell">@send.SentBy</td>
+                    <td class="govuk-table__cell">@send.VersionNumber</td>
+                    <td class="govuk-table__cell">
+                        @send.MaskedRecipient
+                        <span class="govuk-hint">(@send.Fingerprint)</span>
+                    </td>
+                    <td class="govuk-table__cell">
+                        <strong class="govuk-tag @tagClass">@send.Outcome</strong>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}

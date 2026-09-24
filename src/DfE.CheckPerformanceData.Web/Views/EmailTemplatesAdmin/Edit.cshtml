@@ -5,6 +5,10 @@
     ViewData["HasError"] = Model.Errors.Count > 0;
     var subjectError = Model.Errors.FirstOrDefault(e => e.Field == "Subject")?.Message;
     var bodyError = Model.Errors.FirstOrDefault(e => e.Field == "Body")?.Message;
+    // Test sends render the stored draft, so the version to point at is whatever is currently
+    // saved — the draft if there is one, else the published version. Neither exists only for a
+    // template that has never been saved at all.
+    var testSendVersion = Model.DraftVersion ?? Model.PublishedVersion;
 }
 
 <a href="/admin/notifications/templates" class="govuk-back-link">Email templates</a>
@@ -96,6 +100,15 @@
     ·
     <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions">Version history</a>
 </p>
+
+@if (testSendVersion is not null)
+{
+    <p class="govuk-body">
+        <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
+           href="/admin/notifications/templates/@Model.Id/versions/@testSendVersion/test">Send a test email</a>
+    </p>
+    <p class="govuk-hint">Unsaved changes are not included in the test.</p>
+}
 
 <partial name="_TemplateMarkdownWarnings" model="Model.MarkdownWarnings" />
 
@@ -195,3 +208,6 @@
         </div>
     }
 </form>
+
+<h2 class="govuk-heading-m">Recent test sends</h2>
+<vc:recent-template-test-sends template-id="Model.Id" />

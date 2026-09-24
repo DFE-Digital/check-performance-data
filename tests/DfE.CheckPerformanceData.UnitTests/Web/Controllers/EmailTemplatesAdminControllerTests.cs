@@ -288,6 +288,25 @@ public sealed class EmailTemplatesAdminControllerTests
     }
 
     [Fact]
+    public async Task Editor_BodyWithBold_ShowsFormattingWarning_AndSaveSucceeds()
+    {
+        var id = Guid.NewGuid();
+        var detail = new EmailTemplateDetail { Summary = Summary(id), Draft = Draft() };
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(detail);
+
+        var saveResult = await Sut().Save(
+            id, new EmailTemplateEditForm { Subject = "Subject", Body = "This is **bold**" }, CancellationToken.None);
+        Assert.IsType<RedirectResult>(saveResult);
+
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(
+            new EmailTemplateDetail { Summary = Summary(id), Draft = Draft(body: "This is **bold**") });
+        var editResult = await Sut().Edit(id, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(editResult).Model);
+        Assert.Contains(model.MarkdownWarnings, w => w.Contains("bold", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task SaveAndPreview_RedirectsToTheDraftsPreview()
     {
         var id = Guid.NewGuid();

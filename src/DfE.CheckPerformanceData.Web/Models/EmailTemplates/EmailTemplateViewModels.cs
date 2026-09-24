@@ -43,6 +43,7 @@ public sealed record EmailTemplateEditViewModel
     public string? DraftSavedBy { get; init; }
     public required bool CanPublish { get; init; }
     public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
+    public IReadOnlyList<string> MarkdownWarnings { get; init; } = [];
 
     public bool HasUnpublishedDraft => DraftVersion is not null;
 }
@@ -80,4 +81,5 @@ public sealed record EmailTemplatePreviewViewModel
     public required string TriggerLabel { get; init; }
     public required EmailTemplatePreview Preview { get; init; }
     public required IReadOnlyList<(string Name, string Value)> SampleValues { get; init; }
+    public IReadOnlyList<string> MarkdownWarnings { get; init; } = [];
 }

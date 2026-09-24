@@ -194,7 +194,8 @@ public sealed class EmailTemplatesAdminController(
             IsDraft = !versionDto.IsPublished,
             TriggerLabel = EmailTemplateIndexViewModel.TriggerLabel(trigger),
             Preview = preview,
-            SampleValues = sampleValues.Select(kv => (kv.Key, kv.Value ?? string.Empty)).ToList()
+            SampleValues = sampleValues.Select(kv => (kv.Key, kv.Value ?? string.Empty)).ToList(),
+            MarkdownWarnings = NotifyMarkdownConformance.FindUnsupported(versionDto.Body)
         });
     }
 
@@ -234,6 +235,7 @@ public sealed class EmailTemplatesAdminController(
         var draft = detail.Draft;
         var current = draft ?? detail.Published;
         var definition = EmailTemplateCatalogue.ForTrigger(detail.Summary.Trigger);
+        var body = overrideForm?.Body ?? current?.Body ?? string.Empty;
 
         return new EmailTemplateEditViewModel
         {
@@ -244,13 +246,14 @@ public sealed class EmailTemplatesAdminController(
             TriggerLabel = definition?.Label ?? detail.Summary.Trigger,
             Placeholders = definition?.Placeholders ?? [],
             Subject = overrideForm?.Subject ?? current?.Subject ?? string.Empty,
-            Body = overrideForm?.Body ?? current?.Body ?? string.Empty,
+            Body = body,
             PublishedVersion = detail.Summary.PublishedVersion,
             DraftVersion = draft?.VersionId,
             DraftSavedAtUtc = draft?.UpdatedAtUtc ?? draft?.CreatedAtUtc,
             DraftSavedBy = draft?.UpdatedBy ?? draft?.CreatedBy,
             CanPublish = canPublish,
-            Errors = errors ?? []
+            Errors = errors ?? [],
+            MarkdownWarnings = NotifyMarkdownConformance.FindUnsupported(body)
         };
     }
 

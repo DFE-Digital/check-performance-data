@@ -97,6 +97,8 @@
     <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions">Version history</a>
 </p>
 
+<partial name="_TemplateMarkdownWarnings" model="Model.MarkdownWarnings" />
+
 <form method="post" action="/admin/notifications/templates/@Model.Id/save">
     @Html.AntiForgeryToken()
 

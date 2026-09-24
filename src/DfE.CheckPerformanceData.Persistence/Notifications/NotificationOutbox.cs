@@ -124,84 +124,118 @@ public sealed class NotificationOutbox : INotificationOutbox
         return sendId;
     }
 
-    public async Task<IReadOnlyList<ClaimedRecipient>> ClaimAsync(
-        int batchSize, CancellationToken cancellationToken = default)
+    // The budget lock is a single fixed key, shared by every claim: there is one outbox, so one
+    // lock is enough to serialise "how much budget is left" across both replicas. An arbitrary but
+    // stable constant, chosen away from other advisory-lock keys in the codebase.
+    private const long OutboxClaimLockKey = 480_001;
+
+    public async Task<OutboxClaim> ClaimAsync(
+        int batchSize, int sendsPerMinute, CancellationToken cancellationToken = default)
     {
-        if (batchSize <= 0) return [];
+        if (batchSize <= 0) return new OutboxClaim([], false);
         var now = _clock.GetUtcNow().UtcDateTime;
         var leaseExpiry = now.Subtract(SendingLease);
+        var windowStart = now.Subtract(TimeSpan.FromSeconds(60));
 
-        // FOR UPDATE SKIP LOCKED, not an advisory lock and not a plain SELECT-then-UPDATE.
-        //
-        // Production runs two worker replicas and none of the existing retention jobs takes any
-        // lock, so two drains running at once is the normal case rather than an edge case. SKIP
-        // LOCKED lets each worker take a disjoint batch without either waiting on the other, and
-        // the UPDATE in the same statement means a claimed row cannot be claimed again even if this
-        // process dies immediately afterwards.
-        //
-        // Two ways into the same claimable set: an ordinary Pending row, or a row left Sending by a
-        // worker that never came back — told apart from one a live worker is still holding by how
-        // long ago it was last claimed. Both branches take the attempt ceiling into account so a
-        // row that keeps crashing a worker on every attempt does not crash-loop both replicas
-        // forever; SettleAsync is what turns that row terminal once the claim stops offering it.
-        //
-        // Cancelled sends are excluded in the same statement: a cancel must stop the remainder even
-        // if a drain is already in flight.
-        var claimed = await _dbContext.Database
-            .SqlQuery<ClaimedRow>($"""
-                WITH claimed AS (
-                    SELECT r.id
-                    FROM notification_send_recipients r
-                    JOIN notification_sends s ON s.id = r.notification_send_id
-                    WHERE s.cancelled_at_utc IS NULL
-                      AND r.attempts < {MaxAttempts}
-                      AND (
-                        (r.status = 'Pending'
-                         AND (r.next_attempt_at_utc IS NULL OR r.next_attempt_at_utc <= {now}))
-                        OR
-                        (r.status = 'Sending'
-                         AND (r.claimed_at_utc IS NULL OR r.claimed_at_utc <= {leaseExpiry}))
-                      )
-                    ORDER BY r.created_at_utc
-                    LIMIT {batchSize}
-                    FOR UPDATE OF r SKIP LOCKED
-                )
-                UPDATE notification_send_recipients r
-                SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {now}
-                FROM claimed c
-                JOIN notification_sends s ON s.id = (
-                    SELECT notification_send_id FROM notification_send_recipients WHERE id = c.id)
-                JOIN subscribers sub ON sub.id = (
-                    SELECT subscriber_id FROM notification_send_recipients WHERE id = c.id)
-                WHERE r.id = c.id
-                RETURNING
-                    r.id                        AS "RecipientId",
-                    r.notification_send_id      AS "SendId",
-                    r.subscriber_id             AS "SubscriberId",
-                    sub.email_normalised        AS "Email",
-                    s.email_template_version_id AS "EmailTemplateVersionId",
-                    s.page_node_id              AS "PageNodeId",
-                    r.attempts                  AS "Attempts",
-                    EXISTS (
-                        SELECT 1 FROM subscribers x
-                        WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
-                    ) AS "Suppressed"
-                """)
-            .ToListAsync(cancellationToken);
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            _dbContext.ChangeTracker.Clear();
 
-        return claimed
-            .Select(r => new ClaimedRecipient
-            {
-                RecipientId = r.RecipientId,
-                SendId = r.SendId,
-                SubscriberId = r.SubscriberId,
-                Email = r.Email,
-                EmailTemplateVersionId = r.EmailTemplateVersionId,
-                PageNodeId = r.PageNodeId,
-                Attempts = r.Attempts,
-                Suppressed = r.Suppressed
-            })
-            .ToList();
+            // Transaction-scoped, not session-scoped: released automatically at commit, on the same
+            // connection that took it. A session-scoped lock would be silently granted to whichever
+            // caller next inherits this pooled, retried connection once it returns to the pool
+            // between statements. The lock covers only this short transaction, not the sending that
+            // follows, so both replicas still send in parallel.
+            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock({OutboxClaimLockKey})", cancellationToken);
+
+            // Every claim stamps claimed_at_utc, including a reclaim, so "claims in the last sixty
+            // seconds" is exactly "Notify attempts in the last sixty seconds" across both replicas,
+            // over any trailing window rather than a fixed clock-minute bucket.
+            var used = await _dbContext.NotificationSendRecipients
+                .CountAsync(r => r.ClaimedAtUtc != null && r.ClaimedAtUtc > windowStart, cancellationToken);
+
+            var budget = Math.Max(0, sendsPerMinute - used);
+            var take = Math.Min(batchSize, budget);
+            var budgetExhausted = budget < batchSize;
+
+            if (take == 0) return new OutboxClaim([], budgetExhausted);
+
+            // FOR UPDATE SKIP LOCKED, not a plain SELECT-then-UPDATE.
+            //
+            // Production runs two worker replicas and none of the existing retention jobs takes any
+            // lock, so two drains running at once is the normal case rather than an edge case. SKIP
+            // LOCKED lets each worker take a disjoint batch without either waiting on the other, and
+            // the UPDATE in the same statement means a claimed row cannot be claimed again even if
+            // this process dies immediately afterwards.
+            //
+            // Two ways into the same claimable set: an ordinary Pending row, or a row left Sending
+            // by a worker that never came back — told apart from one a live worker is still holding
+            // by how long ago it was last claimed. Both branches take the attempt ceiling into
+            // account so a row that keeps crashing a worker on every attempt does not crash-loop
+            // both replicas forever; SettleAsync is what turns that row terminal once the claim
+            // stops offering it.
+            //
+            // Cancelled sends are excluded in the same statement: a cancel must stop the remainder
+            // even if a drain is already in flight.
+            var claimed = await _dbContext.Database
+                .SqlQuery<ClaimedRow>($"""
+                    WITH claimed AS (
+                        SELECT r.id
+                        FROM notification_send_recipients r
+                        JOIN notification_sends s ON s.id = r.notification_send_id
+                        WHERE s.cancelled_at_utc IS NULL
+                          AND r.attempts < {MaxAttempts}
+                          AND (
+                            (r.status = 'Pending'
+                             AND (r.next_attempt_at_utc IS NULL OR r.next_attempt_at_utc <= {now}))
+                            OR
+                            (r.status = 'Sending'
+                             AND (r.claimed_at_utc IS NULL OR r.claimed_at_utc <= {leaseExpiry}))
+                          )
+                        ORDER BY r.created_at_utc
+                        LIMIT {take}
+                        FOR UPDATE OF r SKIP LOCKED
+                    )
+                    UPDATE notification_send_recipients r
+                    SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {now}
+                    FROM claimed c
+                    JOIN notification_sends s ON s.id = (
+                        SELECT notification_send_id FROM notification_send_recipients WHERE id = c.id)
+                    JOIN subscribers sub ON sub.id = (
+                        SELECT subscriber_id FROM notification_send_recipients WHERE id = c.id)
+                    WHERE r.id = c.id
+                    RETURNING
+                        r.id                        AS "RecipientId",
+                        r.notification_send_id      AS "SendId",
+                        r.subscriber_id             AS "SubscriberId",
+                        sub.email_normalised        AS "Email",
+                        s.email_template_version_id AS "EmailTemplateVersionId",
+                        s.page_node_id              AS "PageNodeId",
+                        r.attempts                  AS "Attempts",
+                        EXISTS (
+                            SELECT 1 FROM subscribers x
+                            WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
+                        ) AS "Suppressed"
+                    """)
+                .ToListAsync(cancellationToken);
+
+            var recipients = claimed
+                .Select(r => new ClaimedRecipient
+                {
+                    RecipientId = r.RecipientId,
+                    SendId = r.SendId,
+                    SubscriberId = r.SubscriberId,
+                    Email = r.Email,
+                    EmailTemplateVersionId = r.EmailTemplateVersionId,
+                    PageNodeId = r.PageNodeId,
+                    Attempts = r.Attempts,
+                    Suppressed = r.Suppressed
+                })
+                .ToList();
+
+            return new OutboxClaim(recipients, budgetExhausted);
+        }, cancellationToken);
     }
 
     public async Task MarkSentAsync(

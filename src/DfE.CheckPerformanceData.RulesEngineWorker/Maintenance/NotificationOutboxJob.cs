@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Application.Settings;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -32,6 +33,11 @@ public sealed class NotificationOutboxJob : BackgroundService
     // rather than sleeping through a backlog.
     private static readonly TimeSpan BusyInterval = TimeSpan.FromSeconds(1);
 
+    // Shorter than the idle cadence but not as eager as a full batch: the budget frees up as the
+    // sixty-second window slides, so there is no point waiting the full idle interval, but nor is
+    // there a backlog to drain as fast as possible.
+    private static readonly TimeSpan ThrottledInterval = TimeSpan.FromSeconds(5);
+
     private const int BatchSize = 50;
 
     private readonly IServiceScopeFactory _scopeFactory;
@@ -52,15 +58,12 @@ public sealed class NotificationOutboxJob : BackgroundService
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            var interval = _intervalOverride ?? IdleInterval;
+            var claim = new OutboxClaim([], false);
 
             try
             {
                 await using var scope = _scopeFactory.CreateAsyncScope();
-                var drained = await RunOnceAsync(scope.ServiceProvider, stoppingToken);
-
-                if (_intervalOverride is null && drained >= BatchSize)
-                    interval = BusyInterval;
+                claim = await RunOnceCoreAsync(scope.ServiceProvider, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -76,7 +79,7 @@ public sealed class NotificationOutboxJob : BackgroundService
 
             try
             {
-                await Task.Delay(interval, stoppingToken);
+                await Task.Delay(NextInterval(claim, _intervalOverride), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -85,8 +88,26 @@ public sealed class NotificationOutboxJob : BackgroundService
         }
     }
 
+    /// <summary>
+    /// The next pass follows immediately when the batch came back full (there is more waiting), a
+    /// little sooner than idle when the rate limit is what held the batch back (the budget frees up
+    /// as the window slides), and otherwise waits the ordinary idle cadence. An explicit override —
+    /// used only by tests, to drive the loop without a real clock — always wins.
+    /// </summary>
+    internal static TimeSpan NextInterval(OutboxClaim claim, TimeSpan? intervalOverride)
+    {
+        if (intervalOverride is not null) return intervalOverride.Value;
+        if (claim.BudgetExhausted) return ThrottledInterval;
+        if (claim.Recipients.Count >= BatchSize) return BusyInterval;
+        return IdleInterval;
+    }
+
     /// <summary>One pass. Returns how many recipients were processed.</summary>
     public static async Task<int> RunOnceAsync(
+        IServiceProvider services, CancellationToken cancellationToken) =>
+        (await RunOnceCoreAsync(services, cancellationToken)).Recipients.Count;
+
+    private static async Task<OutboxClaim> RunOnceCoreAsync(
         IServiceProvider services, CancellationToken cancellationToken)
     {
         var outbox = services.GetRequiredService<INotificationOutbox>();
@@ -95,6 +116,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         var mailer = services.GetRequiredService<INotificationMailer>();
         var pages = services.GetRequiredService<Application.PageTree.IPageNodeService>();
         var notifySettings = services.GetRequiredService<IOptions<NotifySettings>>();
+        var settings = services.GetRequiredService<ISettingService>();
         var logger = services.GetRequiredService<ILogger<NotificationOutboxJob>>();
 
         // A stopped send must not be left with rows that still say "waiting", however they got
@@ -103,10 +125,16 @@ public sealed class NotificationOutboxJob : BackgroundService
         // times before it can be offered again.
         await outbox.SettleAsync(cancellationToken);
 
-        var claimed = await outbox.ClaimAsync(BatchSize, cancellationToken);
-        if (claimed.Count == 0) return 0;
+        // Read fresh every pass, so raising or lowering the rate from the settings page takes
+        // effect on the next tick rather than needing a restart. Floored at one: a limit of zero
+        // would stop the outbox rather than merely slow it, and an admin setting is otherwise
+        // trusted verbatim.
+        var sendsPerMinute = Math.Max(1, await settings.GetIntAsync(SettingKeys.NotificationsSendsPerMinute));
 
-        foreach (var recipient in claimed)
+        var claim = await outbox.ClaimAsync(BatchSize, sendsPerMinute, cancellationToken);
+        if (claim.Recipients.Count == 0) return claim;
+
+        foreach (var recipient in claim.Recipients)
         {
             if (cancellationToken.IsCancellationRequested) break;
 
@@ -124,7 +152,7 @@ public sealed class NotificationOutboxJob : BackgroundService
             }
         }
 
-        return claimed.Count;
+        return claim;
     }
 
     private static async Task SendOneAsync(

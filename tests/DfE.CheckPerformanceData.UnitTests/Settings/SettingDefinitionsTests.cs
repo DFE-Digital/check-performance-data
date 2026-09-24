@@ -103,4 +103,15 @@ public sealed class SettingDefinitionsTests
         Assert.Equal(SettingKind.Int, definition.Kind);
         Assert.Equal("5000", definition.DefaultValue);
     }
+
+    [Fact]
+    public void SendsPerMinute_IsDeclared_WithADefaultOf600()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.NotificationsSendsPerMinute);
+
+        Assert.NotNull(definition);
+        Assert.Equal("Notifications:SendsPerMinute", definition!.Key);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+        Assert.Equal("600", definition.DefaultValue);
+    }
 }

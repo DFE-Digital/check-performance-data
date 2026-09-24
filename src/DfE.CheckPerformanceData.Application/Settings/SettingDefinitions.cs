@@ -34,6 +34,7 @@ public static class SettingKeys
     public const string ZendeskUseFake = "Zendesk:UseFake";
     public const string NotifyUseFake = "Notify:UseFake";
     public const string NotificationsMaxRecipientsPerSend = "Notifications:MaxRecipientsPerSend";
+    public const string NotificationsSendsPerMinute = "Notifications:SendsPerMinute";
 }
 
 // The data type of a setting's value, used by the settings editor to choose how to render
@@ -155,6 +156,10 @@ public static class SettingDefinitions
         new(SettingKeys.NotificationsMaxRecipientsPerSend,
             "The most people a single notification may email without the sender ticking an explicit confirmation. A larger send is refused until they do, and is logged.",
             "5000",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsSendsPerMinute,
+            "Most emails the notification worker hands to GOV.UK Notify in any 60 seconds, across all workers. Notify allows 3,000 a minute for the whole service, and sign-up confirmations share it.",
+            "600",
             SettingKind.Int)
     ];
 

@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
@@ -73,7 +74,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
 
     // A minimal container holding exactly what the job resolves, so the drain is exercised through
     // its real entry point rather than by calling its internals.
-    private ServiceProvider BuildServices(string? linkBaseUrl = null)
+    private ServiceProvider BuildServices(string? linkBaseUrl = null, int? sendsPerMinute = null)
     {
         var services = new ServiceCollection();
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
@@ -89,6 +90,10 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         {
             ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString(), LinkBaseUrl = linkBaseUrl
         }));
+        // Defaults to the code declared default (600/min), which is far above anything a single
+        // test seeds, so existing tests are unaffected unless they explicitly narrow it.
+        services.AddSingleton<ISettingService>(
+            new StubSettingService(SettingKeys.NotificationsSendsPerMinute, sendsPerMinute ?? 600));
         services.AddSingleton<ILogger<NotificationOutboxJob>>(_ => NullLogger<NotificationOutboxJob>.Instance);
         return services.BuildServiceProvider();
     }
@@ -340,6 +345,10 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             {
                 ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString()
             }));
+            // High enough that 200 recipients across both replicas never trips the throttle —
+            // this test is about the claim's own disjointness, not the rate limit.
+            services.AddSingleton<ISettingService>(
+                new StubSettingService(SettingKeys.NotificationsSendsPerMinute, 100_000));
             services.AddSingleton<ILogger<NotificationOutboxJob>>(_ => NullLogger<NotificationOutboxJob>.Instance);
             return services.BuildServiceProvider();
         }
@@ -449,5 +458,55 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
 
         Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    // ── The send-rate budget ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ADrainThatExhaustsTheBudget_StopsBeforeTheWholeBatch()
+    {
+        // The configured rate reaches the claim: 3 watchers, a limit of 1, so only the first is
+        // claimed and sent this pass.
+        var sendId = await SeedSendAsync(watchers: 3);
+        await using var services = BuildServices(sendsPerMinute: 1);
+
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(1, processed);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent"));
+        Assert.Equal(2, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Pending"));
+    }
+
+    [Theory]
+    [InlineData(true, false, 5)]   // budget exhausted wins even over a full batch
+    [InlineData(false, true, 1)]   // a full, unthrottled batch means more work is waiting
+    [InlineData(false, false, 30)] // nothing left, and the budget was not the reason
+    public void NextInterval_ChoosesTheCadenceFromTheClaim(bool budgetExhausted, bool full, int expectedSeconds)
+    {
+        var recipients = full
+            ? Enumerable.Range(0, 50).Select(_ => new ClaimedRecipient
+            {
+                RecipientId = Guid.NewGuid(), SendId = Guid.NewGuid(), SubscriberId = Guid.NewGuid(),
+                Email = "x@school.test", Attempts = 1
+            }).ToList()
+            : [];
+        var claim = new OutboxClaim(recipients, budgetExhausted);
+
+        var interval = NotificationOutboxJob.NextInterval(claim, intervalOverride: null);
+
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), interval);
+    }
+
+    [Fact]
+    public void NextInterval_AnExplicitOverride_AlwaysWins()
+    {
+        var claim = new OutboxClaim([], true);
+
+        var interval = NotificationOutboxJob.NextInterval(claim, TimeSpan.FromMilliseconds(10));
+
+        Assert.Equal(TimeSpan.FromMilliseconds(10), interval);
     }
 }

@@ -52,6 +52,11 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     // report a failure that is not there — so every verification goes through a fresh context.
     private DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext Fresh() => fixture.CreateContext();
 
+    // Every earlier test here only cares about which rows a claim took, not the throttle. A
+    // ceiling far above anything a test seeds keeps their meaning unchanged.
+    private static async Task<IReadOnlyList<ClaimedRecipient>> ClaimAsync(NotificationOutbox sut, int n) =>
+        (await sut.ClaimAsync(n, int.MaxValue)).Recipients;
+
     private async Task<Guid> FollowerAsync(bool confirmed = true, bool suppressed = false, string? email = null)
     {
         var id = Guid.NewGuid();
@@ -275,7 +280,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sut = Sut(ctx);
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         var only = Assert.Single(claimed);
         Assert.EndsWith("@school.test", only.Email);
@@ -295,8 +300,8 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sut = Sut(ctx);
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
-        var first = await sut.ClaimAsync(10);
-        var second = await sut.ClaimAsync(10);
+        var first = await ClaimAsync(sut, 10);
+        var second = await ClaimAsync(sut, 10);
 
         Assert.Equal(2, first.Count);
         Assert.Empty(second);
@@ -312,7 +317,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sut = Sut(ctx);
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
-        Assert.Equal(2, (await sut.ClaimAsync(2)).Count);
+        Assert.Equal(2, (await ClaimAsync(sut, 2)).Count);
     }
 
     [Fact]
@@ -331,7 +336,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                 .SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow)
                 .SetProperty(s => s.SuppressionReason, "permanent-failure"));
 
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         Assert.True(claimed.Single(r => r.SubscriberId == suppressedId).Suppressed);
         Assert.False(claimed.Single(r => r.SubscriberId == mailableId).Suppressed);
@@ -359,7 +364,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         });
         await ctx.SaveChangesAsync();
 
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         Assert.True(claimed.Single(r => r.SubscriberId == followerId).Suppressed);
     }
@@ -374,7 +379,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         await sut.CancelAsync(sendId!.Value, "admin");
 
-        Assert.Empty(await sut.ClaimAsync(10));
+        Assert.Empty(await ClaimAsync(sut, 10));
     }
 
     // ── Resuming rows a dead worker left behind ────────────────────────────
@@ -389,7 +394,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sut = Sut(ctx, clock);
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
@@ -413,7 +418,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                 .SetProperty(r => r.Attempts, 1)
                 .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-11)));
 
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         var only = Assert.Single(claimed);
         Assert.Equal(recipientId, only.RecipientId);
@@ -440,7 +445,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                 .SetProperty(r => r.Attempts, 1)
                 .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-2)));
 
-        Assert.Empty(await sut.ClaimAsync(10));
+        Assert.Empty(await ClaimAsync(sut, 10));
     }
 
     [Fact]
@@ -459,7 +464,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                 .SetProperty(r => r.Status, "Sending")
                 .SetProperty(r => r.Attempts, 1));
 
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         Assert.Single(claimed);
     }
@@ -481,7 +486,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                 .SetProperty(r => r.Attempts, 5)
                 .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-11)));
 
-        Assert.Empty(await sut.ClaimAsync(10));
+        Assert.Empty(await ClaimAsync(sut, 10));
         var settled = await sut.SettleAsync();
 
         Assert.True(settled >= 1);
@@ -513,7 +518,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await ctx.NotificationSends.Where(s => s.Id == sendId)
             .ExecuteUpdateAsync(set => set.SetProperty(s => s.CancelledAtUtc, now.UtcDateTime));
 
-        Assert.Empty(await sut.ClaimAsync(10));
+        Assert.Empty(await ClaimAsync(sut, 10));
         var settled = await sut.SettleAsync();
 
         Assert.True(settled >= 1);
@@ -544,7 +549,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                 .SetProperty(s => s.SuppressedAtUtc, now.UtcDateTime)
                 .SetProperty(s => s.SuppressionReason, "permanent-failure"));
 
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         Assert.True(Assert.Single(claimed).Suppressed);
     }
@@ -565,7 +570,70 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                 .SetProperty(r => r.Status, "Sent")
                 .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddDays(-1)));
 
-        Assert.Empty(await sut.ClaimAsync(10));
+        Assert.Empty(await ClaimAsync(sut, 10));
+    }
+
+    // ── The send-rate budget ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Claim_NeverExceedsTheRateInAnySixtySecondWindow()
+    {
+        const int limit = 600;
+        for (var i = 0; i < 150; i++) await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx, clock).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        }
+
+        var claimTimes = new List<DateTime>();
+        for (var second = 0; second < 60; second++)
+        {
+            await using var ctx = fixture.CreateContext();
+            var sut = Sut(ctx, clock);
+            var claim = await sut.ClaimAsync(50, limit);
+            foreach (var _ in claim.Recipients) claimTimes.Add(clock.GetUtcNow().UtcDateTime);
+            foreach (var r in claim.Recipients) await sut.MarkSentAsync(r.RecipientId, "notify-x");
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Equal(150, claimTimes.Count);
+        foreach (var t in claimTimes)
+        {
+            var windowCount = claimTimes.Count(c => c > t.AddSeconds(-60) && c <= t);
+            Assert.True(windowCount <= limit, $"{windowCount} claimed in the 60s ending {t:O}");
+        }
+    }
+
+    [Fact]
+    public async Task TwoWorkersShareOneBudget()
+    {
+        const int limit = 60;
+        for (var i = 0; i < 200; i++) await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx, clock).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        }
+
+        async Task<int> ClaimBatchAsync()
+        {
+            await using var ctx = fixture.CreateContext();
+            var claim = await Sut(ctx, clock).ClaimAsync(50, limit);
+            return claim.Recipients.Count;
+        }
+
+        var firstRound = await Task.WhenAll(ClaimBatchAsync(), ClaimBatchAsync());
+        var secondRound = await Task.WhenAll(ClaimBatchAsync(), ClaimBatchAsync());
+
+        Assert.Equal(limit, firstRound.Sum());
+        Assert.Equal(0, secondRound.Sum());
+
+        await using var verify = fixture.CreateContext();
+        var probe = await Sut(verify, clock).ClaimAsync(1, limit);
+        Assert.True(probe.BudgetExhausted);
     }
 
     // ── Outcomes ────────────────────────────────────────────────────────────
@@ -577,7 +645,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         await sut.MarkSentAsync(claimed[0].RecipientId, "notify-message-1");
 
@@ -596,7 +664,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         await sut.MarkFailedAsync(claimed[0].RecipientId, "timeout", retryable: true);
 
@@ -606,7 +674,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.NotNull(row.NextAttemptAtUtc);
         Assert.True(row.NextAttemptAtUtc > DateTime.UtcNow);
         // Backed off, so an immediate re-drain does not pick it straight back up.
-        Assert.Empty(await sut.ClaimAsync(10));
+        Assert.Empty(await ClaimAsync(sut, 10));
     }
 
     [Fact]
@@ -618,7 +686,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
-        var claimed = await sut.ClaimAsync(10);
+        var claimed = await ClaimAsync(sut, 10);
 
         await sut.MarkFailedAsync(claimed[0].RecipientId, "Missing personalisation", retryable: false);
 
@@ -626,7 +694,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
         Assert.Equal("Failed", row.Status);
         Assert.Null(row.NextAttemptAtUtc);
-        Assert.Empty(await sut.ClaimAsync(10));
+        Assert.Empty(await ClaimAsync(sut, 10));
     }
 
     [Fact]
@@ -639,7 +707,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
         for (var i = 0; i < 6; i++)
         {
-            var batch = await sut.ClaimAsync(10);
+            var batch = await ClaimAsync(sut, 10);
             if (batch.Count == 0) break;
             await sut.MarkFailedAsync(batch[0].RecipientId, "timeout", retryable: true);
             // Clear the back-off so the loop can claim again without waiting.
@@ -663,7 +731,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
-        var claimed = await sut.ClaimAsync(1);
+        var claimed = await ClaimAsync(sut, 1);
         await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
 
         var stopped = await sut.CancelAsync(sendId!.Value, "admin");

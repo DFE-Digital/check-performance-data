@@ -22,6 +22,12 @@ public sealed record ClaimedRecipient
 }
 
 /// <summary>
+/// What one claim attempt returned: the rows it took, and whether the send-rate budget was the
+/// reason it could not take as many as it asked for.
+/// </summary>
+public sealed record OutboxClaim(IReadOnlyList<ClaimedRecipient> Recipients, bool BudgetExhausted);
+
+/// <summary>
 /// The durable fan-out. Rows are written inside the transaction that publishes the page and drained
 /// by the worker, so a pod restart part-way through loses nothing and the record of who was reached
 /// survives the crash that interrupted it.
@@ -39,11 +45,12 @@ public interface INotificationOutbox
 
     /// <summary>
     /// Claims up to <paramref name="batchSize"/> pending recipients for this worker, skipping rows
-    /// another worker holds. Both production replicas run this loop, so the claim must be safe
-    /// under concurrency rather than merely unlikely to collide.
+    /// another worker holds, and never taking more than <paramref name="sendsPerMinute"/> across
+    /// both replicas in any trailing 60-second window. Both production replicas run this loop, so
+    /// the claim must be safe under concurrency rather than merely unlikely to collide.
     /// </summary>
-    Task<IReadOnlyList<ClaimedRecipient>> ClaimAsync(
-        int batchSize, CancellationToken cancellationToken = default);
+    Task<OutboxClaim> ClaimAsync(
+        int batchSize, int sendsPerMinute, CancellationToken cancellationToken = default);
 
     Task MarkSentAsync(
         Guid recipientId, string notifyMessageId, CancellationToken cancellationToken = default);

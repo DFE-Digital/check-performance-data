@@ -138,9 +138,29 @@ public sealed class MailingListAdminViewRenderTests
         var html = await RenderAsync("Edit", model);
 
         Assert.Contains("<code>ks4</code>", html);
-        Assert.Contains("<input type=\"hidden\" id=\"Key\" name=\"Key\" value=\"ks4\" />", html);
+        Assert.Contains("<input type=\"hidden\" name=\"Key\" value=\"ks4\" />", html);
+        // The hidden input carries no id: a hidden element can never receive focus, so an error
+        // summary link must never target it — see the key-tamper-error render test below.
+        Assert.DoesNotContain("<input type=\"hidden\" id=\"Key\"", html);
         // The visible Key text-input is create-mode only.
         Assert.DoesNotContain("govuk-input govuk-input--width-20", html);
+    }
+
+    [Fact]
+    public async Task Edit_WithAKeyTamperError_LinksTheSummaryToAFocusableElement()
+    {
+        var model = new MailingListFormViewModel { IsNew = false, Key = "ks4", Name = "KS4 updates" };
+
+        var html = await RenderAsync("Edit", model, modelErrors: new Dictionary<string, string>
+        {
+            ["Key"] = MailingListAdminController.KeyImmutableMessage
+        });
+
+        Assert.Contains("href=\"#Key\"", html);
+        // A hidden input can never receive focus, so the summary link must target something else —
+        // the key's own summary-list value — and that element must carry the id instead.
+        Assert.DoesNotContain("<input type=\"hidden\" id=\"Key\"", html);
+        Assert.Contains("id=\"Key\" tabindex=\"-1\"", html);
     }
 
     [Fact]
@@ -174,7 +194,8 @@ public sealed class MailingListAdminViewRenderTests
             FilterOptions = new MailingListFilterOptions { OrganisationTypeIds = [], LocalAuthorities = [] }
         };
 
-    private static async Task<string> RenderAsync(string viewName, object model)
+    private static async Task<string> RenderAsync(
+        string viewName, object model, IDictionary<string, string>? modelErrors = null)
     {
         using var host = await new HostBuilder()
             .ConfigureWebHost(web =>
@@ -207,7 +228,13 @@ public sealed class MailingListAdminViewRenderTests
         Assert.True(view.Success,
             $"Could not locate {viewName} view. Searched: {string.Join(", ", view.SearchedLocations ?? [])}");
 
-        var viewData = new ViewDataDictionary(new EmptyModelMetadataProvider(), new ModelStateDictionary())
+        var modelState = new ModelStateDictionary();
+        foreach (var (key, message) in modelErrors ?? new Dictionary<string, string>())
+        {
+            modelState.AddModelError(key, message);
+        }
+
+        var viewData = new ViewDataDictionary(new EmptyModelMetadataProvider(), modelState)
         {
             Model = model
         };

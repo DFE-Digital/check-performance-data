@@ -68,14 +68,15 @@
         <dl class="govuk-summary-list">
             <div class="govuk-summary-list__row">
                 <dt class="govuk-summary-list__key">Key</dt>
-                <dd class="govuk-summary-list__value"><code>@Model.Key</code></dd>
+                <dd class="govuk-summary-list__value" id="Key" tabindex="-1"
+                    aria-describedby="@(keyError is not null ? "Key-error" : null)"><code>@Model.Key</code></dd>
             </div>
         </dl>
         @if (keyError is not null)
         {
             <p class="govuk-error-message" id="Key-error"><span class="govuk-visually-hidden">Error:</span> @keyError</p>
         }
-        <input type="hidden" id="Key" name="Key" value="@Model.Key" />
+        <input type="hidden" name="Key" value="@Model.Key" />
     }
 
     <div class="govuk-form-group @(descriptionError is not null ? "govuk-form-group--error" : "")">

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -298,6 +299,13 @@ public sealed class NotificationRuleService : INotificationRuleService
             ConstraintName: "ux_notification_rules_key"
         })
         {
+            // The first attempt's failed insert left its own AuditEntry tracked as Added — the
+            // save that threw never reached the point of clearing it, and CollectAuditEntries does
+            // not re-audit an AuditEntry that is itself being saved. Left in place, the retry below
+            // would insert it as a second row, one entity id apart from the row it actually
+            // describes, and naming the clashing key the row was never saved under.
+            DetachTrackedAuditEntries();
+
             // The same recovery a same-request double-submit already gets from UniqueKeyAsync's own
             // pre-check, one race window later: pick a fresh key against what is now actually
             // committed, and retry exactly once.
@@ -308,7 +316,10 @@ public sealed class NotificationRuleService : INotificationRuleService
                 await _dbContext.SaveChangesAsync(ct);
                 return [];
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException retryEx) when (retryEx.InnerException is PostgresException
+            {
+                ConstraintName: "ux_notification_rules_key"
+            })
             {
                 DetachOrReloadFailedEntry(rule);
                 return
@@ -317,6 +328,32 @@ public sealed class NotificationRuleService : INotificationRuleService
                         "Another rule was created with a clashing name at the same time. Reload the page and try again.")
                 ];
             }
+            catch (DbUpdateException retryEx) when (retryEx.InnerException is PostgresException
+            {
+                ConstraintName: "ux_notification_rules_enabled_scope"
+            })
+            {
+                DetachOrReloadFailedEntry(rule);
+                var conflict = await FindScopeConflictAsync(rule.Trigger, rule.ScopePathPrefix, rule.Id, ct);
+                return
+                [
+                    new(nameof(NotificationRuleInput.ScopePathPrefix),
+                        conflict ?? "Another rule was turned on for this scope at the same time. Reload the page and try again.")
+                ];
+            }
+        }
+    }
+
+    // The first save inside a failed attempt already tracked its own AuditEntry as Added before
+    // the underlying insert or update was rejected — CollectAuditEntries writes it to the tracker
+    // ahead of calling the base save, so it survives that save throwing. Detaching it before a
+    // retry stops that stale entry, describing a write that never happened, from being saved
+    // alongside the fresh one the retry's own successful save produces.
+    private void DetachTrackedAuditEntries()
+    {
+        foreach (var entry in _dbContext.ChangeTracker.Entries<AuditEntry>().Where(e => e.State == EntityState.Added).ToList())
+        {
+            entry.State = EntityState.Detached;
         }
     }
 
@@ -336,6 +373,11 @@ public sealed class NotificationRuleService : INotificationRuleService
         {
             entry.Reload();
         }
+
+        // The failed save's own AuditEntry survives the exception the same way the rule entry
+        // does — left tracked, it would describe a write that was rejected, and would be saved
+        // regardless the next time anything in this context calls SaveChangesAsync.
+        DetachTrackedAuditEntries();
     }
 
     private async Task<IReadOnlyList<NotificationRuleView>> BuildViewsAsync(

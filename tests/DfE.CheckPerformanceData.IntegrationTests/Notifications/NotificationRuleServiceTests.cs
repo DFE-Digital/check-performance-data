@@ -609,6 +609,14 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
         await using var verify = fixture.CreateContext();
         var row = await verify.NotificationRules.SingleAsync(r => r.Id == result.Id);
         Assert.NotEqual(slug, row.Key);
+
+        // The failed first attempt's own audit must not survive the retry — one Insert row for
+        // this rule, describing the key it was actually saved under, not the one that lost the
+        // race.
+        var audits = await AuditForAsync(result.Id!.Value);
+        var audit = Assert.Single(audits);
+        Assert.Equal("Insert", audit.Action);
+        Assert.Contains(row.Key, audit.NewValues ?? string.Empty);
     }
 
     // ── Delete ──────────────────────────────────────────────────────────────

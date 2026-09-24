@@ -314,11 +314,8 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
-    public async Task GetPreferences_ForASuppressedSubscriber_ReportsTheStoredAddress()
+    public async Task GetPreferences_ForASuppressedSubscriber_ReportsTheRowsStoredAddress()
     {
-        // The row's own address, not whatever the caller's current claims say — the two can differ
-        // once a sign-in has moved the address on, and the warning must name the one that actually
-        // bounced.
         var pageId = await SeedPageAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
@@ -333,6 +330,33 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         var preferences = await sut.GetPreferencesAsync(_userSub);
 
         Assert.Equal(changedAddress, preferences.SuppressedEmail);
+    }
+
+    [Fact]
+    public async Task GetPreferences_ForAnUnsuppressedRowSharingASuppressedAddress_ReportsSuppression()
+    {
+        // Case 4: two DfE Sign-in accounts on one address, never merged. The caller's own row is
+        // clean, but the address it shares with the other account is not — the pause has to follow
+        // the address, or the person is told they are mailable when they are not.
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sharedEmail = Identity().Email.Trim().ToLowerInvariant();
+        await sut.FollowPageAsync(Identity(), pageId);
+
+        var otherAccountId = Guid.NewGuid();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = otherAccountId, UserSub = _otherSub, EmailNormalised = sharedEmail, Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+        });
+        await ctx.SaveChangesAsync();
+
+        var preferences = await sut.GetPreferencesAsync(_userSub);
+
+        Assert.True(preferences.IsSuppressed);
+        Assert.Equal(sharedEmail, preferences.SuppressedEmail);
     }
 
     [Fact]

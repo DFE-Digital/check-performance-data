@@ -79,6 +79,67 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         return id;
     }
 
+    // ── Suppression follows the address, not the row ──────────────────────────
+
+    [Fact]
+    public async Task Reconcile_WhenSignInChangesTheStoredAddress_ClearsThatRowsSuppression_WithAnAuditAndNoAddress()
+    {
+        // The suppression is evidence against the OLD mailbox, not the person — a sign-in that
+        // moves the row onto a different address is not asking the new one to inherit a bounce it
+        // never had.
+        var id = Guid.NewGuid();
+        var oldEmail = $"old-{Guid.NewGuid():N}@school.test";
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = _sub, EmailNormalised = oldEmail, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "HardBounce"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.Subscribers.SingleAsync(s => s.Id == id);
+        Assert.Equal(_email, row.EmailNormalised);
+        Assert.Null(row.SuppressedAtUtc);
+        Assert.Null(row.SuppressionReason);
+        Assert.NotNull(row.SuppressionClearedAtUtc);
+
+        var audit = await verify.AuditEntries.SingleAsync(
+            a => a.EntityType == "Subscriber" && a.EntityId == id.ToString() && a.Action == "Unsuppress");
+        Assert.DoesNotContain('@', audit.OldValues ?? string.Empty);
+        Assert.DoesNotContain('@', audit.NewValues ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task Reconcile_WhenTheAddressDoesNotChange_LeavesAnExistingSuppressionAlone()
+    {
+        var id = Guid.NewGuid();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = _sub, EmailNormalised = _email, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "HardBounce"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.Subscribers.SingleAsync(s => s.Id == id);
+        Assert.NotNull(row.SuppressedAtUtc);
+        Assert.Equal("HardBounce", row.SuppressionReason);
+    }
+
     private async Task<Guid> JoinListAsync(Guid subscriberId)
     {
         var listId = Guid.NewGuid();

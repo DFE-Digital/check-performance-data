@@ -13,10 +13,9 @@ public sealed record SubscriptionPreferences
     public DateTime? SuppressedAtUtc { get; init; }
 
     /// <summary>
-    /// The stored address the suppression actually applies to. Not necessarily the same address the
-    /// caller's current claims report — a sign-in can move a person onto a new address after their
-    /// old one was suppressed, and the warning must name the one that bounced, not the one they use
-    /// now.
+    /// The stored address the suppression flag sits on. Address-level: a bounce recorded against a
+    /// different row sharing this address (a second DfE Sign-in account, or an anonymous row not
+    /// yet merged in) pauses this person's mail too.
     /// </summary>
     public string? SuppressedEmail { get; init; }
 

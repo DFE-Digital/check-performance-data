@@ -1,3 +1,5 @@
+using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Dashboard;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -113,8 +115,31 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         return outcome;
     }
 
-    private static void Refresh(Subscriber subscriber, SubscriberIdentity identity, string email)
+    private void Refresh(Subscriber subscriber, SubscriberIdentity identity, string email)
     {
+        // The suppression sits on the address, not the person: a sign-in that moves this row onto
+        // a different address is not evidence the old mailbox recovered, but it is evidence the
+        // new one is not known-bad, so this row's own pause is lifted rather than carried onto an
+        // address that never bounced. Audited the same way an admin's own lift is — no address in
+        // it — with the person's own subject as the actor, since nobody else took this action.
+        if (subscriber.SuppressedAtUtc is not null && subscriber.EmailNormalised != email)
+        {
+            var now = DateTime.UtcNow;
+            _dbContext.AuditEntries.Add(new AuditEntry
+            {
+                EntityType = "Subscriber",
+                EntityId = subscriber.Id.ToString(),
+                Action = "Unsuppress",
+                OldValues = JsonSerializer.Serialize(
+                    new { reason = subscriber.SuppressionReason, suppressedAtUtc = subscriber.SuppressedAtUtc }),
+                Timestamp = now,
+                UserId = identity.UserSub
+            });
+            subscriber.SuppressedAtUtc = null;
+            subscriber.SuppressionReason = null;
+            subscriber.SuppressionClearedAtUtc = now;
+        }
+
         subscriber.EmailNormalised = email;
         subscriber.DisplayName = identity.DisplayName ?? subscriber.DisplayName;
 

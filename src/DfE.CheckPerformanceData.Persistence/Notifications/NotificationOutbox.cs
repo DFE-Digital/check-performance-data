@@ -13,6 +13,14 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // web app: correct for "one email when a request is submitted", and wrong here. A pod restart
 // part-way through a fan-out would drop the remainder silently and leave nothing to say who had
 // been reached. Rows in a table survive the restart, and the same rows are the audit.
+//
+// The module's lock order, wherever a path needs to hold both a notification_send_recipients row
+// and a subscribers row at once: the recipient row (or rows) first, then subscriber rows, each set
+// taken FOR UPDATE ORDER BY id. The delivery reconciler's ApplyAsync and SuppressAddressAsync, and
+// the sign-in reconciler's merge, both lock across these two tables and both follow this order, so
+// neither can ever deadlock against the other by taking the two tables in opposite directions.
+// (A second, narrower order covers this class's own send-row-then-recipient-row locking — see
+// CancelAsync and MarkFailedAsync below.)
 public sealed class NotificationOutbox : INotificationOutbox
 {
     // How long a claim holds a row before another worker may take it back. Far longer than any
@@ -125,9 +133,10 @@ public sealed class NotificationOutbox : INotificationOutbox
     }
 
     // The budget lock is a single fixed key, shared by every claim: there is one outbox, so one
-    // lock is enough to serialise "how much budget is left" across both replicas. An arbitrary but
-    // stable constant, chosen away from other advisory-lock keys in the codebase.
-    private const long OutboxClaimLockKey = 480_001;
+    // lock is enough to serialise "how much budget is left" across both replicas. An ASCII-derived
+    // constant ("NOTIOUTB"), the same convention PostgresContentStagingLock uses, chosen away from
+    // other advisory-lock keys in the codebase.
+    private const long OutboxClaimLockKey = 0x4E4F_5449_4F55_5442L;
 
     public async Task<OutboxClaim> ClaimAsync(
         int batchSize, int sendsPerMinute, CancellationToken cancellationToken = default)
@@ -176,6 +185,17 @@ public sealed class NotificationOutbox : INotificationOutbox
             // both replicas forever; SettleAsync is what turns that row terminal once the claim
             // stops offering it.
             //
+            // A Sending row with no claimed_at_utc is not treated as expired here — SettleAsync
+            // stamps it first, so it starts a full lease from that point rather than being reclaimed
+            // on the very next pass. That matters on a rolling deploy: an old pod can be mid-send on
+            // a row it claimed before this column existed, and immediately reclaiming that row would
+            // hand it to a second worker while the first is still holding it, sending it twice. A
+            // worker dying in the gap between Notify accepting a message and this row being marked
+            // Sent has the same effect on a single replica: the message has already gone, but the
+            // row still looks unclaimed until the lease it was given here runs out, so a resumed
+            // send can email that one recipient a second time. This module is at-least-once, not
+            // exactly-once, for that reason.
+            //
             // Cancelled sends are excluded in the same statement: a cancel must stop the remainder
             // even if a drain is already in flight.
             var claimed = await _dbContext.Database
@@ -190,8 +210,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                             (r.status = 'Pending'
                              AND (r.next_attempt_at_utc IS NULL OR r.next_attempt_at_utc <= {now}))
                             OR
-                            (r.status = 'Sending'
-                             AND (r.claimed_at_utc IS NULL OR r.claimed_at_utc <= {leaseExpiry}))
+                            (r.status = 'Sending' AND r.claimed_at_utc <= {leaseExpiry})
                           )
                         ORDER BY r.created_at_utc
                         LIMIT {take}
@@ -300,8 +319,8 @@ public sealed class NotificationOutbox : INotificationOutbox
         // One transaction, so a stop landing between reading the send's cancelled flag and writing
         // this row cannot leave it re-queued to Pending on a send the claim will never offer again.
         // The send row is locked first, then the recipient row — the same order CancelAsync and the
-        // reconciler's technical-failure re-queue already take it, so none of the three can ever
-        // interleave with one holding the send lock while another writes the recipient row.
+        // reconciler's technical-failure re-queue take it, so none of the three can ever interleave
+        // with one holding the send lock while another writes the recipient row.
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
             _dbContext.ChangeTracker.Clear();
@@ -375,9 +394,9 @@ public sealed class NotificationOutbox : INotificationOutbox
             var now = _clock.GetUtcNow().UtcDateTime;
 
             // Stamped before the sweep, in the same transaction and on the same row order
-            // ApplyAsync's own re-queue decision locks and MarkFailedAsync's stop check now locks
-            // too: send row first, recipient rows second. That order means none of the three can
-            // ever interleave with one holding the send lock while another writes a recipient row —
+            // ApplyAsync's own re-queue decision and MarkFailedAsync's stop check both lock: send
+            // row first, recipient rows second. That order means none of the three can ever
+            // interleave with one holding the send lock while another writes a recipient row —
             // whichever commits first is the one the others see.
             var stamped = await _dbContext.NotificationSends
                 .Where(s => s.Id == sendId && s.CancelledAtUtc == null && s.CompletedAtUtc == null)
@@ -461,13 +480,24 @@ public sealed class NotificationOutbox : INotificationOutbox
         var now = _clock.GetUtcNow().UtcDateTime;
         var leaseExpiry = now.Subtract(SendingLease);
 
+        // A Sending row can reach this column-less: a row a pre-upgrade pod claimed before
+        // claimed_at_utc existed, or (belt and braces) any other way a Sending row ends up with no
+        // timestamp. Stamped here rather than treated as already expired, so it starts its own
+        // lease from now and the two checks below never have to special-case NULL.
+        await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            UPDATE notification_send_recipients
+            SET claimed_at_utc = {now}
+            WHERE status = 'Sending' AND claimed_at_utc IS NULL
+            """, cancellationToken);
+
         var failedSendIds = await _dbContext.Database
             .SqlQuery<Guid>($"""
                 UPDATE notification_send_recipients r
                 SET status = 'Failed',
                     last_error = 'The worker stopped while sending this email too many times.'
                 WHERE r.status = 'Sending'
-                  AND (r.claimed_at_utc IS NULL OR r.claimed_at_utc <= {leaseExpiry})
+                  AND r.claimed_at_utc <= {leaseExpiry}
                   AND r.attempts >= {MaxAttempts}
                 RETURNING r.notification_send_id
                 """)
@@ -481,7 +511,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                 WHERE s.id = r.notification_send_id
                   AND s.cancelled_at_utc IS NOT NULL
                   AND r.status = 'Sending'
-                  AND (r.claimed_at_utc IS NULL OR r.claimed_at_utc <= {leaseExpiry})
+                  AND r.claimed_at_utc <= {leaseExpiry}
                 RETURNING r.notification_send_id
                 """)
             .ToListAsync(cancellationToken);

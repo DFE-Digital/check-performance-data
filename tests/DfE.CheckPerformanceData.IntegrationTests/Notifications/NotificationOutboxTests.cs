@@ -1,3 +1,4 @@
+using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -449,8 +450,12 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
-    public async Task Claim_TreatsASendingRowWithNoTimestampAsAbandoned()
+    public async Task Claim_ASendingRowWithNoTimestamp_IsStampedRatherThanReclaimedAtOnce()
     {
+        // A row can reach Sending with no claimed_at_utc on a rolling deploy: an old pod claimed it
+        // before this column existed and may still be holding it. Reclaiming it immediately would
+        // hand the same email to a second worker while the first is still sending it. The settle
+        // sweep stamps the row instead, so it gets one full lease before anything can take it back.
         await FollowerAsync();
         var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
         var clock = new SteppableTimeProvider(now);
@@ -464,9 +469,25 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                 .SetProperty(r => r.Status, "Sending")
                 .SetProperty(r => r.Attempts, 1));
 
+        // Not reclaimed while its timestamp is still missing.
+        Assert.Empty(await ClaimAsync(sut, 10));
+
+        await sut.SettleAsync();
+
+        await using var afterSettle = Fresh();
+        var stamped = await afterSettle.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
+        Assert.Equal("Sending", stamped.Status);
+        Assert.Equal(now.UtcDateTime, stamped.ClaimedAtUtc);
+
+        // Still not reclaimed immediately after the stamp — it owns a fresh lease from here.
+        Assert.Empty(await ClaimAsync(sut, 10));
+
+        clock.Advance(NotificationOutbox.SendingLease + TimeSpan.FromSeconds(1));
         var claimed = await ClaimAsync(sut, 10);
 
-        Assert.Single(claimed);
+        var only = Assert.Single(claimed);
+        Assert.Equal(recipientId, only.RecipientId);
+        Assert.Equal(2, only.Attempts);
     }
 
     [Fact]
@@ -578,8 +599,72 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     [Fact]
     public async Task Claim_NeverExceedsTheRateInAnySixtySecondWindow()
     {
+        // 1,500 rows against a 600/min limit and a 50-row batch size: the budget genuinely has to
+        // bind, not just sit unused, for this test to be evidence of anything. With fewer rows than
+        // the limit the claim would clear the whole seed on its first call and the assertions below
+        // would hold with no throttle at all.
+        const int totalRows = 1500;
         const int limit = 600;
-        for (var i = 0; i < 150; i++) await FollowerAsync();
+        const int batchSize = 50;
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+
+        await using (var seed = fixture.CreateContext())
+        {
+            for (var i = 0; i < totalRows; i++)
+            {
+                var id = Guid.NewGuid();
+                _subscriberIds.Add(id);
+                seed.Subscribers.Add(new Subscriber
+                {
+                    Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = $"{id:N}@school.test",
+                    Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+                });
+                seed.PageSubscriptions.Add(new PageSubscription
+                {
+                    Id = Guid.NewGuid(), SubscriberId = id, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+                });
+            }
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            var sendId = await Sut(ctx, clock).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+            Assert.NotNull(sendId);
+        }
+
+        var claimTimes = new List<DateTime>();
+        var totalClaimed = 0;
+        for (var second = 0; second < 240 && totalClaimed < totalRows; second++)
+        {
+            await using var ctx = fixture.CreateContext();
+            var sut = Sut(ctx, clock);
+            var claim = await sut.ClaimAsync(batchSize, limit);
+            foreach (var _ in claim.Recipients) claimTimes.Add(clock.GetUtcNow().UtcDateTime);
+            foreach (var r in claim.Recipients) await sut.MarkSentAsync(r.RecipientId, "notify-x");
+            totalClaimed += claim.Recipients.Count;
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        // No starvation: every row was eventually claimed rather than stuck behind the budget
+        // forever, which is the failure mode a sliding window that never recovers would produce.
+        Assert.Equal(totalRows, totalClaimed);
+        // The budget actually engaged: draining 1,500 rows 50 at a time with no throttle at all
+        // would finish in 30 passes; it took more than that here.
+        Assert.True(claimTimes.Count > limit);
+        foreach (var t in claimTimes)
+        {
+            var windowCount = claimTimes.Count(c => c > t.AddSeconds(-60) && c <= t);
+            Assert.True(windowCount <= limit, $"{windowCount} claimed in the 60s ending {t:O}");
+        }
+    }
+
+    [Fact]
+    public async Task Claim_RecoversBudgetAsTheWindowSlides()
+    {
+        const int limit = 10;
+        for (var i = 0; i < 20; i++) await FollowerAsync();
         var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
         var clock = new SteppableTimeProvider(now);
         await using (var ctx = fixture.CreateContext())
@@ -587,23 +672,23 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             await Sut(ctx, clock).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         }
 
-        var claimTimes = new List<DateTime>();
-        for (var second = 0; second < 60; second++)
+        async Task<int> ClaimCountAsync()
         {
             await using var ctx = fixture.CreateContext();
-            var sut = Sut(ctx, clock);
-            var claim = await sut.ClaimAsync(50, limit);
-            foreach (var _ in claim.Recipients) claimTimes.Add(clock.GetUtcNow().UtcDateTime);
-            foreach (var r in claim.Recipients) await sut.MarkSentAsync(r.RecipientId, "notify-x");
-            clock.Advance(TimeSpan.FromSeconds(1));
+            return (await Sut(ctx, clock).ClaimAsync(10, limit)).Recipients.Count;
         }
 
-        Assert.Equal(150, claimTimes.Count);
-        foreach (var t in claimTimes)
-        {
-            var windowCount = claimTimes.Count(c => c > t.AddSeconds(-60) && c <= t);
-            Assert.True(windowCount <= limit, $"{windowCount} claimed in the 60s ending {t:O}");
-        }
+        // The whole budget, taken at t.
+        Assert.Equal(10, await ClaimCountAsync());
+
+        // Still inside the same 60s window as the first claim: nothing left to give.
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(0, await ClaimCountAsync());
+
+        // Past 60s since the first claim: the window has slid clear of it, and the budget is whole
+        // again.
+        clock.Advance(TimeSpan.FromSeconds(31));
+        Assert.Equal(10, await ClaimCountAsync());
     }
 
     [Fact]
@@ -893,6 +978,98 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
         Assert.NotEqual("Pending", row.Status);
+    }
+
+    [Fact]
+    public async Task ClaimsRacingAStop_NeverBothClaimAndSkipARow()
+    {
+        const int total = 200;
+        var sendId = await SeedStoppableSendAsync(total);
+
+        await using var ctxA = fixture.CreateContext();
+        await using var ctxB = fixture.CreateContext();
+        await using var ctxC = fixture.CreateContext();
+
+        var claimATask = Sut(ctxA).ClaimAsync(50, int.MaxValue);
+        var claimBTask = Sut(ctxB).ClaimAsync(50, int.MaxValue);
+        var stopTask = Sut(ctxC).CancelAsync(sendId, "admin");
+        await Task.WhenAll(claimATask, claimBTask, stopTask);
+        var claimA = await claimATask;
+        var claimB = await claimBTask;
+
+        var claimedIdsA = claimA.Recipients.Select(r => r.RecipientId).ToHashSet();
+        var claimedIdsB = claimB.Recipients.Select(r => r.RecipientId).ToHashSet();
+        Assert.Empty(claimedIdsA.Intersect(claimedIdsB));
+        var claimedIds = claimedIdsA.Union(claimedIdsB).ToHashSet();
+
+        await using var verify = Fresh();
+        var rows = await verify.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).ToListAsync();
+        Assert.Equal(total, rows.Count);
+        Assert.DoesNotContain(rows, r => r.Status == "Pending");
+        foreach (var row in rows)
+        {
+            Assert.Equal(claimedIds.Contains(row.Id), row.Status != "Skipped");
+        }
+        Assert.Equal(total, claimedIds.Count + rows.Count(r => r.Status == "Skipped"));
+    }
+
+    [Fact]
+    public async Task Stop_IsAllOrNothing()
+    {
+        // The audit insert is the last write CancelAsync makes, and the only one that goes through
+        // SaveChangesAsync — everything before it is ExecuteUpdate or raw SQL, which bypasses this
+        // interceptor. Forcing exactly that write to fail is what proves the whole thing rolls back
+        // together rather than leaving the send stamped cancelled with nothing actually stopped.
+        var sendId = await SeedStoppableSendAsync(3);
+        await using var throwingCtx = BuildContextWithStopAuditInterceptor();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => new NotificationOutbox(throwingCtx).CancelAsync(sendId, "admin"));
+
+        await using var verify = Fresh();
+        Assert.Equal(3, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Pending"));
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Null(send.CancelledAtUtc);
+        Assert.False(await verify.AuditEntries.AnyAsync(
+            a => a.EntityType == "NotificationSend" && a.EntityId == sendId.ToString() && a.Action == "Stop"));
+    }
+
+    private DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext BuildContextWithStopAuditInterceptor()
+    {
+        var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<
+                DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>()
+            .UseNpgsql(fixture.ConnectionString, npgsql => npgsql.EnableRetryOnFailure())
+            .AddInterceptors(new ThrowingStopAuditInterceptor())
+            .Options;
+        return new DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext(
+            options, new FakeCurrentUserService());
+    }
+
+    private sealed class ThrowingStopAuditInterceptor
+        : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>>
+            SavingChangesAsync(
+                Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+                Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+                CancellationToken cancellationToken = default)
+        {
+            var ctx = eventData.Context;
+            if (ctx is not null)
+            {
+                var pendingStopAudit = ctx.ChangeTracker.Entries<AuditEntry>()
+                    .Any(e => e.State == Microsoft.EntityFrameworkCore.EntityState.Added
+                              && e.Entity.Action == "Stop");
+                if (pendingStopAudit)
+                {
+                    throw new InvalidOperationException(
+                        "Simulated failure at the stop's audit-write step — transaction must roll back.");
+                }
+            }
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
     }
 
     [Fact]

@@ -1,0 +1,292 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The read side of the send history: one query path the index and the drill-in share, so the two
+/// screens cannot disagree about what happened to a send.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly Guid _pageId = Guid.NewGuid();
+    private readonly List<Guid> _sendIds = [];
+    private readonly List<Guid> _subscriberIds = [];
+
+    public async Task InitializeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var slug = _pageId.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = _pageId, Segment = slug, Path = $"history-{slug}", Title = "History page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSendRecipients.Where(r => _sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+    }
+
+    private NotificationSendHistory Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
+
+    private sealed record SeededRow(
+        string Status, string? DeliveryStatus = null, string? SkipReason = null,
+        int Attempts = 1, string? LastError = null);
+
+    private async Task<Guid> SeedSendAsync(
+        DateTime createdAtUtc, string subject, IReadOnlyList<SeededRow> rows,
+        DateTime? completedAtUtc = null, DateTime? cancelledAtUtc = null, string? cancelledBy = null,
+        string? createdBy = "editor@school.test", string? ruleKey = null, Guid? templateVersionId = null)
+    {
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = subject,
+            CreatedAtUtc = createdAtUtc, CreatedBy = createdBy, RecipientCount = rows.Count,
+            CompletedAtUtc = completedAtUtc, CancelledAtUtc = cancelledAtUtc, CancelledBy = cancelledBy,
+            RuleKey = ruleKey, EmailTemplateVersionId = templateVersionId
+        });
+
+        foreach (var row in rows)
+        {
+            var subscriberId = Guid.NewGuid();
+            _subscriberIds.Add(subscriberId);
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = subscriberId, UserSub = $"dsi-{subscriberId:N}", EmailNormalised = $"{subscriberId:N}@school.test",
+                Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+                Status = row.Status, DeliveryStatus = row.DeliveryStatus, SkipReason = row.SkipReason,
+                Attempts = row.Attempts, LastError = row.LastError, CreatedAtUtc = createdAtUtc,
+                SentAtUtc = row.Status is "Sent" ? createdAtUtc : null,
+                NotifyMessageId = row.Status is "Sent" ? Guid.NewGuid().ToString() : null
+            });
+        }
+
+        await ctx.SaveChangesAsync();
+        return sendId;
+    }
+
+    [Fact]
+    public async Task List_IsNewestFirst_AndPaged()
+    {
+        // Far-future timestamps so this test's sends sort above whatever else is in the shared DB.
+        var baseline = DateTime.UtcNow.AddYears(5);
+        var ids = new List<Guid>();
+        for (var i = 0; i < 5; i++)
+        {
+            ids.Add(await SeedSendAsync(
+                baseline.AddHours(i), $"Send {i}", [new SeededRow("Sent")], completedAtUtc: baseline.AddHours(i)));
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var page2 = await Sut(ctx).ListAsync(page: 2, pageSize: 2);
+
+        var thisTestsSends = page2.Sends.Where(s => ids.Contains(s.Id)).ToList();
+        // Page 2 of everything (this test's 5 newest plus whatever else exists) still orders newest
+        // first within what it returns.
+        Assert.True(page2.Total >= 5);
+        if (thisTestsSends.Count >= 2)
+        {
+            Assert.True(thisTestsSends[0].QueuedAtUtc >= thisTestsSends[1].QueuedAtUtc);
+        }
+    }
+
+    [Fact]
+    public async Task List_CountsEachSendsRecipientsByState()
+    {
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Mixed", [
+            new SeededRow("Pending"), new SeededRow("Pending"),
+            new SeededRow("Sending"),
+            new SeededRow("Sent"), new SeededRow("Sent"), new SeededRow("Sent"),
+            new SeededRow("Failed"),
+            new SeededRow("Skipped"), new SeededRow("Skipped")
+        ]);
+        await using var ctx = fixture.CreateContext();
+
+        var summary = await Sut(ctx).GetAsync(sendId);
+
+        Assert.NotNull(summary);
+        Assert.Equal(2, summary!.Counts.Waiting);
+        Assert.Equal(1, summary.Counts.InFlight);
+        Assert.Equal(3, summary.Counts.Sent);
+        Assert.Equal(1, summary.Counts.Failed);
+        Assert.Equal(2, summary.Counts.Skipped);
+    }
+
+    [Fact]
+    public async Task List_DeliveryUsesTheSharedClassifier()
+    {
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Delivery", [
+            new SeededRow("Sent", DeliveryStatus: NotifyDeliveryStatus.Delivered),
+            new SeededRow("Sent", DeliveryStatus: NotifyDeliveryStatus.Delivered),
+            new SeededRow("Sent", DeliveryStatus: NotifyDeliveryStatus.PermanentFailure),
+            new SeededRow("Sent", DeliveryStatus: null),
+            new SeededRow("Failed", DeliveryStatus: null)
+        ]);
+        await using var ctx = fixture.CreateContext();
+
+        var summary = await Sut(ctx).GetAsync(sendId);
+
+        var expected = DeliveryBreakdown.From([
+            (DeliveryOutcomes.Classify("Sent", NotifyDeliveryStatus.Delivered), 2),
+            (DeliveryOutcomes.Classify("Sent", NotifyDeliveryStatus.PermanentFailure), 1),
+            (DeliveryOutcomes.Classify("Sent", null), 1),
+            (DeliveryOutcomes.Classify("Failed", null), 1)
+        ]);
+        Assert.Equal(expected, summary!.Counts.Delivery);
+    }
+
+    [Fact]
+    public async Task List_ResolvesTheTemplateNameAndVersion()
+    {
+        var templateId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.EmailTemplates.Add(new EmailTemplate
+            {
+                Id = templateId, Key = $"history-test-{templateId:N}"[..30], Name = "Page changed",
+                CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+            });
+            ctx.EmailTemplateVersions.Add(new EmailTemplateVersion
+            {
+                Id = versionId, EmailTemplateId = templateId, VersionId = 3, IsPublished = true,
+                Subject = "s", Body = "b", CreatedAtUtc = DateTime.UtcNow, CreatedBy = "admin"
+            });
+            await ctx.SaveChangesAsync();
+        }
+        var sendId = await SeedSendAsync(
+            DateTime.UtcNow.AddYears(5), "Templated", [new SeededRow("Sent")], templateVersionId: versionId);
+
+        try
+        {
+            await using var ctx = fixture.CreateContext();
+            var summary = await Sut(ctx).GetAsync(sendId);
+
+            Assert.Equal("Page changed", summary!.TemplateName);
+            Assert.Equal(3, summary.TemplateVersion);
+        }
+        finally
+        {
+            await using var cleanup = fixture.CreateContext();
+            await cleanup.EmailTemplateVersions.Where(v => v.Id == versionId).ExecuteDeleteAsync();
+            await cleanup.EmailTemplates.Where(t => t.Id == templateId).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Get_UnknownSend_IsNull()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).GetAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task Recipients_NeverCarryAFullAddress()
+    {
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Masked", [new SeededRow("Sent")]);
+        await using var ctx = fixture.CreateContext();
+        var addresses = await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).Select(r => r.Subscriber.EmailNormalised).ToListAsync();
+
+        var page = await Sut(ctx).GetRecipientsAsync(sendId, RecipientStateFilter.All, 1, 50);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(page);
+        foreach (var address in addresses)
+        {
+            Assert.DoesNotContain(address, json);
+        }
+        Assert.All(page.Rows, r => Assert.Equal(RecipientMask.Mask(addresses.Single()), r.MaskedEmail));
+    }
+
+    [Fact]
+    public async Task Recipients_ErrorTextHasAddressesMasked()
+    {
+        var email = $"{Guid.NewGuid():N}@school.test";
+        var subscriberId = Guid.NewGuid();
+        _subscriberIds.Add(subscriberId);
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = subscriberId, UserSub = $"dsi-{subscriberId:N}", EmailNormalised = email,
+                Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Error text",
+                CreatedAtUtc = DateTime.UtcNow.AddYears(5), RecipientCount = 1
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+                Status = "Failed", Attempts = 1, CreatedAtUtc = DateTime.UtcNow,
+                LastError = $"Notify rejected {email}: invalid"
+            });
+            await ctx.SaveChangesAsync();
+        }
+        await using var ctx2 = fixture.CreateContext();
+
+        var page = await Sut(ctx2).GetRecipientsAsync(sendId, RecipientStateFilter.All, 1, 50);
+
+        var row = Assert.Single(page.Rows);
+        Assert.DoesNotContain(email, row.LastError);
+        Assert.Contains(RecipientMask.Mask(email), row.LastError!);
+    }
+
+    [Theory]
+    [InlineData(RecipientStateFilter.Failed, 1)]
+    [InlineData(RecipientStateFilter.NotSent, 1)]
+    [InlineData(RecipientStateFilter.Waiting, 2)]
+    [InlineData(RecipientStateFilter.Sent, 1)]
+    [InlineData(RecipientStateFilter.All, 5)]
+    public async Task Recipients_FilterByState(RecipientStateFilter filter, int expectedCount)
+    {
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Filtered", [
+            new SeededRow("Failed"), new SeededRow("Skipped", SkipReason: "Suppressed"),
+            new SeededRow("Pending"), new SeededRow("Sending"), new SeededRow("Sent")
+        ]);
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).GetRecipientsAsync(sendId, filter, 1, 50);
+
+        Assert.Equal(expectedCount, page.Total);
+        Assert.Equal(expectedCount, page.Rows.Count);
+    }
+
+    [Fact]
+    public async Task Recipients_OnlyAttemptedRowsCarryADeliveryOutcome()
+    {
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Attempted", [
+            new SeededRow("Pending"), new SeededRow("Sending"), new SeededRow("Skipped"),
+            new SeededRow("Sent", DeliveryStatus: NotifyDeliveryStatus.Delivered), new SeededRow("Failed")
+        ]);
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).GetRecipientsAsync(sendId, RecipientStateFilter.All, 1, 50);
+
+        Assert.Equal(3, page.Rows.Count(r => r.Delivery is null));
+        Assert.Equal(2, page.Rows.Count(r => r.Delivery is not null));
+    }
+}

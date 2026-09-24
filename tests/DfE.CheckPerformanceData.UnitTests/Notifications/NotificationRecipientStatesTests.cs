@@ -1,0 +1,103 @@
+using System.Text.RegularExpressions;
+using DfE.CheckPerformanceData.Application.Notifications;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class NotificationRecipientStatesTests
+{
+    [Theory]
+    [InlineData("Pending", "Waiting")]
+    [InlineData("Sending", "Sending")]
+    [InlineData("Sent", "Sent")]
+    [InlineData("Skipped", "Not sent")]
+    [InlineData("Failed", "Failed")]
+    [InlineData("SomethingElse", "SomethingElse")]
+    public void StateLabel_CoversEveryStatus(string status, string expected) =>
+        Assert.Equal(expected, NotificationRecipientStates.StateLabel(status));
+
+    [Theory]
+    [InlineData("Pending")]
+    [InlineData("Sending")]
+    [InlineData("Sent")]
+    [InlineData("Skipped")]
+    [InlineData("Failed")]
+    public void StateTag_ReturnsATagClassForEveryKnownStatus(string status) =>
+        Assert.StartsWith("govuk-tag--", NotificationRecipientStates.StateTag(status));
+
+    [Theory]
+    [InlineData("SendCancelled", "The send was stopped")]
+    [InlineData("Suppressed", "Address suppressed after failed deliveries")]
+    [InlineData("PageRemoved", "The page was deleted before this was sent")]
+    [InlineData("NoTemplate", "No email template to send")]
+    [InlineData("TemplateMissing", "No email template to send")]
+    [InlineData("DuplicateAddress", "Another subscriber on this send has the same address")]
+    [InlineData("SomeFutureReason", "SomeFutureReason")]
+    [InlineData(null, null)]
+    public void SkipReasonText_CoversEveryReason(string? reason, string? expected) =>
+        Assert.Equal(expected, NotificationRecipientStates.SkipReasonText(reason));
+
+    [Fact]
+    public void EverySkipReasonTheBranchWrites_HasPlainEnglishText()
+    {
+        var root = FindSolutionRoot();
+        var srcDir = Path.Combine(root, "src");
+        // MarkSkippedAsync(id, "reason") calls, and skip_reason = 'Reason' literals written by raw
+        // SQL (CancelAsync, SettleAsync). MarkFailedAsync's own literals are error text, not a
+        // recipient state reason, so they are deliberately not scanned here.
+        var callPattern = new Regex("MarkSkippedAsync\\([^,]+,\\s*\"([A-Za-z]+)\"");
+        var sqlPattern = new Regex("skip_reason\\s*=\\s*'([A-Za-z]+)'");
+        var fluentPattern = new Regex("SkipReason,\\s*\"([A-Za-z]+)\"");
+
+        var reasons = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(srcDir, "*.cs", SearchOption.AllDirectories))
+        {
+            var text = File.ReadAllText(file);
+            foreach (Match m in callPattern.Matches(text)) reasons.Add(m.Groups[1].Value);
+            foreach (Match m in sqlPattern.Matches(text)) reasons.Add(m.Groups[1].Value);
+            foreach (Match m in fluentPattern.Matches(text)) reasons.Add(m.Groups[1].Value);
+        }
+
+        Assert.NotEmpty(reasons);
+        foreach (var reason in reasons)
+        {
+            Assert.NotEqual(reason, NotificationRecipientStates.SkipReasonText(reason));
+        }
+    }
+
+    [Theory]
+    [InlineData(null, RecipientStateFilter.All)]
+    [InlineData("", RecipientStateFilter.All)]
+    [InlineData("bogus", RecipientStateFilter.All)]
+    [InlineData("failed", RecipientStateFilter.Failed)]
+    [InlineData("not-sent", RecipientStateFilter.NotSent)]
+    [InlineData("waiting", RecipientStateFilter.Waiting)]
+    [InlineData("sent", RecipientStateFilter.Sent)]
+    public void ParseFilter_RoundTripsThroughToQueryValue(string? value, RecipientStateFilter expected)
+    {
+        var parsed = NotificationRecipientStates.ParseFilter(value);
+        Assert.Equal(expected, parsed);
+
+        if (expected != RecipientStateFilter.All || string.IsNullOrEmpty(value))
+        {
+            var roundTripped = NotificationRecipientStates.ParseFilter(
+                NotificationRecipientStates.ToQueryValue(parsed));
+            Assert.Equal(parsed, roundTripped);
+        }
+    }
+
+    private static string FindSolutionRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (dir.GetFiles("*.slnx").Length > 0 || dir.GetDirectories("src").Length > 0)
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Could not find the solution root.");
+    }
+}

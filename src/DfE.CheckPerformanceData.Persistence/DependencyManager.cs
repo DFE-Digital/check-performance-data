@@ -115,6 +115,9 @@ public static class DependencyManager
         services.AddScoped<Application.Notifications.Statistics.INotificationHealthService,
             Notifications.NotificationHealthService>();
 
+        services.AddScoped<Application.Notifications.INotificationSendHistory,
+            Notifications.NotificationSendHistory>();
+
         services.AddScoped<Application.Analytics.ISearchAnalyticsSink,
             Analytics.DbSearchAnalyticsSink>();
         services.AddScoped<Application.Analytics.ISearchMessageService,

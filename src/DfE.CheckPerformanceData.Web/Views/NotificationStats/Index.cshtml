@@ -1,4 +1,5 @@
 @using System.Globalization
+@using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Application.Notifications.Statistics
 @using DfE.CheckPerformanceData.Web.Extensions
 @using Microsoft.AspNetCore.Mvc.ViewFeatures
@@ -544,18 +545,18 @@ else
                         }
                     </td>
                     <td class="govuk-table__cell">
-                        @if (row.Cancelled)
-                        {
-                            <strong class="govuk-tag govuk-tag--red">Cancelled</strong>
+                        @{
+                            // The row has no separate in-flight count, so its "Pending" figure — the
+                            // rows not yet in a terminal state — stands in for waiting plus in flight.
+                            // One word across this page and the send history: see
+                            // NotificationSendProgresses.
+                            var progress = NotificationSendProgresses.Derive(
+                                row.Cancelled ? DateTime.UtcNow : null, row.Pending, 0,
+                                row.Delivery.Attempted + row.Skipped);
                         }
-                        else if (row.Completed)
-                        {
-                            <strong class="govuk-tag govuk-tag--green">Finished</strong>
-                        }
-                        else
-                        {
-                            <strong class="govuk-tag govuk-tag--blue">In progress</strong>
-                        }
+                        <strong class="govuk-tag @NotificationSendProgresses.TagModifier(progress)">
+                            @NotificationSendProgresses.Label(progress)
+                        </strong>
                     </td>
                 </tr>
             }

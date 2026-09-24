@@ -1,0 +1,72 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>The recipient-table filter on the send history's drill-in.</summary>
+public enum RecipientStateFilter
+{
+    All,
+    Failed,
+    NotSent,
+    Waiting,
+    Sent
+}
+
+/// <summary>
+/// The one place the send history and its drill-in turn a recipient row's raw status and skip
+/// reason into words an admin reads, so the two screens can never say something different about
+/// the same row.
+/// </summary>
+public static class NotificationRecipientStates
+{
+    public static string StateLabel(string status) => status switch
+    {
+        "Pending" => "Waiting",
+        "Sending" => "Sending",
+        "Sent" => "Sent",
+        "Skipped" => "Not sent",
+        "Failed" => "Failed",
+        _ => status
+    };
+
+    public static string StateTag(string status) => status switch
+    {
+        "Pending" => "govuk-tag--grey",
+        "Sending" => "govuk-tag--light-blue",
+        "Sent" => "govuk-tag--green",
+        "Skipped" => "govuk-tag--yellow",
+        "Failed" => "govuk-tag--red",
+        _ => "govuk-tag--grey"
+    };
+
+    /// <summary>Plain English for a skip reason. Every literal the outbox actually writes must be
+    /// covered — an unrecognised value falls back to showing the raw reason rather than nothing,
+    /// which is what would let a future reason go out unexplained.</summary>
+    public static string? SkipReasonText(string? reason) => reason switch
+    {
+        null => null,
+        "SendCancelled" => "The send was stopped",
+        "Suppressed" => "Address suppressed after failed deliveries",
+        "PageRemoved" => "The page was deleted before this was sent",
+        "NoTemplate" => "No email template to send",
+        "TemplateMissing" => "No email template to send",
+        "DuplicateAddress" => "Another subscriber on this send has the same address",
+        _ => reason
+    };
+
+    public static RecipientStateFilter ParseFilter(string? value) => value?.ToLowerInvariant() switch
+    {
+        "failed" => RecipientStateFilter.Failed,
+        "not-sent" => RecipientStateFilter.NotSent,
+        "waiting" => RecipientStateFilter.Waiting,
+        "sent" => RecipientStateFilter.Sent,
+        _ => RecipientStateFilter.All
+    };
+
+    public static string ToQueryValue(RecipientStateFilter filter) => filter switch
+    {
+        RecipientStateFilter.Failed => "failed",
+        RecipientStateFilter.NotSent => "not-sent",
+        RecipientStateFilter.Waiting => "waiting",
+        RecipientStateFilter.Sent => "sent",
+        _ => "all"
+    };
+}

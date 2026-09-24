@@ -1,0 +1,193 @@
+@using System.Globalization
+@using System.Net
+@using DfE.CheckPerformanceData.Application.Analytics
+@model DfE.CheckPerformanceData.Web.Controllers.ViewModels.MultiSeriesChartModel
+@{
+    // Multi-series line chart, server-rendered inline SVG, in the image of _SingleSeriesChart: same
+    // canvas and axis conventions, no client-side chart library. Series are told apart by marker
+    // shape as well as colour — never colour alone — and the details/table beneath is always
+    // present, with every point, so it is the accessible source of truth rather than a fallback.
+    var points = Model?.Points ?? Array.Empty<DateTime>();
+    var series = Model?.Series ?? Array.Empty<DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartSeries>();
+    var title = Model?.Title ?? string.Empty;
+    var yAxisLabel = Model?.YAxisLabel ?? string.Empty;
+    var xAxisLabel = Model?.XAxisLabel ?? "Time (UTC)";
+    var firstColumnHeader = Model?.FirstColumnHeader ?? "Period starting (UTC)";
+    var pointLabels = Model?.PointLabels;
+    var valueFormat = Model?.ValueFormat ?? "N0";
+    var valueSuffix = Model?.ValueSuffix ?? string.Empty;
+    var summaryMode = Model?.SummaryMode ?? DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartSummaryMode.Total;
+    var emptyMessage = Model?.EmptyMessage ?? "No data for this period.";
+
+    const int width = 700;
+    const int height = 260;
+    const int padLeft = 56;
+    const int padBottom = 44;
+    const int padTop = 20;
+    const int padRight = 20;
+
+    var plotW = width - padLeft - padRight;
+    var plotH = height - padTop - padBottom;
+
+    var maxValue = series.Count == 0 ? 0d : series.SelectMany(s => s.Values).DefaultIfEmpty(0d).Max();
+    var safeMax = maxValue <= 0 ? 1d : maxValue;
+
+    string X(int index) => points.Count <= 1
+        ? (padLeft + plotW / 2.0).ToString("0.##", CultureInfo.InvariantCulture)
+        : (padLeft + (plotW * (double)index / (points.Count - 1))).ToString("0.##", CultureInfo.InvariantCulture);
+
+    string Y(double value) =>
+        (padTop + plotH - (plotH * value / safeMax)).ToString("0.##", CultureInfo.InvariantCulture);
+
+    string Summarise(DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartSeries s)
+    {
+        if (s.Values.Count == 0) return $"{s.Name} total 0";
+        return summaryMode switch
+        {
+            DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartSummaryMode.Latest =>
+                $"{s.Name} {s.Values[^1].ToString("N0", CultureInfo.CurrentCulture)} at the end of the period",
+            DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartSummaryMode.Average =>
+                $"{s.Name} average {s.Values.Average().ToString("0.0", CultureInfo.CurrentCulture)}{valueSuffix}",
+            _ => $"{s.Name} total {s.Values.Sum().ToString("N0", CultureInfo.CurrentCulture)}"
+        };
+    }
+
+    var ariaLabel = points.Count == 0 || series.Count == 0
+        ? $"{title}: no data."
+        : $"{title}: " + string.Join("; ", series.Select(Summarise));
+
+    var xTicks = ChartAxisTicks.XAxisTicks(points.ToList(), plotWidthPx: plotW);
+    var yFractions = ChartAxisTicks.YAxisFractions(maxValue);
+
+    string MarkerMarkup(DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartMarker marker, double cx, double cy, string colour, double size)
+    {
+        var c = WebUtility.HtmlEncode(colour);
+        var cxs = cx.ToString("0.##", CultureInfo.InvariantCulture);
+        var cys = cy.ToString("0.##", CultureInfo.InvariantCulture);
+        var half = size / 2;
+        return marker switch
+        {
+            DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartMarker.Square =>
+                $"<rect x=\"{(cx - half).ToString("0.##", CultureInfo.InvariantCulture)}\" y=\"{(cy - half).ToString("0.##", CultureInfo.InvariantCulture)}\" width=\"{size.ToString("0.##", CultureInfo.InvariantCulture)}\" height=\"{size.ToString("0.##", CultureInfo.InvariantCulture)}\" fill=\"{c}\" aria-hidden=\"true\" />",
+            DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartMarker.Diamond =>
+                $"<rect x=\"{(cx - half).ToString("0.##", CultureInfo.InvariantCulture)}\" y=\"{(cy - half).ToString("0.##", CultureInfo.InvariantCulture)}\" width=\"{size.ToString("0.##", CultureInfo.InvariantCulture)}\" height=\"{size.ToString("0.##", CultureInfo.InvariantCulture)}\" fill=\"{c}\" transform=\"rotate(45 {cxs} {cys})\" aria-hidden=\"true\" />",
+            DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartMarker.Triangle =>
+                $"<polygon points=\"{cxs},{(cy - half).ToString("0.##", CultureInfo.InvariantCulture)} {(cx - half).ToString("0.##", CultureInfo.InvariantCulture)},{(cy + half).ToString("0.##", CultureInfo.InvariantCulture)} {(cx + half).ToString("0.##", CultureInfo.InvariantCulture)},{(cy + half).ToString("0.##", CultureInfo.InvariantCulture)}\" fill=\"{c}\" aria-hidden=\"true\" />",
+            DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartMarker.Cross =>
+                $"<line x1=\"{(cx - half).ToString("0.##", CultureInfo.InvariantCulture)}\" y1=\"{cys}\" x2=\"{(cx + half).ToString("0.##", CultureInfo.InvariantCulture)}\" y2=\"{cys}\" stroke=\"{c}\" stroke-width=\"2\" aria-hidden=\"true\" /><line x1=\"{cxs}\" y1=\"{(cy - half).ToString("0.##", CultureInfo.InvariantCulture)}\" x2=\"{cxs}\" y2=\"{(cy + half).ToString("0.##", CultureInfo.InvariantCulture)}\" stroke=\"{c}\" stroke-width=\"2\" aria-hidden=\"true\" />",
+            DfE.CheckPerformanceData.Web.Controllers.ViewModels.ChartMarker.Ring =>
+                $"<circle cx=\"{cxs}\" cy=\"{cys}\" r=\"{(size * 0.58).ToString("0.##", CultureInfo.InvariantCulture)}\" fill=\"#ffffff\" stroke=\"{c}\" stroke-width=\"2\" aria-hidden=\"true\" />",
+            _ => $"<circle cx=\"{cxs}\" cy=\"{cys}\" r=\"{(size / 2).ToString("0.##", CultureInfo.InvariantCulture)}\" fill=\"{c}\" aria-hidden=\"true\" />"
+        };
+    }
+}
+<ul class="sa-chart__legend">
+    @foreach (var s in series)
+    {
+        <li class="sa-chart__legend-item">
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+                @Html.Raw(MarkerMarkup(s.Marker, 6, 6, s.Colour, 8))
+            </svg>
+            <span class="govuk-body-s">@s.Name</span>
+        </li>
+    }
+</ul>
+<svg class="sa-chart" viewBox="0 0 @width @height" role="img" aria-label="@ariaLabel" focusable="false">
+    <title>@title</title>
+
+    <line x1="@padLeft" y1="@padTop" x2="@padLeft" y2="@(padTop + plotH)"
+          stroke="#b1b4b6" stroke-width="1" aria-hidden="true" />
+    <line x1="@padLeft" y1="@(padTop + plotH)" x2="@(padLeft + plotW)" y2="@(padTop + plotH)"
+          stroke="#b1b4b6" stroke-width="1" aria-hidden="true" />
+
+    @if (points.Count == 0 || series.Count == 0)
+    {
+        @Html.Raw($"<text x=\"{width / 2}\" y=\"{height / 2}\" text-anchor=\"middle\" fill=\"#505a5f\" font-size=\"14\">{WebUtility.HtmlEncode(emptyMessage)}</text>")
+    }
+    else
+    {
+        @foreach (var fraction in yFractions)
+        {
+            var y = padTop + plotH - (plotH * fraction);
+            var yStr = y.ToString("0.##", CultureInfo.InvariantCulture);
+            var yTextStr = (y + 4).ToString("0.##", CultureInfo.InvariantCulture);
+            <line x1="@padLeft" y1="@yStr" x2="@(padLeft + plotW)" y2="@yStr"
+                  stroke="#f3f2f1" stroke-width="1" aria-hidden="true" />
+            @Html.Raw($"<text x=\"{padLeft - 6}\" y=\"{yTextStr}\" text-anchor=\"end\" fill=\"#505a5f\" font-size=\"11\">{WebUtility.HtmlEncode(ChartAxisTicks.YAxisLabel(fraction, maxValue, valueSuffix))}</text>")
+        }
+
+        @foreach (var tick in xTicks)
+        {
+            var xPos = X(tick.Index);
+            <line x1="@xPos" y1="@(padTop + plotH)" x2="@xPos"
+                  y2="@(padTop + plotH + 4)" stroke="#b1b4b6" stroke-width="1" aria-hidden="true" />
+            @Html.Raw($"<text x=\"{xPos}\" y=\"{padTop + plotH + 18}\" text-anchor=\"middle\" fill=\"#505a5f\" font-size=\"11\">{WebUtility.HtmlEncode(tick.Label)}</text>")
+        }
+
+        @Html.Raw($"<text x=\"{padLeft - 6}\" y=\"{padTop - 6}\" text-anchor=\"end\" fill=\"#505a5f\" font-size=\"10\">{WebUtility.HtmlEncode(yAxisLabel)}</text>")
+        @Html.Raw($"<text x=\"{padLeft + plotW / 2}\" y=\"{height - 4}\" text-anchor=\"middle\" fill=\"#505a5f\" font-size=\"10\">{WebUtility.HtmlEncode(xAxisLabel)}</text>")
+
+        @foreach (var s in series)
+        {
+            var pointsString = string.Join(" ", s.Values.Select((v, i) => $"{X(i)},{Y(v)}"));
+            @Html.Raw($"<polyline fill=\"none\" stroke=\"{WebUtility.HtmlEncode(s.Colour)}\" stroke-width=\"2\" points=\"{pointsString}\" aria-hidden=\"true\" />")
+
+            @for (var i = 0; i < s.Values.Count; i++)
+            {
+                @Html.Raw(MarkerMarkup(s.Marker, double.Parse(X(i), CultureInfo.InvariantCulture), double.Parse(Y(s.Values[i]), CultureInfo.InvariantCulture), s.Colour, 6))
+            }
+        }
+    }
+</svg>
+
+<details class="govuk-details">
+    <summary class="govuk-details__summary">
+        <span class="govuk-details__summary-text">View @title.ToLowerInvariant() as a table</span>
+    </summary>
+    <div class="govuk-details__text">
+        <table class="govuk-table">
+            <caption class="govuk-table__caption govuk-table__caption--s">@title</caption>
+            <thead class="govuk-table__head">
+                <tr class="govuk-table__row">
+                    <th scope="col" class="govuk-table__header">@firstColumnHeader</th>
+                    @if (pointLabels is not null)
+                    {
+                        <th scope="col" class="govuk-table__header">Send</th>
+                    }
+                    @foreach (var s in series)
+                    {
+                        <th scope="col" class="govuk-table__header govuk-table__header--numeric">@s.Name</th>
+                    }
+                </tr>
+            </thead>
+            <tbody class="govuk-table__body">
+                @if (points.Count == 0 || series.Count == 0)
+                {
+                    var columnCount = 1 + (pointLabels is not null ? 1 : 0) + series.Count;
+                    <tr class="govuk-table__row">
+                        <td class="govuk-table__cell" colspan="@columnCount">@emptyMessage</td>
+                    </tr>
+                }
+                else
+                {
+                    @for (var i = 0; i < points.Count; i++)
+                    {
+                        var pointFormat = pointLabels is not null ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd";
+                        <tr class="govuk-table__row">
+                            <td class="govuk-table__cell">@points[i].ToString(pointFormat, CultureInfo.InvariantCulture)</td>
+                            @if (pointLabels is not null)
+                            {
+                                <td class="govuk-table__cell">@(i < pointLabels.Count ? pointLabels[i] : string.Empty)</td>
+                            }
+                            @foreach (var s in series)
+                            {
+                                var value = i < s.Values.Count ? s.Values[i] : 0;
+                                <td class="govuk-table__cell govuk-table__cell--numeric">@(value.ToString(valueFormat, CultureInfo.CurrentCulture) + valueSuffix)</td>
+                            }
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</details>

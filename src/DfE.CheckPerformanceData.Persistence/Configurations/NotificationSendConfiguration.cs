@@ -15,6 +15,7 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
         builder.Property(x => x.Kind).HasColumnName("kind").IsRequired().HasMaxLength(40);
         builder.Property(x => x.PageNodeId).HasColumnName("page_node_id");
         builder.Property(x => x.EmailTemplateVersionId).HasColumnName("email_template_version_id");
+        builder.Property(x => x.RuleKey).HasColumnName("rule_key").HasMaxLength(64);
         builder.Property(x => x.Subject).HasColumnName("subject").IsRequired().HasMaxLength(500);
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");

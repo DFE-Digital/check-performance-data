@@ -1,0 +1,36 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>
+/// Decides which pages offer "publish and notify", and with which template. Rules are read here for
+/// both the admin screens and the publish path itself — one small table, one class, rather than a
+/// separate resolver interface for what is fundamentally the same data.
+/// </summary>
+public interface INotificationRuleService
+{
+    Task<IReadOnlyList<NotificationRuleView>> GetAllAsync(CancellationToken ct = default);
+
+    Task<NotificationRuleView?> GetAsync(Guid id, CancellationToken ct = default);
+
+    Task<NotificationRuleSaveResult> CreateAsync(
+        NotificationRuleInput input, string? userId, CancellationToken ct = default);
+
+    Task<NotificationRuleSaveResult> UpdateAsync(
+        Guid id, NotificationRuleInput input, string? userId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Turning a rule off always succeeds. Turning it on re-runs the scope-conflict check and
+    /// returns the same error a save would; a broken template does not block turning on, it shows
+    /// red instead. A null <see cref="NotificationRuleSaveResult.Id"/> with no errors means not found.
+    /// </summary>
+    Task<NotificationRuleSaveResult> SetEnabledAsync(
+        Guid id, bool enabled, string? userId, CancellationToken ct = default);
+
+    Task<bool> DeleteAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>
+    /// The most specific enabled rule whose template exists, is published, and matches the
+    /// trigger, that covers <paramref name="pagePath"/>. Null when nothing does.
+    /// </summary>
+    Task<ResolvedNotificationRule?> ResolveForPagePublishAsync(
+        string pagePath, CancellationToken ct = default);
+}

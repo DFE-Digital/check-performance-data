@@ -19,6 +19,12 @@ public sealed class NotificationSend
     /// <summary>The template version actually rendered, so the audit survives a later reword.</summary>
     public Guid? EmailTemplateVersionId { get; set; }
 
+    /// <summary>
+    /// The rule that authorised this send, copied so the history survives the rule being edited or
+    /// deleted. Null for sends queued before rules existed.
+    /// </summary>
+    public string? RuleKey { get; set; }
+
     /// <summary>Copied at send time; the page may be renamed or deleted afterwards.</summary>
     public string Subject { get; set; } = string.Empty;
 

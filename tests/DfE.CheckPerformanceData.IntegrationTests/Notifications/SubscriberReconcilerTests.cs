@@ -319,16 +319,17 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
             row.OrganisationUrn = "100000";
             row.OrganisationLaestab = "9331111";
             row.OrganisationTypeId = "11";
+            row.Ukprn = "10009999";
             await seed.SaveChangesAsync();
         }
         await using var ctx = fixture.CreateContext();
 
-        // The organisation is one fact about the subscriber, not four independent ones: a later
+        // The organisation is one fact about the subscriber, not several independent ones: a later
         // sign-in with a full new snapshot replaces every field of it together.
         await Sut(ctx).ReconcileAsync(Identity() with
         {
             OrganisationName = "New School", OrganisationUrn = "200000",
-            OrganisationLaestab = "9339999", OrganisationTypeId = "28"
+            OrganisationLaestab = "9339999", OrganisationTypeId = "28", Ukprn = "20009999"
         });
 
         var row2 = await ctx.Subscribers.SingleAsync(s => s.Id == id);
@@ -336,6 +337,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal("200000", row2.OrganisationUrn);
         Assert.Equal("9339999", row2.OrganisationLaestab);
         Assert.Equal("28", row2.OrganisationTypeId);
+        Assert.Equal("20009999", row2.Ukprn);
     }
 
     [Fact]
@@ -352,17 +354,20 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
             row.OrganisationUrn = "100000";
             row.OrganisationLaestab = "9331111";
             row.OrganisationTypeId = "11";
+            row.Ukprn = "10001234";
             await seed.SaveChangesAsync();
         }
         await using var ctx = fixture.CreateContext();
 
         // Claims enrichment emits organisation_urn and organisation_laestab as empty strings for an
-        // organisation with neither, and leaves organisation_type_id off the identity entirely, so
-        // both forms of "the org has none" are exercised here.
+        // organisation with neither, and leaves organisation_type_id and ukprn off the identity
+        // entirely, so both forms of "the org has none" are exercised here. UKPRN is one of the
+        // organisation's own claims, not a fact independent of it — a move to an organisation with
+        // no UKPRN must clear a stale one from a previous organisation, exactly like the other three.
         await Sut(ctx).ReconcileAsync(Identity() with
         {
             OrganisationName = string.Empty, OrganisationUrn = string.Empty,
-            OrganisationLaestab = null, OrganisationTypeId = null
+            OrganisationLaestab = null, OrganisationTypeId = null, Ukprn = null
         });
 
         var row2 = await ctx.Subscribers.SingleAsync(s => s.Id == id);
@@ -370,5 +375,6 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.Null(row2.OrganisationUrn);
         Assert.Null(row2.OrganisationLaestab);
         Assert.Null(row2.OrganisationTypeId);
+        Assert.Null(row2.Ukprn);
     }
 }

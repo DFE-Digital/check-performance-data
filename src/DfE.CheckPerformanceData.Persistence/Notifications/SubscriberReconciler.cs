@@ -117,17 +117,20 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
     {
         subscriber.EmailNormalised = email;
         subscriber.DisplayName = identity.DisplayName ?? subscriber.DisplayName;
-        subscriber.Ukprn = identity.Ukprn ?? subscriber.Ukprn;
 
-        // The organisation is one fact about the subscriber, not four independent ones: every
-        // sign-in replaces the whole snapshot with what the identity provider says now, rather than
-        // keeping each field's old value when its claim happens to be blank. Someone who moved from
-        // a school to a trust with no URN must be filed under the trust, not left with the school's
-        // URN and LA attached to a new name.
+        // The organisation is one fact about the subscriber, not several independent ones: every
+        // sign-in replaces the whole snapshot — name, URN, LA, type and UKPRN together — with what
+        // the identity provider says now, rather than keeping each field's old value when its claim
+        // happens to be blank. Someone who moved from a school to a trust with no URN or UKPRN must
+        // be filed under the trust, not left with the school's URN, LA and UKPRN attached to a new
+        // name. Only a fully successful claims enrichment reaches here (see ReconcileAsync's caller):
+        // a failed or partial enrichment aborts the sign-in before reconciliation, so a blank field
+        // means the organisation genuinely has none, not that the claim was unavailable.
         subscriber.OrganisationName = Blank(identity.OrganisationName);
         subscriber.OrganisationUrn = Blank(identity.OrganisationUrn);
         subscriber.OrganisationLaestab = NormaliseLaestab(identity.OrganisationLaestab);
         subscriber.OrganisationTypeId = Blank(identity.OrganisationTypeId);
+        subscriber.Ukprn = Blank(identity.Ukprn);
         subscriber.LastSeenAtUtc = DateTime.UtcNow;
 
         // Signing in proves the address as well as any confirmation click would, so a row that was

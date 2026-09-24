@@ -298,6 +298,36 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task GetPreferences_ForASuppressedSubscriber_ReportsSuppression()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), pageId);
+        await ctx.Subscribers.Where(s => s.UserSub == _userSub)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow));
+
+        var preferences = await sut.GetPreferencesAsync(_userSub);
+
+        Assert.True(preferences.IsSuppressed);
+        Assert.NotNull(preferences.SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task GetPreferences_ForAMailableSubscriber_IsNotSuppressed()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), pageId);
+
+        var preferences = await sut.GetPreferencesAsync(_userSub);
+
+        Assert.False(preferences.IsSuppressed);
+        Assert.Null(preferences.SuppressedAtUtc);
+    }
+
+    [Fact]
     public async Task GetPreferences_StillListsAPageAnEditorHasSinceDeleted()
     {
         // Otherwise the person keeps a subscription they cannot see and cannot cancel.

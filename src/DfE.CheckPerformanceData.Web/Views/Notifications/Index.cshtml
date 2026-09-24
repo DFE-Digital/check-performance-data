@@ -20,6 +20,19 @@
 <div class="govuk-grid-row">
     <div class="govuk-grid-column-two-thirds">
         <h1 class="govuk-heading-xl">Your email notifications</h1>
+
+        @if (Model.Preferences.IsSuppressed)
+        {
+            <div class="govuk-warning-text">
+                <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+                <strong class="govuk-warning-text__text">
+                    <span class="govuk-visually-hidden">Warning</span>
+                    We could not deliver email to @Model.Email. Your email notifications are paused.
+                    <a href="/contact" class="govuk-link">Contact us</a> if your email address is working again.
+                </strong>
+            </div>
+        }
+
         <p class="govuk-body">
             These go to <strong>@Model.Email</strong>.
         </p>

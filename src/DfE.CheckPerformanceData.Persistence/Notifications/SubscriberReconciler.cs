@@ -193,6 +193,15 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             survivor.SuppressionReason = absorbed.SuppressionReason;
         }
 
+        // The later boundary wins, whichever side it came from — it is the more recent evidence
+        // that an admin vouched for the address, and the earlier one is a rule that no longer
+        // reflects the current mailbox.
+        if (absorbed.SuppressionClearedAtUtc is { } absorbedCleared
+            && (survivor.SuppressionClearedAtUtc is null || absorbedCleared > survivor.SuppressionClearedAtUtc))
+        {
+            survivor.SuppressionClearedAtUtc = absorbedCleared;
+        }
+
         _dbContext.Subscribers.Remove(absorbed);
 
         _logger.LogInformation(

@@ -47,7 +47,8 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Ukprn = "10001234"
     };
 
-    private async Task<Guid> AnonymousAsync(bool confirmed = true, bool suppressed = false)
+    private async Task<Guid> AnonymousAsync(
+        bool confirmed = true, bool suppressed = false, DateTime? suppressionClearedAtUtc = null)
     {
         var id = Guid.NewGuid();
         await using var ctx = fixture.CreateContext();
@@ -57,20 +58,22 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
             ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
             SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
             SuppressionReason = suppressed ? "HardBounce" : null,
+            SuppressionClearedAtUtc = suppressionClearedAtUtc,
             CreatedAtUtc = DateTime.UtcNow
         });
         await ctx.SaveChangesAsync();
         return id;
     }
 
-    private async Task<Guid> SignedInAsync(string? sub = null)
+    private async Task<Guid> SignedInAsync(string? sub = null, DateTime? suppressionClearedAtUtc = null)
     {
         var id = Guid.NewGuid();
         await using var ctx = fixture.CreateContext();
         ctx.Subscribers.Add(new Subscriber
         {
             Id = id, UserSub = sub ?? _sub, EmailNormalised = _email, Origin = "SignedIn",
-            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            SuppressionClearedAtUtc = suppressionClearedAtUtc
         });
         await ctx.SaveChangesAsync();
         return id;
@@ -233,6 +236,28 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         var survivor = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == _email);
         Assert.NotNull(survivor.SuppressedAtUtc);
         Assert.Equal("HardBounce", survivor.SuppressionReason);
+    }
+
+    [Fact]
+    public async Task Merge_KeepsTheLaterSuppressionClearedAt()
+    {
+        var signedInId = await SignedInAsync(suppressionClearedAtUtc: DateTime.UtcNow.AddDays(-5));
+        var anonymousId = await AnonymousAsync(suppressionClearedAtUtc: DateTime.UtcNow.AddDays(-1));
+
+        // Read back what was actually stored (Postgres rounds to microseconds) rather than compare
+        // against the in-memory value written above.
+        DateTime expectedLater;
+        await using (var check = fixture.CreateContext())
+        {
+            expectedLater = (await check.Subscribers.SingleAsync(s => s.Id == anonymousId)).SuppressionClearedAtUtc!.Value;
+            _ = signedInId;
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        var survivor = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == _email);
+        Assert.Equal(expectedLater, survivor.SuppressionClearedAtUtc);
     }
 
     // ── Case 4 — two accounts are two accounts ──────────────────────────────

@@ -178,6 +178,31 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Empty(_mailer.ReceivedCalls());
     }
 
+    [Fact]
+    public async Task Request_ForASuppressedAddress_SendsNoConfirmation_ButIsAccepted()
+    {
+        var address = NewAddress();
+        await using (var seedCtx = fixture.CreateContext())
+        {
+            seedCtx.Subscribers.Add(new Subscriber
+            {
+                Id = Guid.NewGuid(), UserSub = null, EmailNormalised = address, Origin = "Anonymous",
+                CreatedAtUtc = DateTime.UtcNow, SuppressedAtUtc = DateTime.UtcNow,
+                SuppressionReason = "permanent-failure"
+            });
+            await seedCtx.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestAsync(address, _listKey, "client-1");
+
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.SubscriberTokens.AnyAsync(
+            t => t.Subscriber.EmailNormalised == address));
+    }
+
     [Theory]
     [InlineData("not-an-address")]
     [InlineData("missing@tld")]

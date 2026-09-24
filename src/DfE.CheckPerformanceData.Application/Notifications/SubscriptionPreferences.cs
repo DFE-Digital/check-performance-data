@@ -8,6 +8,11 @@ public sealed record SubscriptionPreferences
 
     /// <summary>False when this person has no subscriber row at all — the common case.</summary>
     public required bool HasAnySubscription { get; init; }
+
+    /// <summary>Set when this person's address is suppressed — nothing is being sent to it.</summary>
+    public DateTime? SuppressedAtUtc { get; init; }
+
+    public bool IsSuppressed => SuppressedAtUtc is not null;
 }
 
 public sealed record FollowedPage(Guid PageNodeId, string Title, string Path, DateTime SinceUtc);

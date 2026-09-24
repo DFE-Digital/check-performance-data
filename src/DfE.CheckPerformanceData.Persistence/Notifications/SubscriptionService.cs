@@ -112,10 +112,12 @@ public sealed class SubscriptionService : ISubscriptionService
 
         var found = await _dbContext.Subscribers
             .Where(s => s.UserSub == userSub)
-            .Select(s => (Guid?)s.Id)
+            .Select(s => new { s.Id, s.SuppressedAtUtc })
             .SingleOrDefaultAsync(cancellationToken);
 
-        if (found is not { } subscriberId) return empty;
+        if (found is null) return empty;
+
+        var subscriberId = found.Id;
 
         // Two queries rather than a join, deliberately. The page side needs IgnoreQueryFilters —
         // a page an editor has since deleted must still be listed, or the person keeps a
@@ -163,7 +165,8 @@ public sealed class SubscriptionService : ISubscriptionService
         {
             Pages = pages,
             Lists = lists,
-            HasAnySubscription = pages.Count > 0 || lists.Count > 0
+            HasAnySubscription = pages.Count > 0 || lists.Count > 0,
+            SuppressedAtUtc = found.SuppressedAtUtc
         };
     }
 

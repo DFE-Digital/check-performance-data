@@ -70,6 +70,24 @@ public class NotificationsControllerTests
     }
 
     [Fact]
+    public async Task Index_PassesSuppressionToTheView()
+    {
+        var suppressedAt = DateTime.UtcNow;
+        _subscriptions.GetPreferencesAsync(UserSub, Arg.Any<CancellationToken>())
+            .Returns(new SubscriptionPreferences
+            {
+                Pages = [], Lists = [], HasAnySubscription = false, SuppressedAtUtc = suppressedAt
+            });
+
+        var result = await Sut().Index(CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<NotificationPreferencesViewModel>(view.Model);
+        Assert.True(model.Preferences.IsSuppressed);
+        Assert.Equal(suppressedAt, model.Preferences.SuppressedAtUtc);
+    }
+
+    [Fact]
     public async Task EveryAction_PassesTheCallersOwnSubject_NeverAValueFromTheRequest()
     {
         // There is no parameter on any of these actions that names a subscriber, so there is nothing

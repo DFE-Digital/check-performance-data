@@ -2424,6 +2424,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex("SubscriberId", "OccurredAtUtc")
                         .HasDatabaseName("ix_subscription_events_subscriber_occurred");
 
+                    b.HasIndex("SubscriberId", "PageNodeId", "OccurredAtUtc")
+                        .HasDatabaseName("ix_subscription_events_removed_page_lookup")
+                        .HasFilter("kind = 'Removed' AND target = 'Page'");
+
                     b.ToTable("subscription_events", (string)null);
                 });
 

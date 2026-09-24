@@ -280,7 +280,19 @@ public sealed class NotificationStatsService : INotificationStatsService
     {
         var now = _timeProvider.GetUtcNow().UtcDateTime;
 
+        // The `limit` most recent sends are chosen first, in their own cheap indexed scan, before
+        // ever touching notification_send_recipients — a window can hold far more sends than
+        // `limit`, and running the per-recipient correlated EXISTS below against every one of them
+        // (rather than only the sends actually returned) is what made this read miss its budget on
+        // a quarter-million-row corpus.
         const string sql = """
+            WITH windowed_sends AS (
+                SELECT id, created_at_utc, subject, page_node_id
+                FROM notification_sends
+                WHERE created_at_utc >= @from AND created_at_utc < @to
+                ORDER BY created_at_utc DESC
+                LIMIT @limit
+            )
             SELECT s.id, s.created_at_utc, s.subject,
                    count(*) FILTER (WHERE r.status = 'Sent')::int AS recipients,
                    count(*) FILTER (WHERE r.status = 'Sent' AND EXISTS (
@@ -290,12 +302,10 @@ public sealed class NotificationStatsService : INotificationStatsService
                          AND e.target = 'Page' AND e.page_node_id = s.page_node_id
                          AND e.occurred_at_utc >= r.sent_at_utc
                          AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed
-            FROM notification_sends s
+            FROM windowed_sends s
             JOIN notification_send_recipients r ON r.notification_send_id = s.id
-            WHERE s.created_at_utc >= @from AND s.created_at_utc < @to
             GROUP BY s.id, s.created_at_utc, s.subject
             ORDER BY s.created_at_utc DESC
-            LIMIT @limit
             """;
 
         var rows = new List<SendUnsubscribeRate>();

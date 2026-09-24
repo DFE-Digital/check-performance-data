@@ -1,4 +1,3 @@
-using System.Net.Mail;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -42,7 +41,7 @@ public sealed class OpenSignupService : IOpenSignupService
     public async Task<OpenSignupOutcome> RequestAsync(
         string email, string listKey, string clientKey, CancellationToken cancellationToken = default)
     {
-        if (!TryNormaliseEmail(email, out var normalised))
+        if (!EmailAddressNormaliser.TryNormalise(email, out var normalised))
             return OpenSignupOutcome.InvalidAddress;
 
         var list = await FindActiveListAsync(listKey, cancellationToken);
@@ -206,28 +205,4 @@ public sealed class OpenSignupService : IOpenSignupService
     }
 
     private static string BuildConfirmUrl(string token) => $"/notifications/confirm/{token}";
-
-    // Deliberately permissive. The authoritative test of an address is whether the confirmation
-    // email arrives, and a stricter pattern only ever rejects real addresses — so this rules out
-    // obvious rubbish and leaves the rest to the round trip.
-    private static bool TryNormaliseEmail(string? email, out string normalised)
-    {
-        normalised = string.Empty;
-        if (string.IsNullOrWhiteSpace(email)) return false;
-
-        var trimmed = email.Trim();
-        if (trimmed.Length > 320) return false;
-
-        try
-        {
-            var parsed = new MailAddress(trimmed);
-            if (!parsed.Host.Contains('.')) return false;
-            normalised = parsed.Address.ToLowerInvariant();
-            return true;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-    }
 }

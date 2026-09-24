@@ -1,10 +1,41 @@
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 using NSubstitute;
+using Notify.Client;
 using Notify.Interfaces;
 using Notify.Models.Responses;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notify;
+
+// A bare IHttpClient, so NotifyEmailClient can wrap the SDK's real NotificationClient rather than a
+// test double of IAsyncNotificationClient. That is the only way to exercise the raw-JSON preview
+// path (NotifyEmailClient.cs), which production always takes and which GenerateTemplatePreviewAsync
+// never runs through — it goes via NotificationClient's own BaseClient.POST.
+file sealed class StubHttpClient : IHttpClient
+{
+    public HttpRequestMessage? Request;
+    public string? RequestBody;
+    public string ResponseBody = "{}";
+
+    public Uri? BaseAddress { get; set; }
+    public void SetClientBaseAddress() { }
+    public void AddContentHeader(string header) { }
+    public void AddUserAgent(string userAgent) { }
+    public void Dispose() { }
+
+    public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request)
+    {
+        Request = request;
+        RequestBody = request.Content is null ? null : await request.Content.ReadAsStringAsync();
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(ResponseBody, Encoding.UTF8, "application/json")
+        };
+    }
+}
 
 // NotifyEmailClient is the single chokepoint between this service and the GOV.UK Notify SDK.
 // Everything the SDK offers beyond (address, template, personalisation) was unreachable before, so
@@ -154,6 +185,33 @@ public class NotifyEmailClientTests
         Assert.Equal("Rendered subject", result.Subject);
         Assert.Equal("Rendered body", result.Body);
         Assert.Null(result.Html);
+    }
+
+    [Fact]
+    public async Task Preview_WithTheRealSdkClient_PostsToTheTemplatePreviewEndpoint_AndParsesHtml()
+    {
+        // Production always wraps the SDK's concrete NotificationClient, never a bare
+        // IAsyncNotificationClient double, so this is the branch that actually runs against GOV.UK
+        // Notify — and the only one of these tests with no live key to check it against.
+        var http = new StubHttpClient
+        {
+            ResponseBody = "{\"id\":\"11111111-1111-1111-1111-111111111111\",\"body\":\"Rendered body\"," +
+                           "\"subject\":\"Rendered subject\",\"html\":\"<p>x</p>\"}"
+        };
+        var apiKey = $"test-{Guid.NewGuid():D}-{Guid.NewGuid():D}";
+        var sut = new NotifyEmailClient(new NotificationClient(http, apiKey));
+
+        var result = await sut.GeneratePreviewAsync(
+            "template-abc", new Dictionary<string, object> { ["subject"] = "Hello" });
+
+        Assert.Equal(HttpMethod.Post, http.Request!.Method);
+        Assert.EndsWith("v2/template/template-abc/preview", http.Request.RequestUri!.ToString());
+        Assert.Equal(
+            "{\"personalisation\":{\"subject\":\"Hello\"}}",
+            http.RequestBody);
+        Assert.Equal("Rendered subject", result.Subject);
+        Assert.Equal("Rendered body", result.Body);
+        Assert.Equal("<p>x</p>", result.Html);
     }
 
     [Fact]

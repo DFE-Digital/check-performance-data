@@ -52,10 +52,21 @@ public sealed class HmacRecipientHasherTests
     [Fact]
     public void Unset_InDevelopment_IsAvailable_UsingFallback()
     {
-        var sut = Sut(null, new NotificationHostEnvironment("Development", true));
+        var sut = Sut(null, new NotificationHostEnvironment("Development", true, true));
 
         Assert.True(sut.IsAvailable);
         Assert.NotNull(sut.Hash("jane@example.com"));
+    }
+
+    [Fact]
+    public void Unset_InDevelopmentWithoutLocalDevTools_IsUnavailable()
+    {
+        // Deployed DEV runs ASPNETCORE_ENVIRONMENT=Development but does not set Dev:ToolsEnabled, so
+        // the fallback key — committed to a public repo — must not be live there.
+        var sut = Sut(null, new NotificationHostEnvironment("Development", true, false));
+
+        Assert.False(sut.IsAvailable);
+        Assert.Null(sut.Hash("jane@example.com"));
     }
 
     [Fact]

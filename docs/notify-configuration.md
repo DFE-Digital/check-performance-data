@@ -40,6 +40,21 @@ service. `Notify:ServiceLabel` is display-only: it is never passed to Notify or 
 only shown on the notification admin screens so an operator can tell which Notify service is
 configured.
 
+## Test-send recipient hashing
+
+Sending a test of an email template to a typed address is audited by a keyed hash of that address,
+never the address itself. The key lives in `NotificationAbuse:RecipientHashKey`:
+
+| Setting | Where it lives | Required on the real path |
+|---|---|---|
+| `NotificationAbuse:RecipientHashKey` | Key Vault → Secret per environment | Yes, in every deployed environment, including DEV |
+
+Without a configured key, sending a test to a typed address is refused — "send to me" is unaffected,
+because the acting administrator's own account already identifies that recipient. A committed
+fallback key exists only for a local development host running with `Dev:ToolsEnabled` set; it is
+never used in any deployed environment, DEV included, so DEV needs its own real key like every other
+environment.
+
 ## The generic template
 
 GOV.UK Notify has no API for creating or editing templates, so the one template this module sends

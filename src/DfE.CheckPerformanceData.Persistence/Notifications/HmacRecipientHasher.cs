@@ -10,13 +10,16 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // of a recipient be reversed, which defeats the point of hashing it in the first place. The key is
 // a deployment secret so the hash cannot be recomputed without it.
 //
-// Outside Development, an unset key means typed-address sends are refused rather than silently
+// Without a configured key, an unset key means typed-address sends are refused rather than silently
 // falling back to something reversible — "send to me" still works, because the admin's own user id
-// already identifies that recipient without needing a hash at all.
+// already identifies that recipient without needing a hash at all. The one exception is a local
+// development host (see AllowsDevelopmentHashKey below), which needs no setup of its own.
 public sealed class HmacRecipientHasher : IRecipientHasher
 {
-    // Fixed and committed to the repo on purpose: it exists only so local development needs no
-    // setup, and it is never used outside Development (see IsAvailable below).
+    // Fixed and committed to the repo on purpose: it exists only so local development tooling needs
+    // no setup, and it is never used unless AllowsDevelopmentHashKey says this host is one (see
+    // IsAvailable below) — deployed DEV runs Development without that flag, so this key is never
+    // live there.
     private const string DevelopmentOnlyFallbackKey = "cpd-local-development-only-recipient-hash-key";
 
     private static int _loggedUnavailableOnce;
@@ -37,7 +40,7 @@ public sealed class HmacRecipientHasher : IRecipientHasher
             IsAvailable = true;
             _keyBytes = Encoding.UTF8.GetBytes(configured);
         }
-        else if (environment.IsDevelopment)
+        else if (environment.AllowsDevelopmentHashKey)
         {
             IsAvailable = true;
             _keyBytes = Encoding.UTF8.GetBytes(DevelopmentOnlyFallbackKey);

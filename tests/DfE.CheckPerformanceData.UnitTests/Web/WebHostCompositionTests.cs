@@ -43,6 +43,22 @@ public sealed class WebHostCompositionTests
     }
 
     [Fact]
+    public void AddCpdWebHostServices_DevelopmentWithoutDevToolsEnabled_TheHashKeyFallbackIsUnavailable()
+    {
+        // This host builds with EnvironmentName = Development (see BuildWebHost) and the synthetic
+        // config below sets no Dev:ToolsEnabled — the same shape as deployed DEV, which runs
+        // Development but does not set that flag. The committed fallback hash key must not be live
+        // there.
+        using var app = BuildWebHost();
+
+        using var scope = app.Services.CreateScope();
+        var environment = scope.ServiceProvider.GetRequiredService<NotificationHostEnvironment>();
+
+        Assert.True(environment.IsDevelopment);
+        Assert.False(environment.AllowsDevelopmentHashKey);
+    }
+
+    [Fact]
     public void AddCpdWebHostServices_EveryHostedServiceResolves()
     {
         using var app = BuildWebHost();

@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Application.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -28,7 +29,15 @@ public static class NotificationExtensions
         services.AddSingleton(sp =>
         {
             var environment = sp.GetRequiredService<IHostEnvironment>();
-            return new NotificationHostEnvironment(environment.EnvironmentName, environment.IsDevelopment());
+
+            // Deployed DEV runs ASPNETCORE_ENVIRONMENT=Development but does not set
+            // Dev:ToolsEnabled, so the committed fallback hash key (see HmacRecipientHasher) must
+            // only be live for a local development host, not everywhere IsDevelopment is true.
+            var allowsDevelopmentHashKey =
+                environment.IsDevelopment() && configuration.GetValue<bool>(SettingKeys.DevToolsEnabled);
+
+            return new NotificationHostEnvironment(
+                environment.EnvironmentName, environment.IsDevelopment(), allowsDevelopmentHashKey);
         });
         services.AddScoped<IRecipientHasher, DfE.CheckPerformanceData.Persistence.Notifications.HmacRecipientHasher>();
         services.AddScoped<ITemplateTestSendService, DfE.CheckPerformanceData.Persistence.Notifications.TemplateTestSendService>();

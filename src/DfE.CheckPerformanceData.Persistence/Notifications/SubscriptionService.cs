@@ -112,7 +112,7 @@ public sealed class SubscriptionService : ISubscriptionService
 
         var found = await _dbContext.Subscribers
             .Where(s => s.UserSub == userSub)
-            .Select(s => new { s.Id, s.SuppressedAtUtc })
+            .Select(s => new { s.Id, s.SuppressedAtUtc, s.EmailNormalised })
             .SingleOrDefaultAsync(cancellationToken);
 
         if (found is null) return empty;
@@ -166,7 +166,8 @@ public sealed class SubscriptionService : ISubscriptionService
             Pages = pages,
             Lists = lists,
             HasAnySubscription = pages.Count > 0 || lists.Count > 0,
-            SuppressedAtUtc = found.SuppressedAtUtc
+            SuppressedAtUtc = found.SuppressedAtUtc,
+            SuppressedEmail = found.SuppressedAtUtc is null ? null : found.EmailNormalised
         };
     }
 

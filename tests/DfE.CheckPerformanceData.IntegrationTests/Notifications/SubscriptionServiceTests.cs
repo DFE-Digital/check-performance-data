@@ -314,6 +314,28 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task GetPreferences_ForASuppressedSubscriber_ReportsTheStoredAddress()
+    {
+        // The row's own address, not whatever the caller's current claims say — the two can differ
+        // once a sign-in has moved the address on, and the warning must name the one that actually
+        // bounced.
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), pageId);
+
+        var changedAddress = $"changed-{Guid.NewGuid():N}@school.test";
+        await ctx.Subscribers.Where(s => s.UserSub == _userSub)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow)
+                .SetProperty(s => s.EmailNormalised, changedAddress));
+
+        var preferences = await sut.GetPreferencesAsync(_userSub);
+
+        Assert.Equal(changedAddress, preferences.SuppressedEmail);
+    }
+
+    [Fact]
     public async Task GetPreferences_ForAMailableSubscriber_IsNotSuppressed()
     {
         var pageId = await SeedPageAsync();

@@ -12,6 +12,14 @@ public sealed record SubscriptionPreferences
     /// <summary>Set when this person's address is suppressed — nothing is being sent to it.</summary>
     public DateTime? SuppressedAtUtc { get; init; }
 
+    /// <summary>
+    /// The stored address the suppression actually applies to. Not necessarily the same address the
+    /// caller's current claims report — a sign-in can move a person onto a new address after their
+    /// old one was suppressed, and the warning must name the one that bounced, not the one they use
+    /// now.
+    /// </summary>
+    public string? SuppressedEmail { get; init; }
+
     public bool IsSuppressed => SuppressedAtUtc is not null;
 }
 

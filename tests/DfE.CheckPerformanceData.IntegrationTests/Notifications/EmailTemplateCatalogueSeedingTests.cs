@@ -77,6 +77,28 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
     }
 
     [Fact]
+    public async Task EnsureSystemTemplates_TwoCallersRacingOnTheSameKey_InsertOnlyOneRow()
+    {
+        // The shape of a fresh environment with more than one replica starting at once: two
+        // callers, each on their own DbContext (their own connection), both see no existing row
+        // and both try to insert. The unique index on Key must turn the loser into a no-op rather
+        // than an unhandled exception.
+        var key = UniqueKey("race");
+        var templates = new[] { SystemTemplate(key) };
+
+        await using var ctx1 = fixture.CreateContext();
+        await using var ctx2 = fixture.CreateContext();
+
+        await Task.WhenAll(
+            new EmailTemplateService(ctx1).EnsureSystemTemplatesAsync(templates),
+            new EmailTemplateService(ctx2).EnsureSystemTemplatesAsync(templates));
+
+        await using var verify = fixture.CreateContext();
+        var count = await verify.EmailTemplates.CountAsync(t => t.Key == key);
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
     public async Task EnsureSystemTemplates_NeverTouchesAnExistingTemplate()
     {
         await using var ctx = fixture.CreateContext();

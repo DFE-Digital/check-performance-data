@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
@@ -322,7 +323,25 @@ public sealed class EmailTemplateService : IEmailTemplateService
             created++;
         }
 
-        if (created > 0) await _dbContext.SaveChangesAsync(cancellationToken);
+        if (created == 0) return 0;
+
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation
+        })
+        {
+            // Another replica starting at the same time inserted the same key first — the unique
+            // index caught it. The tracked-but-unsaved entries would otherwise poison every later
+            // SaveChangesAsync on this (startup-only, short-lived) context, so they are dropped
+            // rather than retried: whichever replica won already did the seeding this call wanted.
+            _dbContext.ChangeTracker.Clear();
+            return 0;
+        }
+
         return created;
     }
 

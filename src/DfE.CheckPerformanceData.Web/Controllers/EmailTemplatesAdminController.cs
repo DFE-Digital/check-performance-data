@@ -212,14 +212,17 @@ public sealed class EmailTemplatesAdminController(
             return View("Edit", await BuildEditViewModelAsync(detail, cancellationToken, form, errors));
         }
 
-        if (detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body))
+        var saved = detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body);
+        if (saved)
         {
             await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
         }
 
         if (andThen is not null) return await andThen();
 
-        TempData[ResultBannerKey] = "Draft saved.";
+        // Saying "Draft saved." when there was neither an existing draft nor any change to make one
+        // from sends an administrator to look for a draft that was never created.
+        TempData[ResultBannerKey] = saved ? "Draft saved." : "There are no changes to save.";
         return Redirect($"/admin/notifications/templates/{id}");
     }
 

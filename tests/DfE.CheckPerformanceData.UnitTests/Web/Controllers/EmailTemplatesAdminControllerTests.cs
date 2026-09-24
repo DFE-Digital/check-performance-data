@@ -327,6 +327,25 @@ public sealed class EmailTemplatesAdminControllerTests
     }
 
     [Fact]
+    public async Task Save_WithNoDraftAndTheSameText_SaysThereAreNoChanges()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail
+            {
+                Summary = Summary(id, published: 1), Draft = null, Published = Published(subject: "S", body: "B")
+            });
+
+        var sut = Sut();
+        var result = await sut.Save(id, new EmailTemplateEditForm { Subject = "S", Body = "B" }, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        // "Draft saved." with no draft anywhere sends an administrator to a version history where
+        // nothing new exists.
+        Assert.Equal("There are no changes to save.", sut.TempData["EmailTemplateResult"]);
+    }
+
+    [Fact]
     public async Task Publish_WithNoChanges_DoesNotSave_AndSaysNothingToPublish()
     {
         var id = Guid.NewGuid();

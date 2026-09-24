@@ -80,6 +80,25 @@ public sealed class MailingListAdminControllerTests
         Assert.All(routes, r => Assert.StartsWith("/admin/notifications/lists", r));
     }
 
+    // Every action's "key" parameter must bind strictly from the route, never from the request
+    // body. Without [FromRoute], ASP.NET's default value-provider order lets a posted form field
+    // named "Key" (case-insensitive) win over the route segment — Update posts exactly such a
+    // field, so a plain `string key` parameter there silently binds to whatever was typed into
+    // the form rather than the list in the URL, turning a rejected key-tamper attempt into a 404
+    // instead of an error. Caught live, not by a unit test that calls the action directly and so
+    // never exercises real model binding.
+    [Fact]
+    public void EveryKeyParameter_BindsOnlyFromTheRoute()
+    {
+        var keyParameters = typeof(MailingListAdminController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .SelectMany(m => m.GetParameters())
+            .Where(p => p.Name == "key");
+
+        Assert.NotEmpty(keyParameters);
+        Assert.All(keyParameters, p => Assert.NotNull(p.GetCustomAttribute<FromRouteAttribute>()));
+    }
+
     [Fact]
     public void EveryPostAction_ValidatesTheAntiforgeryToken()
     {
@@ -312,6 +331,9 @@ public sealed class MailingListAdminControllerTests
         var result = await Build().ConfirmClose("ks4", CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
+        // The action is ConfirmClose but the view file is Close.cshtml — pin the explicit name so
+        // this can't regress to MVC's by-convention "ConfirmClose.cshtml", which does not exist.
+        Assert.Equal("Close", view.ViewName);
         var model = Assert.IsType<MailingListCloseViewModel>(view.Model);
         Assert.Equal(7, model.TotalMembers);
     }

@@ -75,7 +75,7 @@ public sealed class MailingListAdminController(
     [HttpGet("/admin/notifications/lists/{key}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Detail(
-        string key, [FromQuery] MailingListFilterQuery query, CancellationToken cancellationToken)
+        [FromRoute] string key, [FromQuery] MailingListFilterQuery query, CancellationToken cancellationToken)
     {
         ViewData["AdminWide"] = true;
 
@@ -118,7 +118,7 @@ public sealed class MailingListAdminController(
     }
 
     [HttpGet("/admin/notifications/lists/{key}/edit")]
-    public async Task<IActionResult> Edit(string key, CancellationToken cancellationToken)
+    public async Task<IActionResult> Edit([FromRoute] string key, CancellationToken cancellationToken)
     {
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
@@ -131,7 +131,7 @@ public sealed class MailingListAdminController(
 
     [HttpPost("/admin/notifications/lists/{key}/edit")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Update(string key, MailingListFormViewModel form, CancellationToken cancellationToken)
+    public async Task<IActionResult> Update([FromRoute] string key, MailingListFormViewModel form, CancellationToken cancellationToken)
     {
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
@@ -160,13 +160,15 @@ public sealed class MailingListAdminController(
     }
 
     [HttpGet("/admin/notifications/lists/{key}/close")]
-    public async Task<IActionResult> ConfirmClose(string key, CancellationToken cancellationToken)
+    public async Task<IActionResult> ConfirmClose([FromRoute] string key, CancellationToken cancellationToken)
     {
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
         if (!summary.IsActive) return Redirect($"/admin/notifications/lists/{summary.Key}");
 
-        return View(new MailingListCloseViewModel
+        // The view file is Close.cshtml — MVC's convention would otherwise look for
+        // ConfirmClose.cshtml, which does not exist, and 500 with "view not found".
+        return View("Close", new MailingListCloseViewModel
         {
             Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers
         });
@@ -174,7 +176,7 @@ public sealed class MailingListAdminController(
 
     [HttpPost("/admin/notifications/lists/{key}/close")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Close(string key, CancellationToken cancellationToken)
+    public async Task<IActionResult> Close([FromRoute] string key, CancellationToken cancellationToken)
     {
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
@@ -186,7 +188,7 @@ public sealed class MailingListAdminController(
 
     [HttpPost("/admin/notifications/lists/{key}/reopen")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Reopen(string key, CancellationToken cancellationToken)
+    public async Task<IActionResult> Reopen([FromRoute] string key, CancellationToken cancellationToken)
     {
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
@@ -200,7 +202,7 @@ public sealed class MailingListAdminController(
     [RequireAdminSection(AdminNavKeys.MailingListExport)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Export(
-        string key, [FromQuery] MailingListFilterQuery query, CancellationToken cancellationToken)
+        [FromRoute] string key, [FromQuery] MailingListFilterQuery query, CancellationToken cancellationToken)
     {
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();

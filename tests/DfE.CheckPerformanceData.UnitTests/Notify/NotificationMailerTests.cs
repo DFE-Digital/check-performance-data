@@ -247,7 +247,7 @@ public sealed class NotificationMailerTests
         Assert.True(result);
     }
 
-    // --- AC-T6 / AC-T7: what SendRenderedAsync tells Notify to sanitise, and what it logs back ---
+    // --- What SendRenderedAsync tells Notify to sanitise, and what it logs back ---
 
     [Fact]
     public async Task SendRendered_AsksNotifyToSanitiseTheSubjectOnly()

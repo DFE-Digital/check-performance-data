@@ -54,8 +54,8 @@ public sealed class EmailTemplateViewSourceTests
     {
         var view = ReadView("Versions.cshtml");
 
-        // Accessibility precedent (Zoonou issue 8 fix on main): each action link lives in its own
-        // <td>, not stacked inside a single actions cell.
+        // Each action link lives in its own <td>, not stacked inside a single actions cell — a
+        // screen reader announces each link's cell separately instead of running them together.
         var previewCellIndex = view.IndexOf("Preview</a>", StringComparison.Ordinal);
         var editCellIndex = view.IndexOf("Edit</a>", StringComparison.Ordinal);
         Assert.True(previewCellIndex > 0);

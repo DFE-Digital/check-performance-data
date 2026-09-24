@@ -64,7 +64,7 @@ public sealed class EmailTemplatesAdminControllerTests
         MinorVersion = minorVersion, CreatedAtUtc = DateTime.UtcNow, CreatedBy = "admin"
     };
 
-    // ── Gating (AC-Z2/Z3) ──────────────────────────────────────────────────
+    // ── Gating: class key and AND-composed publish key ──────────────────────
 
     [Fact]
     public void TheControllerIsGatedOnTheTemplatesKey()

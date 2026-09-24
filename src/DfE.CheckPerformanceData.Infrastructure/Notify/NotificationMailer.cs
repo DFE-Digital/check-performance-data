@@ -35,9 +35,9 @@ public sealed class NotificationMailer : INotificationMailer
         string email, string listName, string confirmUrl, CancellationToken cancellationToken = default)
     {
         // The CMS template, once an administrator has published it, is what actually gets sent —
-        // this migrates issue 4's confirmation email out of hard-coded text and into the admin area.
-        // Falls back to the interim template id only when nothing is published yet, so no
-        // environment regresses before somebody publishes the CMS version.
+        // the confirmation email is authored in the admin area rather than hard-coded here. Falls
+        // back to the interim template id only when nothing is published yet, so no environment
+        // regresses before somebody publishes the CMS version.
         var rendered = await _templates.RenderPublishedAsync(
             EmailTemplateCatalogue.ListSignupConfirmationKey,
             new Dictionary<string, string?>

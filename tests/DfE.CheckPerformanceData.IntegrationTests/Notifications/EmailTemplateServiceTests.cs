@@ -302,9 +302,8 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     [Fact]
     public async Task RenderPublished_NeverUsesANewerUnpublishedVersion()
     {
-        // AC-T9, met by construction (D1): there is no scheduling, so the only live selector is the
-        // flag set inside the publish transaction. Saving a newer draft must never change what
-        // RenderPublishedAsync returns.
+        // There is no scheduling: the only live selector is the flag set inside the publish
+        // transaction. Saving a newer draft must never change what RenderPublishedAsync returns.
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");

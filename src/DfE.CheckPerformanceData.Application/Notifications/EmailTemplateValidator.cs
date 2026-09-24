@@ -5,9 +5,8 @@ public sealed record TemplateValidationError(string Field, string Message);
 
 /// <summary>
 /// Checks a draft's subject and body against the placeholders its trigger allows, before it is
-/// saved (loosely) or published (strictly — every required placeholder must be present). Replaces
-/// the old <c>IEmailTemplateService.FindUnknownPlaceholders</c>, which had no idea what a template
-/// was for and so could not tell "unknown everywhere" from "valid, just not for this email".
+/// saved (loosely) or published (strictly — every required placeholder must be present). Trigger-
+/// aware, so it can tell "unknown everywhere" from "valid, just not for this email".
 /// </summary>
 public static class EmailTemplateValidator
 {

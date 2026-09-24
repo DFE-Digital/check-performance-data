@@ -9,7 +9,7 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// on purpose. But the values dropped into it are not: a page title, an organisation name, a
 /// mailing-list name. Those originate from content editors and, once anonymous signup exists, from
 /// data paths that are not fully ours. An unescaped one can turn
-/// <c>((page title))</c> into a link pointing anywhere, inside an email from a gov.uk domain.
+/// <c>{{PageTitle}}</c> into a link pointing anywhere, inside an email from a gov.uk domain.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -28,8 +28,8 @@ public static class NotifyMarkdownEscaper
 {
     // Every character that begins a construct in Notify's Markdown subset, plus the ones that
     // continue one. Backslash is first so escaping it cannot re-escape the escapes. "^" starts
-    // Notify's inset-text marker (PRD §10.4) and is escaped for the same reason as everything else
-    // here — an interpolated value must not be able to start one.
+    // Notify's inset-text marker and is escaped for the same reason as everything else here — an
+    // interpolated value must not be able to start one.
     private const string Significant = @"\`*_{}[]()#+-.!|>~^";
 
     /// <summary>

@@ -21,9 +21,8 @@ public static class EmailLinkGuard
     }
 
     /// <summary>
-    /// Fails closed: anything not explicitly allowed is rejected. See the ticket plan for the exact
-    /// rule table — scheme, host and port must match the configured base, or (with no base
-    /// configured) the value must be a root-relative path.
+    /// Fails closed: anything not explicitly allowed is rejected. Rules: scheme, host and port must
+    /// match the configured base; with no base, only a root-relative path is allowed.
     /// </summary>
     public static bool TryCheck(string? value, string? linkBaseUrl, out string normalised)
     {

@@ -137,7 +137,7 @@ public static class EmailTemplateCatalogue
 
     /// <summary>
     /// Every placeholder name across all triggers, mapped to the trigger labels it IS valid for.
-    /// Used to compose the AC-T4 "this placeholder belongs to a different kind of email" message.
+    /// Used to build the "this placeholder belongs to a different kind of email" message.
     /// </summary>
     public static IReadOnlyList<string> TriggersOffering(string placeholderName) =>
         Triggers
@@ -146,8 +146,8 @@ public static class EmailTemplateCatalogue
             .ToList();
 
     /// <summary>
-    /// Sample values for every placeholder a trigger offers, for the preview pane and for #486's
-    /// test sends. URL samples are made absolute against <paramref name="linkBaseUrl"/> so they
+    /// Sample values for every placeholder a trigger offers, for the preview pane and for test
+    /// sends. URL samples are made absolute against <paramref name="linkBaseUrl"/> so they
     /// pass <see cref="EmailLinkGuard"/> exactly as a real render would.
     /// </summary>
     public static Dictionary<string, string?> SampleValues(string trigger, string? linkBaseUrl)

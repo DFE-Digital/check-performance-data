@@ -42,10 +42,10 @@ public sealed class NoEngagementMetricWordsTests
     [Fact]
     public void RegexSelfTest()
     {
-        Assert.True(BannedWords.IsMatch("Open rate"));
-        Assert.True(BannedWords.IsMatch("clicks"));
-        Assert.True(BannedWords.IsMatch("click-through"));
-        Assert.False(BannedWords.IsMatch("opened"));
+        Assert.Matches(BannedWords, "Open rate");
+        Assert.Matches(BannedWords, "clicks");
+        Assert.Matches(BannedWords, "click-through");
+        Assert.DoesNotMatch(BannedWords, "opened");
     }
 
     [Fact]

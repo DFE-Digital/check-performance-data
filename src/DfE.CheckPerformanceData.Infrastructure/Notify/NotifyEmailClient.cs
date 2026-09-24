@@ -84,7 +84,10 @@ public sealed class NotifyEmailClient : INotifyEmailClient, INotifyDeliveryStatu
             .Select(n => new NotifyMessageStatus(n.id, n.status, ParseCompletedAt(n.completedAt)))
             .ToList();
 
-        var hasMore = !string.IsNullOrEmpty(list.links?.next) && notifications.Count == 250;
+        // Driven by the link Notify actually returns, not by assuming every non-final page is
+        // exactly 250 long — a shorter page that still carries a next link would otherwise be read
+        // as final and never followed, leaving older messages unreachable.
+        var hasMore = !string.IsNullOrEmpty(list.links?.next) && notifications.Count > 0;
 
         return new NotifyStatusPage(messages, hasMore);
     }

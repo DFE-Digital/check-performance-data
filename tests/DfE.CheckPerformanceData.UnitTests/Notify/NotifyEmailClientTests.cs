@@ -286,8 +286,12 @@ public class NotifyEmailClientTests
     [Theory]
     [InlineData(250, "next-link", true)]
     [InlineData(250, null, false)]
-    [InlineData(100, "next-link", false)]
-    public async Task GetStatuses_HasMore_OnlyWhenAFullPageAndANextLink(
+    // A page shorter than 250 with a next link still means more is available: Notify's own
+    // pagination is driven by that link, not by this client assuming every page is full-sized.
+    [InlineData(100, "next-link", true)]
+    [InlineData(100, null, false)]
+    [InlineData(0, "next-link", false)]
+    public async Task GetStatuses_HasMore_WhenANextLinkIsPresentAndThePageIsNotEmpty(
         int count, string? next, bool expectedHasMore)
     {
         _sdk.GetNotificationsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())

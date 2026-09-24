@@ -51,7 +51,7 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
     }
 
     private DeliveryStatusReconciler Sut(
-        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, RecordingStatusClient client) =>
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, INotifyDeliveryStatusClient client) =>
         new(ctx, client, _currentUser, NullLogger<DeliveryStatusReconciler>.Instance);
 
     // ── Seed helpers ────────────────────────────────────────────────────────
@@ -222,6 +222,41 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         await Sut(ctx, client).ReconcileDueAsync(now);
 
         Assert.Equal(2, client.Calls.Count(c => c.Reference == sendId.ToString()));
+    }
+
+    // A response that never runs out of pages (a cursor that never advances, or a genuine change in
+    // Notify's own paging) must not turn this into an unbounded loop.
+    [Fact]
+    public async Task Reconcile_AResponseThatNeverStopsClaimingMorePages_StopsAtTheCeiling()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        _ = messageId;
+
+        var client = new RunawayStatusClient();
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        // One outstanding message: ceil(1 / 250) + 2 == 3.
+        Assert.Equal(3, client.Calls);
+    }
+
+    // Always returns one page of a message the reconciler is not waiting on, with HasMore = true
+    // regardless of what it is asked for — an API that never signals it has run out.
+    private sealed class RunawayStatusClient : INotifyDeliveryStatusClient
+    {
+        public int Calls { get; private set; }
+
+        public Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(
+            string reference, string? olderThanId, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new NotifyStatusPage(
+                [new NotifyMessageStatus(Guid.NewGuid().ToString(), NotifyDeliveryStatus.Delivered, DateTime.UtcNow)],
+                true));
+        }
     }
 
     // ── Permanent failure ────────────────────────────────────────────────

@@ -169,7 +169,13 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             var stillLive = new HashSet<string>(live.Keys, StringComparer.Ordinal);
             string? olderThanId = null;
 
-            while (true)
+            // A ceiling on top of the natural stopping conditions below: a response that keeps
+            // claiming more is available, whether from a genuine API change or a cursor that never
+            // advances, must not turn this into an unbounded loop. Enough pages to cover every
+            // outstanding message twice over, plus a small margin.
+            var maxPages = (int)Math.Ceiling(live.Count / 250.0) + 2;
+
+            while (calls < maxPages)
             {
                 var page = await _statusClient.GetEmailStatusesByReferenceAsync(
                     sendId.ToString(), olderThanId, cancellationToken);

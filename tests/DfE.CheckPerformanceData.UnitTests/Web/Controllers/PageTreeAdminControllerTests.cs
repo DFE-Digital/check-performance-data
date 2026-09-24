@@ -973,6 +973,38 @@ public sealed class PageTreeAdminControllerTests
     }
 
     [Fact]
+    public async Task PublishAndNotify_Success_SetsABannerThatLinksToTheSendHistory_WhenTheEditorCanSeeIt()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.Published);
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSends).Returns(true);
+
+        var controller = Sut();
+        await controller.PublishAndNotify(id, 5, "page-change", versionId, false, CancellationToken.None);
+
+        Assert.Contains("5 people", (string)controller.TempData["PublishNotifyResult"]!);
+        Assert.True((bool)controller.TempData["PublishNotifyShowHistory"]!);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_Success_NoLongerWritesToTheSubscriberBanner()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, 1, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.Published);
+
+        var controller = Sut();
+        await controller.PublishAndNotify(id, 1, "page-change", versionId, false, CancellationToken.None);
+
+        Assert.Null(controller.TempData["NotificationBanner"]);
+    }
+
+    [Fact]
     public async Task PublishAndNotify_RuleChanged_ReRendersWithLiveFigures()
     {
         var id = Guid.NewGuid();

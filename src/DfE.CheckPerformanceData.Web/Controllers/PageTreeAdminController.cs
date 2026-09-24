@@ -253,8 +253,9 @@ public sealed class PageTreeAdminController(
         Guid id, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
         bool overrideCeiling, CancellationToken cancellationToken)
     {
+        var user = User;
         var result = await publishNotifier.PublishAndNotifyAsync(
-            id, approvedCount, approvedRuleKey, approvedTemplateVersionId, User?.Identity?.Name,
+            id, approvedCount, approvedRuleKey, approvedTemplateVersionId, user?.Identity?.Name,
             overrideCeiling, cancellationToken);
 
         if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
@@ -274,12 +275,16 @@ public sealed class PageTreeAdminController(
             });
         }
 
-        TempData["NotificationBanner"] =
-            $"Page published. {preview_count(approvedCount)} will be emailed.";
+        // The editor's own banner, not the subscriber-facing "NotificationBanner" key: that one is
+        // read by the /notifications preferences page, and a page never redirects there, so
+        // writing to it here only ever leaked the message forward to whoever read that key next.
+        TempData["PublishNotifyResult"] = $"Page published. {preview_count(approvedCount)} will be emailed.";
+        TempData["PublishNotifyShowHistory"] = user is not null
+            && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSends);
         return Redirect($"/admin/pages/{id}/edit");
 
         static string preview_count(int count) =>
-            count == 1 ? "1 subscriber" : $"{count:N0} subscribers";
+            count == 1 ? "1 person" : $"{count:N0} people";
     }
 
     [HttpPost("/admin/pages/{id:guid}/publish-and-notify/preview")]

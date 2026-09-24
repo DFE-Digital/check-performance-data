@@ -113,6 +113,7 @@ public sealed class NotificationStatsControllerTests
         _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.MailingLists).Returns(false);
         _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplates).Returns(false);
         _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationRules).Returns(false);
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSends).Returns(false);
 
         var result = await Sut().Index(null, null, null, CancellationToken.None);
 
@@ -122,6 +123,18 @@ public sealed class NotificationStatsControllerTests
         Assert.False(model.CanOpenSuppression);
         Assert.False(model.CanOpenTemplates);
         Assert.False(model.CanOpenRules);
+        Assert.False(model.CanOpenSends);
+    }
+
+    [Fact]
+    public async Task Index_CanOpenSends_ReflectsTheGrant()
+    {
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSends).Returns(true);
+
+        var result = await Sut().Index(null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationStatsViewModel>(((ViewResult)result).Model);
+        Assert.True(model.CanOpenSends);
     }
 
     [Fact]

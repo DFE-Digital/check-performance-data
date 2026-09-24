@@ -6,6 +6,8 @@
     ViewData["Title"] = $"Edit: {Model.Title}";
     var renameResult = TempData["RenameResult"] as string;
     var renameUrl = $"/admin/pages/{Model.NodeId}/rename";
+    var publishNotifyResult = TempData["PublishNotifyResult"] as string;
+    var publishNotifyShowHistory = TempData["PublishNotifyShowHistory"] as bool? ?? false;
 }
 
 <style>
@@ -85,6 +87,25 @@
     <div class="govuk-grid-column-full">
         <span class="govuk-caption-l">Content page editor</span>
         <h1 class="govuk-heading-l">@Model.Title</h1>
+
+        @if (!string.IsNullOrEmpty(publishNotifyResult))
+        {
+            <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+                 aria-labelledby="publish-notify-banner-title" data-module="govuk-notification-banner">
+                <div class="govuk-notification-banner__header">
+                    <h2 class="govuk-notification-banner__title" id="publish-notify-banner-title">Success</h2>
+                </div>
+                <div class="govuk-notification-banner__content">
+                    <p class="govuk-notification-banner__heading">
+                        @publishNotifyResult
+                        @if (publishNotifyShowHistory)
+                        {
+                            <a class="govuk-notification-banner__link" href="/admin/notifications/sends">See how the send is going</a>
+                        }
+                    </p>
+                </div>
+            </div>
+        }
 
         <p class="govuk-body">
             <a class="govuk-link" href="/@Model.PagePath" target="_blank" rel="noopener">View page (opens in new tab)</a>

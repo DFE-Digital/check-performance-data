@@ -74,6 +74,7 @@ public sealed class NotificationStatsController(
             CanOpenTemplates = await accessPolicy.CanAccessAsync(User, AdminNavKeys.NotificationTemplates),
             CanOpenSuppression = await accessPolicy.CanAccessAsync(User, AdminNavKeys.MailingLists),
             CanOpenRules = await accessPolicy.CanAccessAsync(User, AdminNavKeys.NotificationRules),
+            CanOpenSends = await accessPolicy.CanAccessAsync(User, AdminNavKeys.NotificationSends),
             NotifyIsFake = notifyIdentity.IsFake,
             RulesWithProblems = rules.Where(r => r.Problem != NotificationRuleProblem.None).ToList()
         };

@@ -213,7 +213,16 @@
             @foreach (var send in health.StuckSends)
             {
                 <tr class="govuk-table__row">
-                    <td class="govuk-table__cell">@send.Subject</td>
+                    <td class="govuk-table__cell">
+                        @if (Model.CanOpenSends)
+                        {
+                            <a class="govuk-link" href="/admin/notifications/sends/@send.SendId">@send.Subject</a>
+                        }
+                        else
+                        {
+                            @send.Subject
+                        }
+                    </td>
                     <td class="govuk-table__cell">@send.CreatedAtUtc.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</td>
                     <td class="govuk-table__cell govuk-table__cell--numeric">@N(send.Outstanding)</td>
                 </tr>
@@ -530,7 +539,16 @@ else
                             @(row.PageTitle ?? "—")
                         }
                     </td>
-                    <td class="govuk-table__cell">@row.Subject</td>
+                    <td class="govuk-table__cell">
+                        @if (Model.CanOpenSends)
+                        {
+                            <a class="govuk-link" href="/admin/notifications/sends/@row.SendId">@row.Subject</a>
+                        }
+                        else
+                        {
+                            @row.Subject
+                        }
+                    </td>
                     <td class="govuk-table__cell">@(row.TriggeredBy ?? "—")</td>
                     <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.Recipients)</td>
                     <td class="govuk-table__cell">

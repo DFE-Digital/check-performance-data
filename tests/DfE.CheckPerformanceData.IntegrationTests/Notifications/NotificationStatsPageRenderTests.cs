@@ -127,6 +127,7 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
             CanOpenTemplates = true,
             CanOpenSuppression = true,
             CanOpenRules = true,
+            CanOpenSends = true,
             NotifyIsFake = isFake,
             RulesWithProblems = []
         };

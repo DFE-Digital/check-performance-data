@@ -30,6 +30,7 @@ public sealed class NotificationStatsViewModel
     public required bool CanOpenTemplates { get; init; }
     public required bool CanOpenSuppression { get; init; }
     public required bool CanOpenRules { get; init; }
+    public required bool CanOpenSends { get; init; }
 
     public required bool NotifyIsFake { get; init; }
 

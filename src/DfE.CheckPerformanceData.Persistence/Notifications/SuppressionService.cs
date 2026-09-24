@@ -18,7 +18,14 @@ public sealed class SuppressionService : ISuppressionService
         _dbContext = dbContext;
     }
 
+    // Address-level, matching the statistics dashboard tile and the mailing-list admin screens —
+    // an address held across more than one subscriber row must not be counted twice.
     public Task<int> CountAsync(CancellationToken cancellationToken = default) =>
+        AddressSuppression.SuppressedEmails(_dbContext).CountAsync(cancellationToken);
+
+    // Row-level: used only to page the admin list below, which lists rows and must stay reachable
+    // to the last one even when several addresses are shared across more than one row.
+    public Task<int> CountRowsAsync(CancellationToken cancellationToken = default) =>
         _dbContext.Subscribers.CountAsync(s => s.SuppressedAtUtc != null, cancellationToken);
 
     public async Task<IReadOnlyList<SuppressedSubscriber>> ListAsync(

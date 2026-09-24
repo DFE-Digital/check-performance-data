@@ -106,6 +106,23 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
+    public async Task Count_CountsDistinctAddresses_NotRows_AgreeingWithTheDashboardTile()
+    {
+        await using var ctx = fixture.CreateContext();
+        var before = await Sut(ctx).CountAsync();
+        var shared = $"shared-{Guid.NewGuid():N}@school.test";
+
+        // Two rows, same mailbox: the dashboard tile counts this address once, so the admin
+        // screen that lists and lifts suppressions must agree with it, not double it.
+        await SeedSuppressedAsync(ctx, email: shared, signedIn: true);
+        await SeedSuppressedAsync(ctx, email: shared, signedIn: false);
+
+        var after = await Sut(ctx).CountAsync();
+
+        Assert.Equal(before + 1, after);
+    }
+
+    [Fact]
     public async Task Unsuppress_ClearsEveryRowForTheAddress_AndStampsClearedAt()
     {
         await using var ctx = fixture.CreateContext();

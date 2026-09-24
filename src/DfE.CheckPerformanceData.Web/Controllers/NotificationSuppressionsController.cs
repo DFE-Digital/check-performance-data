@@ -22,13 +22,15 @@ public sealed class NotificationSuppressionsController(
     public async Task<IActionResult> Index([FromQuery] int page, CancellationToken cancellationToken)
     {
         var pageNumber = page < 1 ? 1 : page;
-        var total = await suppressions.CountAsync(cancellationToken);
+        var totalRows = await suppressions.CountRowsAsync(cancellationToken);
+        var addressCount = await suppressions.CountAsync(cancellationToken);
         var rows = await suppressions.ListAsync(pageNumber, PageSize, cancellationToken);
 
         return View(new SuppressionsIndexViewModel
         {
             Rows = rows.Select(ToRow).ToList(),
-            Total = total,
+            Total = totalRows,
+            AddressCount = addressCount,
             Page = pageNumber,
             PageSize = PageSize
         });

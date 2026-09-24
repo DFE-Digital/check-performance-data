@@ -6,6 +6,12 @@ public sealed record SuppressionsIndexViewModel
 {
     public required IReadOnlyList<SuppressedRowViewModel> Rows { get; init; }
     public required int Total { get; init; }
+
+    /// <summary>Distinct suppressed addresses, the same figure the statistics dashboard tile and
+    /// the mailing-list admin screens show — can be lower than <see cref="Total"/> when an address
+    /// is shared across more than one subscriber row.</summary>
+    public required int AddressCount { get; init; }
+
     public required int Page { get; init; }
     public required int PageSize { get; init; }
 

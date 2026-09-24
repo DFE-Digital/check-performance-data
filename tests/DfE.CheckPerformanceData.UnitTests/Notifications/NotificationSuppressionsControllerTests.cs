@@ -42,6 +42,10 @@ public sealed class NotificationSuppressionsControllerTests
     public async Task Index_ReturnsTheSuppressedPage()
     {
         var row = Row(email: "bounced@school.test", reason: SuppressionReasons.PermanentFailure);
+        // Deliberately different: two rows can share one address, so the page-count (rows, for
+        // pagination) and the address-count (shown to the admin, matching the dashboard tile) must
+        // come from different reads and must not be assumed equal.
+        _suppressions.CountRowsAsync(Arg.Any<CancellationToken>()).Returns(2);
         _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(1);
         _suppressions.ListAsync(1, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([row]);
 
@@ -49,7 +53,8 @@ public sealed class NotificationSuppressionsControllerTests
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<SuppressionsIndexViewModel>(view.Model);
-        Assert.Equal(1, model.Total);
+        Assert.Equal(2, model.Total);
+        Assert.Equal(1, model.AddressCount);
         var only = Assert.Single(model.Rows);
         Assert.Equal("bounced@school.test", only.Email);
         Assert.Equal("Email address does not exist (permanent failure)", only.ReasonText);

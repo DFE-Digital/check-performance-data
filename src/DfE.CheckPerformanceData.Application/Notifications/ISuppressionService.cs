@@ -11,7 +11,14 @@ public sealed record SuppressedSubscriber(
 /// </summary>
 public interface ISuppressionService
 {
+    /// <summary>Distinct suppressed addresses — the same definition the statistics dashboard tile
+    /// and the mailing-list admin screens use, so every place that reports "how many addresses are
+    /// suppressed" agrees.</summary>
     Task<int> CountAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Suppressed subscriber rows — one per subscriber, which can exceed the address count
+    /// above when an address is shared. Used to page the row-level admin list, which lists rows.</summary>
+    Task<int> CountRowsAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<SuppressedSubscriber>> ListAsync(
         int page, int pageSize, CancellationToken cancellationToken = default);

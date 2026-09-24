@@ -56,11 +56,9 @@ public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
 
         await sut.AcquireAsync(key, limit: 5, TimeSpan.FromHours(1));
 
-        // Age the row directly instead of waiting on wall-clock progression: WSL can step the clock
-        // backwards by a couple of seconds mid-test (measured), which a Task.Delay-based version
-        // cannot tell apart from the window genuinely not having lapsed yet — asserting only the
-        // count, as the previous version of this test did, does not avoid that, because the row
-        // would still show count 2 rather than a fresh window's count 1.
+        // Age the row directly rather than waiting on the wall clock: WSL can step the clock
+        // backwards by a couple of seconds mid-test, and a delay-based wait cannot tell that apart
+        // from the window not having lapsed yet.
         var hashedKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
         await using (var ctx = fixture.CreateContext())
         {

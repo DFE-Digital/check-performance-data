@@ -1,7 +1,8 @@
 namespace DfE.CheckPerformanceData.Persistence.Entities;
 
-// One rolling-window counter. Keyed by whatever is being limited — an email address, a client
-// address, an administrator — hashed by the caller so no address is stored here in the clear.
+// One fixed-window counter (a window opens at the first attempt and resets once it has elapsed).
+// Keyed by whatever is being limited — an email address, a client address, an administrator —
+// hashed by the caller so no address is stored here in the clear.
 //
 // A table rather than IDistributedCache because the cache has no atomic increment: a read-modify-
 // write races, and the thing being limited is "how many emails can a stranger make this service

@@ -1,10 +1,19 @@
 using System.Diagnostics;
+using System.Security.Claims;
 using System.Text;
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.Analytics;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Notifications;
+using DfE.CheckPerformanceData.Web.Controllers;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using NSubstitute;
 using Xunit.Abstractions;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
@@ -21,6 +30,12 @@ public sealed class NotificationStatsLatencyTests
 {
     private const int BudgetMs = 400;
     private const int Samples = 30;
+
+    // The whole page runs every read above one after another rather than concurrently, so its own
+    // budget is closer to their sum than to any one of them — a controller-level budget equal to a
+    // single read's would fail on the composition alone, not on a regression.
+    private const int IndexPageBudgetMs = 1_000;
+    private const string IndexPageLabel = "Whole page (Index)";
 
     private readonly PostgresFixture _fixture;
     private readonly ITestOutputHelper _output;
@@ -39,25 +54,30 @@ public sealed class NotificationStatsLatencyTests
         var now = DateTime.UtcNow;
         var window = NotificationStatsWindow.Resolve("90d", null, null, now);
 
-        var reads = new (string Label, Func<NotificationStatsService, Task> Run)[]
+        var reads = new (string Label, Func<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext, Task> Run)[]
         {
-            ("Tiles", async s => await s.GetTilesAsync()),
-            ("Subscription trend", async s => await s.GetSubscriptionTrendAsync(window)),
-            ("Joins and leaves", async s => await s.GetJoinsAndLeavesAsync(window)),
-            ("Emails sent", async s => await s.GetEmailsSentAsync(window)),
-            ("Delivery outcomes", async s => await s.GetDeliveryOutcomesAsync(window)),
-            ("Unsubscribe rates", async s => await s.GetUnsubscribeRatesAsync(window, 50)),
-            ("Most-watched pages", async s => await s.GetMostWatchedPagesAsync(10)),
-            ("Largest lists", async s => await s.GetLargestListsAsync(10)),
-            ("Recent sends", async s => await s.GetRecentSendsAsync(window, 10)),
-            ("Stale watched pages", async s => await s.GetStaleWatchedPagesAsync(20)),
+            ("Tiles", async ctx => await new NotificationStatsService(ctx).GetTilesAsync()),
+            ("Subscription trend", async ctx => await new NotificationStatsService(ctx).GetSubscriptionTrendAsync(window)),
+            ("Joins and leaves", async ctx => await new NotificationStatsService(ctx).GetJoinsAndLeavesAsync(window)),
+            ("Emails sent", async ctx => await new NotificationStatsService(ctx).GetEmailsSentAsync(window)),
+            ("Delivery outcomes", async ctx => await new NotificationStatsService(ctx).GetDeliveryOutcomesAsync(window)),
+            ("Unsubscribe rates", async ctx => await new NotificationStatsService(ctx).GetUnsubscribeRatesAsync(window, 50)),
+            ("Most-watched pages", async ctx => await new NotificationStatsService(ctx).GetMostWatchedPagesAsync(10)),
+            ("Largest lists", async ctx => await new NotificationStatsService(ctx).GetLargestListsAsync(10)),
+            ("Recent sends", async ctx => await new NotificationStatsService(ctx).GetRecentSendsAsync(window, 10)),
+            ("Stale watched pages", async ctx => await new NotificationStatsService(ctx).GetStaleWatchedPagesAsync(20)),
+            // The health scan and the full page assemble every read above into one report / one
+            // response, so their own budget is what an admin actually waits on — a query-by-query
+            // pass under budget does not by itself prove the page is fast.
+            ("Health report", async ctx => await new NotificationHealthService(ctx).GetReportAsync()),
+            (IndexPageLabel, async ctx => await RunIndexAsync(ctx, window)),
         };
 
         // Warm once.
         foreach (var (_, run) in reads)
         {
             await using var ctx = _fixture.CreateContext();
-            await run(new NotificationStatsService(ctx));
+            await run(ctx);
         }
 
         var p95ByLabel = new Dictionary<string, long>();
@@ -67,14 +87,13 @@ public sealed class NotificationStatsLatencyTests
             for (var i = 0; i < Samples; i++)
             {
                 await using var ctx = _fixture.CreateContext();
-                var service = new NotificationStatsService(ctx);
                 var sw = Stopwatch.StartNew();
-                await run(service);
+                await run(ctx);
                 sw.Stop();
                 latencies.Add(sw.ElapsedMilliseconds);
             }
             p95ByLabel[label] = Percentile95(latencies);
-            _output.WriteLine($"{label} p95 = {p95ByLabel[label]}ms (budget {BudgetMs}ms)");
+            _output.WriteLine($"{label} p95 = {p95ByLabel[label]}ms (budget {BudgetFor(label)}ms)");
         }
 
         var explain = await CaptureExplainPlansAsync(window, now);
@@ -102,8 +121,34 @@ public sealed class NotificationStatsLatencyTests
 
         foreach (var (label, p95) in p95ByLabel)
         {
-            Assert.True(p95 < BudgetMs, $"{label} p95 was {p95}ms, expected < {BudgetMs}ms.");
+            var budget = BudgetFor(label);
+            Assert.True(p95 < budget, $"{label} p95 was {p95}ms, expected < {budget}ms.");
         }
+    }
+
+    private static int BudgetFor(string label) => label == IndexPageLabel ? IndexPageBudgetMs : BudgetMs;
+
+    // Times the same request path a browser hits: the controller action, with the admin's own
+    // access grants resolved and the rules list built, not just the statistics reads it happens
+    // to call. No rules are seeded for this corpus, so the rules and template services are never
+    // actually invoked — their only job here is to satisfy the constructor.
+    private static async Task RunIndexAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, NotificationStatsWindow window)
+    {
+        var access = Substitute.For<IAdminAccessPolicy>();
+        access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(true);
+        var identity = new NotifyIdentity(IsFake: true, NotifyIdentity.UnlabelledFakeLabel);
+        var rules = new NotificationRuleService(ctx, Substitute.For<IEmailTemplateService>());
+        var controller = new NotificationStatsController(
+            new NotificationStatsService(ctx), new NotificationHealthService(ctx), rules, access, identity)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) }
+            }
+        };
+
+        _ = await controller.Index(window.RangeKey, null, null, CancellationToken.None);
     }
 
     private static long Percentile95(List<long> values)
@@ -248,15 +293,33 @@ public sealed class NotificationStatsLatencyTests
                     "notification_sends, notification_send_recipients, \"PageNodes\";");
     }
 
+    // Mirrors NotificationStatsService.BucketSqlPieces exactly, so every EXPLAIN below runs the
+    // same bucket expression the service itself would build for this window's bucket size —
+    // hand-copied here for the same reason the rest of this file's queries are (see the class
+    // comment): the service's job is to run its SQL, the test's is to record the plan it produces.
+    private static (string ExprFormat, string IntervalLiteral) BucketSqlPieces(VolumeBucketSize bucketSize) =>
+        bucketSize switch
+        {
+            VolumeBucketSize.Day => ("date_trunc('day', {0} AT TIME ZONE 'UTC')", "INTERVAL '1 day'"),
+            VolumeBucketSize.Week => ("date_trunc('week', {0} AT TIME ZONE 'UTC')", "INTERVAL '1 week'"),
+            VolumeBucketSize.Month => ("date_trunc('month', {0} AT TIME ZONE 'UTC')", "INTERVAL '1 month'"),
+            _ => throw new ArgumentOutOfRangeException(nameof(bucketSize))
+        };
+
     private async Task<IReadOnlyList<(string Label, string Plan)>> CaptureExplainPlansAsync(
         NotificationStatsWindow window, DateTime now)
     {
         var d30 = now.AddDays(-30);
         var plans = new List<(string, string)>();
 
+        var (bucketExprFmt, intervalLiteral) = BucketSqlPieces(window.BucketSize);
+        var spineStart = string.Format(bucketExprFmt, $"'{window.FromUtc:O}'::timestamptz");
+        var spineEnd = string.Format(bucketExprFmt, $"'{window.ToUtc:O}'::timestamptz");
+        var spineBound = $"('{window.ToUtc:O}'::timestamptz AT TIME ZONE 'UTC')";
+
         var queries = new (string Label, string Sql)[]
         {
-            ("Tiles (T1-T5,T7,T8)", $"""
+            ("Tiles", $"""
                 EXPLAIN (ANALYZE, BUFFERS)
                 SELECT
                     (SELECT count(*) FROM (SELECT subscriber_id FROM page_subscriptions UNION SELECT subscriber_id FROM list_subscriptions) u)::int,
@@ -277,8 +340,90 @@ public sealed class NotificationStatsLatencyTests
                 """),
             ("Emails sent spine", $"""
                 EXPLAIN (ANALYZE, BUFFERS)
-                SELECT count(*) FROM notification_send_recipients
-                WHERE status = 'Sent' AND sent_at_utc >= '{window.FromUtc:O}' AND sent_at_utc < '{window.ToUtc:O}';
+                SELECT b.bucket, COALESCE(e.value, 0)::int AS value
+                FROM generate_series({spineStart}, {spineEnd}, {intervalLiteral}) AS b(bucket)
+                LEFT JOIN (
+                    SELECT {string.Format(bucketExprFmt, "sent_at_utc")} AS bucket, count(*)::int AS value
+                    FROM notification_send_recipients
+                    WHERE status = 'Sent' AND sent_at_utc >= '{window.FromUtc:O}' AND sent_at_utc < '{window.ToUtc:O}'
+                    GROUP BY 1
+                ) e ON e.bucket = b.bucket
+                WHERE b.bucket < {spineBound}
+                ORDER BY b.bucket;
+                """),
+            ("Subscription trend, net-by-bucket", $"""
+                EXPLAIN (ANALYZE, BUFFERS)
+                SELECT b.bucket,
+                       COALESCE(e.page_net, 0)::int AS page_net,
+                       COALESCE(e.list_net, 0)::int AS list_net
+                FROM generate_series({spineStart}, {spineEnd}, {intervalLiteral}) AS b(bucket)
+                LEFT JOIN (
+                    SELECT {string.Format(bucketExprFmt, "occurred_at_utc")} AS bucket,
+                           SUM(CASE WHEN target = 'Page' THEN CASE kind WHEN 'Added' THEN 1 ELSE -1 END ELSE 0 END) AS page_net,
+                           SUM(CASE WHEN target = 'List' THEN CASE kind WHEN 'Added' THEN 1 ELSE -1 END ELSE 0 END) AS list_net
+                    FROM subscription_events
+                    WHERE occurred_at_utc >= '{window.FromUtc:O}' AND occurred_at_utc < '{window.ToUtc:O}'
+                    GROUP BY 1
+                ) e ON e.bucket = b.bucket
+                WHERE b.bucket < {spineBound}
+                ORDER BY b.bucket;
+                """),
+            ("Subscription trend, tail since the window end", $"""
+                EXPLAIN (ANALYZE, BUFFERS)
+                SELECT (SELECT count(*) FROM page_subscriptions)::int AS page_now,
+                       (SELECT count(*) FROM list_subscriptions)::int AS list_now,
+                       COALESCE(SUM(CASE WHEN target = 'Page' THEN CASE kind WHEN 'Added' THEN 1 ELSE -1 END END), 0)::int AS page_after,
+                       COALESCE(SUM(CASE WHEN target = 'List' THEN CASE kind WHEN 'Added' THEN 1 ELSE -1 END END), 0)::int AS list_after
+                FROM subscription_events WHERE occurred_at_utc >= '{window.ToUtc:O}';
+                """),
+            ("Joins and leaves", $"""
+                EXPLAIN (ANALYZE, BUFFERS)
+                SELECT b.bucket,
+                       COALESCE(e.joins, 0)::int AS joins,
+                       COALESCE(e.leaves, 0)::int AS leaves
+                FROM generate_series({spineStart}, {spineEnd}, {intervalLiteral}) AS b(bucket)
+                LEFT JOIN (
+                    SELECT {string.Format(bucketExprFmt, "occurred_at_utc")} AS bucket,
+                           count(*) FILTER (WHERE kind = 'Added') AS joins,
+                           count(*) FILTER (WHERE kind = 'Removed') AS leaves
+                    FROM subscription_events
+                    WHERE occurred_at_utc >= '{window.FromUtc:O}' AND occurred_at_utc < '{window.ToUtc:O}' AND source <> 'merge'
+                    GROUP BY 1
+                ) e ON e.bucket = b.bucket
+                WHERE b.bucket < {spineBound}
+                ORDER BY b.bucket;
+                """),
+            ("Delivery outcomes, bucketed", $"""
+                EXPLAIN (ANALYZE, BUFFERS)
+                SELECT {string.Format(bucketExprFmt, "s.created_at_utc")} AS bucket, r.status, r.delivery_status, count(*)::int AS c
+                FROM notification_send_recipients r
+                JOIN notification_sends s ON s.id = r.notification_send_id
+                WHERE s.created_at_utc >= '{window.FromUtc:O}' AND s.created_at_utc < '{window.ToUtc:O}' AND r.status IN ('Sent', 'Failed')
+                GROUP BY 1, 2, 3;
+                """),
+            ("Recent sends", $"""
+                EXPLAIN (ANALYZE, BUFFERS)
+                SELECT s.id, s.created_at_utc, s.subject, s.page_node_id, s.created_by,
+                       s.recipient_count, s.cancelled_at_utc, s.completed_at_utc
+                FROM notification_sends s
+                WHERE s.created_at_utc >= '{window.FromUtc:O}' AND s.created_at_utc < '{window.ToUtc:O}'
+                ORDER BY s.created_at_utc DESC
+                LIMIT 10;
+                """),
+            ("Stale watched pages", $"""
+                EXPLAIN (ANALYZE, BUFFERS)
+                SELECT n."Id", n."Title", n."Path", n."DeletedDate", w.watchers, lp.last_published
+                FROM (SELECT page_node_id, count(*)::int AS watchers FROM page_subscriptions GROUP BY 1) w
+                JOIN "PageNodes" n ON n."Id" = w.page_node_id
+                LEFT JOIN LATERAL (
+                    SELECT max(v."PublishFrom") AS last_published
+                    FROM "PageNodeVersions" v
+                    WHERE v."PageNodeId" = n."Id" AND v."PublishFrom" <= '{now:O}') lp ON true
+                WHERE n."DeletedDate" IS NOT NULL
+                   OR lp.last_published IS NULL
+                   OR lp.last_published < '{now:O}'::timestamptz - INTERVAL '180 days'
+                ORDER BY w.watchers DESC, n."Path"
+                LIMIT 20;
                 """),
             ("Unsubscribe rate (per-send correlated EXISTS)", $"""
                 EXPLAIN (ANALYZE, BUFFERS)

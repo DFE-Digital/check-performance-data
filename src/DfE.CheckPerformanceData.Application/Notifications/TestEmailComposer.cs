@@ -9,6 +9,9 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// </summary>
 public static class TestEmailComposer
 {
+    /// <summary>Shared with the test-send page's own subject preview, so the two never drift apart.</summary>
+    public const string SubjectPrefix = "[TEST] ";
+
     private static readonly TimeZoneInfo London = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
 
     public static RenderedTemplate Compose(
@@ -34,7 +37,7 @@ public static class TestEmailComposer
 
         return rendered with
         {
-            Subject = $"[TEST] {rendered.Subject}",
+            Subject = $"{SubjectPrefix}{rendered.Subject}",
             Body = body
         };
     }

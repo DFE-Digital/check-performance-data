@@ -34,7 +34,8 @@ public sealed class EmailTemplateTestSendControllerTests
         _currentUser.Email.Returns("jane.admin@education.gov.uk");
         _identity.IsFake.Returns(true);
         _testSends.GetContextAsync(_templateId, Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(new TemplateTestSendContext(_templateId, "test-key", "Test template", 2, false, "Draft PageTitle", []));
+            .Returns(new TemplateTestSendContext(
+                _templateId, "test-key", "Test template", 2, false, "Draft PageTitle", [], TypedAddressAvailable: true));
         _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplateTestSend).Returns(true);
     }
 
@@ -135,6 +136,19 @@ public sealed class EmailTemplateTestSendControllerTests
 
         var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.False(model.CanSendToAddress);
+    }
+
+    [Fact]
+    public async Task Index_SetsTypedAddressAvailable_FromTheContext()
+    {
+        _testSends.GetContextAsync(_templateId, 2, Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendContext(
+                _templateId, "test-key", "Test template", 2, false, "Draft PageTitle", [], TypedAddressAvailable: false));
+
+        var result = await Sut().Index(_templateId, 2, CancellationToken.None);
+
+        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.TypedAddressAvailable);
     }
 
     [Fact]

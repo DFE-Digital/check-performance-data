@@ -118,6 +118,7 @@ public sealed class EmailTemplateTestSendController(
             PreviewSubject = context.PreviewSubject,
             YourEmail = string.IsNullOrWhiteSpace(currentUser.Email) ? null : currentUser.Email,
             CanSendToAddress = canSendToAddress,
+            TypedAddressAvailable = context.TypedAddressAvailable,
             IsFakeNotify = identity.IsFake,
             MarkdownWarnings = context.MarkdownWarnings,
             Recent = recent,

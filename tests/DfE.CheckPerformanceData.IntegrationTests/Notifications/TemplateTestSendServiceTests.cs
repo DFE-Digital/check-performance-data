@@ -579,7 +579,21 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         var context = await Sut(ctx).GetContextAsync(_templateId, 2);
 
         Assert.NotNull(context);
-        Assert.Contains("Key stage 4 performance tables", context!.PreviewSubject, StringComparison.Ordinal);
+        Assert.StartsWith("[TEST] ", context!.PreviewSubject, StringComparison.Ordinal);
+        Assert.Contains("Key stage 4 performance tables", context.PreviewSubject, StringComparison.Ordinal);
         Assert.Contains(context.MarkdownWarnings, w => w.Contains("bold", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GetContext_ReportsWhetherATypedAddressCanBeSent()
+    {
+        await using var ctx = _fixture.CreateContext();
+
+        var available = await Sut(ctx).GetContextAsync(_templateId, 2);
+        Assert.True(available!.TypedAddressAvailable);
+
+        var unavailable = await Sut(ctx, hashKey: null, environment: new NotificationHostEnvironment("Production", false))
+            .GetContextAsync(_templateId, 2);
+        Assert.False(unavailable!.TypedAddressAvailable);
     }
 }

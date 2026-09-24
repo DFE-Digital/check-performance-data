@@ -1,7 +1,9 @@
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
 @model TemplateTestSendViewModel
 @{
-    ViewData["Title"] = Model.AddressError is not null ? "Error: Send a test email" : "Send a test email";
+    ViewData["Title"] = Model.AddressError is not null || Model.SelfError is not null
+        ? "Error: Send a test email"
+        : "Send a test email";
 }
 
 <a href="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/preview" class="govuk-back-link">Back to version @Model.VersionNumber</a>
@@ -97,21 +99,31 @@
     @Html.AntiForgeryToken()
     @if (string.IsNullOrWhiteSpace(Model.YourEmail))
     {
-        <button type="submit" class="govuk-button" data-module="govuk-button" id="send-to-me" disabled aria-disabled="true">
+        <button type="submit" class="govuk-button" data-module="govuk-button" id="send-to-me" disabled aria-disabled="true"
+                aria-describedby="@(Model.SelfError is not null ? "send-to-me-error" : null)">
             Send a test to me
         </button>
         <p class="govuk-hint">Your account has no email address, so a test cannot be sent to you.</p>
     }
     else
     {
-        <button type="submit" class="govuk-button" data-module="govuk-button" data-prevent-double-click="true" id="send-to-me">
+        <button type="submit" class="govuk-button" data-module="govuk-button" data-prevent-double-click="true" id="send-to-me"
+                aria-describedby="@(Model.SelfError is not null ? "send-to-me-error" : null)">
             Send a test to me
         </button>
         <p class="govuk-hint">Sends one email to @Model.YourEmail.</p>
     }
 </form>
 
-@if (Model.CanSendToAddress)
+@if (Model.CanSendToAddress && !Model.TypedAddressAvailable)
+{
+    <h2 class="govuk-heading-m">Send to another address</h2>
+    <div class="govuk-inset-text">
+        Sending a test to another address is not available in this environment. You can still send
+        a test to yourself.
+    </div>
+}
+else if (Model.CanSendToAddress && Model.TypedAddressAvailable)
 {
     <h2 class="govuk-heading-m">Send to another address</h2>
     <form method="post" action="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/test/address">

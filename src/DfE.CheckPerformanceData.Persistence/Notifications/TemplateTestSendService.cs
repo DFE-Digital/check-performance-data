@@ -77,8 +77,9 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
             TemplateName: row.EmailTemplate.Name,
             VersionNumber: row.VersionId,
             IsPublished: row.IsPublished,
-            PreviewSubject: rendered?.Subject ?? row.Subject,
-            MarkdownWarnings: NotifyMarkdownConformance.FindUnsupported(row.Body));
+            PreviewSubject: TestEmailComposer.SubjectPrefix + (rendered?.Subject ?? row.Subject),
+            MarkdownWarnings: NotifyMarkdownConformance.FindUnsupported(row.Body),
+            TypedAddressAvailable: _hasher.IsAvailable);
     }
 
     public Task<TemplateTestSendResult> SendToSelfAsync(

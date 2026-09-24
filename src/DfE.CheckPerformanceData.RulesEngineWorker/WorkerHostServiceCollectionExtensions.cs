@@ -85,6 +85,7 @@ public static class WorkerHostServiceCollectionExtensions
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddScoped<INotificationOutbox, NotificationOutbox>();
         services.AddScoped<ISubscriptionReader, SubscriptionReader>();
+        services.AddScoped<IDeliveryStatusReconciler, DeliveryStatusReconciler>();
         services.AddScoped<IPageNodeService, PageNodeService>();
         services.AddScoped<IPageNodeRepository, PageNodeRepository>();
         // INotificationMailer is registered by AddNotifyService, above, alongside the INotifyEmailClient
@@ -133,6 +134,14 @@ public static class WorkerHostServiceCollectionExtensions
             new NotificationOutboxJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<ILogger<NotificationOutboxJob>>()));
+
+        // Polls Notify for delivery outcomes and suppresses addresses that prove undeliverable.
+        // Registered after the outbox job so a send is always at least attempted before anything
+        // asks Notify how it landed.
+        services.AddHostedService(sp =>
+            new NotificationStatusReconcileJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<NotificationStatusReconcileJob>>()));
 
         services.AddWorkerHealthChecks();
 

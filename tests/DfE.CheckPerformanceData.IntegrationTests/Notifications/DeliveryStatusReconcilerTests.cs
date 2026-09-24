@@ -1,0 +1,725 @@
+using System.Collections.Concurrent;
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The AC core: claims due sends, pages Notify by reference, records what it learns, and
+/// suppresses addresses the evidence actually supports — an address at a time, derived from the
+/// rows rather than counted, and safe under two overlapping passes.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly Guid _pageId = Guid.NewGuid();
+    private readonly List<Guid> _subscriberIds = [];
+    private readonly List<Guid> _sendIds = [];
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+
+    public async Task InitializeAsync()
+    {
+        _currentUser.UserId.Returns("rules-engine-worker");
+        await using var ctx = fixture.CreateContext();
+        var slug = _pageId.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = _pageId, Segment = slug, Path = $"reconcile-{slug}", Title = "Reconcile page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        // audit_entries is append-only at the database level (see AuditEntryConfiguration) — rows
+        // this test writes are left in place, exactly like every other test that audits a
+        // suppression or an export.
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSendRecipients.Where(r => _sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+    }
+
+    private DeliveryStatusReconciler Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, RecordingStatusClient client) =>
+        new(ctx, client, _currentUser, NullLogger<DeliveryStatusReconciler>.Instance);
+
+    // ── Seed helpers ────────────────────────────────────────────────────────
+
+    private async Task<Guid> SeedSubscriberAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        string? email = null, DateTime? suppressionClearedAtUtc = null)
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = email ?? $"{id:N}@school.test",
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            SuppressionClearedAtUtc = suppressionClearedAtUtc
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    // Seeds one send with one already-sent recipient. Returns the send id and Notify's message id
+    // for it. CompletedAtUtc is stamped non-null by default, as a real drained send would be, so
+    // the technical-failure re-queue tests can see it cleared back to null.
+    private async Task<(Guid SendId, string MessageId)> SeedSendAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, Guid subscriberId,
+        DateTime sentAtUtc, int attempts = 1, DateTime? cancelledAtUtc = null, bool completed = true)
+    {
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        var messageId = Guid.NewGuid().ToString();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Subject",
+            CreatedAtUtc = sentAtUtc, RecipientCount = 1, CancelledAtUtc = cancelledAtUtc,
+            CompletedAtUtc = completed ? sentAtUtc : null
+        });
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+            Status = "Sent", CreatedAtUtc = sentAtUtc, SentAtUtc = sentAtUtc,
+            NotifyMessageId = messageId, Attempts = attempts
+        });
+        await ctx.SaveChangesAsync();
+        return (sendId, messageId);
+    }
+
+    // Adds a second, still-draining recipient to a send (no message id, no sent time).
+    private async Task AddPendingRecipientAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, Guid sendId)
+    {
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+            Status = "Pending", CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    private async Task<(Guid SendId, List<(Guid SubscriberId, string Email, string MessageId)> Recipients)> SeedBulkSendAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, int count, DateTime sentAtUtc)
+    {
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Subject",
+            CreatedAtUtc = sentAtUtc, RecipientCount = count
+        });
+
+        var recipients = new List<(Guid, string, string)>();
+        for (var i = 0; i < count; i++)
+        {
+            var subscriberId = Guid.NewGuid();
+            _subscriberIds.Add(subscriberId);
+            var email = $"{subscriberId:N}@school.test";
+            var messageId = Guid.NewGuid().ToString();
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = subscriberId, UserSub = $"dsi-{subscriberId:N}", EmailNormalised = email,
+                Origin = "SignedIn", ConfirmedAtUtc = sentAtUtc, CreatedAtUtc = sentAtUtc
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+                Status = "Sent", CreatedAtUtc = sentAtUtc, SentAtUtc = sentAtUtc,
+                NotifyMessageId = messageId, Attempts = 1
+            });
+            recipients.Add((subscriberId, email, messageId));
+        }
+        await ctx.SaveChangesAsync();
+        return (sendId, recipients);
+    }
+
+    // Holds every reference's queued statuses; newest-first, paged 250 at a time exactly like the
+    // real client. A reference with no entry returns an empty page (nothing outstanding resolves).
+    private sealed class RecordingStatusClient : INotifyDeliveryStatusClient
+    {
+        public readonly Dictionary<string, List<NotifyMessageStatus>> Statuses = new();
+        public readonly ConcurrentQueue<(string Reference, string? OlderThanId)> Calls = new();
+        public TimeSpan Delay { get; set; } = TimeSpan.Zero;
+        private readonly ConcurrentDictionary<string, Exception> _throwFor = new();
+
+        public void ThrowFor(string reference, Exception ex) => _throwFor[reference] = ex;
+
+        public async Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(
+            string reference, string? olderThanId, CancellationToken cancellationToken = default)
+        {
+            Calls.Enqueue((reference, olderThanId));
+
+            if (Delay > TimeSpan.Zero) await Task.Delay(Delay, cancellationToken);
+
+            if (_throwFor.TryGetValue(reference, out var ex)) throw ex;
+
+            if (!Statuses.TryGetValue(reference, out var all) || all.Count == 0)
+                return new NotifyStatusPage([], false);
+
+            var startIndex = 0;
+            if (olderThanId is not null)
+            {
+                var cursor = all.FindIndex(m => m.Id == olderThanId);
+                startIndex = cursor >= 0 ? cursor + 1 : all.Count;
+            }
+
+            var page = all.Skip(startIndex).Take(250).ToList();
+            var hasMore = page.Count == 250 && startIndex + 250 < all.Count;
+            return new NotifyStatusPage(page, hasMore);
+        }
+    }
+
+    // ── Call volume ──────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reconcile_600RecipientSend_MakesExactlyThreeApiCalls()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var (sendId, recipients) = await SeedBulkSendAsync(ctx, 600, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] =
+            recipients.Select(r => new NotifyMessageStatus(r.MessageId, NotifyDeliveryStatus.Delivered, now)).ToList();
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.Equal(3, client.Calls.Count(c => c.Reference == sendId.ToString()));
+        var calls = client.Calls.Where(c => c.Reference == sendId.ToString()).ToList();
+        Assert.Null(calls[0].OlderThanId);
+        Assert.NotNull(calls[1].OlderThanId);
+        Assert.NotNull(calls[2].OlderThanId);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(600, await verify.NotificationSendRecipients.CountAsync(
+            r => r.NotificationSendId == sendId && r.DeliveryStatus == NotifyDeliveryStatus.Delivered
+              && r.DeliveryStatusAtUtc != null));
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_StopsOnceEveryOutstandingIdIsMatched()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var (sendId, recipients) = await SeedBulkSendAsync(ctx, 500, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] =
+            recipients.Select(r => new NotifyMessageStatus(r.MessageId, NotifyDeliveryStatus.Delivered, now)).ToList();
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.Equal(2, client.Calls.Count(c => c.Reference == sendId.ToString()));
+    }
+
+    // ── Permanent failure ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reconcile_PermanentFailure_SuppressesTheSubscriberAndRecordsTheStatus()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotifyDeliveryStatus.PermanentFailure, recipient.DeliveryStatus);
+
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.Id == subscriberId);
+        Assert.NotNull(subscriber.SuppressedAtUtc);
+        Assert.Equal(SuppressionReasons.PermanentFailure, subscriber.SuppressionReason);
+
+        var audit = await verify.AuditEntries.SingleAsync(
+            a => a.EntityType == "Subscriber" && a.Action == "Suppress" && a.EntityId == subscriberId.ToString());
+        Assert.DoesNotContain('@', audit.NewValues ?? string.Empty);
+        Assert.DoesNotContain('@', audit.OldValues ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task Reconcile_PermanentFailure_SuppressesEveryRowSharingTheAddress()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";
+        var onSend = await SeedSubscriberAsync(ctx, sharedEmail);
+        var notOnSend = await SeedSubscriberAsync(ctx, sharedEmail);
+        var (sendId, messageId) = await SeedSendAsync(ctx, onSend, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.Subscribers.SingleAsync(s => s.Id == onSend)).SuppressedAtUtc);
+        Assert.NotNull((await verify.Subscribers.SingleAsync(s => s.Id == notOnSend)).SuppressedAtUtc);
+        Assert.Equal(2, await verify.AuditEntries.CountAsync(
+            a => a.EntityType == "Subscriber" && a.Action == "Suppress"
+              && (a.EntityId == onSend.ToString() || a.EntityId == notOnSend.ToString())));
+    }
+
+    // ── The derived consecutive-temporary-failure rule ──────────────────────
+
+    [Fact]
+    public async Task Reconcile_OneTemporaryFailure_DoesNotSuppress()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.TemporaryFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_ThreeConsecutiveTemporaryFailuresAcrossThreeSends_Suppresses()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (send1, msg1) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-3));
+        var (send2, msg2) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-2));
+        var (send3, msg3) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+
+        var client = new RecordingStatusClient();
+        client.Statuses[send1.ToString()] = [new NotifyMessageStatus(msg1, NotifyDeliveryStatus.TemporaryFailure, now)];
+        client.Statuses[send2.ToString()] = [new NotifyMessageStatus(msg2, NotifyDeliveryStatus.TemporaryFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using (var check = fixture.CreateContext())
+        {
+            Assert.Null((await check.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+        }
+
+        // send3's lease from the first pass (which claimed it too, even though nothing was queued
+        // for it yet) will not be due again at the same instant — advance past the ten-minute lease.
+        var secondPass = now.AddMinutes(11);
+        client.Statuses[send3.ToString()] = [new NotifyMessageStatus(msg3, NotifyDeliveryStatus.TemporaryFailure, secondPass)];
+        await Sut(ctx, client).ReconcileDueAsync(secondPass);
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.Id == subscriberId);
+        Assert.NotNull(subscriber.SuppressedAtUtc);
+        Assert.Equal(SuppressionReasons.RepeatedTemporaryFailure, subscriber.SuppressionReason);
+        _ = send1; _ = send2;
+    }
+
+    [Fact]
+    public async Task Reconcile_DeliveredBetweenTemporaryFailures_BreaksTheRun()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (send1, msg1) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-4));
+        var (send2, msg2) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-3));
+        var (send3, msg3) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-2));
+        var (send4, msg4) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+
+        var client = new RecordingStatusClient
+        {
+            Statuses =
+            {
+                [send1.ToString()] = [new NotifyMessageStatus(msg1, NotifyDeliveryStatus.TemporaryFailure, now)],
+                [send2.ToString()] = [new NotifyMessageStatus(msg2, NotifyDeliveryStatus.Delivered, now)],
+                [send3.ToString()] = [new NotifyMessageStatus(msg3, NotifyDeliveryStatus.TemporaryFailure, now)],
+                [send4.ToString()] = [new NotifyMessageStatus(msg4, NotifyDeliveryStatus.TemporaryFailure, now)]
+            }
+        };
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_TemporaryFailuresResolvedOutOfOrder_StillSuppressOnTheThird()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (oldest, oldestMsg) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-3));
+        var (middle, middleMsg) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-2));
+        var (newest, newestMsg) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+
+        var client = new RecordingStatusClient();
+
+        // Pass 1: only the newest resolves. The lease bumps the other two forward, so each later
+        // pass moves the clock past it rather than relying on the same instant.
+        client.Statuses[newest.ToString()] = [new NotifyMessageStatus(newestMsg, NotifyDeliveryStatus.TemporaryFailure, now)];
+        await Sut(ctx, client).ReconcileDueAsync(now);
+        await using (var check1 = fixture.CreateContext())
+        {
+            Assert.Null((await check1.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+        }
+
+        // Pass 2: the newest is already reconciled; the middle send resolves next.
+        var pass2 = now.AddMinutes(11);
+        client.Statuses[middle.ToString()] = [new NotifyMessageStatus(middleMsg, NotifyDeliveryStatus.TemporaryFailure, pass2)];
+        await Sut(ctx, client).ReconcileDueAsync(pass2);
+        await using (var check2 = fixture.CreateContext())
+        {
+            Assert.Null((await check2.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+        }
+
+        // Pass 3: the oldest resolves last, completing the run.
+        var pass3 = now.AddMinutes(22);
+        client.Statuses[oldest.ToString()] = [new NotifyMessageStatus(oldestMsg, NotifyDeliveryStatus.TemporaryFailure, pass3)];
+        await Sut(ctx, client).ReconcileDueAsync(pass3);
+
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    // ── Technical failure ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reconcile_TechnicalFailure_NeverSuppresses_AndRequeuesWhileAttemptsRemain()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1), attempts: 1);
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.TechnicalFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Pending", recipient.Status);
+        Assert.Null(recipient.NotifyMessageId);
+        Assert.Null(recipient.DeliveryStatus);
+        Assert.NotNull(recipient.NextAttemptAtUtc);
+        Assert.True(recipient.NextAttemptAtUtc > now);
+
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Null(send.CompletedAtUtc);
+
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_TechnicalFailureAtTheAttemptCeiling_IsTerminal()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1), attempts: 5);
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.TechnicalFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotifyDeliveryStatus.TechnicalFailure, recipient.DeliveryStatus);
+        Assert.Equal("Sent", recipient.Status);
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_TechnicalFailures_AreNeutralInTheTemporaryFailureRun()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (send1, msg1) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-4));
+        var (send2, msg2) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-3), attempts: 5);
+        var (send3, msg3) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-2));
+        var (send4, msg4) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+
+        var client = new RecordingStatusClient
+        {
+            Statuses =
+            {
+                [send1.ToString()] = [new NotifyMessageStatus(msg1, NotifyDeliveryStatus.TemporaryFailure, now)],
+                [send2.ToString()] = [new NotifyMessageStatus(msg2, NotifyDeliveryStatus.TechnicalFailure, now)],
+                [send3.ToString()] = [new NotifyMessageStatus(msg3, NotifyDeliveryStatus.TemporaryFailure, now)],
+                [send4.ToString()] = [new NotifyMessageStatus(msg4, NotifyDeliveryStatus.TemporaryFailure, now)]
+            }
+        };
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_ThreeTechnicalFailuresAlone_DoNotSuppress()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (send1, msg1) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-3), attempts: 5);
+        var (send2, msg2) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-2), attempts: 5);
+        var (send3, msg3) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1), attempts: 5);
+
+        var client = new RecordingStatusClient
+        {
+            Statuses =
+            {
+                [send1.ToString()] = [new NotifyMessageStatus(msg1, NotifyDeliveryStatus.TechnicalFailure, now)],
+                [send2.ToString()] = [new NotifyMessageStatus(msg2, NotifyDeliveryStatus.TechnicalFailure, now)],
+                [send3.ToString()] = [new NotifyMessageStatus(msg3, NotifyDeliveryStatus.TechnicalFailure, now)]
+            }
+        };
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_TechnicalFailureOnACancelledSend_IsTerminalNotRequeued()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(
+            ctx, subscriberId, now.AddHours(-1), attempts: 1, cancelledAtUtc: now.AddMinutes(-30));
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.TechnicalFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotifyDeliveryStatus.TechnicalFailure, recipient.DeliveryStatus);
+        Assert.Equal("Sent", recipient.Status);
+        Assert.NotNull(recipient.NotifyMessageId);
+    }
+
+    // ── Retention ────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reconcile_SendOlderThanRetention_MarksUnknownAndMakesNoApiCall()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddDays(-8));
+        // Seeded but must never be asked for: the send is past retention before it is ever claimed.
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.Delivered, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.Equal(0, client.Calls.Count(c => c.Reference == sendId.ToString()));
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotifyDeliveryStatus.UnknownAfterRetention, recipient.DeliveryStatus);
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
+
+        client.Calls.Clear();
+        await Sut(ctx, client).ReconcileDueAsync(now.AddHours(1));
+        Assert.Equal(0, client.Calls.Count(c => c.Reference == sendId.ToString()));
+    }
+
+    // ── Scheduling ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reconcile_TransientStatus_IsNotWritten_AndTheSendStaysDue()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, "sending", null)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using (var verify = fixture.CreateContext())
+        {
+            var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+            Assert.Null(recipient.DeliveryStatus);
+            var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+            Assert.Null(send.DeliveryReconciledAtUtc);
+            Assert.Equal(now.AddMinutes(10), send.DeliveryNextCheckAtUtc!.Value, TimeSpan.FromSeconds(1));
+        }
+
+        client.Calls.Clear();
+        await Sut(ctx, client).ReconcileDueAsync(now.AddMinutes(5));
+        Assert.Empty(client.Calls);
+
+        await Sut(ctx, client).ReconcileDueAsync(now.AddMinutes(11));
+        Assert.NotEmpty(client.Calls);
+    }
+
+    [Fact]
+    public async Task Reconcile_SendStillDraining_IsNotFinalised()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        await AddPendingRecipientAsync(ctx, sendId);
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.Delivered, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
+    }
+
+    // ── Safe under concurrency ──────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reconcile_RunTwiceConcurrently_WritesOnceAndAuditsOnce()
+    {
+        var now = DateTime.UtcNow;
+        await using var seedCtx = fixture.CreateContext();
+        var (sendId, recipients) = await SeedBulkSendAsync(seedCtx, 300, now.AddHours(-1));
+        var permFailRecipient = recipients[0];
+
+        var statuses = recipients
+            .Select((r, i) => new NotifyMessageStatus(
+                r.MessageId, i == 0 ? NotifyDeliveryStatus.PermanentFailure : NotifyDeliveryStatus.Delivered, now))
+            .ToList();
+
+        var clientA = new RecordingStatusClient { Delay = TimeSpan.FromMilliseconds(300) };
+        var clientB = new RecordingStatusClient { Delay = TimeSpan.FromMilliseconds(300) };
+        clientA.Statuses[sendId.ToString()] = statuses;
+        clientB.Statuses[sendId.ToString()] = statuses;
+
+        await using var ctxA = fixture.CreateContext();
+        await using var ctxB = fixture.CreateContext();
+        var reconcilerA = Sut(ctxA, clientA);
+        var reconcilerB = Sut(ctxB, clientB);
+
+        await Task.WhenAll(reconcilerA.ReconcileDueAsync(now), reconcilerB.ReconcileDueAsync(now));
+
+        // The lease means only one replica's claim actually holds the send — the other examines
+        // nothing and makes no calls for it.
+        var totalCalls = clientA.Calls.Count(c => c.Reference == sendId.ToString())
+                        + clientB.Calls.Count(c => c.Reference == sendId.ToString());
+        Assert.Equal(2, totalCalls); // 300 recipients: ceil(300 / 250) = 2 calls, made once.
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.AuditEntries.CountAsync(
+            a => a.EntityType == "Subscriber" && a.Action == "Suppress"
+              && a.EntityId == permFailRecipient.SubscriberId.ToString()));
+        Assert.NotNull((await verify.Subscribers.SingleAsync(s => s.Id == permFailRecipient.SubscriberId)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_OverlappingPassesAfterLeaseExpiry_DoNotDoubleSuppress()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        DateTime firstSuppressedAtUtc;
+        await using (var check = fixture.CreateContext())
+        {
+            firstSuppressedAtUtc = (await check.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc!.Value;
+        }
+
+        // Simulate a lease that expired mid-pass and got picked back up.
+        await using (var reset = fixture.CreateContext())
+        {
+            await reset.NotificationSends.Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(s => s.DeliveryNextCheckAtUtc, now)
+                    .SetProperty(s => s.DeliveryReconciledAtUtc, (DateTime?)null));
+        }
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.Id == subscriberId);
+        Assert.Equal(firstSuppressedAtUtc, subscriber.SuppressedAtUtc);
+        Assert.Equal(1, await verify.AuditEntries.CountAsync(
+            a => a.EntityType == "Subscriber" && a.Action == "Suppress" && a.EntityId == subscriberId.ToString()));
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotifyDeliveryStatus.PermanentFailure, recipient.DeliveryStatus);
+    }
+
+    // ── Resilience ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reconcile_NotifyErrorOnOneSend_DoesNotStopTheOthers()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberA = await SeedSubscriberAsync(ctx);
+        var subscriberB = await SeedSubscriberAsync(ctx);
+        var (sendA, msgA) = await SeedSendAsync(ctx, subscriberA, now.AddHours(-1));
+        var (sendB, msgB) = await SeedSendAsync(ctx, subscriberB, now.AddHours(-1));
+
+        client.ThrowFor(sendA.ToString(), new HttpRequestException("simulated Notify outage"));
+        client.Statuses[sendB.ToString()] = [new NotifyMessageStatus(msgB, NotifyDeliveryStatus.Delivered, now)];
+
+        var summary = await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.Equal(2, summary.SendsExamined);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(
+            NotifyDeliveryStatus.Delivered,
+            (await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendB)).DeliveryStatus);
+        Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == sendA)).DeliveryReconciledAtUtc);
+        _ = msgA;
+    }
+
+    // ── End to end ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reconcile_ThenNextSend_NeverPassesTheSuppressedAddressToTheMailer()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        var (firstSendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        client.Statuses[firstSendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, now)];
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        // A new send is queued for the same page after the address has been suppressed.
+        await using var enqueueCtx = fixture.CreateContext();
+        var secondSendId = await new NotificationOutbox(enqueueCtx)
+            .EnqueuePageChangeAsync(_pageId, "Page updated again", null, "editor");
+
+        // The suppressed subscriber must get no row on the new send at all — enqueue already
+        // excludes them.
+        Assert.False(await enqueueCtx.NotificationSendRecipients.AnyAsync(
+            r => r.NotificationSendId == secondSendId && r.SubscriberId == subscriberId));
+    }
+}

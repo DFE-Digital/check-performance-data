@@ -1,0 +1,385 @@
+using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+// Turns Notify's delivery statuses into recorded outcomes and, where the evidence warrants it,
+// suppressed addresses.
+//
+// Runs entirely by polling rather than a callback. The web app sits behind an ingress that hands
+// pods plain HTTP, review apps are per-PR and ephemeral (so a callback URL registered against a
+// Notify service could never follow them), and nobody watches delivery in real time — polling costs
+// nothing but the API key the worker already holds, and needs no new inbound route or secret.
+//
+// Both worker replicas run this safely: the claim below is a lease taken with
+// FOR UPDATE SKIP LOCKED (see NotificationOutbox.ClaimAsync for the same pattern on the send side),
+// so two replicas never poll the same send at once, and every write this class makes is
+// conditional (WHERE delivery_status IS NULL / WHERE suppressed_at_utc IS NULL) so even a lease that
+// expires mid-pass and gets picked up twice writes its outcome and its audit row exactly once. No
+// advisory lock: pg_try_advisory_lock is session-scoped, and this context's connection returns to
+// the pool between statements (EnableRetryOnFailure makes that certain, not just possible), so a
+// lock taken here would be silently granted to the next caller that asks. If a lock is ever
+// genuinely needed, PostgresContentStagingLock's dedicated connection is the pattern to copy.
+//
+// A message that never resolves within Notify's own retention window is written
+// "unknown-after-retention" rather than left blank — an honest value the send-history story can
+// show later, and one that stops this reconciler asking Notify about it again.
+public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
+{
+    private static readonly TimeSpan RetentionWindow = TimeSpan.FromDays(7);
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan FinaliseAfter = TimeSpan.FromDays(8);
+    private const int MaxSendsPerPass = 20;
+
+    // Consecutive resolved sends a temporary-failure has to appear in, unbroken, before the address
+    // is suppressed. Derived from the rows each time rather than counted: a counter would
+    // double-count when two passes overlap and go wrong when sends resolve out of order —
+    // this query is idempotent and order-independent by construction.
+    private const int ConsecutiveTemporaryFailuresToSuppress = 3;
+
+    private readonly IPortalDbContext _dbContext;
+    private readonly INotifyDeliveryStatusClient _statusClient;
+    private readonly ICurrentUserService _currentUser;
+    private readonly ILogger<DeliveryStatusReconciler> _logger;
+
+    public DeliveryStatusReconciler(
+        IPortalDbContext dbContext,
+        INotifyDeliveryStatusClient statusClient,
+        ICurrentUserService currentUser,
+        ILogger<DeliveryStatusReconciler> logger)
+    {
+        _dbContext = dbContext;
+        _statusClient = statusClient;
+        _currentUser = currentUser;
+        _logger = logger;
+    }
+
+    public async Task<ReconcileSummary> ReconcileDueAsync(
+        DateTime nowUtc, CancellationToken cancellationToken = default)
+    {
+        var claimed = await ClaimDueSendsAsync(nowUtc, cancellationToken);
+
+        int sendsExamined = 0, apiCalls = 0, recorded = 0, suppressed = 0, requeued = 0, expired = 0;
+
+        foreach (var send in claimed)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            sendsExamined++;
+
+            try
+            {
+                var outcome = await ReconcileSendAsync(send.SendId, send.CreatedAtUtc, nowUtc, cancellationToken);
+                recorded += outcome.Recorded;
+                suppressed += outcome.Suppressed;
+                requeued += outcome.Requeued;
+                expired += outcome.Expired;
+                apiCalls += outcome.ApiCalls;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException || IsNotifyClientException(ex))
+            {
+                // The lease already set on the claim is the retry: this send simply stays due and
+                // is tried again next pass. Logged without any address.
+                _logger.LogWarning(ex,
+                    "Could not read delivery statuses for one send; it will be retried on the next pass.");
+            }
+        }
+
+        var summary = new ReconcileSummary(sendsExamined, apiCalls, recorded, suppressed, requeued, expired);
+
+        if (sendsExamined > 0)
+        {
+            _logger.LogInformation(
+                "Delivery status reconciliation: {SendsExamined} send(s) examined, {ApiCalls} Notify " +
+                "call(s), {StatusesRecorded} status(es) recorded, {Suppressed} address(es) suppressed, " +
+                "{Requeued} re-queued, {ExpiredUnknown} expired unknown.",
+                summary.SendsExamined, summary.ApiCalls, summary.StatusesRecorded, summary.Suppressed,
+                summary.Requeued, summary.ExpiredUnknown);
+        }
+
+        return summary;
+    }
+
+    // Matched by name rather than type: this project deliberately has no reference to the GOV.UK
+    // Notify SDK package (only Infrastructure talks to it — see NotifyEmailClient), so a failure
+    // from that call surfaces here as some Exception subtype named for it, not a type this project
+    // can catch directly.
+    private static bool IsNotifyClientException(Exception ex) =>
+        ex.GetType().FullName == "Notify.Exceptions.NotifyClientException";
+
+    // ── Claiming ────────────────────────────────────────────────────────────
+
+    private async Task<List<ClaimedSendRow>> ClaimDueSendsAsync(DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        var lease = nowUtc.Add(Lease);
+
+        return await _dbContext.Database
+            .SqlQuery<ClaimedSendRow>($"""
+                WITH due AS (
+                    SELECT id FROM notification_sends
+                    WHERE delivery_reconciled_at_utc IS NULL
+                      AND (delivery_next_check_at_utc IS NULL OR delivery_next_check_at_utc <= {nowUtc})
+                    ORDER BY created_at_utc
+                    LIMIT {MaxSendsPerPass}
+                    FOR UPDATE SKIP LOCKED
+                )
+                UPDATE notification_sends s
+                SET delivery_next_check_at_utc = {lease}
+                FROM due WHERE s.id = due.id
+                RETURNING s.id AS "SendId", s.created_at_utc AS "CreatedAtUtc"
+                """)
+            .ToListAsync(cancellationToken);
+    }
+
+    // ── Per-send reconciliation ─────────────────────────────────────────────
+
+    private async Task<SendOutcome> ReconcileSendAsync(
+        Guid sendId, DateTime createdAtUtc, DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        var outstanding = await _dbContext.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId && r.Status == "Sent"
+                     && r.NotifyMessageId != null && r.DeliveryStatus == null)
+            .Select(r => new OutstandingRow
+            {
+                RecipientId = r.Id,
+                NotifyMessageId = r.NotifyMessageId!,
+                SentAtUtc = r.SentAtUtc,
+                Attempts = r.Attempts,
+                Email = r.Subscriber.EmailNormalised
+            })
+            .ToListAsync(cancellationToken);
+
+        int calls = 0, recorded = 0, suppressed = 0, requeued = 0;
+
+        var live = outstanding
+            .Where(o => o.SentAtUtc is null || o.SentAtUtc >= nowUtc - RetentionWindow)
+            .ToDictionary(o => o.NotifyMessageId, o => o, StringComparer.Ordinal);
+
+        if (live.Count > 0)
+        {
+            var stillLive = new HashSet<string>(live.Keys, StringComparer.Ordinal);
+            string? olderThanId = null;
+
+            while (true)
+            {
+                var page = await _statusClient.GetEmailStatusesByReferenceAsync(
+                    sendId.ToString(), olderThanId, cancellationToken);
+                calls++;
+
+                if (page.Messages.Count == 0) break;
+
+                foreach (var message in page.Messages)
+                {
+                    if (!stillLive.Contains(message.Id)) continue;
+                    if (!NotifyDeliveryStatus.IsTerminalFromNotify(message.Status)) continue;
+
+                    var row = live[message.Id];
+                    var applied = await ApplyAsync(
+                        row.RecipientId, message.Id, row.Email, row.Attempts, sendId,
+                        message.Status, message.CompletedAtUtc ?? nowUtc, cancellationToken);
+
+                    stillLive.Remove(message.Id);
+
+                    switch (applied)
+                    {
+                        case ApplyOutcome.Recorded: recorded++; break;
+                        case ApplyOutcome.RecordedAndSuppressed: recorded++; suppressed++; break;
+                        case ApplyOutcome.Requeued: requeued++; break;
+                        case ApplyOutcome.NoOp: break;
+                    }
+                }
+
+                olderThanId = page.Messages[^1].Id;
+
+                if (!page.HasMore || stillLive.Count == 0) break;
+            }
+        }
+
+        var expired = await _dbContext.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId && r.Status == "Sent" && r.DeliveryStatus == null
+                     && r.SentAtUtc != null && r.SentAtUtc < nowUtc - RetentionWindow)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.DeliveryStatus, NotifyDeliveryStatus.UnknownAfterRetention)
+                .SetProperty(r => r.DeliveryStatusAtUtc, nowUtc), cancellationToken);
+
+        var stillDraining = await _dbContext.NotificationSendRecipients.AnyAsync(
+            r => r.NotificationSendId == sendId
+              && (r.Status == "Pending" || r.Status == "Sending"
+                  || (r.Status == "Sent" && r.DeliveryStatus == null)),
+            cancellationToken);
+
+        if (!stillDraining || createdAtUtc < nowUtc - FinaliseAfter)
+        {
+            await _dbContext.NotificationSends.Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, nowUtc), cancellationToken);
+        }
+
+        return new SendOutcome(recorded, suppressed, requeued, expired, calls);
+    }
+
+    // One recipient's resolved status, applied atomically with whatever it triggers — a status
+    // write can never land without its suppression (or its re-queue) in the same transaction.
+    private async Task<ApplyOutcome> ApplyAsync(
+        Guid recipientId, string notifyMessageId, string email, int attempts, Guid sendId,
+        string status, DateTime completedAtUtc, CancellationToken cancellationToken) =>
+        await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            if (status == NotifyDeliveryStatus.TechnicalFailure && attempts < NotificationOutbox.MaxAttempts)
+            {
+                var cancelledAtUtc = await _dbContext.NotificationSends
+                    .Where(s => s.Id == sendId).Select(s => s.CancelledAtUtc)
+                    .SingleOrDefaultAsync(cancellationToken);
+
+                // A cancelled send must not be revived by a re-queue: the claim that drains the
+                // outbox already excludes cancelled sends, so a re-queued row there would sit
+                // Pending forever. Write it terminal instead, below.
+                if (cancelledAtUtc is null)
+                {
+                    var delay = TimeSpan.FromMinutes(Math.Pow(2, Math.Max(0, attempts - 1)));
+
+                    var requeuedRows = await _dbContext.NotificationSendRecipients
+                        .Where(r => r.Id == recipientId && r.NotifyMessageId == notifyMessageId
+                                 && r.DeliveryStatus == null)
+                        .ExecuteUpdateAsync(set => set
+                            .SetProperty(r => r.Status, "Pending")
+                            .SetProperty(r => r.NotifyMessageId, (string?)null)
+                            .SetProperty(r => r.NextAttemptAtUtc, DateTime.UtcNow.Add(delay))
+                            .SetProperty(r => r.LastError,
+                                $"Notify reported a technical failure for message {notifyMessageId}; re-queued."),
+                            cancellationToken);
+
+                    if (requeuedRows == 0) return ApplyOutcome.NoOp;
+
+                    await _dbContext.NotificationSends.Where(s => s.Id == sendId)
+                        .ExecuteUpdateAsync(
+                            set => set.SetProperty(s => s.CompletedAtUtc, (DateTime?)null), cancellationToken);
+
+                    return ApplyOutcome.Requeued;
+                }
+            }
+
+            var written = await _dbContext.NotificationSendRecipients
+                .Where(r => r.Id == recipientId && r.NotifyMessageId == notifyMessageId && r.DeliveryStatus == null)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.DeliveryStatus, status)
+                    .SetProperty(r => r.DeliveryStatusAtUtc, completedAtUtc), cancellationToken);
+
+            // Another pass already recorded this message; writing nothing here is the point.
+            if (written == 0) return ApplyOutcome.NoOp;
+
+            if (status == NotifyDeliveryStatus.PermanentFailure)
+            {
+                var didSuppress = await SuppressAddressAsync(
+                    email, SuppressionReasons.PermanentFailure, sendId, cancellationToken);
+                return didSuppress ? ApplyOutcome.RecordedAndSuppressed : ApplyOutcome.Recorded;
+            }
+
+            if (status == NotifyDeliveryStatus.TemporaryFailure
+                && await EvaluateConsecutiveTemporaryFailuresAsync(email, cancellationToken))
+            {
+                var didSuppress = await SuppressAddressAsync(
+                    email, SuppressionReasons.RepeatedTemporaryFailure, sendId, cancellationToken);
+                return didSuppress ? ApplyOutcome.RecordedAndSuppressed : ApplyOutcome.Recorded;
+            }
+
+            return ApplyOutcome.Recorded;
+        }, cancellationToken);
+
+    // Every subscriber row sharing this address, suppressed in one statement and audited one row at
+    // a time. Conditional on suppressed_at_utc IS NULL, so a second pass or a second recipient
+    // resolving to the same address writes nothing and audits nothing.
+    private async Task<bool> SuppressAddressAsync(
+        string email, string reason, Guid sendId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+
+        var suppressedIds = await _dbContext.Database
+            .SqlQuery<Guid>($"""
+                UPDATE subscribers SET suppressed_at_utc = {now}, suppression_reason = {reason}
+                WHERE email_normalised = {email} AND suppressed_at_utc IS NULL
+                RETURNING id
+                """)
+            .ToListAsync(cancellationToken);
+
+        if (suppressedIds.Count == 0) return false;
+
+        var payload = JsonSerializer.Serialize(new { reason, notificationSendId = sendId });
+        var userId = _currentUser.UserId;
+
+        foreach (var subscriberId in suppressedIds)
+        {
+            _dbContext.AuditEntries.Add(new AuditEntry
+            {
+                EntityType = "Subscriber",
+                EntityId = subscriberId.ToString(),
+                Action = "Suppress",
+                NewValues = payload,
+                Timestamp = now,
+                UserId = userId
+            });
+        }
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    // Derived, not counted — see the class comment. Reads every resolved, non-neutral send for the
+    // address since it was last cleared (or ever, if never cleared), collapses to the latest row
+    // per send, and checks whether the newest three are all temporary-failure.
+    private async Task<bool> EvaluateConsecutiveTemporaryFailuresAsync(string email, CancellationToken cancellationToken)
+    {
+        var clearedAtUtc = await _dbContext.Subscribers
+            .Where(s => s.EmailNormalised == email)
+            .Select(s => s.SuppressionClearedAtUtc)
+            .MaxAsync(cancellationToken);
+
+        var rows = await _dbContext.NotificationSendRecipients
+            .Where(r => r.Subscriber.EmailNormalised == email
+                     && (r.DeliveryStatus == NotifyDeliveryStatus.Delivered
+                         || r.DeliveryStatus == NotifyDeliveryStatus.TemporaryFailure
+                         || r.DeliveryStatus == NotifyDeliveryStatus.PermanentFailure)
+                     && (clearedAtUtc == null || r.SentAtUtc > clearedAtUtc))
+            .Select(r => new { r.NotificationSendId, r.SentAtUtc, r.DeliveryStatus })
+            .ToListAsync(cancellationToken);
+
+        var latestPerSend = rows
+            .GroupBy(r => r.NotificationSendId)
+            .Select(g => g.OrderByDescending(r => r.SentAtUtc).First())
+            .OrderByDescending(r => r.SentAtUtc)
+            .Take(ConsecutiveTemporaryFailuresToSuppress)
+            .ToList();
+
+        return latestPerSend.Count == ConsecutiveTemporaryFailuresToSuppress
+            && latestPerSend.All(r => r.DeliveryStatus == NotifyDeliveryStatus.TemporaryFailure);
+    }
+
+    // ── Shapes ──────────────────────────────────────────────────────────────
+
+    private sealed class ClaimedSendRow
+    {
+        public Guid SendId { get; set; }
+        public DateTime CreatedAtUtc { get; set; }
+    }
+
+    private sealed class OutstandingRow
+    {
+        public Guid RecipientId { get; set; }
+        public string NotifyMessageId { get; set; } = string.Empty;
+        public DateTime? SentAtUtc { get; set; }
+        public int Attempts { get; set; }
+        public string Email { get; set; } = string.Empty;
+    }
+
+    private enum ApplyOutcome { NoOp, Recorded, RecordedAndSuppressed, Requeued }
+
+    private sealed record SendOutcome(int Recorded, int Suppressed, int Requeued, int Expired, int ApiCalls);
+}

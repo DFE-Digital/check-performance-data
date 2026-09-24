@@ -243,13 +243,17 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
             if (status == NotifyDeliveryStatus.TechnicalFailure && attempts < NotificationOutbox.MaxAttempts)
             {
-                var cancelledAtUtc = await _dbContext.NotificationSends
-                    .Where(s => s.Id == sendId).Select(s => s.CancelledAtUtc)
+                // Locked rather than a plain read: a cancel landing between reading this flag and
+                // writing the re-queue below would otherwise leave the row Pending forever — the
+                // claim that drains the outbox already excludes cancelled sends, so nothing would
+                // ever pick it back up. FOR UPDATE makes a concurrent CancelAsync's own update to
+                // this row wait for this transaction, so the read this decision is based on cannot
+                // go stale before the write that follows it.
+                var cancelledAtUtc = await _dbContext.Database
+                    .SqlQuery<DateTime?>($"""SELECT cancelled_at_utc AS "Value" FROM notification_sends WHERE id = {sendId} FOR UPDATE""")
                     .SingleOrDefaultAsync(cancellationToken);
 
-                // A cancelled send must not be revived by a re-queue: the claim that drains the
-                // outbox already excludes cancelled sends, so a re-queued row there would sit
-                // Pending forever. Write it terminal instead, below.
+                // A cancelled send must not be revived by a re-queue. Write it terminal instead, below.
                 if (cancelledAtUtc is null)
                 {
                     var delay = TimeSpan.FromMinutes(Math.Pow(2, Math.Max(0, attempts - 1)));
@@ -353,6 +357,14 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     // Derived, not counted — see the class comment. Reads every resolved, non-neutral send for the
     // address since it was last cleared (or ever, if never cleared), collapses to the latest row
     // per send, and checks whether the newest three are all temporary-failure.
+    //
+    // "Newest three" is newest by send creation time among resolved sends, not among all sends: a
+    // send still awaiting a status (still Sending, or Pending because it has not drained yet) is
+    // simply absent from this read rather than counted as neutral. A send that later resolves as
+    // Delivered, in between two temporary failures that already triggered suppression, does not
+    // retroactively undo it. This is accepted rather than guarded against — the suppression is a
+    // signal to a human to look at the address, not an automatic irreversible action, and an admin
+    // can always lift it once they have looked.
     private async Task<bool> EvaluateConsecutiveTemporaryFailuresAsync(string email, CancellationToken cancellationToken)
     {
         var clearedAtUtc = await _dbContext.Subscribers

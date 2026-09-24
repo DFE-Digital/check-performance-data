@@ -555,6 +555,60 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
     }
 
+    // A cancel racing the re-queue: the send is cancelled on another connection after this
+    // reconciler's claim but before it decides whether to re-queue. Reproduced with a row lock on
+    // the send, taken after the claim (so it does not stop the claim itself) and held across the
+    // window where the re-queue decision is made.
+    [Fact]
+    public async Task Reconcile_TechnicalFailure_WaitsForAConcurrentCancelRatherThanRequeuingPastIt()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient { Delay = TimeSpan.FromMilliseconds(300) };
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1), attempts: 1);
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.TechnicalFailure, now)];
+
+        var reconcileTask = Sut(ctx, client).ReconcileDueAsync(now);
+
+        // Gives the claim (fast, no delay) time to finish before this connection locks the same row
+        // — otherwise the lock could make the claim itself skip the row via SKIP LOCKED.
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+
+        await using var cancelConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await cancelConnection.OpenAsync();
+        await using var cancelTx = await cancelConnection.BeginTransactionAsync();
+        await using (var lockCommand = new Npgsql.NpgsqlCommand(
+            "SELECT cancelled_at_utc FROM notification_sends WHERE id = @id FOR UPDATE",
+            cancelConnection, cancelTx))
+        {
+            lockCommand.Parameters.AddWithValue("id", sendId);
+            await using var reader = await lockCommand.ExecuteReaderAsync();
+        }
+
+        // Held for comfortably longer than the reconciler's own delayed status call (300ms) plus its
+        // observed round-trip overhead in this environment, so its read of this row — whichever form
+        // that read takes — happens before this lock is released, not after.
+        await Task.Delay(TimeSpan.FromMilliseconds(2000));
+
+        await using (var cancelCommand = new Npgsql.NpgsqlCommand(
+            "UPDATE notification_sends SET cancelled_at_utc = now(), cancelled_by = @by WHERE id = @id",
+            cancelConnection, cancelTx))
+        {
+            cancelCommand.Parameters.AddWithValue("id", sendId);
+            cancelCommand.Parameters.AddWithValue("by", "admin");
+            await cancelCommand.ExecuteNonQueryAsync();
+        }
+        await cancelTx.CommitAsync();
+        await reconcileTask;
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotifyDeliveryStatus.TechnicalFailure, recipient.DeliveryStatus);
+        Assert.Equal("Sent", recipient.Status);
+        Assert.NotNull(recipient.NotifyMessageId);
+    }
+
     [Fact]
     public async Task Reconcile_TechnicalFailureOnACancelledSend_IsTerminalNotRequeued()
     {

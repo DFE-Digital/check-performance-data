@@ -124,7 +124,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             .Select(v => v.Id).SingleAsync();
 
         var sendId = await new NotificationOutbox(ctx).EnqueuePageChangeAsync(
-            _pageId, "Exclusions guidance has changed", versionId, "editor");
+            _pageId, "Exclusions guidance has changed", versionId, "editor", "page-change");
 
         return sendId!.Value;
     }

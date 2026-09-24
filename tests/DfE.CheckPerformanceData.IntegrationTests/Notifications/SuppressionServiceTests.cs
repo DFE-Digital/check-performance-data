@@ -158,7 +158,7 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
 
         await using var enqueueCtx = fixture.CreateContext();
         var sendId = await new NotificationOutbox(enqueueCtx)
-            .EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+            .EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         Assert.NotNull(sendId);
         var wroteRow = await enqueueCtx.NotificationSendRecipients

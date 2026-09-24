@@ -21,7 +21,7 @@ public sealed class NotificationOutbox : INotificationOutbox
     }
 
     public async Task<Guid?> EnqueuePageChangeAsync(
-        Guid pageNodeId, string subject, Guid? templateVersionId, string? userId,
+        Guid pageNodeId, string subject, Guid? templateVersionId, string? userId, string? ruleKey,
         CancellationToken cancellationToken = default)
     {
         // Suppressed addresses are excluded here rather than at send time, so the recipient count
@@ -51,6 +51,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             Kind = "PageChanged",
             PageNodeId = pageNodeId,
             EmailTemplateVersionId = templateVersionId,
+            RuleKey = ruleKey,
             Subject = subject,
             CreatedAtUtc = now,
             CreatedBy = userId,

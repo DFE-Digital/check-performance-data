@@ -239,7 +239,10 @@ public sealed class PageTreeAdminController(
         return View("~/Views/PageTreeAdmin/PublishAndNotify.cshtml", new PublishAndNotifyViewModel
         {
             Preview = preview,
-            YourEmail = currentUser.Email
+            YourEmail = currentUser.Email,
+            // A direct GET on a page no rule covers explains itself immediately rather than
+            // showing a confirm button that can only ever fail.
+            Failure = preview.RuleKey is null ? PublishAndNotifyResult.NoRule : null
         });
     }
 
@@ -247,10 +250,10 @@ public sealed class PageTreeAdminController(
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationSend)]
     public async Task<IActionResult> PublishAndNotify(
-        Guid id, int approvedCount, CancellationToken cancellationToken)
+        Guid id, int approvedCount, string? approvedRuleKey, CancellationToken cancellationToken)
     {
         var result = await publishNotifier.PublishAndNotifyAsync(
-            id, approvedCount, User?.Identity?.Name, cancellationToken);
+            id, approvedCount, approvedRuleKey, User?.Identity?.Name, cancellationToken);
 
         if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
 
@@ -704,14 +707,15 @@ public sealed class PageTreeAdminController(
         var isPublished = await pageNodeService.IsPublishedAsync(id);
         var versions = await pageNodeService.GetVersionsAsync(id);
 
-        // Zero when the editor has no send grant, so the notify button is simply absent rather than
-        // shown and then refused. Uses the notifier's own recipient count, not
+        // Zero when the editor has no send grant, or when no email rule covers this page, so the
+        // notify button is simply absent rather than shown and then refused — the page editor
+        // never offers what the rules forbid. Uses the notifier's own recipient count, not
         // ISubscriptionReader.CountPageFollowersAsync (which deliberately counts suppressed
         // followers for a different purpose) — the button must show the same figure the
         // confirmation page and the actual send will use.
-        var watchers = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationSend)
-            ? await publishNotifier.CountRecipientsAsync(id)
-            : 0;
+        var canNotify = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationSend)
+            && await publishNotifier.CanNotifyAsync(id);
+        var watchers = canNotify ? await publishNotifier.CountRecipientsAsync(id) : 0;
 
         return View("~/Views/ContentPage/Edit.cshtml", new ContentPageEditViewModel
         {

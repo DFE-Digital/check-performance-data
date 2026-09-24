@@ -12,6 +12,10 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // Publishing never notifies implicitly. An editor fixing a typo must not have to remember to opt
 // out of emailing four thousand schools, so this is reached from its own button and its own
 // confirmation page — and neither the ordinary publish nor unpublish comes anywhere near it.
+//
+// Which words go out, if any, is decided by the email rules rather than a hard-coded template key:
+// a page offers "publish and notify" only when an enabled rule covers it and that rule's template
+// is published.
 public sealed class PagePublishNotifier : IPagePublishNotifier
 {
     // How far the live count may drift from the one the editor approved before the send is
@@ -25,6 +29,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     private readonly IEmailTemplateService _templates;
     private readonly INotificationOutbox _outbox;
     private readonly INotificationMailer _mailer;
+    private readonly INotificationRuleService _rules;
     private readonly string? _linkBaseUrl;
 
     public PagePublishNotifier(
@@ -33,18 +38,28 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         IEmailTemplateService templates,
         INotificationOutbox outbox,
         INotificationMailer mailer,
-        IOptions<NotifySettings> notifySettings)
+        IOptions<NotifySettings> notifySettings,
+        INotificationRuleService rules)
     {
         _dbContext = dbContext;
         _pageNodes = pageNodes;
         _templates = templates;
         _outbox = outbox;
         _mailer = mailer;
+        _rules = rules;
         _linkBaseUrl = notifySettings.Value.LinkBaseUrl;
     }
 
     public Task<int> CountRecipientsAsync(Guid pageNodeId, CancellationToken cancellationToken = default) =>
         CountWatchersAsync(pageNodeId, cancellationToken);
+
+    public async Task<bool> CanNotifyAsync(Guid pageNodeId, CancellationToken cancellationToken = default)
+    {
+        var node = await _pageNodes.GetNodeByIdAsync(pageNodeId);
+        if (node is null) return false;
+
+        return await _rules.ResolveForPagePublishAsync(node.Path, cancellationToken) is not null;
+    }
 
     public async Task<PublishAndNotifyPreview?> PreviewAsync(
         Guid pageNodeId, CancellationToken cancellationToken = default)
@@ -53,28 +68,18 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         if (node is null) return null;
 
         var count = await CountWatchersAsync(pageNodeId, cancellationToken);
-        var template = await _templates.GetByKeyAsync(
-            IPagePublishNotifier.PageChangedTemplateKey, cancellationToken);
+        var rule = await _rules.ResolveForPagePublishAsync(node.Path, cancellationToken);
 
-        var rendered = template?.PublishedVersion is null
+        var rendered = rule is null
             ? null
-            : await _templates.RenderPublishedAsync(
-                IPagePublishNotifier.PageChangedTemplateKey,
+            : await _templates.RenderVersionByIdAsync(
+                rule.TemplateVersionId,
                 PageChangedEmailValues.For(node.Title, node.Path, null, _linkBaseUrl),
                 cancellationToken);
 
         // A misconfigured LinkBaseUrl rejects a link at render time; treated the same as no
-        // published template — publish-and-notify must fail closed, not send a broken email.
+        // applicable rule — publish-and-notify must fail closed, not send a broken email.
         if (rendered is { IsSendable: false }) rendered = null;
-
-        Guid? versionId = null;
-        if (template?.PublishedVersion is { } published)
-        {
-            versionId = await _dbContext.EmailTemplateVersions
-                .Where(v => v.EmailTemplateId == template.Id && v.VersionId == published)
-                .Select(v => (Guid?)v.Id)
-                .SingleOrDefaultAsync(cancellationToken);
-        }
 
         return new PublishAndNotifyPreview
         {
@@ -84,22 +89,35 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
             WatcherCount = count,
             Subject = rendered?.Subject,
             Body = rendered?.Body,
-            TemplateVersionId = versionId,
-            TemplateName = template?.Name,
-            TemplateVersion = template?.PublishedVersion
+            TemplateVersionId = rule is not null && rendered is not null ? rule.TemplateVersionId : null,
+            TemplateName = rule?.TemplateName,
+            TemplateVersion = rule?.TemplateVersion,
+            RuleKey = rule?.RuleKey,
+            RuleName = rule?.RuleName
         };
     }
 
     public async Task<PublishAndNotifyResult> PublishAndNotifyAsync(
-        Guid pageNodeId, int approvedCount, string? userId,
+        Guid pageNodeId, int approvedCount, string? approvedRuleKey, string? userId,
         CancellationToken cancellationToken = default)
     {
         var preview = await PreviewAsync(pageNodeId, cancellationToken);
         if (preview is null) return PublishAndNotifyResult.NoSuchPage;
 
-        // No published template means there are no words to send. Refused rather than publishing
-        // quietly, because an editor who pressed "publish and notify" and got a silent publish
-        // would reasonably believe the emails went out.
+        // No rule covers this page at all: nobody to tell, nothing to say.
+        if (preview.RuleKey is null) return PublishAndNotifyResult.NoRule;
+
+        // The editor approved the rule (and so the words) shown on the confirmation screen. A rule
+        // re-scoped between that screen loading and the button being pressed is a different
+        // decision, and it is theirs to take again — same reasoning as the count-drift guard below.
+        if (approvedRuleKey is not null &&
+            !string.Equals(approvedRuleKey, preview.RuleKey, StringComparison.Ordinal))
+            return PublishAndNotifyResult.RuleChanged;
+
+        // The rule resolved but its words could not be rendered (an extreme race: the version was
+        // removed between resolving the rule and rendering it moments later). Refused rather than
+        // publishing quietly, because an editor who pressed "publish and notify" and got a silent
+        // publish would reasonably believe the emails went out.
         if (preview.TemplateVersionId is null || preview.Subject is null)
             return PublishAndNotifyResult.NoTemplate;
 
@@ -117,7 +135,8 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
             await _pageNodes.PublishDraftAsync(pageNodeId, userId);
 
             await _outbox.EnqueuePageChangeAsync(
-                pageNodeId, preview.Subject, preview.TemplateVersionId, userId, cancellationToken);
+                pageNodeId, preview.Subject, preview.TemplateVersionId, userId, preview.RuleKey,
+                cancellationToken);
         }, cancellationToken);
 
         return PublishAndNotifyResult.Published;

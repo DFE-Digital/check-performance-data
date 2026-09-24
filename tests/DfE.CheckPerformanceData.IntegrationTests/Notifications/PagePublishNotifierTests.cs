@@ -20,17 +20,22 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
 {
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly Guid _templateId = Guid.NewGuid();
+    private readonly string _pageNodeSlug = Guid.NewGuid().ToString("N")[..12];
     private readonly List<Guid> _subscriberIds = [];
+    private readonly List<Guid> _ruleIds = [];
+    private readonly List<Guid> _scopedTemplateIds = [];
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
+    private List<Guid> _disabledRuleIds = [];
+
+    private string PagePath => $"notify-{_pageNodeSlug}";
 
     public async Task InitializeAsync()
     {
         await using var ctx = fixture.CreateContext();
-        var slug = _pageId.ToString("N")[..12];
         ctx.PageNodes.Add(new PageNode
         {
-            Id = _pageId, Segment = slug, Path = $"notify-{slug}", Title = "Exclusions guidance",
+            Id = _pageId, Segment = _pageNodeSlug, Path = PagePath, Title = "Exclusions guidance",
             PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
         });
         ctx.EmailTemplates.Add(new EmailTemplate
@@ -42,7 +47,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
 
         _pageNodes.GetNodeByIdAsync(_pageId).Returns(new PageNodeDto
         {
-            Id = _pageId, Segment = slug, Path = $"notify-{slug}",
+            Id = _pageId, Segment = _pageNodeSlug, Path = PagePath,
             Title = "Exclusions guidance", PageType = "content"
         });
         _mailer.SendRenderedAsync(
@@ -54,6 +59,13 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     public async Task DisposeAsync()
     {
         await using var ctx = fixture.CreateContext();
+
+        if (_disabledRuleIds.Count > 0)
+        {
+            await ctx.NotificationRules.Where(r => _disabledRuleIds.Contains(r.Id))
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.IsEnabled, true));
+        }
+
         var sendIds = await ctx.NotificationSends
             .Where(s => s.PageNodeId == _pageId).Select(s => s.Id).ToListAsync();
         await ctx.NotificationSendRecipients
@@ -61,16 +73,38 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await ctx.NotificationSends.Where(s => sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
-        await ctx.EmailTemplateVersions.Where(v => v.EmailTemplateId == _templateId).ExecuteDeleteAsync();
-        await ctx.EmailTemplates.Where(t => t.Id == _templateId).ExecuteDeleteAsync();
+        await ctx.NotificationRules.Where(r => _ruleIds.Contains(r.Id)).ExecuteDeleteAsync();
+        await ctx.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == _templateId || _scopedTemplateIds.Contains(v.EmailTemplateId))
+            .ExecuteDeleteAsync();
+        await ctx.EmailTemplates
+            .Where(t => t.Id == _templateId || _scopedTemplateIds.Contains(t.Id))
+            .ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+    }
+
+    // Disables every currently-enabled PagePublished rule (including the seeded one), so a test can
+    // exercise "no rule covers this page". Restored in DisposeAsync, which runs even on failure.
+    private async Task DisableAllEnabledRulesAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var ids = await ctx.NotificationRules
+            .Where(r => r.Trigger == EmailTemplateTriggers.PagePublished && r.IsEnabled)
+            .Select(r => r.Id).ToListAsync();
+        await ctx.NotificationRules.Where(r => ids.Contains(r.Id))
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.IsEnabled, false));
+        _disabledRuleIds = ids;
     }
 
     private static readonly IOptions<NotifySettings> NoLinkBase =
         Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() });
 
-    private PagePublishNotifier Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) =>
-        new(ctx, _pageNodes, new EmailTemplateService(ctx), new NotificationOutbox(ctx), _mailer, NoLinkBase);
+    private PagePublishNotifier Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx)
+    {
+        var templates = new EmailTemplateService(ctx);
+        return new(ctx, _pageNodes, templates, new NotificationOutbox(ctx), _mailer, NoLinkBase,
+            new NotificationRuleService(ctx, templates));
+    }
 
     private async Task PublishTemplateAsync(string subject = "{{PageTitle}} has changed")
     {
@@ -80,6 +114,40 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await templates.SaveDraftAsync(
             _templateId, subject, "We updated {{PageTitle}}. {{UnsubscribeUrl}}", "admin");
         await templates.PublishDraftAsync(_templateId, "admin");
+    }
+
+    // A rule scoped exactly to this page's own path, so it is strictly more specific than the
+    // seeded site-wide rule and wins resolution. Its template and the rule row are both cleaned up
+    // in DisposeAsync.
+    private async Task<Guid> AddScopedRuleAsync(string scopePath, string subject)
+    {
+        var templateId = Guid.NewGuid();
+        _scopedTemplateIds.Add(templateId);
+        await using var ctx = fixture.CreateContext();
+        ctx.EmailTemplates.Add(new EmailTemplate
+        {
+            Id = templateId, Key = $"rt-{templateId:N}"[..20], Name = "Scoped template",
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(templateId, "admin");
+        await templates.SaveDraftAsync(
+            templateId, subject, "{{PageTitle}} changed. [Unsubscribe]({{UnsubscribeUrl}})", "admin");
+        await templates.PublishDraftAsync(templateId, "admin");
+
+        var templateKey = (await templates.GetDetailAsync(templateId))!.Summary.Key;
+        var rules = new NotificationRuleService(ctx, templates);
+        var result = await rules.CreateAsync(
+            new NotificationRuleInput
+            {
+                Name = "Scoped rule", ScopePathPrefix = scopePath, EmailTemplateKey = templateKey, IsEnabled = true
+            },
+            "admin");
+        _ruleIds.Add(result.Id!.Value);
+
+        return templateId;
     }
 
     private async Task AddWatchersAsync(int count)
@@ -196,6 +264,45 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
     }
 
+    [Fact]
+    public async Task Preview_NamesTheRuleThatApplies()
+    {
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+
+        Assert.Equal("page-change", preview!.RuleKey);
+        Assert.Equal("Page change", preview.RuleName);
+    }
+
+    [Fact]
+    public async Task Preview_UsesTheTemplateOfTheMostSpecificRule()
+    {
+        await PublishTemplateAsync();
+        await AddScopedRuleAsync(PagePath, "Scoped {{PageTitle}}");
+        await using var ctx = fixture.CreateContext();
+
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+
+        Assert.Equal("Scoped Exclusions guidance", preview!.Subject);
+    }
+
+    [Fact]
+    public async Task Preview_WithNoApplicableRule_ReportsTheCountButNoWords()
+    {
+        await AddWatchersAsync(2);
+        await DisableAllEnabledRulesAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+
+        Assert.Null(preview!.RuleKey);
+        Assert.Null(preview.Subject);
+        Assert.Null(preview.TemplateVersionId);
+        Assert.Equal(2, preview.WatcherCount);
+    }
+
     // ── Publish and notify ──────────────────────────────────────────────────
 
     [Fact]
@@ -205,7 +312,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, approvedCount: 3, "editor");
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, approvedCount: 3, null, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
         await _pageNodes.Received(1).PublishDraftAsync(_pageId, "editor");
@@ -223,23 +330,52 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, "editor");
+        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, null, "editor");
 
         var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
         Assert.Equal(preview!.TemplateVersionId, send.EmailTemplateVersionId);
     }
 
     [Fact]
-    public async Task PublishAndNotify_WithNoPublishedTemplate_PublishesNothing()
+    public async Task PublishAndNotify_RecordsTheRuleKeyOnTheSend()
     {
-        // An editor who pressed "publish and notify" and got a silent publish would reasonably
-        // believe the emails went out.
+        await AddWatchersAsync(1);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, null, "editor");
+
+        var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
+        Assert.Equal("page-change", send.RuleKey);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_WhenTheApprovedRuleNoLongerApplies_ReturnsRuleChanged_AndDoesNothing()
+    {
+        await AddWatchersAsync(2);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, "something-else", "editor");
+
+        Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
+        await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_WithNoPublishedTemplate_ReturnsNoRuleAndPublishesNothing()
+    {
+        // The rule that would otherwise cover this page points at a template with no published
+        // version, so it is skipped — this page has no rule covering it at all. An editor who
+        // pressed "publish and notify" and got a silent publish would reasonably believe the
+        // emails went out.
         await AddWatchersAsync(2);
         await using var ctx = fixture.CreateContext();
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, "editor");
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, null, "editor");
 
-        Assert.Equal(PublishAndNotifyResult.NoTemplate, result);
+        Assert.Equal(PublishAndNotifyResult.NoRule, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
         Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
     }
@@ -250,7 +386,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await using var ctx = fixture.CreateContext();
 
         Assert.Equal(PublishAndNotifyResult.NoSuchPage,
-            await Sut(ctx).PublishAndNotifyAsync(Guid.NewGuid(), 0, "editor"));
+            await Sut(ctx).PublishAndNotifyAsync(Guid.NewGuid(), 0, null, "editor"));
     }
 
     // ── Count drift ─────────────────────────────────────────────────────────
@@ -264,7 +400,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, approvedCount: 900, "editor");
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, approvedCount: 900, null, "editor");
 
         Assert.Equal(PublishAndNotifyResult.CountDrifted, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -280,7 +416,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, approvedCount: 3, "editor");
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, approvedCount: 3, null, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
     }
@@ -333,5 +469,42 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
             Arg.Any<string>(),
             Arg.Is<string>(s => s.StartsWith("[Preview]", StringComparison.Ordinal)),
             Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    // ── CanNotifyAsync ──────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task CanNotify_TrueWhenARuleCovers()
+    {
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+
+        Assert.True(await Sut(ctx).CanNotifyAsync(_pageId));
+    }
+
+    [Fact]
+    public async Task CanNotify_FalseWhenEveryPagePublishedRuleIsDisabled()
+    {
+        await DisableAllEnabledRulesAsync();
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).CanNotifyAsync(_pageId));
+    }
+
+    [Fact]
+    public async Task CanNotify_FalseWhenTheOnlyCoveringRulesTemplateIsUnpublished()
+    {
+        // The template has no published version, so the site-wide rule pointing at it is skipped.
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).CanNotifyAsync(_pageId));
+    }
+
+    [Fact]
+    public async Task CanNotify_FalseForAMissingPage()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).CanNotifyAsync(Guid.NewGuid()));
     }
 }

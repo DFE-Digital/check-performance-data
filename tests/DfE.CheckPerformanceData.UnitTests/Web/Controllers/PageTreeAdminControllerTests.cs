@@ -853,6 +853,7 @@ public sealed class PageTreeAdminControllerTests
         });
         _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
         _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(true);
+        _publishNotifier.CanNotifyAsync(id).Returns(true);
         _publishNotifier.CountRecipientsAsync(id).Returns(4);
 
         var result = await Sut().Edit(id);
@@ -860,6 +861,98 @@ public sealed class PageTreeAdminControllerTests
         var view = Assert.IsType<ViewResult>(result);
         var vm = Assert.IsType<ContentPageEditViewModel>(view.Model);
         Assert.Equal(4, vm.WatcherCount);
+    }
+
+    [Fact]
+    public async Task Edit_WithNoCoveringRule_HidesTheNotifyButton()
+    {
+        // Same grant as above, but no email rule covers this page — the button must not offer what
+        // the rules forbid, even though the editor otherwise has the send grant.
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(true);
+        _publishNotifier.CanNotifyAsync(id).Returns(false);
+        _publishNotifier.CountRecipientsAsync(id).Returns(4);
+
+        var result = await Sut().Edit(id);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<ContentPageEditViewModel>(view.Model);
+        Assert.Equal(0, vm.WatcherCount);
+    }
+
+    [Fact]
+    public async Task Edit_WithoutTheSendGrant_DoesNotConsultTheRules()
+    {
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(false);
+
+        var result = await Sut().Edit(id);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<ContentPageEditViewModel>(view.Model);
+        Assert.Equal(0, vm.WatcherCount);
+        await _publishNotifier.DidNotReceive().CanNotifyAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ConfirmPublishAndNotify_WithNoRule_RendersTheBlockedInterstitial()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 3
+        });
+
+        var result = await Sut().ConfirmPublishAndNotify(id, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
+        Assert.Equal(PublishAndNotifyResult.NoRule, vm.Failure);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_PassesTheApprovedRuleKeyThrough()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(id, 5, "page-change", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.Published);
+
+        await Sut().PublishAndNotify(id, 5, "page-change", CancellationToken.None);
+
+        await _publishNotifier.Received(1).PublishAndNotifyAsync(
+            id, 5, "page-change", Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_RuleChanged_ReRendersWithLiveFigures()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(id, 5, "stale-key", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.RuleChanged);
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 5,
+            RuleKey = "new-key", RuleName = "New rule"
+        });
+
+        var result = await Sut().PublishAndNotify(id, 5, "stale-key", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
+        Assert.Equal(PublishAndNotifyResult.RuleChanged, vm.Failure);
+        Assert.Equal("New rule", vm.Preview.RuleName);
     }
 
     [Fact]

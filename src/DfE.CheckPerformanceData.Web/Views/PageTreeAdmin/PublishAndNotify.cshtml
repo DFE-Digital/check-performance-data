@@ -4,8 +4,9 @@
     ViewData["Title"] = "Publish and notify subscribers";
     var preview = Model.Preview;
     var banner = TempData["NotificationBanner"] as string;
-    var blocked = Model.Failure is PublishAndNotifyResult.NoTemplate;
+    var blocked = Model.Failure is PublishAndNotifyResult.NoTemplate or PublishAndNotifyResult.NoRule;
     var drifted = Model.Failure is PublishAndNotifyResult.CountDrifted;
+    var ruleChanged = Model.Failure is PublishAndNotifyResult.RuleChanged;
 }
 @*
     The confirmation step for an irreversible outbound send. A page rather than a dialog: the GOV.UK
@@ -28,7 +29,7 @@
             </div>
         }
 
-        @if (drifted || blocked)
+        @if (drifted || blocked || ruleChanged)
         {
             <div class="govuk-error-summary" data-module="govuk-error-summary">
                 <div role="alert">
@@ -44,12 +45,33 @@
                                     Check the figure and confirm again.
                                 </li>
                             }
+                            else if (ruleChanged)
+                            {
+                                <li>
+                                    The email rule for this page changed while this screen was open.
+                                    @if (preview.RuleName is not null)
+                                    {
+                                        <text>It is now &lsquo;@preview.RuleName&rsquo;, using the @preview.TemplateName template.</text>
+                                    }
+                                    Check the email below and confirm again.
+                                </li>
+                            }
+                            else if (Model.Failure is PublishAndNotifyResult.NoRule)
+                            {
+                                <li>
+                                    No email rule covers this page, so nobody can be notified about it.
+                                    An administrator can add one under
+                                    <a class="govuk-link" href="/admin/notifications/rules">Email rules</a>.
+                                    Use <strong>Publish draft</strong> to publish this page without
+                                    notifying anyone.
+                                </li>
+                            }
                             else
                             {
                                 <li>
-                                    There is no published &ldquo;page changed&rdquo; email template,
-                                    so there are no words to send.
-                                    <a class="govuk-link" href="/admin/notifications/templates">Publish the page changed email template</a>
+                                    The email template for this page's rule no longer has a published
+                                    version, so there are no words to send.
+                                    <a class="govuk-link" href="/admin/notifications/templates">Publish an email template</a>
                                     first, or use
                                     <strong>Publish draft</strong> to publish this page without
                                     notifying anyone.
@@ -76,6 +98,19 @@
                 <dt class="govuk-summary-list__key">People to email</dt>
                 <dd class="govuk-summary-list__value">
                     <strong>@preview.WatcherCount.ToString("N0")</strong>
+                </dd>
+            </div>
+            <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key">Email rule</dt>
+                <dd class="govuk-summary-list__value">
+                    @if (preview.RuleName is null)
+                    {
+                        <span class="govuk-hint">None</span>
+                    }
+                    else
+                    {
+                        @preview.RuleName
+                    }
                 </dd>
             </div>
             <div class="govuk-summary-list__row">
@@ -114,22 +149,27 @@
             </strong>
         </div>
 
-        <form method="post" action="/admin/pages/@preview.PageNodeId/publish-and-notify/preview"
-              class="govuk-!-margin-bottom-6">
-            @Html.AntiForgeryToken()
-            <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">
-                Send me a copy first
-            </button>
-            <p class="govuk-hint">
-                Sends one email to @Model.YourEmail. Publishes nothing and notifies nobody.
-            </p>
-        </form>
+        @if (!blocked)
+        {
+            <form method="post" action="/admin/pages/@preview.PageNodeId/publish-and-notify/preview"
+                  class="govuk-!-margin-bottom-6">
+                @Html.AntiForgeryToken()
+                <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">
+                    Send me a copy first
+                </button>
+                <p class="govuk-hint">
+                    Sends one email to @Model.YourEmail. Publishes nothing and notifies nobody.
+                </p>
+            </form>
+        }
 
         <form method="post" action="/admin/pages/@preview.PageNodeId/publish-and-notify">
             @Html.AntiForgeryToken()
-            @* The count the editor was shown travels with the decision, so a page whose audience
-               grew tenfold while this screen was open is a decision they get to take again. *@
+            @* The count and the rule the editor was shown travel with the decision, so a page
+               whose audience or applicable rule changed while this screen was open is a decision
+               they get to take again. *@
             <input type="hidden" name="approvedCount" value="@preview.WatcherCount" />
+            <input type="hidden" name="approvedRuleKey" value="@preview.RuleKey" />
             <div class="govuk-button-group">
                 <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
                         @(blocked ? "disabled" : null)>

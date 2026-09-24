@@ -21,6 +21,10 @@ public sealed record PublishAndNotifyPreview
 
     public string? TemplateName { get; init; }
     public int? TemplateVersion { get; init; }
+
+    /// <summary>Null when no email rule covers this page — nobody can be notified about it.</summary>
+    public string? RuleKey { get; init; }
+    public string? RuleName { get; init; }
 }
 
 public enum PublishAndNotifyResult
@@ -37,7 +41,17 @@ public enum PublishAndNotifyResult
     NoTemplate,
 
     /// <summary>The page no longer exists.</summary>
-    NoSuchPage
+    NoSuchPage,
+
+    /// <summary>No enabled email rule with a published template covers this page. Nothing published.</summary>
+    NoRule,
+
+    /// <summary>
+    /// The rule that applies to this page changed after the confirmation screen loaded — a
+    /// different rule, or the same rule pointing at different words. Nothing published: the editor
+    /// approved specific words, and a re-scoped rule is a different decision to take again.
+    /// </summary>
+    RuleChanged
 }
 
 /// <summary>
@@ -64,11 +78,22 @@ public interface IPagePublishNotifier
     Task<int> CountRecipientsAsync(Guid pageNodeId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Whether the page editor should offer "publish and notify" at all: the page exists and an
+    /// email rule covers it. The page editor never offers what the rules forbid.
+    /// </summary>
+    Task<bool> CanNotifyAsync(Guid pageNodeId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Publishes the draft and queues the send, in that order and in one transaction, so a page
     /// can never be announced without actually going live.
     /// </summary>
+    /// <param name="approvedRuleKey">
+    /// The rule the confirmation screen showed. When the rule that actually applies at commit time
+    /// has a different key, the send is refused with <see cref="PublishAndNotifyResult.RuleChanged"/>
+    /// — the same reasoning as the count-drift guard.
+    /// </param>
     Task<PublishAndNotifyResult> PublishAndNotifyAsync(
-        Guid pageNodeId, int approvedCount, string? userId,
+        Guid pageNodeId, int approvedCount, string? approvedRuleKey, string? userId,
         CancellationToken cancellationToken = default);
 
     /// <summary>

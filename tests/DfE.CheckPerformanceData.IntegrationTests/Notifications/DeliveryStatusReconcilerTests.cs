@@ -921,7 +921,7 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         // A new send is queued for the same page after the address has been suppressed.
         await using var enqueueCtx = fixture.CreateContext();
         var secondSendId = await new NotificationOutbox(enqueueCtx)
-            .EnqueuePageChangeAsync(_pageId, "Page updated again", null, "editor");
+            .EnqueuePageChangeAsync(_pageId, "Page updated again", null, "editor", null);
 
         // The suppressed subscriber must get no row on the new send at all — enqueue already
         // excludes them.

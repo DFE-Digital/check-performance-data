@@ -79,7 +79,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
 
-        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         Assert.NotNull(sendId);
         var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
@@ -93,7 +93,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         // An empty send in the history would say an email went out when none did.
         await using var ctx = fixture.CreateContext();
 
-        Assert.Null(await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor"));
+        Assert.Null(await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null));
         Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
     }
 
@@ -107,7 +107,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync(confirmed: false);
         await using var ctx = fixture.CreateContext();
 
-        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
         Assert.Equal(1, send.RecipientCount);
@@ -136,7 +136,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var otherFollower = await FollowerAsync();
         await using var ctx = fixture.CreateContext();
 
-        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
         Assert.Equal(1, send.RecipientCount);
@@ -154,7 +154,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         var claimed = await sut.ClaimAsync(10);
 
@@ -174,7 +174,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         var first = await sut.ClaimAsync(10);
         var second = await sut.ClaimAsync(10);
@@ -191,7 +191,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         Assert.Equal(2, (await sut.ClaimAsync(2)).Count);
     }
@@ -205,7 +205,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var mailableId = await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         await ctx.Subscribers.Where(s => s.Id == suppressedId)
             .ExecuteUpdateAsync(set => set
@@ -228,7 +228,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var followerId = await FollowerAsync(email: sharedEmail);
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         var otherRowId = Guid.NewGuid();
         _subscriberIds.Add(otherRowId);
@@ -252,7 +252,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         await sut.CancelAsync(sendId!.Value, "admin");
 
         Assert.Empty(await sut.ClaimAsync(10));
@@ -266,7 +266,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await sut.ClaimAsync(10);
 
         await sut.MarkSentAsync(claimed[0].RecipientId, "notify-message-1");
@@ -285,7 +285,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await sut.ClaimAsync(10);
 
         await sut.MarkFailedAsync(claimed[0].RecipientId, "timeout", retryable: true);
@@ -307,7 +307,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await sut.ClaimAsync(10);
 
         await sut.MarkFailedAsync(claimed[0].RecipientId, "Missing personalisation", retryable: false);
@@ -325,7 +325,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
         for (var i = 0; i < 6; i++)
         {
@@ -352,7 +352,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor");
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await sut.ClaimAsync(1);
         await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
 

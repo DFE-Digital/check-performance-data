@@ -34,7 +34,7 @@ public interface INotificationOutbox
     /// follows should not leave a send in the history.
     /// </summary>
     Task<Guid?> EnqueuePageChangeAsync(
-        Guid pageNodeId, string subject, Guid? templateVersionId, string? userId,
+        Guid pageNodeId, string subject, Guid? templateVersionId, string? userId, string? ruleKey,
         CancellationToken cancellationToken = default);
 
     /// <summary>

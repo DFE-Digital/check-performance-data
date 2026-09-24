@@ -1,5 +1,6 @@
 @using System.Globalization
 @using DfE.CheckPerformanceData.Application.Notifications.Statistics
+@using DfE.CheckPerformanceData.Web.Extensions
 @using Microsoft.AspNetCore.Mvc.ViewFeatures
 @model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationStatsViewModel
 @{
@@ -324,14 +325,14 @@
     <div class="govuk-form-group">
         <label class="govuk-label" for="to">To (UTC)</label>
         <input class="govuk-input govuk-input--width-10" id="to" name="to" type="date"
-               value="@(window.RangeKey == "custom" ? window.ToUtc.AddDays(-1).ToString("yyyy-MM-dd") : "")">
+               value="@(window.RangeKey == "custom" ? SearchAnalyticsRangeQuery.InclusiveEndDate(window.ToUtc).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "")">
     </div>
     <button type="submit" class="govuk-button" data-module="govuk-button">Apply</button>
     <a class="govuk-link" href="/admin/notifications/stats">Reset to last 90 days</a>
 </form>
 <p class="govuk-body">
     Showing @window.FromUtc.ToString("d MMM yyyy", CultureInfo.InvariantCulture)
-    to @window.ToUtc.ToString("d MMM yyyy", CultureInfo.InvariantCulture) (UTC),
+    to @SearchAnalyticsRangeQuery.InclusiveEndDate(window.ToUtc).ToString("d MMM yyyy", CultureInfo.InvariantCulture) (UTC),
     grouped by @window.BucketSize.ToString().ToLowerInvariant().
 </p>
 

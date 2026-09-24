@@ -32,11 +32,12 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
     public Task DisposeAsync() => Task.CompletedTask;
 
     private static async Task<string> RenderAsync(
-        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now, bool isFake = true)
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now, bool isFake = true,
+        NotificationStatsWindow? windowOverride = null)
     {
         var stats = new NotificationStatsService(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
         var health = new NotificationHealthService(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
-        var window = NotificationStatsWindow.Resolve("90d", null, null, now);
+        var window = windowOverride ?? NotificationStatsWindow.Resolve("90d", null, null, now);
 
         var tiles = await stats.GetTilesAsync();
         var trend = await stats.GetSubscriptionTrendAsync(window);
@@ -201,6 +202,37 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
         // decodes the page before looking for the mask.
         Assert.DoesNotContain(email, html);
         Assert.Contains(RecipientMask.Mask(email), System.Net.WebUtility.HtmlDecode(html));
+    }
+
+    [Fact]
+    public async Task CustomRange_ShowingText_UsesTheInclusiveEndDate_NotTheExclusiveBound()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var fromDate = now.Date.AddDays(-15);
+        var toDate = now.Date.AddDays(-5);
+        var window = NotificationStatsWindow.Resolve("custom", fromDate, toDate, now);
+        Assert.Equal("custom", window.RangeKey);
+
+        var html = await RenderAsync(ctx, now, windowOverride: window);
+
+        var showing = Regex.Match(html, "Showing\\s+([\\s\\S]*?)\\(UTC\\)").Groups[1].Value;
+        Assert.Contains(toDate.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture), showing);
+        Assert.DoesNotContain(toDate.AddDays(1).ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture), showing);
+    }
+
+    [Fact]
+    public async Task CustomRange_WithTodayAsTheEndDate_TheToInputShowsToday_NotYesterday()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var window = NotificationStatsWindow.Resolve("custom", now.Date, now.Date, now);
+        Assert.Equal("custom", window.RangeKey);
+
+        var html = await RenderAsync(ctx, now, windowOverride: window);
+
+        var toInputValue = Regex.Match(html, "id=\"to\"[\\s\\S]*?value=\"([^\"]*)\"").Groups[1].Value;
+        Assert.Equal(now.Date.ToString("yyyy-MM-dd"), toInputValue);
     }
 
     [Fact]

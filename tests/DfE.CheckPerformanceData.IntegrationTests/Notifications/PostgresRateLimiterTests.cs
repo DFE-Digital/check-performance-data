@@ -1,6 +1,9 @@
+using System.Security.Cryptography;
+using System.Text;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -51,11 +54,21 @@ public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
         var key = UniqueKey();
         var sut = Sut();
 
-        await sut.AcquireAsync(key, limit: 5, TimeSpan.FromMilliseconds(1));
-        await Task.Delay(50);
-        // WSL's clock can step backwards by a couple of seconds mid-test, so only the count is
-        // asserted here — not that the new WindowStartUtc is strictly later than the first.
-        var decision = await sut.AcquireAsync(key, limit: 5, TimeSpan.FromMilliseconds(1));
+        await sut.AcquireAsync(key, limit: 5, TimeSpan.FromHours(1));
+
+        // Age the row directly instead of waiting on wall-clock progression: WSL can step the clock
+        // backwards by a couple of seconds mid-test (measured), which a Task.Delay-based version
+        // cannot tell apart from the window genuinely not having lapsed yet — asserting only the
+        // count, as the previous version of this test did, does not avoid that, because the row
+        // would still show count 2 rather than a fresh window's count 1.
+        var hashedKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE notification_rate_limits SET window_start_utc = window_start_utc - interval '1 day' WHERE key = {hashedKey}");
+        }
+
+        var decision = await sut.AcquireAsync(key, limit: 5, TimeSpan.FromHours(1));
 
         Assert.Equal(1, decision.Count);
     }

@@ -111,7 +111,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                 WHERE occurred_at_utc >= @from AND occurred_at_utc < @to
                 GROUP BY 1
             ) e ON e.bucket = b.bucket
-            WHERE b.bucket < @to
+            WHERE b.bucket < (@to AT TIME ZONE 'UTC')
             ORDER BY b.bucket
             """;
 
@@ -178,7 +178,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                 WHERE occurred_at_utc >= @from AND occurred_at_utc < @to AND source <> 'merge'
                 GROUP BY 1
             ) e ON e.bucket = b.bucket
-            WHERE b.bucket < @to
+            WHERE b.bucket < (@to AT TIME ZONE 'UTC')
             ORDER BY b.bucket
             """;
 
@@ -207,7 +207,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                 WHERE status = 'Sent' AND sent_at_utc >= @from AND sent_at_utc < @to
                 GROUP BY 1
             ) e ON e.bucket = b.bucket
-            WHERE b.bucket < @to
+            WHERE b.bucket < (@to AT TIME ZONE 'UTC')
             ORDER BY b.bucket
             """;
 
@@ -232,7 +232,7 @@ public sealed class NotificationStatsService : INotificationStatsService
 
         var spineSql = $"""
             SELECT b.bucket FROM generate_series({spineStart}, {spineEnd}, {intervalLiteral}) AS b(bucket)
-            WHERE b.bucket < @to
+            WHERE b.bucket < (@to AT TIME ZONE 'UTC')
             ORDER BY b.bucket
             """;
 
@@ -526,16 +526,21 @@ public sealed class NotificationStatsService : INotificationStatsService
 
     private static DateTime AsUtc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
-    // Maps a bucket size to the pair of SQL fragments the spine queries build around, matching the
-    // convention search analytics already uses: wrap in "AT TIME ZONE 'UTC'" before and after
-    // date_trunc so the bucket boundary is computed on the UTC clock face regardless of the DB
-    // session's own TimeZone setting.
+    // Maps a bucket size to the pair of SQL fragments the spine queries build around. The bucket
+    // expression stays in the naive "timestamp" domain (AT TIME ZONE 'UTC' once, never converted
+    // back to timestamptz) so generate_series steps it with plain calendar arithmetic. Converting
+    // back to timestamptz would still align each individual bucket to a UTC boundary, but
+    // generate_series adds the interval to the *previous row's timestamptz value*, and Postgres
+    // resolves that addition through the session's TimeZone — so a 1-month step taken across a
+    // daylight-saving change would land an hour off true UTC month starts whenever the session
+    // TimeZone is not UTC. Every spine bound and grouped key below is built with this same
+    // fragment, so the two always compare equal regardless of session TimeZone.
     private static (string BucketExprFormat, string IntervalLiteral) BucketSqlPieces(VolumeBucketSize bucketSize) =>
         bucketSize switch
         {
-            VolumeBucketSize.Day => ("date_trunc('day', {0} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", "INTERVAL '1 day'"),
-            VolumeBucketSize.Week => ("date_trunc('week', {0} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", "INTERVAL '1 week'"),
-            VolumeBucketSize.Month => ("date_trunc('month', {0} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", "INTERVAL '1 month'"),
+            VolumeBucketSize.Day => ("date_trunc('day', {0} AT TIME ZONE 'UTC')", "INTERVAL '1 day'"),
+            VolumeBucketSize.Week => ("date_trunc('week', {0} AT TIME ZONE 'UTC')", "INTERVAL '1 week'"),
+            VolumeBucketSize.Month => ("date_trunc('month', {0} AT TIME ZONE 'UTC')", "INTERVAL '1 month'"),
             _ => throw new ArgumentOutOfRangeException(nameof(bucketSize), bucketSize, "Not used by notification statistics.")
         };
 

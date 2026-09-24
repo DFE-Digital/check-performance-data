@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -216,6 +217,41 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
 
         Assert.Equal(2, points.Sum(p => p.Joins));
         Assert.Equal(1, points.Sum(p => p.Leaves));
+    }
+
+    [Fact]
+    public async Task JoinsAndLeaves_MonthBuckets_AlignToUtc_EvenWhenTheSessionTimeZoneIsNotUtc()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        // Keep one physical connection open for the whole test: NotificationStatsService opens
+        // and closes its own connection per read whenever it finds one already closed, which
+        // would otherwise return this session to the pool (and drop the SET below) between the
+        // seeded writes and the read under test.
+        await ctx.Database.OpenConnectionAsync();
+        await ctx.Database.ExecuteSqlRawAsync("SET TIME ZONE 'Europe/London'");
+
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+
+        // Thirteen consecutive UTC month starts, spanning just over a year so the window always
+        // crosses both Europe/London daylight-saving transitions regardless of when the test runs.
+        var thisMonth = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var fromUtc = thisMonth.AddMonths(-6);
+        var toUtc = fromUtc.AddMonths(13);
+
+        for (var i = 0; i < 13; i++)
+        {
+            await RawEventAsync(ctx, "Added", "Page", sub, null, "user", fromUtc.AddMonths(i));
+        }
+
+        var window = new NotificationStatsWindow(fromUtc, toUtc, "custom", VolumeBucketSize.Month);
+        var points = await Sut(ctx, DateTime.UtcNow).GetJoinsAndLeavesAsync(window);
+
+        Assert.Equal(13, points.Count);
+        Assert.All(points, p => Assert.Equal(
+            new DateTime(p.BucketStartUtc.Year, p.BucketStartUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc),
+            p.BucketStartUtc));
+        Assert.All(points, p => Assert.Equal(1, p.Joins));
     }
 
     [Fact]

@@ -121,6 +121,19 @@ public sealed class MailingListAdminViewRenderTests
     }
 
     [Fact]
+    public async Task Detail_WithASearchError_MarksTheSearchFieldInError()
+    {
+        var model = DetailModel(errors: [new FilterError("q", "Search must be 200 characters or fewer")]);
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains("id=\"q-error\"", html);
+        Assert.Contains("aria-describedby=\"q-error\"", html);
+        Assert.Contains("govuk-form-group govuk-form-group--error", html);
+        Assert.Contains("govuk-input--error", html);
+    }
+
+    [Fact]
     public async Task Detail_WithErrors_StillOffersTheFilterOptions()
     {
         var model = DetailModel(errors: [new FilterError("la", "Local authority must be a 3-digit number, for example 933")]);

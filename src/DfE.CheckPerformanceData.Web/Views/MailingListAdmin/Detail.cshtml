@@ -100,6 +100,7 @@
 
 @{
     var statusError = ErrorFor("status");
+    var qError = ErrorFor("q");
     var fromError = ErrorFor("from");
     var toError = ErrorFor("to");
     var orgTypeError = ErrorFor("orgType");
@@ -126,9 +127,14 @@
             </div>
         </div>
         <div class="govuk-grid-column-one-quarter">
-            <div class="govuk-form-group">
+            <div class="govuk-form-group @(qError is not null ? "govuk-form-group--error" : "")">
                 <label class="govuk-label" for="q">Email or organisation</label>
-                <input class="govuk-input" id="q" name="q" type="search" maxlength="200" value="@Model.Query.Q" />
+                @if (qError is not null)
+                {
+                    <p class="govuk-error-message" id="q-error"><span class="govuk-visually-hidden">Error:</span> @qError</p>
+                }
+                <input class="govuk-input @(qError is not null ? "govuk-input--error" : "")" id="q" name="q" type="search" maxlength="200"
+                       value="@Model.Query.Q" aria-describedby="@(qError is not null ? "q-error" : null)" />
             </div>
         </div>
         <div class="govuk-grid-column-one-quarter">

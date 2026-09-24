@@ -1,12 +1,14 @@
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Observability;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure;
+using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Infrastructure.Queue;
 using DfE.CheckPerformanceData.Persistence.Analytics;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -67,6 +69,14 @@ public static class WorkerHostServiceCollectionExtensions
             requireRealClient: !ZendeskServiceRegistration.ShouldUseFake(configuration));
         services.AddInfrastructureDependencies(configuration);
         services.AddNotifyService(configuration);
+
+        // The delivery-status reader has no fake registered by AddNotifyService itself (the web
+        // host never needs one), so the worker adds it here on the same switch that chooses the
+        // fake email client — scoped, because it reads through IPortalDbContext.
+        if (NotifyServiceRegistration.ShouldUseFake(configuration))
+        {
+            services.AddScoped<INotifyDeliveryStatusClient, FakeNotifyDeliveryStatusClient>();
+        }
 
         // The notification module's own services. Registered explicitly for the same reason as the
         // analytics sinks above — the worker opts out of the shared persistence bundle, so anything

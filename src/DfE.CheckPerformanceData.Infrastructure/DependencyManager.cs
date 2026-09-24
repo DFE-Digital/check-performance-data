@@ -565,8 +565,12 @@ public static class DependencyManager
         services.AddSingleton<IAsyncNotificationClient>(
             sp => sp.GetRequiredService<NotificationClient>());
 
-        services.AddSingleton<INotifyEmailClient>(sp =>
+        // One concrete NotifyEmailClient behind both interfaces, so the delivery-status reader
+        // always polls through the same SDK client the sends went out on.
+        services.AddSingleton<NotifyEmailClient>(sp =>
             new NotifyEmailClient(sp.GetRequiredService<IAsyncNotificationClient>()));
+        services.AddSingleton<INotifyEmailClient>(sp => sp.GetRequiredService<NotifyEmailClient>());
+        services.AddSingleton<INotifyDeliveryStatusClient>(sp => sp.GetRequiredService<NotifyEmailClient>());
 
         services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
 

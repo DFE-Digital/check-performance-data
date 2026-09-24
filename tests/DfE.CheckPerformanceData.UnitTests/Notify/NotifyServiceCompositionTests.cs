@@ -24,12 +24,17 @@ public sealed class NotifyServiceCompositionTests
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Notify:UseFake"] = "true" })
             .Build();
 
+    // Shaped like a real GOV.UK Notify API key (name-serviceId-secret) so a test that actually
+    // constructs the SDK's NotificationClient — which parses this eagerly — does not fail before
+    // reaching what it is testing.
+    private static readonly string ValidApiKey = $"test-{Guid.NewGuid():D}-{Guid.NewGuid():D}";
+
     private static IConfiguration RealConfig() =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Notify:UseFake"] = "false",
-                ["Notify:ApiKey"] = "test-key",
+                ["Notify:ApiKey"] = ValidApiKey,
                 ["Notify:GenericEmailTemplateId"] = ValidTemplateId,
                 ["Notify:LinkBaseUrl"] = "https://cpd.example.gov.uk/",
                 ["Notify:ServiceLabel"] = "Test service",
@@ -99,6 +104,22 @@ public sealed class NotifyServiceCompositionTests
             new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 
         Assert.NotNull(sp);
+    }
+
+    [Fact]
+    public void RealMode_DeliveryStatusClientIsTheSameInstanceAsTheEmailClient()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
+        services.AddNotifyService(RealConfig());
+
+        using var sp = services.BuildServiceProvider();
+
+        var emailClient = sp.GetRequiredService<INotifyEmailClient>();
+        var statusClient = sp.GetRequiredService<INotifyDeliveryStatusClient>();
+
+        Assert.Same(emailClient, statusClient);
     }
 
     [Fact]

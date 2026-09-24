@@ -1,6 +1,9 @@
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using DfE.CheckPerformanceData.Application.Notify;
 using Notify.Client;
@@ -12,7 +15,7 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 // The one place this service talks to the GOV.UK Notify SDK. Depends on the SDK's
 // IAsyncNotificationClient rather than the concrete NotificationClient so the forwarding and the
 // response mapping are testable without an HTTP round trip.
-public sealed class NotifyEmailClient : INotifyEmailClient
+public sealed class NotifyEmailClient : INotifyEmailClient, INotifyDeliveryStatusClient
 {
     private readonly IAsyncNotificationClient _inner;
 
@@ -62,6 +65,41 @@ public sealed class NotifyEmailClient : INotifyEmailClient
 
         var response = await _inner.GenerateTemplatePreviewAsync(templateId, personalisation);
         return new NotifyPreviewResult { Subject = response.subject, Body = response.body, Html = null };
+    }
+
+    public async Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(
+        string reference, string? olderThanId, CancellationToken cancellationToken = default)
+    {
+        // Not routed through the Polly pipeline that wraps SendEmailAsync's caller: that pipeline
+        // retries 4xx responses, and a failed poll here is simply retried on the reconciler's next
+        // tick rather than immediately.
+        var list = await _inner.GetNotificationsAsync(
+            templateType: "email", status: "", reference: reference,
+            olderThanId: olderThanId ?? "", includeSpreadsheetUploads: false);
+
+        var notifications = list.notifications;
+        if (notifications is null) return new NotifyStatusPage([], false);
+
+        var messages = notifications
+            .Select(n => new NotifyMessageStatus(n.id, n.status, ParseCompletedAt(n.completedAt)))
+            .ToList();
+
+        var hasMore = !string.IsNullOrEmpty(list.links?.next) && notifications.Count == 250;
+
+        return new NotifyStatusPage(messages, hasMore);
+    }
+
+    // Notify sends an ISO-8601 timestamp as a plain string; a value it cannot parse is treated as
+    // unknown rather than thrown on, because the status itself is still worth recording.
+    private static DateTime? ParseCompletedAt(string? completedAt)
+    {
+        if (string.IsNullOrWhiteSpace(completedAt)) return null;
+
+        return DateTime.TryParse(
+            completedAt, CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed)
+            ? parsed
+            : null;
     }
 
     // The SDK's response exposes public fields with no null guards, and its own Equals override

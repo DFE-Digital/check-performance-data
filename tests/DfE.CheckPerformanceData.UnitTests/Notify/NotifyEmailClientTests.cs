@@ -6,7 +6,9 @@ using DfE.CheckPerformanceData.Infrastructure.Notify;
 using NSubstitute;
 using Notify.Client;
 using Notify.Interfaces;
+using Notify.Models;
 using Notify.Models.Responses;
+using NotifyLink = Notify.Models.Responses.Link;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notify;
 
@@ -225,5 +227,91 @@ public class NotifyEmailClientTests
         Assert.Null(result.Subject);
         Assert.Null(result.Body);
         Assert.Null(result.Html);
+    }
+
+    // ── GetEmailStatusesByReferenceAsync ────────────────────────────────────
+
+    private static Notification Notify(string id, string status, string? completedAt = null) => new()
+    {
+        id = id, status = status, completedAt = completedAt, reference = "ref-1"
+    };
+
+    [Fact]
+    public async Task GetStatuses_ForwardsReferenceEmailTypeAndOlderThan()
+    {
+        _sdk.GetNotificationsAsync("email", "", "ref-1", "id-9", false)
+            .Returns(new NotificationList { notifications = [] });
+
+        await Sut().GetEmailStatusesByReferenceAsync("ref-1", "id-9");
+
+        await _sdk.Received(1).GetNotificationsAsync("email", "", "ref-1", "id-9", false);
+    }
+
+    [Fact]
+    public async Task GetStatuses_WithNoOlderThanId_ForwardsAnEmptyString()
+    {
+        _sdk.GetNotificationsAsync("email", "", "ref-1", "", false)
+            .Returns(new NotificationList { notifications = [] });
+
+        await Sut().GetEmailStatusesByReferenceAsync("ref-1", null);
+
+        await _sdk.Received(1).GetNotificationsAsync("email", "", "ref-1", "", false);
+    }
+
+    [Fact]
+    public async Task GetStatuses_MapsIdStatusAndCompletedAt()
+    {
+        _sdk.GetNotificationsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
+            .Returns(new NotificationList
+            {
+                notifications =
+                [
+                    Notify("msg-1", "delivered", "2026-09-20T10:15:30.000Z"),
+                    Notify("msg-2", "permanent-failure", "not-a-date")
+                ]
+            });
+
+        var page = await Sut().GetEmailStatusesByReferenceAsync("ref-1", null);
+
+        Assert.Equal(2, page.Messages.Count);
+        var delivered = page.Messages.Single(m => m.Id == "msg-1");
+        Assert.Equal("delivered", delivered.Status);
+        Assert.Equal(
+            new DateTime(2026, 9, 20, 10, 15, 30, DateTimeKind.Utc), delivered.CompletedAtUtc);
+
+        var unparseable = page.Messages.Single(m => m.Id == "msg-2");
+        Assert.Null(unparseable.CompletedAtUtc);
+    }
+
+    [Theory]
+    [InlineData(250, "next-link", true)]
+    [InlineData(250, null, false)]
+    [InlineData(100, "next-link", false)]
+    public async Task GetStatuses_HasMore_OnlyWhenAFullPageAndANextLink(
+        int count, string? next, bool expectedHasMore)
+    {
+        _sdk.GetNotificationsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
+            .Returns(new NotificationList
+            {
+                notifications = Enumerable.Range(0, count)
+                    .Select(i => Notify($"msg-{i}", "delivered")).ToList(),
+                links = next is null ? null : new NotifyLink { next = next }
+            });
+
+        var page = await Sut().GetEmailStatusesByReferenceAsync("ref-1", null);
+
+        Assert.Equal(expectedHasMore, page.HasMore);
+    }
+
+    [Fact]
+    public async Task GetStatuses_WithNullNotifications_ReturnsAnEmptyFinalPage()
+    {
+        _sdk.GetNotificationsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
+            .Returns(new NotificationList { notifications = null });
+
+        var page = await Sut().GetEmailStatusesByReferenceAsync("ref-1", null);
+
+        Assert.Empty(page.Messages);
+        Assert.False(page.HasMore);
     }
 }

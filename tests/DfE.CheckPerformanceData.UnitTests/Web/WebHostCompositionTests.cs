@@ -70,10 +70,11 @@ public sealed class WebHostCompositionTests
         // Pinned by type rather than count, so a hosted-service registration silently dropped,
         // duplicated or renamed during a merge fails here instead of the search event writer, the
         // app-log writer or the qualification-reference seeder quietly going un-hosted.
-        // Assert.Single(...OfType<T>()) rather than exact set equality, so a registration the
-        // framework itself adds doesn't break this, while still catching a duplicate registration
-        // of one of these types. ZendeskCredentialWarning and the rules-provider jobs are not
-        // asserted: the synthetic config steers the former away (see the class comment) and the
+        // Assert.Single(...OfType<T>()) rather than exact set equality, so framework-added services
+        // don't break this. AddHostedService itself de-duplicates by implementation type; Single
+        // additionally catches a second registration made another way, such as
+        // AddSingleton<IHostedService, T>(). ZendeskCredentialWarning and the rules-provider jobs are
+        // not asserted: the synthetic config steers the former away (see the class comment) and the
         // latter is worker-only.
         Assert.Single(hostedServices.OfType<NotificationBackgroundService>());
         Assert.Single(hostedServices.OfType<SearchEventWriter>());

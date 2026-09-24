@@ -56,8 +56,9 @@ public sealed class WorkerHostCompositionTests
         // Pinned by type rather than count, so a registration silently dropped, duplicated or
         // renamed during a merge fails here instead of leaving the outbox, a retention job or the
         // rules provider quietly un-hosted. Assert.Single(...OfType<T>()) rather than exact set
-        // equality, so a registration the framework itself adds doesn't break this, while still
-        // catching a duplicate registration of one of these types.
+        // equality, so framework-added services don't break this. AddHostedService itself
+        // de-duplicates by implementation type; Single additionally catches a second registration
+        // made another way, such as AddSingleton<IHostedService, T>().
         Assert.Single(hostedServices.OfType<RulesConsumer>());
         Assert.Single(hostedServices.OfType<ZendeskConsumer>());
         Assert.Single(hostedServices.OfType<DlqRetentionJob>());

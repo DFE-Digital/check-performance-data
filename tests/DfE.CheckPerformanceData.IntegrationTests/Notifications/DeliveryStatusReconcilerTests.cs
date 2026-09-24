@@ -825,9 +825,37 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         client.ThrowFor(sendA.ToString(), new HttpRequestException("simulated Notify outage"));
         client.Statuses[sendB.ToString()] = [new NotifyMessageStatus(msgB, NotifyDeliveryStatus.Delivered, now)];
 
-        var summary = await Sut(ctx, client).ReconcileDueAsync(now);
+        await Sut(ctx, client).ReconcileDueAsync(now);
 
-        Assert.Equal(2, summary.SendsExamined);
+        // Asserted per send rather than via summary.SendsExamined: a due send left over from another
+        // test class sharing this database would inflate that count without this test's own sends
+        // being any less correct.
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(
+            NotifyDeliveryStatus.Delivered,
+            (await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendB)).DeliveryStatus);
+        Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == sendA)).DeliveryReconciledAtUtc);
+        _ = msgA;
+    }
+
+    // A send whose status client throws something other than a Notify or transport error (a DB
+    // exception mid-write, for example) must not abort the pass for every other claimed send.
+    [Fact]
+    public async Task Reconcile_UnexpectedExceptionOnOneSend_DoesNotStopTheOthers()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberA = await SeedSubscriberAsync(ctx);
+        var subscriberB = await SeedSubscriberAsync(ctx);
+        var (sendA, msgA) = await SeedSendAsync(ctx, subscriberA, now.AddHours(-1));
+        var (sendB, msgB) = await SeedSendAsync(ctx, subscriberB, now.AddHours(-1));
+
+        client.ThrowFor(sendA.ToString(), new InvalidOperationException("simulated unexpected failure"));
+        client.Statuses[sendB.ToString()] = [new NotifyMessageStatus(msgB, NotifyDeliveryStatus.Delivered, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
         await using var verify = fixture.CreateContext();
         Assert.Equal(
             NotifyDeliveryStatus.Delivered,
@@ -839,7 +867,7 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
     // ── End to end ───────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Reconcile_ThenNextSend_NeverPassesTheSuppressedAddressToTheMailer()
+    public async Task Reconcile_ThenNextSend_ExcludesTheSuppressedSubscriberFromTheNextEnqueue()
     {
         var now = DateTime.UtcNow;
         var client = new RecordingStatusClient();

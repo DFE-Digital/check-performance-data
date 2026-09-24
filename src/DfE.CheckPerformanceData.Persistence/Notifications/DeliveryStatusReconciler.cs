@@ -87,12 +87,17 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             {
                 throw;
             }
-            catch (Exception ex) when (ex is HttpRequestException || IsNotifyClientException(ex))
+            catch (Exception ex)
             {
-                // The lease already set on the claim is the retry: this send simply stays due and
-                // is tried again next pass. Logged without any address.
+                // Caught broadly rather than narrowed to the Notify and transport exceptions this
+                // pass expects: a claimed send left mid-reconciliation by any other failure — a
+                // database error, a bug in a status handler — must not stop the remaining claimed
+                // sends from being examined too. The lease already set on the claim is the retry:
+                // this send simply stays due and is tried again next pass. Logged with the send id,
+                // never an address.
                 _logger.LogWarning(ex,
-                    "Could not read delivery statuses for one send; it will be retried on the next pass.");
+                    "Could not reconcile delivery status for send {SendId}; it will be retried on the next pass.",
+                    send.SendId);
             }
         }
 
@@ -110,13 +115,6 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
         return summary;
     }
-
-    // Matched by name rather than type: this project deliberately has no reference to the GOV.UK
-    // Notify SDK package (only Infrastructure talks to it — see NotifyEmailClient), so a failure
-    // from that call surfaces here as some Exception subtype named for it, not a type this project
-    // can catch directly.
-    private static bool IsNotifyClientException(Exception ex) =>
-        ex.GetType().FullName == "Notify.Exceptions.NotifyClientException";
 
     // ── Claiming ────────────────────────────────────────────────────────────
 

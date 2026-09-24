@@ -31,6 +31,7 @@ public sealed class NotifyServiceCompositionTests
                 ["Notify:UseFake"] = "false",
                 ["Notify:ApiKey"] = "test-key",
                 ["Notify:GenericEmailTemplateId"] = ValidTemplateId,
+                ["Notify:LinkBaseUrl"] = "https://cpd.example.gov.uk/",
                 ["Notify:ServiceLabel"] = "Test service",
                 ["NotifyPollySettings:MaxRetryAttempts"] = "3",
                 ["NotifyPollySettings:BaseDelayMilliseconds"] = "1000",

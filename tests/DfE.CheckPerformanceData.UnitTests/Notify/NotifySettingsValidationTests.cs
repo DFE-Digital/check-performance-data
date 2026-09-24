@@ -21,6 +21,7 @@ public sealed class NotifySettingsValidationTests
             ["Notify:UseFake"] = "false",
             ["Notify:ApiKey"] = "test-key",
             ["Notify:GenericEmailTemplateId"] = ValidTemplateId,
+            ["Notify:LinkBaseUrl"] = "https://cpd.example.gov.uk/",
             ["NotifyPollySettings:MaxRetryAttempts"] = "3",
             ["NotifyPollySettings:BaseDelayMilliseconds"] = "1000",
             ["NotifyPollySettings:JitterMilliseconds"] = "500"
@@ -95,6 +96,37 @@ public sealed class NotifySettingsValidationTests
             () => provider.GetRequiredService<IOptions<NotifySettings>>().Value);
 
         Assert.Contains("ReplyToId", ex.Message);
+    }
+
+    [Fact]
+    public void RealPath_MissingLinkBaseUrl_FailsValidation()
+    {
+        // Every deployed environment sets this. With no base a link degrades to a root-relative
+        // path — dead in an email — so a real environment missing it is a misconfiguration worth
+        // stopping the app for, the same way a missing template id is.
+        var provider = Build(RealPathConfig(new Dictionary<string, string?>
+        {
+            ["Notify:LinkBaseUrl"] = null
+        }));
+
+        var ex = Assert.Throws<OptionsValidationException>(
+            () => provider.GetRequiredService<IOptions<NotifySettings>>().Value);
+
+        Assert.Contains("LinkBaseUrl", ex.Message);
+    }
+
+    [Fact]
+    public void RealPath_NonAbsoluteLinkBaseUrl_FailsValidation()
+    {
+        var provider = Build(RealPathConfig(new Dictionary<string, string?>
+        {
+            ["Notify:LinkBaseUrl"] = "/not-absolute"
+        }));
+
+        var ex = Assert.Throws<OptionsValidationException>(
+            () => provider.GetRequiredService<IOptions<NotifySettings>>().Value);
+
+        Assert.Contains("LinkBaseUrl", ex.Message);
     }
 
     [Fact]

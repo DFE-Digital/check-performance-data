@@ -536,6 +536,14 @@ public static class DependencyManager
             .Validate(
                 s => string.IsNullOrWhiteSpace(s.ReplyToId) || Guid.TryParse(s.ReplyToId, out _),
                 "Notify:ReplyToId must be blank or the id of a reply-to address configured on the GOV.UK Notify service.")
+            .Validate(
+                // With no base configured, a link degrades to a root-relative path — dead the
+                // moment it is opened outside the app, which an email always is. Every deployed
+                // environment already sets this, so a real environment missing it is a
+                // configuration gap worth stopping the app for rather than shipping dead links.
+                s => Uri.TryCreate(s.LinkBaseUrl, UriKind.Absolute, out var uri) &&
+                     (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps),
+                "Notify:LinkBaseUrl must be an absolute http or https URL.")
             .ValidateOnStart();
 
         services.AddOptions<PollySettings>()

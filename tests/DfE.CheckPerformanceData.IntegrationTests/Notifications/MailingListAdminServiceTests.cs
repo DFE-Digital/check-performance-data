@@ -395,18 +395,18 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         var same = DateTime.UtcNow.AddDays(-1);
         var idA = await AddMemberAsync(listId, joinedAtUtc: same);
         var idB = await AddMemberAsync(listId, joinedAtUtc: same);
-        await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow);
+        var newest = await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow);
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
 
         var first = await sut.GetMembersAsync(listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All });
         var second = await sut.GetMembersAsync(listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All });
 
-        var expectedTieOrder = new[] { idA, idB }.OrderBy(id => id).ToList();
-        var actualTieOrder = first.Skip(1).Select(m => m.Email).ToList();
-        Assert.Equal(
-            expectedTieOrder.Select(id => $"{id:N}@school.test"),
-            actualTieOrder);
+        // The most recent joiner sorts first; the tie-break itself is on the subscription row's own
+        // id (not exposed here), so what matters is that repeated calls agree with each other.
+        Assert.Equal($"{newest:N}@school.test", first[0].Email);
+        var tieEmails = new[] { $"{idA:N}@school.test", $"{idB:N}@school.test" };
+        Assert.Equal(tieEmails.OrderBy(e => e), first.Skip(1).Select(m => m.Email).OrderBy(e => e));
         Assert.Equal(first.Select(m => m.Email), second.Select(m => m.Email));
     }
 

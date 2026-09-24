@@ -39,8 +39,9 @@ public static class EmailTemplateValidator
 
         if (forPublish)
         {
-            var combined = $"{subject}\n{body}";
-            var present = EmailTemplateRenderer.PlaceholdersIn(combined)
+            // The body only: GOV.UK Notify's sanitiseContentFor strips URLs from the subject, so a
+            // required link placed there never reaches the recipient and must not count as present.
+            var present = EmailTemplateRenderer.PlaceholdersIn(body ?? string.Empty)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             foreach (var placeholder in definition?.Placeholders ?? [])
@@ -73,7 +74,22 @@ public static class EmailTemplateValidator
 
         foreach (var name in EmailTemplateRenderer.PlaceholdersIn(text))
         {
-            if (ownNames.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase))) continue;
+            if (ownNames.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                // GOV.UK Notify strips links from the subject, so a link placeholder put there
+                // would silently vanish from the sent email rather than doing what it looks like.
+                if (field == "Subject" &&
+                    definition?.Placeholders.FirstOrDefault(
+                        p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.Kind
+                    == PlaceholderKind.Url)
+                {
+                    errors.Add(new TemplateValidationError(
+                        field,
+                        $"{{{{{name}}}}} is a link and cannot go in the subject. Put it in the email instead"));
+                }
+
+                continue;
+            }
 
             var offeredBy = EmailTemplateCatalogue.TriggersOffering(name);
             if (offeredBy.Count > 0)

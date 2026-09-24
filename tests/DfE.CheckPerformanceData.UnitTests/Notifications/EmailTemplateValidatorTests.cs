@@ -87,6 +87,28 @@ public sealed class EmailTemplateValidatorTests
         Assert.Contains(publishingErrors, e => e.Field == "Body" && e.Message.Contains("{{UnsubscribeUrl}}"));
     }
 
+    [Fact]
+    public void ARequiredLinkInTheSubjectOnly_StillBlocksPublishing()
+    {
+        // GOV.UK Notify's sanitiseContentFor strips URLs from the subject, so a required link
+        // placed there never reaches the recipient — it must not count as present.
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "Subject {{UnsubscribeUrl}}", "{{PageTitle}} changed",
+            forPublish: true);
+
+        Assert.Contains(errors, e => e.Field == "Body" && e.Message.Contains("{{UnsubscribeUrl}}"));
+    }
+
+    [Fact]
+    public void ALinkPlaceholderInTheSubject_IsAnError()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "Subject {{PageUrl}}", "Body", forPublish: false);
+
+        var error = Assert.Single(errors, e => e.Field == "Subject" && e.Message.Contains("{{PageUrl}}"));
+        Assert.Contains("cannot go in the subject", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [MemberData(nameof(SystemTemplateCases))]
     public void TheDefaultSystemTemplates_AreValidForPublishing(SystemEmailTemplate template)

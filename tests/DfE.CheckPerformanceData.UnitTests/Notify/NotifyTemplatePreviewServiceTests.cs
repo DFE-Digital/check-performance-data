@@ -61,15 +61,39 @@ public sealed class NotifyTemplatePreviewServiceTests
     }
 
     [Fact]
-    public async Task ASavedDraft_IsPreviewedAfresh()
+    public async Task ASavedDraftWithDifferentWords_IsPreviewedAfresh()
     {
         ClientReturns(new NotifyPreviewResult { Subject = "s", Body = "b" });
         var sut = Sut();
         var id = Guid.NewGuid();
 
-        await sut.PreviewAsync(id, 1, "sample", Composed());
-        await sut.PreviewAsync(id, 2, "sample", Composed());
+        await sut.PreviewAsync(id, 1, "sample", Composed(body: "Body v1"));
+        await sut.PreviewAsync(id, 2, "sample", Composed(body: "Body v2"));
 
+        await _client.Received(2).GeneratePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>());
+    }
+
+    [Fact]
+    public async Task PublishingResetsTheMinorVersion_ButTheNewWordsAreStillPreviewedAfresh()
+    {
+        // Publishing resets MinorVersion back to 0, so a preview straight after publishing carries
+        // the exact same (versionId, minorVersion, sampleKey) as a preview taken before the edit —
+        // only the words differ. The cache must not serve the pre-edit words for that.
+        var responses = new Queue<NotifyPreviewResult>(new[]
+        {
+            new NotifyPreviewResult { Subject = "s1", Body = "First words" },
+            new NotifyPreviewResult { Subject = "s2", Body = "Second words" }
+        });
+        _client.GeneratePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
+            .Returns(_ => responses.Dequeue());
+        var sut = Sut();
+        var id = Guid.NewGuid();
+
+        var first = await sut.PreviewAsync(id, 0, "sample", Composed(body: "First words"));
+        var second = await sut.PreviewAsync(id, 0, "sample", Composed(body: "Second words"));
+
+        Assert.Equal("First words", first.Composed.Body);
+        Assert.Equal("Second words", second.Composed.Body);
         await _client.Received(2).GeneratePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>());
     }
 

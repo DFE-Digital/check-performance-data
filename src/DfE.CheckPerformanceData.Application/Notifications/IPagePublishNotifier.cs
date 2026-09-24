@@ -63,7 +63,7 @@ public enum PublishAndNotifyResult
 /// </summary>
 public interface IPagePublishNotifier
 {
-    /// <summary>The template key this module renders page-change emails from.</summary>
+    /// <summary>The template key the seeded site-wide email rule points at.</summary>
     const string PageChangedTemplateKey = "page-changed";
 
     Task<PublishAndNotifyPreview?> PreviewAsync(
@@ -89,12 +89,19 @@ public interface IPagePublishNotifier
     /// </summary>
     /// <param name="approvedRuleKey">
     /// The rule the confirmation screen showed. When the rule that actually applies at commit time
-    /// has a different key, the send is refused with <see cref="PublishAndNotifyResult.RuleChanged"/>
-    /// — the same reasoning as the count-drift guard.
+    /// has a different key — or is missing altogether — the send is refused with
+    /// <see cref="PublishAndNotifyResult.RuleChanged"/> — the same reasoning as the count-drift
+    /// guard.
+    /// </param>
+    /// <param name="approvedTemplateVersionId">
+    /// The template version the confirmation screen rendered. The same rule can point at different
+    /// words by the time confirm is pressed — re-scoped to another template, or republished with a
+    /// newer version — so the key matching is not enough on its own; a mismatch here is also
+    /// <see cref="PublishAndNotifyResult.RuleChanged"/>.
     /// </param>
     Task<PublishAndNotifyResult> PublishAndNotifyAsync(
-        Guid pageNodeId, int approvedCount, string? approvedRuleKey, string? userId,
-        CancellationToken cancellationToken = default);
+        Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
+        string? userId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sends exactly one email, to the acting editor, rendered from the real template with the real

@@ -88,6 +88,18 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
+    public async Task Enqueue_WritesTheRuleKey()
+    {
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", "page-change");
+
+        var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Equal("page-change", send.RuleKey);
+    }
+
+    [Fact]
     public async Task Enqueue_WithNoFollowers_WritesNothing()
     {
         // An empty send in the history would say an email went out when none did.

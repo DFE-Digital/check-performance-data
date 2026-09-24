@@ -98,8 +98,8 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     }
 
     public async Task<PublishAndNotifyResult> PublishAndNotifyAsync(
-        Guid pageNodeId, int approvedCount, string? approvedRuleKey, string? userId,
-        CancellationToken cancellationToken = default)
+        Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
+        string? userId, CancellationToken cancellationToken = default)
     {
         var preview = await PreviewAsync(pageNodeId, cancellationToken);
         if (preview is null) return PublishAndNotifyResult.NoSuchPage;
@@ -107,11 +107,20 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // No rule covers this page at all: nobody to tell, nothing to say.
         if (preview.RuleKey is null) return PublishAndNotifyResult.NoRule;
 
-        // The editor approved the rule (and so the words) shown on the confirmation screen. A rule
-        // re-scoped between that screen loading and the button being pressed is a different
-        // decision, and it is theirs to take again — same reasoning as the count-drift guard below.
-        if (approvedRuleKey is not null &&
+        // The editor approved the rule — and the exact words behind it — shown on the confirmation
+        // screen. A missing or blank key means the confirmation page never carried one (a stale
+        // render from before this field existed, or a client that dropped it), and must not be
+        // treated as "nothing to compare against": it is refused the same as a genuine mismatch.
+        if (string.IsNullOrWhiteSpace(approvedRuleKey) ||
             !string.Equals(approvedRuleKey, preview.RuleKey, StringComparison.Ordinal))
+            return PublishAndNotifyResult.RuleChanged;
+
+        // Same rule, but a rule re-scoped to a different template, or republished with a newer
+        // version, between the confirmation screen loading and the button being pressed is also a
+        // different decision, and it is theirs to take again — same reasoning as the count-drift
+        // guard below. Compared only when a version currently resolves at all: when it does not,
+        // the check below this one is what reports that (NoTemplate), not a stale mismatch here.
+        if (preview.TemplateVersionId is not null && approvedTemplateVersionId != preview.TemplateVersionId)
             return PublishAndNotifyResult.RuleChanged;
 
         // The rule resolved but its words could not be rendered (an extreme race: the version was

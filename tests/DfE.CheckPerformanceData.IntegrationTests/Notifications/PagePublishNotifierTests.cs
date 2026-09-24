@@ -311,8 +311,10 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await AddWatchersAsync(3);
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, approvedCount: 3, null, "editor");
+        var result = await Sut(ctx).PublishAndNotifyAsync(
+            _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
         await _pageNodes.Received(1).PublishDraftAsync(_pageId, "editor");
@@ -330,7 +332,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, null, "editor");
+        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
         Assert.Equal(preview!.TemplateVersionId, send.EmailTemplateVersionId);
@@ -342,8 +344,9 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await AddWatchersAsync(1);
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, null, "editor");
+        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
         Assert.Equal("page-change", send.RuleKey);
@@ -355,8 +358,145 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await AddWatchersAsync(2);
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
+        var approvedVersionId = (await Sut(ctx).PreviewAsync(_pageId))!.TemplateVersionId;
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, "something-else", "editor");
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, "something-else", approvedVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
+        await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_WhenTheRulesTemplateChangedAfterApproval_ReturnsRuleChanged_AndQueuesNothing()
+    {
+        // The editor approved the rule's key on the confirmation screen, but an administrator then
+        // re-pointed that same rule at a different template before confirm was pressed. The key
+        // alone matching is not enough — the words behind it must match too. A dedicated scoped
+        // rule is used (rather than re-pointing the seeded site-wide one) so this test does not
+        // leave shared fixture state behind for every other test in the class.
+        await AddWatchersAsync(2);
+        await AddScopedRuleAsync(PagePath, "First {{PageTitle}}");
+        string? approvedRuleKey;
+        Guid? approvedVersionId;
+        await using (var previewCtx = fixture.CreateContext())
+        {
+            var preview = await Sut(previewCtx).PreviewAsync(_pageId);
+            approvedRuleKey = preview!.RuleKey;
+            approvedVersionId = preview.TemplateVersionId;
+        }
+        Assert.NotEqual("page-change", approvedRuleKey);
+
+        var otherTemplateId = Guid.NewGuid();
+        _scopedTemplateIds.Add(otherTemplateId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.EmailTemplates.Add(new EmailTemplate
+            {
+                Id = otherTemplateId, Key = $"rt-{otherTemplateId:N}"[..20], Name = "Re-pointed template",
+                CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+            var seedTemplates = new EmailTemplateService(seed);
+            await seedTemplates.GetOrCreateDraftAsync(otherTemplateId, "admin");
+            await seedTemplates.SaveDraftAsync(
+                otherTemplateId, "Re-pointed {{PageTitle}}", "{{PageTitle}} [Unsubscribe]({{UnsubscribeUrl}})", "admin");
+            await seedTemplates.PublishDraftAsync(otherTemplateId, "admin");
+            var otherKey = (await seedTemplates.GetDetailAsync(otherTemplateId))!.Summary.Key;
+
+            var seedRules = new NotificationRuleService(seed, seedTemplates);
+            var ruleRow = await seed.NotificationRules.SingleAsync(r => r.Key == approvedRuleKey);
+            var updateResult = await seedRules.UpdateAsync(ruleRow.Id,
+                new NotificationRuleInput
+                {
+                    Name = ruleRow.Name, ScopePathPrefix = ruleRow.ScopePathPrefix,
+                    EmailTemplateKey = otherKey, IsEnabled = true
+                },
+                "admin");
+            Assert.True(updateResult.Succeeded,
+                updateResult.Errors.Count > 0 ? updateResult.Errors[0].Value : "update failed silently");
+        }
+
+        // A fresh context for the decision: PublishAndNotifyAsync must see the row as it now
+        // actually is in the database, not whatever PreviewAsync's own earlier read left cached in
+        // an identity map.
+        await using var ctx = fixture.CreateContext();
+        var result = await Sut(ctx).PublishAndNotifyAsync(
+            _pageId, 2, approvedRuleKey, approvedVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
+        await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_WhenANewVersionOfTheSameTemplatePublishesAfterApproval_ReturnsRuleChanged()
+    {
+        // Same rule, same template, but a newer version went out between the confirmation screen
+        // loading and the button being pressed. The rule key alone cannot tell the two apart.
+        await AddWatchersAsync(2);
+        await PublishTemplateAsync(subject: "V1 {{PageTitle}}");
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+        var approvedRuleKey = preview!.RuleKey;
+        var approvedVersionId = preview.TemplateVersionId;
+
+        await using (var seed = fixture.CreateContext())
+        {
+            var seedTemplates = new EmailTemplateService(seed);
+            await seedTemplates.GetOrCreateDraftAsync(_templateId, "admin");
+            await seedTemplates.SaveDraftAsync(
+                _templateId, "V2 {{PageTitle}}", "V2 body {{UnsubscribeUrl}}", "admin");
+            await seedTemplates.PublishDraftAsync(_templateId, "admin");
+        }
+
+        var result = await Sut(ctx).PublishAndNotifyAsync(
+            _pageId, 2, approvedRuleKey, approvedVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
+        await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_WithNoApprovedRuleKey_ReturnsRuleChanged_AndDoesNothing()
+    {
+        // A confirmation page rendered before the hidden field existed, or one a client dropped it
+        // from, must not silently fall through to whatever rule now resolves.
+        await AddWatchersAsync(2);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var approvedVersionId = (await Sut(ctx).PreviewAsync(_pageId))!.TemplateVersionId;
+
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, null, approvedVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
+        await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_WithBlankApprovedRuleKey_ReturnsRuleChanged_AndDoesNothing()
+    {
+        await AddWatchersAsync(2);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var approvedVersionId = (await Sut(ctx).PreviewAsync(_pageId))!.TemplateVersionId;
+
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, "  ", approvedVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_WithNoApprovedTemplateVersionId_ReturnsRuleChanged_AndDoesNothing()
+    {
+        await AddWatchersAsync(2);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var approvedRuleKey = (await Sut(ctx).PreviewAsync(_pageId))!.RuleKey;
+
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, approvedRuleKey, null, "editor");
 
         Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -373,9 +513,64 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await AddWatchersAsync(2);
         await using var ctx = fixture.CreateContext();
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, null, "editor");
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, null, null, "editor");
 
         Assert.Equal(PublishAndNotifyResult.NoRule, result);
+        await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_WhenOnlyTheRulesTemplateIsUnpublished_ReturnsNoRule()
+    {
+        // A scoped rule covers this exact page, but its template has never been published, and
+        // every broader rule (the seeded site-wide one) is disabled. Nothing falls through to cover
+        // it, so this is "no rule" rather than "no words" — the distinction the editor sees on the
+        // interstitial.
+        await AddWatchersAsync(2);
+        var brokenTemplateId = Guid.NewGuid();
+        _scopedTemplateIds.Add(brokenTemplateId);
+        var brokenRuleId = Guid.NewGuid();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.EmailTemplates.Add(new EmailTemplate
+            {
+                Id = brokenTemplateId, Key = $"rt-{brokenTemplateId:N}"[..20], Name = "Never published",
+                CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+            var seedTemplates = new EmailTemplateService(seed);
+            await seedTemplates.GetOrCreateDraftAsync(brokenTemplateId, "admin");
+            await seedTemplates.SaveDraftAsync(
+                brokenTemplateId, "Draft {{PageTitle}}", "Draft body {{UnsubscribeUrl}}", "admin");
+            var brokenKey = (await seedTemplates.GetDetailAsync(brokenTemplateId))!.Summary.Key;
+
+            // Inserted directly rather than through the service: CreateAsync refuses to point a new
+            // rule at an unpublished template, which is exactly the state this test needs to set up.
+            seed.NotificationRules.Add(new NotificationRule
+            {
+                Id = brokenRuleId, Key = $"rt-broken-{brokenRuleId:N}"[..20], Name = "Scoped broken rule",
+                Trigger = EmailTemplateTriggers.PagePublished, ScopePathPrefix = PagePath,
+                EmailTemplateKey = brokenKey, Audience = NotificationRuleAudiences.PageWatchers,
+                IsEnabled = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+            _ruleIds.Add(brokenRuleId);
+        }
+        await DisableAllEnabledRulesAsync();
+        // DisableAllEnabledRulesAsync disabled both the seeded site-wide rule and the scoped broken
+        // rule created above (both were enabled at that point) — restore only the scoped one, so
+        // this test ends up with the broken rule covering the page and every broader rule off.
+        await using (var restore = fixture.CreateContext())
+        {
+            await restore.NotificationRules.Where(r => r.Id == brokenRuleId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.IsEnabled, true));
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var result2 = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, null, null, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.NoRule, result2);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
         Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
     }
@@ -386,7 +581,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await using var ctx = fixture.CreateContext();
 
         Assert.Equal(PublishAndNotifyResult.NoSuchPage,
-            await Sut(ctx).PublishAndNotifyAsync(Guid.NewGuid(), 0, null, "editor"));
+            await Sut(ctx).PublishAndNotifyAsync(Guid.NewGuid(), 0, null, null, "editor"));
     }
 
     // ── Count drift ─────────────────────────────────────────────────────────
@@ -399,8 +594,10 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await AddWatchersAsync(3);
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, approvedCount: 900, null, "editor");
+        var result = await Sut(ctx).PublishAndNotifyAsync(
+            _pageId, approvedCount: 900, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.CountDrifted, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -415,8 +612,10 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await AddWatchersAsync(4);
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, approvedCount: 3, null, "editor");
+        var result = await Sut(ctx).PublishAndNotifyAsync(
+            _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
     }

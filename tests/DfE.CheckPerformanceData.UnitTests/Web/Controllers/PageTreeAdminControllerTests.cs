@@ -83,7 +83,7 @@ public sealed class PageTreeAdminControllerTests
 
         await _service.Received(1).PublishDraftAsync(id, Arg.Any<string?>());
         await _publishNotifier.DidNotReceiveWithAnyArgs()
-            .PublishAndNotifyAsync(default, default, default, default);
+            .PublishAndNotifyAsync(default, default, default, default, default);
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public sealed class PageTreeAdminControllerTests
         await Sut().Unpublish(id);
 
         await _publishNotifier.DidNotReceiveWithAnyArgs()
-            .PublishAndNotifyAsync(default, default, default, default);
+            .PublishAndNotifyAsync(default, default, default, default, default);
     }
 
     [Fact]
@@ -923,23 +923,25 @@ public sealed class PageTreeAdminControllerTests
     }
 
     [Fact]
-    public async Task PublishAndNotify_PassesTheApprovedRuleKeyThrough()
+    public async Task PublishAndNotify_PassesTheApprovedRuleKeyAndTemplateVersionThrough()
     {
         var id = Guid.NewGuid();
-        _publishNotifier.PublishAndNotifyAsync(id, 5, "page-change", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.Published);
 
-        await Sut().PublishAndNotify(id, 5, "page-change", CancellationToken.None);
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, CancellationToken.None);
 
         await _publishNotifier.Received(1).PublishAndNotifyAsync(
-            id, 5, "page-change", Arg.Any<string?>(), Arg.Any<CancellationToken>());
+            id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task PublishAndNotify_RuleChanged_ReRendersWithLiveFigures()
     {
         var id = Guid.NewGuid();
-        _publishNotifier.PublishAndNotifyAsync(id, 5, "stale-key", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(id, 5, "stale-key", versionId, Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.RuleChanged);
         _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
         {
@@ -947,7 +949,7 @@ public sealed class PageTreeAdminControllerTests
             RuleKey = "new-key", RuleName = "New rule"
         });
 
-        var result = await Sut().PublishAndNotify(id, 5, "stale-key", CancellationToken.None);
+        var result = await Sut().PublishAndNotify(id, 5, "stale-key", versionId, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);

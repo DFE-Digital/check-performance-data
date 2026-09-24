@@ -250,10 +250,12 @@ public sealed class PageTreeAdminController(
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationSend)]
     public async Task<IActionResult> PublishAndNotify(
-        Guid id, int approvedCount, string? approvedRuleKey, CancellationToken cancellationToken)
+        Guid id, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
+        CancellationToken cancellationToken)
     {
         var result = await publishNotifier.PublishAndNotifyAsync(
-            id, approvedCount, approvedRuleKey, User?.Identity?.Name, cancellationToken);
+            id, approvedCount, approvedRuleKey, approvedTemplateVersionId, User?.Identity?.Name,
+            cancellationToken);
 
         if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
 

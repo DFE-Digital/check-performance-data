@@ -354,6 +354,67 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
     }
 
+    // Simulates a second replica that has written (but not yet committed) a temporary-failure
+    // resolution for send2 while this reconciler resolves send3 for the same address. Under plain
+    // READ COMMITTED reads, an uncommitted write from another session is invisible regardless of any
+    // lock, so the only way this reconciler can correctly count all three is by blocking until the
+    // other transaction commits — which is exactly what the address-level lock is for.
+    [Fact]
+    public async Task Reconcile_AnotherReplicasUncommittedResolutionForTheSameAddress_IsWaitedForRatherThanMissed()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (send1, msg1) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-3));
+        var (send2, msg2) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-2));
+        var (send3, msg3) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        _ = msg2;
+
+        var setupClient = new RecordingStatusClient();
+        setupClient.Statuses[send1.ToString()] = [new NotifyMessageStatus(msg1, NotifyDeliveryStatus.TemporaryFailure, now)];
+        await Sut(ctx, setupClient).ReconcileDueAsync(now);
+
+        var send2RecipientId = await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == send2).Select(r => r.Id).SingleAsync();
+
+        // Keeps send2 out of this reconciler's claim — the "other replica" is handling it by hand.
+        await ctx.NotificationSends.Where(s => s.Id == send2)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryNextCheckAtUtc, now.AddDays(1)));
+
+        await using var otherReplicaConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await otherReplicaConnection.OpenAsync();
+        await using var otherReplicaTx = await otherReplicaConnection.BeginTransactionAsync();
+        var email = await ctx.Subscribers.Where(s => s.Id == subscriberId).Select(s => s.EmailNormalised).SingleAsync();
+        await using (var lockCommand = new Npgsql.NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtext(@email))", otherReplicaConnection, otherReplicaTx))
+        {
+            lockCommand.Parameters.AddWithValue("email", email);
+            await lockCommand.ExecuteNonQueryAsync();
+        }
+        await using (var writeCommand = new Npgsql.NpgsqlCommand(
+            "UPDATE notification_send_recipients SET delivery_status = 'temporary-failure', delivery_status_at_utc = now() WHERE id = @id",
+            otherReplicaConnection, otherReplicaTx))
+        {
+            writeCommand.Parameters.AddWithValue("id", send2RecipientId);
+            await writeCommand.ExecuteNonQueryAsync();
+        }
+
+        var pass2 = now.AddMinutes(11);
+        var client = new RecordingStatusClient();
+        client.Statuses[send3.ToString()] = [new NotifyMessageStatus(msg3, NotifyDeliveryStatus.TemporaryFailure, pass2)];
+        await using var ctxSut = fixture.CreateContext();
+        var reconcileTask = Sut(ctxSut, client).ReconcileDueAsync(pass2);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await otherReplicaTx.CommitAsync();
+        await reconcileTask;
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.Id == subscriberId);
+        Assert.NotNull(subscriber.SuppressedAtUtc);
+        Assert.Equal(SuppressionReasons.RepeatedTemporaryFailure, subscriber.SuppressionReason);
+    }
+
     [Fact]
     public async Task Reconcile_TemporaryFailuresResolvedOutOfOrder_StillSuppressOnTheThird()
     {

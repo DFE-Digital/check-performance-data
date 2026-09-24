@@ -21,15 +21,17 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // FOR UPDATE SKIP LOCKED (see NotificationOutbox.ClaimAsync for the same pattern on the send side),
 // so two replicas never poll the same send at once, and every write this class makes is
 // conditional (WHERE delivery_status IS NULL / WHERE suppressed_at_utc IS NULL) so even a lease that
-// expires mid-pass and gets picked up twice writes its outcome and its audit row exactly once. No
-// advisory lock: pg_try_advisory_lock is session-scoped, and this context's connection returns to
-// the pool between statements (EnableRetryOnFailure makes that certain, not just possible), so a
-// lock taken here would be silently granted to the next caller that asks. If a lock is ever
-// genuinely needed, PostgresContentStagingLock's dedicated connection is the pattern to copy.
+// expires mid-pass and gets picked up twice writes its outcome and its audit row exactly once. The
+// one exception is the derived consecutive-temporary-failure read, which two replicas resolving
+// different sends for the same address at once could each evaluate without seeing the other's
+// still-uncommitted write — that path takes a transaction-scoped pg_advisory_xact_lock (see the
+// temporary-failure branch below), unlike a session-scoped lock, which would be silently granted to
+// the next caller once this pooled, retried connection returns between statements. Where a lock
+// needs its own dedicated connection instead, PostgresContentStagingLock is the pattern to copy.
 //
 // A message that never resolves within Notify's own retention window is written
-// "unknown-after-retention" rather than left blank — an honest value the send-history story can
-// show later, and one that stops this reconciler asking Notify about it again.
+// "unknown-after-retention" rather than left blank — an honest terminal value, and one that stops
+// this reconciler asking Notify about it again.
 public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 {
     private static readonly TimeSpan RetentionWindow = TimeSpan.FromDays(7);
@@ -289,12 +291,22 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 return didSuppress ? ApplyOutcome.RecordedAndSuppressed : ApplyOutcome.Recorded;
             }
 
-            if (status == NotifyDeliveryStatus.TemporaryFailure
-                && await EvaluateConsecutiveTemporaryFailuresAsync(email, cancellationToken))
+            if (status == NotifyDeliveryStatus.TemporaryFailure)
             {
-                var didSuppress = await SuppressAddressAsync(
-                    email, SuppressionReasons.RepeatedTemporaryFailure, sendId, cancellationToken);
-                return didSuppress ? ApplyOutcome.RecordedAndSuppressed : ApplyOutcome.Recorded;
+                // Serialises the derived read across replicas: two sends for the same address
+                // resolving at once would otherwise each evaluate under READ COMMITTED without
+                // seeing the other's still-uncommitted write, and both undercount. Transaction-scoped
+                // and released automatically at commit, so — unlike a session-scoped advisory lock —
+                // it is safe to take on this pooled, retried connection.
+                await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT pg_advisory_xact_lock(hashtext({email}))", cancellationToken);
+
+                if (await EvaluateConsecutiveTemporaryFailuresAsync(email, cancellationToken))
+                {
+                    var didSuppress = await SuppressAddressAsync(
+                        email, SuppressionReasons.RepeatedTemporaryFailure, sendId, cancellationToken);
+                    return didSuppress ? ApplyOutcome.RecordedAndSuppressed : ApplyOutcome.Recorded;
+                }
             }
 
             return ApplyOutcome.Recorded;

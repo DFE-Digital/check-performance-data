@@ -32,8 +32,8 @@ internal sealed class SubscriptionEventConfiguration : IEntityTypeConfiguration<
         // page_node_id in the index, that correlated EXISTS falls back to fetching every one of a
         // subscriber's events (any page, any list) to filter in the executor rather than the index,
         // which is what made the unsubscribe-rate read miss its budget on a quarter-million-row
-        // corpus. Partial, so it stays small — only "Removed" "Page" events with a page can ever be
-        // read by the probe (§4.5 D5's out-of-scope MailingList case is a decision, not a bug).
+        // corpus. Partial, so it stays small — only removed page events are read by this probe;
+        // list leaves never count against a send.
         builder.HasIndex(x => new { x.SubscriberId, x.PageNodeId, x.OccurredAtUtc })
             .HasDatabaseName("ix_subscription_events_removed_page_lookup")
             .HasFilter("kind = 'Removed' AND target = 'Page'");

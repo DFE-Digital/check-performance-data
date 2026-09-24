@@ -45,7 +45,7 @@ public sealed class NotificationHealthService : INotificationHealthService
             unconfirmedCount, oldestUnconfirmed, stuckSends);
     }
 
-    // H1 — sign-up widgets pointing at a missing, blank or closed list.
+    // Sign-up widgets pointing at a missing, blank or closed list.
     private async Task<IReadOnlyList<MisconfiguredWidget>> FindMisconfiguredWidgetsAsync(CancellationToken ct)
     {
         var lists = await _dbContext.MailingLists
@@ -106,7 +106,7 @@ public sealed class NotificationHealthService : INotificationHealthService
         return result;
     }
 
-    // H3 — a template whose highest version is unpublished (matches CurrentDraftAsync's own rule:
+    // A template whose highest version is unpublished (matches CurrentDraftAsync's own rule:
     // the highest version, only if it is not the published one).
     private Task<List<TemplateDraftRow>> FindTemplateDraftsAsync(CancellationToken ct) =>
         _dbContext.EmailTemplates
@@ -121,7 +121,7 @@ public sealed class NotificationHealthService : INotificationHealthService
             .Select(x => new TemplateDraftRow(x.Key, x.Name, x.MaxVersion, x.PublishedVersion))
             .ToListAsync(ct);
 
-    // H5 — one address held by more than one signed-in account.
+    // One address held by more than one signed-in account.
     private async Task<(int Count, IReadOnlyList<string> Masked)> FindSharedAddressesAsync(CancellationToken ct)
     {
         var shared = await _dbContext.Subscribers
@@ -134,7 +134,7 @@ public sealed class NotificationHealthService : INotificationHealthService
         return (shared.Count, shared.Take(10).Select(RecipientMask.Mask).ToList());
     }
 
-    // H6 — live confirm-address tokens nobody has clicked yet.
+    // Live confirm-address tokens nobody has clicked yet.
     private async Task<(int Count, DateTime? Oldest)> FindUnconfirmedSignupsAsync(DateTime now, CancellationToken ct)
     {
         var scope = SubscriberTokenScope.ConfirmAddress.ToString();
@@ -147,7 +147,7 @@ public sealed class NotificationHealthService : INotificationHealthService
         return (created.Count, created.Count == 0 ? null : created.Min());
     }
 
-    // H7 — a send older than an hour with rows still Pending or Sending.
+    // A send older than an hour with rows still Pending or Sending.
     private async Task<IReadOnlyList<StuckSendRow>> FindStuckSendsAsync(DateTime now, CancellationToken ct)
     {
         var cutoff = now.AddHours(-1);

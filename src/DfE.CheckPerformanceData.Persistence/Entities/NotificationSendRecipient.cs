@@ -37,6 +37,13 @@ public sealed class NotificationSendRecipient
     public string? LastError { get; set; }
 
     /// <summary>
+    /// When a worker last claimed this row. Tells a dead worker's row (claimed long ago, still
+    /// Sending) from a live one's, and — across both replicas — how many rows were handed to
+    /// Notify in the last sixty seconds.
+    /// </summary>
+    public DateTime? ClaimedAtUtc { get; set; }
+
+    /// <summary>
     /// When this row may next be claimed. Used to back a failed attempt off rather than have the
     /// job spin on it.
     /// </summary>

@@ -1824,6 +1824,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("attempts");
 
+                    b.Property<DateTime?>("ClaimedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("claimed_at_utc");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
@@ -1875,6 +1879,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnName("subscriber_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ClaimedAtUtc")
+                        .HasDatabaseName("ix_notification_send_recipients_claimed_at_utc");
 
                     b.HasIndex("NotifyMessageId")
                         .HasDatabaseName("ix_notification_send_recipients_notify_message_id");

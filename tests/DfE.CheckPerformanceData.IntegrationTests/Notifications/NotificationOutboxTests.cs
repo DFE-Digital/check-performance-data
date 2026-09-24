@@ -44,6 +44,9 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
     private NotificationOutbox Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
 
+    private NotificationOutbox Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, TimeProvider clock) => new(ctx, clock);
+
     // The claim and the mark-* calls are raw SQL and ExecuteUpdate, both of which bypass EF's
     // change tracker. Asserting through the same context would read the stale tracked instance and
     // report a failure that is not there — so every verification goes through a fresh context.
@@ -266,6 +269,197 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sut = Sut(ctx);
         var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         await sut.CancelAsync(sendId!.Value, "admin");
+
+        Assert.Empty(await sut.ClaimAsync(10));
+    }
+
+    // ── Resuming rows a dead worker left behind ────────────────────────────
+
+    [Fact]
+    public async Task Claim_StampsWhenTheRowWasTaken()
+    {
+        await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, clock);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+
+        var claimed = await sut.ClaimAsync(10);
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
+        Assert.Equal(now.UtcDateTime, row.ClaimedAtUtc);
+    }
+
+    [Fact]
+    public async Task Claim_TakesARowWhoseWorkerStoppedPartWay()
+    {
+        await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, clock);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var recipientId = (await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).Select(r => r.Id).SingleAsync());
+        await ctx.NotificationSendRecipients.Where(r => r.Id == recipientId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sending")
+                .SetProperty(r => r.Attempts, 1)
+                .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-11)));
+
+        var claimed = await sut.ClaimAsync(10);
+
+        var only = Assert.Single(claimed);
+        Assert.Equal(recipientId, only.RecipientId);
+        Assert.Equal(2, only.Attempts);
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
+        Assert.Equal(now.UtcDateTime, row.ClaimedAtUtc);
+    }
+
+    [Fact]
+    public async Task Claim_LeavesARowALiveWorkerIsStillSending()
+    {
+        await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, clock);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var recipientId = await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).Select(r => r.Id).SingleAsync();
+        await ctx.NotificationSendRecipients.Where(r => r.Id == recipientId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sending")
+                .SetProperty(r => r.Attempts, 1)
+                .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-2)));
+
+        Assert.Empty(await sut.ClaimAsync(10));
+    }
+
+    [Fact]
+    public async Task Claim_TreatsASendingRowWithNoTimestampAsAbandoned()
+    {
+        await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, clock);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var recipientId = await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).Select(r => r.Id).SingleAsync();
+        await ctx.NotificationSendRecipients.Where(r => r.Id == recipientId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sending")
+                .SetProperty(r => r.Attempts, 1));
+
+        var claimed = await sut.ClaimAsync(10);
+
+        Assert.Single(claimed);
+    }
+
+    [Fact]
+    public async Task Settle_FailsARowThatHasStoppedTheWorkerTooManyTimes()
+    {
+        await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, clock);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var recipientId = await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).Select(r => r.Id).SingleAsync();
+        await ctx.NotificationSendRecipients.Where(r => r.Id == recipientId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sending")
+                .SetProperty(r => r.Attempts, 5)
+                .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-11)));
+
+        Assert.Empty(await sut.ClaimAsync(10));
+        var settled = await sut.SettleAsync();
+
+        Assert.True(settled >= 1);
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Equal(
+            "The worker stopped while sending this email too many times.", row.LastError);
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.NotNull(send.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task Settle_ARowAbandonedOnAStoppedSend_IsNotSent()
+    {
+        await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, clock);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var recipientId = await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).Select(r => r.Id).SingleAsync();
+        await ctx.NotificationSendRecipients.Where(r => r.Id == recipientId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sending")
+                .SetProperty(r => r.Attempts, 1)
+                .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-11)));
+        await ctx.NotificationSends.Where(s => s.Id == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.CancelledAtUtc, now.UtcDateTime));
+
+        Assert.Empty(await sut.ClaimAsync(10));
+        var settled = await sut.SettleAsync();
+
+        Assert.True(settled >= 1);
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("SendCancelled", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task Claim_ReportsSuppressionForAResumedRow()
+    {
+        var followerId = await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, clock);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var recipientId = await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).Select(r => r.Id).SingleAsync();
+        await ctx.NotificationSendRecipients.Where(r => r.Id == recipientId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sending")
+                .SetProperty(r => r.Attempts, 1)
+                .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-11)));
+        await ctx.Subscribers.Where(s => s.Id == followerId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(s => s.SuppressedAtUtc, now.UtcDateTime)
+                .SetProperty(s => s.SuppressionReason, "permanent-failure"));
+
+        var claimed = await sut.ClaimAsync(10);
+
+        Assert.True(Assert.Single(claimed).Suppressed);
+    }
+
+    [Fact]
+    public async Task Claim_NeverTakesASentRowAgain()
+    {
+        await FollowerAsync();
+        var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new SteppableTimeProvider(now);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, clock);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var recipientId = await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).Select(r => r.Id).SingleAsync();
+        await ctx.NotificationSendRecipients.Where(r => r.Id == recipientId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sent")
+                .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddDays(-1)));
 
         Assert.Empty(await sut.ClaimAsync(10));
     }

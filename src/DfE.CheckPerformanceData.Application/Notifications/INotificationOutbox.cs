@@ -59,4 +59,10 @@ public interface INotificationOutbox
 
     /// <summary>Stops the undelivered remainder of a send. Already-sent emails cannot be recalled.</summary>
     Task<int> CancelAsync(Guid sendId, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Fails a row a dead worker has held past its lease too many times already, so it does not
+    /// crash-loop both replicas forever. Returns how many rows were settled.
+    /// </summary>
+    Task<int> SettleAsync(CancellationToken cancellationToken = default);
 }

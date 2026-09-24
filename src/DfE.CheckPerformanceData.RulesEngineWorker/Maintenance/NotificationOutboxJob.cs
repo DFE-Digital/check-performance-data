@@ -97,6 +97,12 @@ public sealed class NotificationOutboxJob : BackgroundService
         var notifySettings = services.GetRequiredService<IOptions<NotifySettings>>();
         var logger = services.GetRequiredService<ILogger<NotificationOutboxJob>>();
 
+        // A stopped send must not be left with rows that still say "waiting", however they got
+        // there — a dead worker's abandoned row, or a re-queue that landed on a send stopped in the
+        // same moment. Settling first also fails a row that has crash-looped every worker too many
+        // times before it can be offered again.
+        await outbox.SettleAsync(cancellationToken);
+
         var claimed = await outbox.ClaimAsync(BatchSize, cancellationToken);
         if (claimed.Count == 0) return 0;
 

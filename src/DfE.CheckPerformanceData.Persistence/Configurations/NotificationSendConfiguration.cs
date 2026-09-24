@@ -73,6 +73,11 @@ internal sealed class NotificationSendRecipientConfiguration
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.SentAtUtc)
             .HasColumnName("sent_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.ClaimedAtUtc)
+            .HasColumnName("claimed_at_utc").HasColumnType("timestamp with time zone");
+
+        builder.HasIndex(x => x.ClaimedAtUtc)
+            .HasDatabaseName("ix_notification_send_recipients_claimed_at_utc");
 
         // One row per person per send. Makes the fan-out re-runnable: a retry of the row-writing
         // step cannot double up an audience.

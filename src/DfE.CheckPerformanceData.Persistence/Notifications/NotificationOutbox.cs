@@ -13,11 +13,18 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // been reached. Rows in a table survive the restart, and the same rows are the audit.
 public sealed class NotificationOutbox : INotificationOutbox
 {
-    private readonly IPortalDbContext _dbContext;
+    // How long a claim holds a row before another worker may take it back. Far longer than any
+    // single Notify call, so a live worker's row is never taken from under it — this is what lets
+    // a dead worker's row be told apart from a slow but living one.
+    internal static readonly TimeSpan SendingLease = TimeSpan.FromMinutes(10);
 
-    public NotificationOutbox(IPortalDbContext dbContext)
+    private readonly IPortalDbContext _dbContext;
+    private readonly TimeProvider _clock;
+
+    public NotificationOutbox(IPortalDbContext dbContext, TimeProvider? clock = null)
     {
         _dbContext = dbContext;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Guid?> EnqueuePageChangeAsync(
@@ -43,7 +50,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         if (subscriberIds.Count == 0) return null;
 
         var sendId = Guid.NewGuid();
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
 
         _dbContext.NotificationSends.Add(new NotificationSend
         {
@@ -78,7 +85,8 @@ public sealed class NotificationOutbox : INotificationOutbox
         int batchSize, CancellationToken cancellationToken = default)
     {
         if (batchSize <= 0) return [];
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var leaseExpiry = now.Subtract(SendingLease);
 
         // FOR UPDATE SKIP LOCKED, not an advisory lock and not a plain SELECT-then-UPDATE.
         //
@@ -86,8 +94,13 @@ public sealed class NotificationOutbox : INotificationOutbox
         // lock, so two drains running at once is the normal case rather than an edge case. SKIP
         // LOCKED lets each worker take a disjoint batch without either waiting on the other, and
         // the UPDATE in the same statement means a claimed row cannot be claimed again even if this
-        // process dies immediately afterwards — it is left Sending and reclaimed by the timeout
-        // sweep rather than being sent twice.
+        // process dies immediately afterwards.
+        //
+        // Two ways into the same claimable set: an ordinary Pending row, or a row left Sending by a
+        // worker that never came back — told apart from one a live worker is still holding by how
+        // long ago it was last claimed. Both branches take the attempt ceiling into account so a
+        // row that keeps crashing a worker on every attempt does not crash-loop both replicas
+        // forever; SettleAsync is what turns that row terminal once the claim stops offering it.
         //
         // Cancelled sends are excluded in the same statement: a cancel must stop the remainder even
         // if a drain is already in flight.
@@ -97,15 +110,21 @@ public sealed class NotificationOutbox : INotificationOutbox
                     SELECT r.id
                     FROM notification_send_recipients r
                     JOIN notification_sends s ON s.id = r.notification_send_id
-                    WHERE r.status = 'Pending'
-                      AND (r.next_attempt_at_utc IS NULL OR r.next_attempt_at_utc <= {now})
-                      AND s.cancelled_at_utc IS NULL
+                    WHERE s.cancelled_at_utc IS NULL
+                      AND r.attempts < {MaxAttempts}
+                      AND (
+                        (r.status = 'Pending'
+                         AND (r.next_attempt_at_utc IS NULL OR r.next_attempt_at_utc <= {now}))
+                        OR
+                        (r.status = 'Sending'
+                         AND (r.claimed_at_utc IS NULL OR r.claimed_at_utc <= {leaseExpiry}))
+                      )
                     ORDER BY r.created_at_utc
                     LIMIT {batchSize}
                     FOR UPDATE OF r SKIP LOCKED
                 )
                 UPDATE notification_send_recipients r
-                SET status = 'Sending', attempts = r.attempts + 1
+                SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {now}
                 FROM claimed c
                 JOIN notification_sends s ON s.id = (
                     SELECT notification_send_id FROM notification_send_recipients WHERE id = c.id)
@@ -150,7 +169,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.Status, "Sent")
                 .SetProperty(r => r.NotifyMessageId, notifyMessageId)
-                .SetProperty(r => r.SentAtUtc, DateTime.UtcNow)
+                .SetProperty(r => r.SentAtUtc, _clock.GetUtcNow().UtcDateTime)
                 .SetProperty(r => r.LastError, (string?)null),
                 cancellationToken);
 
@@ -205,7 +224,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.Status, "Pending")
                 .SetProperty(r => r.LastError, trimmed)
-                .SetProperty(r => r.NextAttemptAtUtc, DateTime.UtcNow.Add(delay)),
+                .SetProperty(r => r.NextAttemptAtUtc, _clock.GetUtcNow().UtcDateTime.Add(delay)),
                 cancellationToken);
     }
 
@@ -241,7 +260,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             await _dbContext.NotificationSends
                 .Where(s => s.Id == sendId && s.CancelledAtUtc == null)
                 .ExecuteUpdateAsync(set => set
-                    .SetProperty(s => s.CancelledAtUtc, DateTime.UtcNow)
+                    .SetProperty(s => s.CancelledAtUtc, _clock.GetUtcNow().UtcDateTime)
                     .SetProperty(s => s.CancelledBy, userId),
                     cancellationToken);
 
@@ -257,6 +276,55 @@ public sealed class NotificationOutbox : INotificationOutbox
                     cancellationToken);
         }, cancellationToken);
 
+    // Recovers rows the claim will never offer again on its own: one left Sending by a worker that
+    // is not coming back for it, past the same lease the claim uses to tell a dead worker from a
+    // slow one. Two shapes, both idempotent and safe to run from both replicas at once:
+    //
+    //   - it has already used every attempt the claim allows, so it is failed outright rather than
+    //     left Sending for ever;
+    //   - it belongs to a send that has since been stopped, so the claim excludes it permanently —
+    //     nothing will ever pick it back up, and it is recorded as not sent.
+    //
+    // Called at the top of every drain pass, so "sending" on the history screen never means
+    // "abandoned" for longer than one lease plus one pass.
+    public async Task<int> SettleAsync(CancellationToken cancellationToken = default)
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var leaseExpiry = now.Subtract(SendingLease);
+
+        var failedSendIds = await _dbContext.Database
+            .SqlQuery<Guid>($"""
+                UPDATE notification_send_recipients r
+                SET status = 'Failed',
+                    last_error = 'The worker stopped while sending this email too many times.'
+                WHERE r.status = 'Sending'
+                  AND (r.claimed_at_utc IS NULL OR r.claimed_at_utc <= {leaseExpiry})
+                  AND r.attempts >= {MaxAttempts}
+                RETURNING r.notification_send_id
+                """)
+            .ToListAsync(cancellationToken);
+
+        var stoppedSendIds = await _dbContext.Database
+            .SqlQuery<Guid>($"""
+                UPDATE notification_send_recipients r
+                SET status = 'Skipped', skip_reason = 'SendCancelled'
+                FROM notification_sends s
+                WHERE s.id = r.notification_send_id
+                  AND s.cancelled_at_utc IS NOT NULL
+                  AND r.status = 'Sending'
+                  AND (r.claimed_at_utc IS NULL OR r.claimed_at_utc <= {leaseExpiry})
+                RETURNING r.notification_send_id
+                """)
+            .ToListAsync(cancellationToken);
+
+        foreach (var sendId in failedSendIds.Concat(stoppedSendIds).Distinct())
+        {
+            await CompleteSendIfDrainedAsync(sendId, cancellationToken);
+        }
+
+        return failedSendIds.Count + stoppedSendIds.Count;
+    }
+
     // Stamps the send complete once no row is left to process, so the history can distinguish
     // "still going" from "finished, some failed".
     private async Task CompleteIfDrainedAsync(Guid recipientId, CancellationToken cancellationToken)
@@ -268,6 +336,11 @@ public sealed class NotificationOutbox : INotificationOutbox
 
         if (sendId == Guid.Empty) return;
 
+        await CompleteSendIfDrainedAsync(sendId, cancellationToken);
+    }
+
+    private async Task CompleteSendIfDrainedAsync(Guid sendId, CancellationToken cancellationToken)
+    {
         var outstanding = await _dbContext.NotificationSendRecipients
             .CountAsync(r => r.NotificationSendId == sendId
                           && (r.Status == "Pending" || r.Status == "Sending"), cancellationToken);
@@ -276,7 +349,7 @@ public sealed class NotificationOutbox : INotificationOutbox
 
         await _dbContext.NotificationSends
             .Where(s => s.Id == sendId && s.CompletedAtUtc == null)
-            .ExecuteUpdateAsync(set => set.SetProperty(s => s.CompletedAtUtc, DateTime.UtcNow),
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.CompletedAtUtc, _clock.GetUtcNow().UtcDateTime),
                 cancellationToken);
     }
 

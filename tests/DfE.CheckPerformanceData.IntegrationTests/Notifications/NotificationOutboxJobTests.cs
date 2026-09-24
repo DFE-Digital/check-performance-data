@@ -307,6 +307,136 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     }
 
     [Fact]
+    public async Task TwoWorkersDrainingTheSameOutbox_SendExactly200Emails()
+    {
+        // Both production replicas run this loop against the same table. A thread-safe recording
+        // mailer stands in for both, since NSubstitute call recording is not itself thread-safe.
+        var addresses = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var recordingMailer = Substitute.For<INotificationMailer>();
+        recordingMailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
+            {
+                addresses.Add((string)callInfo[0]);
+                return Task.FromResult(new NotifySendOutcome { Succeeded = true, MessageId = "notify-x" });
+            });
+
+        var sendId = await SeedSendAsync(watchers: 200);
+
+        ServiceProvider BuildWithRecordingMailer()
+        {
+            var services = new ServiceCollection();
+            services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
+                _ => fixture.CreateContext());
+            services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.IPortalDbContext>(
+                sp => sp.GetRequiredService<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>());
+            services.AddScoped<INotificationOutbox, NotificationOutbox>();
+            services.AddScoped<IEmailTemplateService, EmailTemplateService>();
+            services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
+            services.AddSingleton(recordingMailer);
+            services.AddSingleton(_pageNodes);
+            services.AddSingleton(Options.Create(new NotifySettings
+            {
+                ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString()
+            }));
+            services.AddSingleton<ILogger<NotificationOutboxJob>>(_ => NullLogger<NotificationOutboxJob>.Instance);
+            return services.BuildServiceProvider();
+        }
+
+        int drainedA, drainedB;
+        do
+        {
+            await using var spA = BuildWithRecordingMailer();
+            await using var spB = BuildWithRecordingMailer();
+            var results = await Task.WhenAll(
+                NotificationOutboxJob.RunOnceAsync(spA, CancellationToken.None),
+                NotificationOutboxJob.RunOnceAsync(spB, CancellationToken.None));
+            drainedA = results[0];
+            drainedB = results[1];
+        } while (drainedA + drainedB > 0);
+
+        Assert.Equal(200, addresses.Count);
+        Assert.Equal(200, addresses.Distinct().Count());
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(200, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent" && r.Attempts == 1));
+    }
+
+    [Fact]
+    public async Task AWorkerThatStoppedPartWay_IsResumed_WithoutSendingTheSentRowsAgain()
+    {
+        var sendId = await SeedSendAsync(watchers: 10);
+        List<Guid> alreadySentIds, abandonedIds, ordinaryPendingIds;
+        await using (var ctx = fixture.CreateContext())
+        {
+            var rows = await ctx.NotificationSendRecipients
+                .Where(r => r.NotificationSendId == sendId).ToListAsync();
+            var now = DateTime.UtcNow;
+            for (var i = 0; i < 4; i++)
+            {
+                rows[i].Status = "Sent";
+                rows[i].SentAtUtc = now;
+                rows[i].NotifyMessageId = $"already-sent-{i}";
+            }
+            for (var i = 4; i < 7; i++)
+            {
+                rows[i].Status = "Sending";
+                rows[i].Attempts = 1;
+                rows[i].ClaimedAtUtc = now.AddMinutes(-11);
+            }
+            alreadySentIds = rows.Take(4).Select(r => r.Id).ToList();
+            abandonedIds = rows.Skip(4).Take(3).Select(r => r.Id).ToList();
+            ordinaryPendingIds = rows.Skip(7).Take(3).Select(r => r.Id).ToList();
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var services = BuildServices();
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(6, processed);
+        await _mailer.Received(6).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+
+        await using var verify = fixture.CreateContext();
+        var final = await verify.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).ToListAsync();
+        Assert.Equal(10, final.Count(r => r.Status == "Sent"));
+        // The 4 rows already Sent before this pass ran were never touched by it — the claim excludes
+        // Sent rows outright, so their attempt count is exactly what it was when the test seeded them.
+        Assert.All(final.Where(r => alreadySentIds.Contains(r.Id)), r => Assert.Equal(0, r.Attempts));
+        // The 3 abandoned rows had already used one attempt before this pass, so resuming them makes
+        // two. The 3 ordinary Pending rows are claimed here for the first time, so they make one.
+        Assert.All(final.Where(r => abandonedIds.Contains(r.Id)), r => Assert.Equal(2, r.Attempts));
+        Assert.All(final.Where(r => ordinaryPendingIds.Contains(r.Id)), r => Assert.Equal(1, r.Attempts));
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task EachDrainSettlesAbandonedRowsFirst()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Sending")
+                    .SetProperty(r => r.Attempts, 5)
+                    .SetProperty(r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-11)));
+        }
+
+        await using var services = BuildServices();
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(0, processed);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Failed", row.Status);
+    }
+
+    [Fact]
     public async Task ASecondDrainSendsNothingMore()
     {
         // Idempotence at the level that matters: running the loop twice must not email anybody

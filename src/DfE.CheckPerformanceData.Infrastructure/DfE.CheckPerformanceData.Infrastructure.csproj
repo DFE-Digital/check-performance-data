@@ -17,6 +17,7 @@
     </ItemGroup>
 
     <ItemGroup>
+      <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Blobs" />
       <PackageReference Include="Azure.Storage.Blobs" />
       <PackageReference Include="CsvHelper" />
       <PackageReference Include="DfeAnalytics.Core" />

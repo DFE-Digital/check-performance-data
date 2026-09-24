@@ -5,9 +5,11 @@ using DfE.CheckPerformanceData.Infrastructure.RulesEngine;
 using DfE.CheckPerformanceData.RulesEngineWorker;
 using DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
 using DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.UnitTests.Worker;
 
@@ -39,6 +41,34 @@ public sealed class WorkerHostCompositionTests
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyEmailClient>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyIdentity>());
+    }
+
+    [Fact]
+    public void AddCpdWorkerHostServices_UsesTheSharedDataProtectionApplicationName()
+    {
+        // Without an explicit registration in AddCpdWorkerHostServices, this process gets no
+        // Data Protection registration at all when built from a plain ServiceCollection (the
+        // implicit registration real deployments see comes from WebApplication.CreateBuilder
+        // itself, not from this extension) — and even when a host does supply one implicitly,
+        // it takes the default per-process discriminator, which cannot decrypt anything the
+        // web host protected. Both must resolve to the one shared name.
+        //
+        // Built without ConnectionStrings:AzureStorage and without ValidateOnBuild — unlike
+        // BuildWorkerServices — because AddCpdDataProtection creates its blob container
+        // synchronously, at registration time, the moment a storage connection string is
+        // present. Every other test in this file sets a devstore connection string purely so
+        // ValidateOnBuild's graph walk doesn't fail IRulesBlobReader's factory, which never
+        // dereferences it; DataProtection's registration does dereference it, immediately, so
+        // this one assertion is built without either.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddCpdWorkerHostServices(SyntheticConfig(includeAzureStorage: false));
+        using var provider = services.BuildServiceProvider();
+
+        using var scope = provider.CreateScope();
+        var options = scope.ServiceProvider.GetRequiredService<IOptions<DataProtectionOptions>>().Value;
+
+        Assert.Equal("check-performance-data", options.ApplicationDiscriminator);
     }
 
     [Fact]
@@ -86,20 +116,26 @@ public sealed class WorkerHostCompositionTests
             new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
     }
 
-    private static IConfiguration SyntheticConfig() =>
-        new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:Postgres"] =
-                    "server=localhost;port=5432;database=cypd-composition-test;userid=postgres;password=postgres",
-                ["ConnectionStrings:AzureStorage"] =
-                    "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;QueueEndpoint=http://127.0.0.1:10001/devstoreaccount1;",
-                ["Zendesk:UseFake"] = "true",
-                ["ZendeskSettings:Subdomain"] = "",
-                ["ZendeskSettings:Domain"] = "",
-                ["ZendeskSettings:Email"] = "",
-                ["ZendeskSettings:ApiToken"] = "",
-                ["Notify:UseFake"] = "true"
-            })
-            .Build();
+    private static IConfiguration SyntheticConfig(bool includeAzureStorage = true)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Postgres"] =
+                "server=localhost;port=5432;database=cypd-composition-test;userid=postgres;password=postgres",
+            ["Zendesk:UseFake"] = "true",
+            ["ZendeskSettings:Subdomain"] = "",
+            ["ZendeskSettings:Domain"] = "",
+            ["ZendeskSettings:Email"] = "",
+            ["ZendeskSettings:ApiToken"] = "",
+            ["Notify:UseFake"] = "true"
+        };
+
+        if (includeAzureStorage)
+        {
+            values["ConnectionStrings:AzureStorage"] =
+                "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;QueueEndpoint=http://127.0.0.1:10001/devstoreaccount1;";
+        }
+
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    }
 }

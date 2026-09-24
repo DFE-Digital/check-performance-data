@@ -10,6 +10,7 @@ using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Infrastructure.Queue;
+using DfE.CheckPerformanceData.Infrastructure.Security;
 using DfE.CheckPerformanceData.Persistence.Analytics;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Notifications;
@@ -57,6 +58,12 @@ public static class WorkerHostServiceCollectionExtensions
             options.UseNpgsql(configuration.GetConnectionString("Postgres"),
                 sql => sql.EnableRetryOnFailure()));
         services.AddScoped<IPortalDbContext>(sp => sp.GetRequiredService<PortalDbContext>());
+
+        // Shares the web host's Data Protection key ring. WebApplication.CreateBuilder gives
+        // this process a Data Protection registration either way, but without this call it
+        // gets the framework's own default application name and a local key store, which
+        // cannot decrypt anything the web host protected under the shared name below.
+        services.AddCpdDataProtection(configuration);
 
         // Whether the real Zendesk client is the one that will actually serve requests decides how
         // strict its configuration has to be. With the fake selected — the default, so that a fresh

@@ -8,8 +8,10 @@ using DfE.CheckPerformanceData.Web.Notify;
 using DfE.CheckPerformanceData.Web.Seeding;
 using DfE.CheckPerformanceData.Web.Startup;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.UnitTests.Web;
 
@@ -83,6 +85,19 @@ public sealed class WebHostCompositionTests
 
         Assert.False(environment.IsDevelopment);
         Assert.False(environment.AllowsDevelopmentHashKey);
+    }
+
+    [Fact]
+    public void AddCpdWebHostServices_UsesTheSharedDataProtectionApplicationName()
+    {
+        // Guards the Web host's side of the shared key ring: this host already set the name
+        // before the registration moved into Infrastructure, and the move must not change it.
+        using var app = BuildWebHost();
+
+        using var scope = app.Services.CreateScope();
+        var options = scope.ServiceProvider.GetRequiredService<IOptions<DataProtectionOptions>>().Value;
+
+        Assert.Equal("check-performance-data", options.ApplicationDiscriminator);
     }
 
     [Fact]

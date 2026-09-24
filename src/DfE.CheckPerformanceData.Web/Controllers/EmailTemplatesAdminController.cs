@@ -98,7 +98,11 @@ public sealed class EmailTemplatesAdminController(
             return View("Edit", await BuildEditViewModelAsync(detail, cancellationToken, form, errors));
         }
 
-        await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
+        if (detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body))
+        {
+            await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
+        }
+
         var outcome = await templates.PublishDraftAsync(id, currentUser.UserId, cancellationToken);
 
         switch (outcome.Status)
@@ -207,7 +211,10 @@ public sealed class EmailTemplatesAdminController(
             return View("Edit", await BuildEditViewModelAsync(detail, cancellationToken, form, errors));
         }
 
-        await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
+        if (detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body))
+        {
+            await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
+        }
 
         if (andThen is not null) return await andThen();
 
@@ -255,4 +262,14 @@ public sealed class EmailTemplatesAdminController(
     }
 
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    // Whether a posted Subject/Body is the same text that is already published — used to skip
+    // creating a draft that would just be a copy of what is already live. Line endings are
+    // normalised first because a textarea can round-trip "\n" as "\r\n" with no real change.
+    private static bool TextUnchanged(EmailTemplateVersionDto? published, string? subject, string? body) =>
+        published is not null &&
+        NormaliseLineEndings(subject) == NormaliseLineEndings(published.Subject) &&
+        NormaliseLineEndings(body) == NormaliseLineEndings(published.Body);
+
+    private static string NormaliseLineEndings(string? s) => (s ?? string.Empty).Replace("\r\n", "\n");
 }

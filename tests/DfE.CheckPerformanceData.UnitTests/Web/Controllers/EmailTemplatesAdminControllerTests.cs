@@ -283,6 +283,74 @@ public sealed class EmailTemplatesAdminControllerTests
         Assert.Equal($"/admin/notifications/templates/{id}/versions/3/preview", redirect.Url);
     }
 
+    private static EmailTemplateVersionDto Published(
+        Guid? id = null, int versionId = 1, string subject = "S", string body = "B") => new()
+    {
+        Id = id ?? Guid.NewGuid(), VersionId = versionId, IsPublished = true, Subject = subject, Body = body,
+        MinorVersion = 0, CreatedAtUtc = DateTime.UtcNow, CreatedBy = "admin",
+        PublishedAtUtc = DateTime.UtcNow, PublishedBy = "admin"
+    };
+
+    // ── No-change saves and publishes ───────────────────────────────────────
+
+    [Fact]
+    public async Task Save_WithNoDraftAndTheSameText_DoesNotCreateADraft()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail
+            {
+                Summary = Summary(id, published: 1), Draft = null, Published = Published(subject: "S", body: "B")
+            });
+
+        var result = await Sut().Save(id, new EmailTemplateEditForm { Subject = "S", Body = "B" }, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        await _templates.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task Publish_WithNoChanges_DoesNotSave_AndSaysNothingToPublish()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail
+            {
+                Summary = Summary(id, published: 1), Draft = null,
+                Published = Published(subject: "S", body: "B {{UnsubscribeUrl}}")
+            });
+        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish });
+
+        var form = new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" };
+        var sut = Sut();
+        var result = await sut.Publish(id, form, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        await _templates.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default!, default!, default, default);
+        await _templates.Received(1).PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>());
+        Assert.Equal("There are no unpublished changes to publish.", sut.TempData["EmailTemplateResult"]);
+    }
+
+    [Fact]
+    public async Task Publish_WithNoChanges_ButDifferentLineEndings_StillCountsAsUnchanged()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail
+            {
+                Summary = Summary(id, published: 1), Draft = null,
+                Published = Published(subject: "S", body: "Line 1\nLine 2 {{UnsubscribeUrl}}")
+            });
+        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish });
+
+        var form = new EmailTemplateEditForm { Subject = "S", Body = "Line 1\r\nLine 2 {{UnsubscribeUrl}}" };
+        await Sut().Publish(id, form, CancellationToken.None);
+
+        await _templates.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default!, default!, default, default);
+    }
+
     // ── Publish ──────────────────────────────────────────────────────────────
 
     [Fact]

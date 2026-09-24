@@ -119,6 +119,10 @@ public class NotificationsControllerTests
     [Fact]
     public async Task JoinListPage_PassesTheSignedInUsersOrganisationSegments()
     {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
+        });
         _currentUser.OrganisationUrn.Returns("100000");
         _currentUser.OrganisationLaestab.Returns("9334070");
         _currentUser.OrganisationTypeId.Returns("11");
@@ -136,6 +140,10 @@ public class NotificationsControllerTests
     [Fact]
     public async Task JoinListPage_BlankOrganisationClaims_BecomeNull()
     {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
+        });
         _currentUser.OrganisationUrn.Returns(string.Empty);
         _currentUser.OrganisationLaestab.Returns(string.Empty);
         _currentUser.OrganisationTypeId.Returns(string.Empty);
@@ -316,11 +324,35 @@ public class NotificationsControllerTests
     {
         // Their address is already known and already proven by the identity provider, so asking for
         // it again and emailing a confirmation would be pure friction.
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
+        });
+
         var result = await Sut().JoinListPage("ks4", CancellationToken.None);
 
         await _subscriptions.Received(1).JoinListAsync(
             Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), "ks4", Arg.Any<CancellationToken>());
         Assert.IsType<RedirectToActionResult>(result);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_ForAClosedList_DoesNotClaimTheyWereAdded()
+    {
+        // JoinListAsync silently no-ops for a closed list (SubscriptionService), so claiming success
+        // here would be the same "told something that did not happen" defect the anonymous path
+        // already avoids for an old link to a closed list.
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
+        });
+
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None);
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default);
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.ListName);
+        Assert.True(model.IsClosed);
     }
 
     [Fact]

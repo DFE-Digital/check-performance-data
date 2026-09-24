@@ -249,16 +249,19 @@ public sealed class NotificationsController : Controller
     [AllowAnonymous]
     public async Task<IActionResult> JoinListPage(string listKey, CancellationToken cancellationToken)
     {
+        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+
         // A signed-in visitor never needs the address form — their address is already known and
-        // already proven — so they are joined directly and sent back with a banner.
-        if (UserSub() is { } userSub)
+        // already proven — so an active list joins them directly and sends them back with a banner.
+        // JoinListAsync silently no-ops on a closed list, so a closed or missing list falls through
+        // to the same page an anonymous visitor sees below, rather than claiming they were added
+        // when nothing happened.
+        if (UserSub() is { } userSub && list is { IsActive: true })
         {
             await _subscriptions.JoinListAsync(await IdentityAsync(userSub), listKey, cancellationToken);
             TempData["NotificationBanner"] = "You have been added to the mailing list.";
             return RedirectToAction(nameof(Index));
         }
-
-        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
 
         // A list nobody created gets the generic "not available" page; a closed one gets a page
         // that says so — either way, ListName stays null so the view never renders the form for a

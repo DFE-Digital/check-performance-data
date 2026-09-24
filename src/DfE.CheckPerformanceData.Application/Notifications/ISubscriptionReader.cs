@@ -28,4 +28,11 @@ public interface ISubscriptionReader
     /// watcher count in the page editor.
     /// </summary>
     Task<int> CountPageFollowersAsync(Guid pageNodeId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Every open list an editor could point a subscribe widget at, ordered by name. Editors hold
+    /// <c>content-pages</c> rather than <c>mailing-lists</c>, and a list's name is not sensitive, so
+    /// this is offered without the mailing-lists grant.
+    /// </summary>
+    Task<IReadOnlyList<MailingListDto>> GetListsForEditorAsync(CancellationToken cancellationToken = default);
 }

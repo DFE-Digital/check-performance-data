@@ -1,7 +1,9 @@
 @using System.Text.Json.Nodes
 @using DfE.CheckPerformanceData.Application.ContentPages
+@using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Web.Models.Guidance
 @model EditWidgetModel
+@inject ISubscriptionReader SubscriptionReader
 @{
     var w = Model.Widget;
     var label = WidgetRegistry.Get(w.Type)?.PaletteLabel ?? w.Type;
@@ -93,6 +95,16 @@
                         case "subscribe":
                             {
                                 var subMode = w.GetString("mode") ?? "page";
+                                var currentListKey = w.GetString("listKey");
+                                var openLists = await SubscriptionReader.GetListsForEditorAsync();
+                                var currentIsOpen = !string.IsNullOrEmpty(currentListKey) &&
+                                    openLists.Any(l => string.Equals(l.Key, currentListKey, StringComparison.OrdinalIgnoreCase));
+                                string? staleLabel = null;
+                                if (!string.IsNullOrEmpty(currentListKey) && !currentIsOpen)
+                                {
+                                    var stale = await SubscriptionReader.GetListByKeyAsync(currentListKey);
+                                    staleLabel = $"{currentListKey} ({(stale is null ? "no longer exists" : "closed")})";
+                                }
                                 <div class="govuk-form-group">
                                     <label class="govuk-label" for="sub-mode-@Model.Path">Sign people up to</label>
                                     <select class="govuk-select cpb-subscribe__mode" id="sub-mode-@Model.Path"
@@ -112,11 +124,26 @@
                                      @(subMode == "list" ? null : Html.Raw("hidden"))>
                                     <label class="govuk-label" for="sub-list-@Model.Path">Mailing list</label>
                                     <div class="govuk-hint">
-                                        The list's key, as set up under Notifications in the admin area.
-                                        If no list has that key the control does not appear on the page.
+                                        Lists are created under Notifications, Mailing lists in the admin area.
                                     </div>
-                                    <input class="govuk-input" id="sub-list-@Model.Path" name="props[listKey]"
-                                           value="@w.GetString("listKey")" />
+                                    @if (openLists.Count == 0 && staleLabel is null)
+                                    {
+                                        <p class="govuk-body">
+                                            No mailing lists exist yet. An administrator can create one under
+                                            Notifications, Mailing lists.
+                                        </p>
+                                    }
+                                    <select class="govuk-select" id="sub-list-@Model.Path" name="props[listKey]">
+                                        <option value="">Choose a mailing list</option>
+                                        @foreach (var list in openLists)
+                                        {
+                                            <option value="@list.Key" selected="@(string.Equals(list.Key, currentListKey, StringComparison.OrdinalIgnoreCase) ? "selected" : null)">@list.Name</option>
+                                        }
+                                        @if (staleLabel is not null)
+                                        {
+                                            <option value="@currentListKey" selected="selected">@staleLabel</option>
+                                        }
+                                    </select>
                                 </div>
                                 <div class="govuk-form-group">
                                     <label class="govuk-label" for="sub-text-@Model.Path">Label</label>

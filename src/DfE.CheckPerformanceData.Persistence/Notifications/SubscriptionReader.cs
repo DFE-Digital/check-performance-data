@@ -79,4 +79,17 @@ public sealed class SubscriptionReader : ISubscriptionReader
         return _dbContext.PageSubscriptions
             .CountAsync(s => s.PageNodeId == pageNodeId, cancellationToken);
     }
+
+    public async Task<IReadOnlyList<MailingListDto>> GetListsForEditorAsync(CancellationToken cancellationToken = default)
+    {
+        var lists = await _dbContext.MailingLists
+            .Where(l => l.IsActive)
+            .Select(l => new MailingListDto
+            {
+                Id = l.Id, Key = l.Key, Name = l.Name, Description = l.Description, IsActive = l.IsActive
+            })
+            .ToListAsync(cancellationToken);
+
+        return lists.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
 }

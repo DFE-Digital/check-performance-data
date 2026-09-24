@@ -362,6 +362,50 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task UnsubscribeRate_ASendWithNoRecipientRows_DoesNotStealALimitSlotFromAnOlderSend()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+
+        // The newest send has no recipient rows at all — for example, cancelled before the drain
+        // wrote any — and must not occupy the one slot `limit` allows, or the older send with real
+        // recipients never gets picked up.
+        await SendAsync(ctx, page, now.AddHours(-1));
+
+        var older = await SendAsync(ctx, page, now.AddHours(-2));
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, older, sub, "Sent", "delivered", now.AddHours(-2));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rates = await Sut(ctx, now).GetUnsubscribeRatesAsync(window, limit: 1);
+
+        var row = Assert.Single(rates);
+        Assert.Equal(older, row.SendId);
+        Assert.Equal(1, row.Recipients);
+    }
+
+    [Fact]
+    public async Task UnsubscribeRate_WindowOpen_FollowsWhenRecipientsWereSent_NotWhenTheSendWasCreated()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+
+        // Created well outside the 72-hour window, but a slow drain only just finished sending it
+        // — still counting, even though the send row itself is old.
+        var slowDrain = await SendAsync(ctx, page, now.AddHours(-100));
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, slowDrain, sub, "Sent", "delivered", now.AddHours(-1));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rates = await Sut(ctx, now).GetUnsubscribeRatesAsync(window, 50);
+
+        var row = Assert.Single(rates);
+        Assert.True(row.WindowOpen);
+    }
+
+    [Fact]
     public async Task UnsubscribeRate_WithNoSentRecipients_IsZeroNotNaN()
     {
         var now = DateTime.UtcNow;

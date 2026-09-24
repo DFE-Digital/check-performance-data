@@ -288,8 +288,9 @@ public sealed class NotificationStatsService : INotificationStatsService
         const string sql = """
             WITH windowed_sends AS (
                 SELECT id, created_at_utc, subject, page_node_id
-                FROM notification_sends
+                FROM notification_sends s
                 WHERE created_at_utc >= @from AND created_at_utc < @to
+                  AND EXISTS (SELECT 1 FROM notification_send_recipients r WHERE r.notification_send_id = s.id)
                 ORDER BY created_at_utc DESC
                 LIMIT @limit
             )
@@ -301,7 +302,8 @@ public sealed class NotificationStatsService : INotificationStatsService
                          AND e.kind = 'Removed' AND e.source <> 'merge'
                          AND e.target = 'Page' AND e.page_node_id = s.page_node_id
                          AND e.occurred_at_utc >= r.sent_at_utc
-                         AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed
+                         AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed,
+                   max(r.sent_at_utc) AS last_sent_at_utc
             FROM windowed_sends s
             JOIN notification_send_recipients r ON r.notification_send_id = s.id
             GROUP BY s.id, s.created_at_utc, s.subject
@@ -316,9 +318,13 @@ public sealed class NotificationStatsService : INotificationStatsService
         }, reader =>
         {
             var createdAt = AsUtc(reader.GetDateTime(1));
+            // The 72-hour attribution window for a send's own recipients runs from when each was
+            // actually sent, not from when the send row was created — a slow drain can still be
+            // inside that window long after an old send was created.
+            var lastSentAt = reader.IsDBNull(5) ? createdAt : AsUtc(reader.GetDateTime(5));
             rows.Add(new SendUnsubscribeRate(
                 reader.GetGuid(0), createdAt, reader.GetString(2), reader.GetInt32(3), reader.GetInt32(4),
-                WindowOpen: createdAt > now.AddHours(-72)));
+                WindowOpen: lastSentAt > now.AddHours(-72)));
         });
 
         rows.Reverse();

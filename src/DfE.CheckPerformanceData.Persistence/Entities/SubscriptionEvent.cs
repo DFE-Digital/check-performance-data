@@ -15,8 +15,10 @@ public sealed class SubscriptionEvent
 
     // No navigation property and no foreign key on any of the three id columns below: a cascade
     // delete of a subscriber fires the subscription triggers, which insert an event referencing
-    // the subscriber being deleted — a foreign key would fail at statement end. Same reasoning as
-    // PageSubscription.PageNodeId having no navigation.
+    // the subscriber being deleted — a foreign key here would fail at statement end. Unlike
+    // PageSubscription.PageNodeId (which keeps a restricting foreign key and only drops the
+    // navigation, for the soft-delete query filter), these three columns carry no constraint at
+    // all.
     public Guid? SubscriberId { get; set; }
     public Guid? PageNodeId { get; set; }
     public Guid? MailingListId { get; set; }

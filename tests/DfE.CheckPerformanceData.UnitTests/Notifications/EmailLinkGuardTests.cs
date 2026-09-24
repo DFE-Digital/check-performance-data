@@ -41,6 +41,8 @@ public sealed class EmailLinkGuardTests
         new object[] { "/\\evil.example/x", "https://cpd.example.gov.uk/", false },
         // A zero-width space is invisible in an email client but still parses as part of the URL,
         // and could be used to break up a host a reviewer would otherwise recognise as safe.
+        // Written as an escape rather than the raw character so it stays visible in source and an
+        // editor cannot silently "tidy" it away.
         new object[] { "/guid​ance/x", null!, false }
     };
 

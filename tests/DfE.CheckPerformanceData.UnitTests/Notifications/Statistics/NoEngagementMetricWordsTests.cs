@@ -39,6 +39,21 @@ public sealed class NoEngagementMetricWordsTests
         "src/DfE.CheckPerformanceData.Infrastructure/Notify",
     ];
 
+    // Controllers and chart view models live alongside every other controller/view-model in their
+    // folder, so they are matched by name pattern within it rather than by taking the whole folder
+    // (which holds plenty of code this scan has no business reading).
+    private static readonly (string Folder, string Pattern)[] CodeFilePatterns =
+    [
+        ("src/DfE.CheckPerformanceData.Web/Controllers", "Notification*.cs"),
+        ("src/DfE.CheckPerformanceData.Web/Controllers/ViewModels", "*Chart*.cs"),
+    ];
+
+    // A floor, not an exact count: catches the scan silently covering nothing (a renamed folder,
+    // or FindSolutionRoot resolving to the wrong ancestor) without pinning to a number that moves
+    // every time a file is added. Comfortably below the current counts on both sides.
+    private const int MinimumViewFiles = 20;
+    private const int MinimumCodeFiles = 30;
+
     [Fact]
     public void RegexSelfTest()
     {
@@ -62,14 +77,16 @@ public sealed class NoEngagementMetricWordsTests
         var root = FindSolutionRoot(AppContext.BaseDirectory);
         var webRoot = Path.Combine(root, "src", "DfE.CheckPerformanceData.Web");
         var hits = new List<string>();
+        var scanned = 0;
 
         foreach (var folder in ViewFolders)
         {
             var dir = Path.Combine(webRoot, folder.Replace('/', Path.DirectorySeparatorChar));
-            if (!Directory.Exists(dir)) continue;
+            Assert.True(Directory.Exists(dir), $"Expected view folder not found: {dir}");
 
             foreach (var file in Directory.GetFiles(dir, "*.cshtml", SearchOption.AllDirectories))
             {
+                scanned++;
                 CollectHits(file, StripMarkupComments(StripAttributes(File.ReadAllText(file))), hits);
             }
         }
@@ -77,10 +94,13 @@ public sealed class NoEngagementMetricWordsTests
         foreach (var relative in SingleFiles)
         {
             var file = Path.Combine(webRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-            if (!File.Exists(file)) continue;
+            Assert.True(File.Exists(file), $"Expected view file not found: {file}");
+            scanned++;
             CollectHits(file, StripMarkupComments(StripAttributes(File.ReadAllText(file))), hits);
         }
 
+        Assert.True(scanned >= MinimumViewFiles,
+            $"Only scanned {scanned} view files, expected at least {MinimumViewFiles} — the scan may be covering nothing.");
         Assert.True(hits.Count == 0, "Engagement-metric wording found:\n" + string.Join('\n', hits));
     }
 
@@ -90,30 +110,52 @@ public sealed class NoEngagementMetricWordsTests
         var root = FindSolutionRoot(AppContext.BaseDirectory);
         var hits = new List<string>();
         var stringLiteral = new Regex("\"(?:[^\"\\\\]|\\\\.)*\"", RegexOptions.Compiled);
+        var scanned = 0;
 
-        foreach (var folder in CodeFolders)
+        void ScanFile(string file)
         {
-            var dir = Path.Combine(root, folder.Replace('/', Path.DirectorySeparatorChar));
-            if (!Directory.Exists(dir)) continue;
-
-            foreach (var file in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
+            scanned++;
+            var text = File.ReadAllText(file);
+            var lineNumber = 0;
+            foreach (var line in text.Split('\n'))
             {
-                var text = File.ReadAllText(file);
-                var lineNumber = 0;
-                foreach (var line in text.Split('\n'))
+                lineNumber++;
+                foreach (Match literal in stringLiteral.Matches(line))
                 {
-                    lineNumber++;
-                    foreach (Match literal in stringLiteral.Matches(line))
+                    if (BannedWords.IsMatch(literal.Value))
                     {
-                        if (BannedWords.IsMatch(literal.Value))
-                        {
-                            hits.Add($"{file}:{lineNumber}: {literal.Value}");
-                        }
+                        hits.Add($"{file}:{lineNumber}: {literal.Value}");
                     }
                 }
             }
         }
 
+        foreach (var folder in CodeFolders)
+        {
+            var dir = Path.Combine(root, folder.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(Directory.Exists(dir), $"Expected code folder not found: {dir}");
+
+            foreach (var file in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
+            {
+                ScanFile(file);
+            }
+        }
+
+        foreach (var (folder, pattern) in CodeFilePatterns)
+        {
+            var dir = Path.Combine(root, folder.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(Directory.Exists(dir), $"Expected code folder not found: {dir}");
+
+            var matches = Directory.GetFiles(dir, pattern);
+            Assert.True(matches.Length > 0, $"Expected at least one file matching {pattern} in {dir}.");
+            foreach (var file in matches)
+            {
+                ScanFile(file);
+            }
+        }
+
+        Assert.True(scanned >= MinimumCodeFiles,
+            $"Only scanned {scanned} code files, expected at least {MinimumCodeFiles} — the scan may be covering nothing.");
         Assert.True(hits.Count == 0, "Engagement-metric wording found:\n" + string.Join('\n', hits));
     }
 

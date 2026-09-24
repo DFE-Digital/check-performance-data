@@ -55,20 +55,21 @@ public sealed class WorkerHostCompositionTests
 
         // Pinned by type rather than count, so a registration silently dropped, duplicated or
         // renamed during a merge fails here instead of leaving the outbox, a retention job or the
-        // rules provider quietly un-hosted. Assert.Contains rather than exact set equality, so a
-        // registration the framework itself adds doesn't break this.
-        Assert.Contains(hostedServices, s => s is RulesConsumer);
-        Assert.Contains(hostedServices, s => s is ZendeskConsumer);
-        Assert.Contains(hostedServices, s => s is DlqRetentionJob);
-        Assert.Contains(hostedServices, s => s is MetricsRetentionJob);
-        Assert.Contains(hostedServices, s => s is SearchAnalyticsRetentionJob);
-        Assert.Contains(hostedServices, s => s is ContentStagingSessionRetentionJob);
-        Assert.Contains(hostedServices, s => s is NotificationOutboxJob);
-        Assert.Contains(hostedServices, s => s is RulesConfigSeeder);
-        Assert.Contains(hostedServices, s => s is BlobRulesProvider);
+        // rules provider quietly un-hosted. Assert.Single(...OfType<T>()) rather than exact set
+        // equality, so a registration the framework itself adds doesn't break this, while still
+        // catching a duplicate registration of one of these types.
+        Assert.Single(hostedServices.OfType<RulesConsumer>());
+        Assert.Single(hostedServices.OfType<ZendeskConsumer>());
+        Assert.Single(hostedServices.OfType<DlqRetentionJob>());
+        Assert.Single(hostedServices.OfType<MetricsRetentionJob>());
+        Assert.Single(hostedServices.OfType<SearchAnalyticsRetentionJob>());
+        Assert.Single(hostedServices.OfType<ContentStagingSessionRetentionJob>());
+        Assert.Single(hostedServices.OfType<NotificationOutboxJob>());
+        Assert.Single(hostedServices.OfType<RulesConfigSeeder>());
+        Assert.Single(hostedServices.OfType<BlobRulesProvider>());
         // Only present because the synthetic config below sets Notify:UseFake=true, matching every
         // local and test environment default.
-        Assert.Contains(hostedServices, s => s is NotifyFakeStartupWarning);
+        Assert.Single(hostedServices.OfType<NotifyFakeStartupWarning>());
     }
 
     private static ServiceProvider BuildWorkerServices()

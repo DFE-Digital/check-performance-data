@@ -62,6 +62,12 @@ public sealed record EmailTemplateVersionsViewModel
     public required Guid Id { get; init; }
     public required string Name { get; init; }
     public required IReadOnlyList<EmailTemplateVersionDto> Versions { get; init; }
+
+    // The draft is the HIGHEST version, and only when that version is unpublished — the same rule
+    // EmailTemplateService uses to decide what SaveDraftAsync updates. Publishing version 2 leaves
+    // version 1 unpublished too, so "highest unpublished" alone would wrongly point Edit at it.
+    public bool IsDraft(EmailTemplateVersionDto version) =>
+        Versions.Count > 0 && !version.IsPublished && version.VersionId == Versions.Max(v => v.VersionId);
 }
 
 public sealed record EmailTemplatePreviewViewModel

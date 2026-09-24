@@ -337,10 +337,26 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     private async Task<bool> SuppressAddressAsync(
         string email, string reason, Guid sendId, DateTime now, CancellationToken cancellationToken)
     {
+        // Every row on the address is locked here, in id order, not just the unsuppressed ones the
+        // UPDATE below will actually touch — the same order the suppressions admin lift takes its
+        // own lock in. Locking only the rows a plain WHERE would update takes them in whatever
+        // order Postgres happens to scan the heap, which does not agree with the lift's id order
+        // and can deadlock against it.
+        var lockedIds = await _dbContext.Database
+            .SqlQuery<Guid>($"""
+                SELECT id FROM subscribers
+                WHERE email_normalised = {email}
+                ORDER BY id
+                FOR UPDATE
+                """)
+            .ToListAsync(cancellationToken);
+
+        if (lockedIds.Count == 0) return false;
+
         var suppressedIds = await _dbContext.Database
             .SqlQuery<Guid>($"""
                 UPDATE subscribers SET suppressed_at_utc = {now}, suppression_reason = {reason}
-                WHERE email_normalised = {email} AND suppressed_at_utc IS NULL
+                WHERE id = ANY({lockedIds.ToArray()}) AND suppressed_at_utc IS NULL
                 RETURNING id
                 """)
             .ToListAsync(cancellationToken);

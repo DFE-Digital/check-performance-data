@@ -2367,6 +2367,62 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.ToTable("subscriber_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.SubscriptionEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid?>("MailingListId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mailing_list_id");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at_utc");
+
+                    b.Property<Guid?>("PageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_id");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("user")
+                        .HasColumnName("source");
+
+                    b.Property<Guid?>("SubscriberId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("subscriber_id");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("target");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OccurredAtUtc")
+                        .HasDatabaseName("ix_subscription_events_occurred_at_utc");
+
+                    b.HasIndex("SubscriberId", "OccurredAtUtc")
+                        .HasDatabaseName("ix_subscription_events_subscriber_occurred");
+
+                    b.ToTable("subscription_events", (string)null);
+                });
+
             modelBuilder.Entity("DfE.CheckPerformance.Persistence.Entities.SearchEventResult", b =>
                 {
                     b.HasOne("DfE.CheckPerformance.Persistence.Entities.SearchEvent", null)

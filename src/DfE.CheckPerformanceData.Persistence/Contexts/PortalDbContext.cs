@@ -52,6 +52,7 @@ public sealed class PortalDbContext(
     public DbSet<NotificationSend> NotificationSends => Set<NotificationSend>();
     public DbSet<NotificationSendRecipient> NotificationSendRecipients => Set<NotificationSendRecipient>();
     public DbSet<NotificationRule> NotificationRules => Set<NotificationRule>();
+    public DbSet<SubscriptionEvent> SubscriptionEvents => Set<SubscriptionEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -94,6 +95,7 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new NotificationSendConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationSendRecipientConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationRuleConfiguration());
+        modelBuilder.ApplyConfiguration(new SubscriptionEventConfiguration());
     }
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

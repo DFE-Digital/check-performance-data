@@ -167,6 +167,16 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
     private async Task MergeIntoAsync(
         Subscriber absorbed, Subscriber survivor, CancellationToken cancellationToken)
     {
+        // The absorbed row's duplicate subscriptions are about to be deleted below. That is one
+        // person becoming one row, not anybody leaving, so the subscription ledger's triggers must
+        // record these deletions as a merge rather than as unsubscribes. Transaction-local
+        // (is_local = true): the setting is cleared automatically at commit or rollback, so it
+        // cannot leak onto a pooled connection reused for someone else's request. Always reached
+        // from inside ExecuteInTransactionAsync's lambda in ReconcileAsync, so the connection is
+        // already pinned to an open transaction here.
+        await _dbContext.Database.ExecuteSqlRawAsync(
+            "SELECT set_config('cpd.subscription_change_source', 'merge', true)", cancellationToken);
+
         var existingPages = await _dbContext.PageSubscriptions
             .Where(s => s.SubscriberId == survivor.Id)
             .Select(s => s.PageNodeId)

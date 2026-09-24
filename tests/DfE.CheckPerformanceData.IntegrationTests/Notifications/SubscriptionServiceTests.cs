@@ -147,6 +147,24 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.Equal(1, await ctx.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId));
     }
 
+    [Fact]
+    public async Task UnfollowPage_RecordsOneRemovedEventOnTheLedger()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), pageId);
+        var subscriberId = await ctx.Subscribers.Where(s => s.UserSub == _userSub)
+            .Select(s => s.Id).SingleAsync();
+
+        await sut.UnfollowPageAsync(_userSub, pageId);
+
+        var events = await ctx.SubscriptionEvents
+            .Where(e => e.SubscriberId == subscriberId).OrderBy(e => e.Id).ToListAsync();
+        Assert.Equal(2, events.Count);
+        Assert.Equal("Removed", events[^1].Kind);
+    }
+
     // ── Mailing lists ───────────────────────────────────────────────────────
 
     [Fact]

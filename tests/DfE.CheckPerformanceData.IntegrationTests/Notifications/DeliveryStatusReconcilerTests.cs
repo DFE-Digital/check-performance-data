@@ -239,7 +239,7 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
 
         await Sut(ctx, client).ReconcileDueAsync(now);
 
-        // One outstanding message: ceil(1 / 250) + 2 == 3.
+        // One attempt on the send: ceil(1 / 250) + 2 == 3.
         Assert.Equal(3, client.Calls);
     }
 
@@ -296,6 +296,44 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
             return Task.FromResult(new NotifyStatusPage(
                 [new NotifyMessageStatus(Guid.NewGuid().ToString(), NotifyDeliveryStatus.Delivered, DateTime.UtcNow)],
                 true));
+        }
+    }
+
+    // A cursor that genuinely never advances is a narrower case than RunawayStatusClient above: a
+    // different random message id every call still looks like forward progress to the ceiling
+    // guard, so that fake only proves the ceiling stops a walk. This one returns the exact same
+    // page every time, so the walk must be stopped by noticing the cursor is unchanged, one page
+    // sooner than the ceiling would have caught it.
+    [Fact]
+    public async Task Reconcile_ACursorThatNeverAdvances_StopsAsSoonAsItRepeats()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        _ = messageId;
+
+        var client = new StuckCursorStatusClient();
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        // First call sees the page and sets the cursor to its message's id; the second call gets
+        // the identical page back, so the cursor comparison trips before a third call ever happens.
+        Assert.Equal(2, client.Calls);
+    }
+
+    private sealed class StuckCursorStatusClient : INotifyDeliveryStatusClient
+    {
+        private readonly NotifyMessageStatus _fixedMessage =
+            new(Guid.NewGuid().ToString(), NotifyDeliveryStatus.Delivered, DateTime.UtcNow);
+
+        public int Calls { get; private set; }
+
+        public Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(
+            string reference, string? olderThanId, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new NotifyStatusPage([_fixedMessage], true));
         }
     }
 

@@ -501,38 +501,81 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
         await using var seedCtx = fixture.CreateContext();
         var seedSut = Sut(seedCtx);
 
-        var first = await seedSut.CreateAsync(
-            new NotificationRuleInput { Name = "Race winner", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = false },
-            "admin");
-        _ruleIds.Add(first.Id!.Value);
-        var second = await seedSut.CreateAsync(
+        var mine = await seedSut.CreateAsync(
             new NotificationRuleInput { Name = "Race loser", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = false },
             "admin");
-        _ruleIds.Add(second.Id!.Value);
+        _ruleIds.Add(mine.Id!.Value);
 
-        await using var ctxA = fixture.CreateContext();
-        await using var ctxB = fixture.CreateContext();
+        // Forces the exact interleaving the in-service pre-check cannot see, the same way the
+        // key-race test below does: a raw connection enables another rule for the same trigger and
+        // scope and holds it uncommitted, so SetEnabledAsync's own save blocks on the not-yet-
+        // committed partial unique index entry. Two real concurrent calls to SetEnabledAsync would
+        // not reliably land here — whichever commits first, the other's own FindScopeConflictAsync
+        // pre-check can equally see the committed row and refuse it there instead, without ever
+        // reaching TrySaveAsync's catch at all.
+        var otherRuleId = Guid.NewGuid();
+        _ruleIds.Add(otherRuleId);
+        await using var rawConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await rawConnection.OpenAsync();
+        await using var rawTx = await rawConnection.BeginTransactionAsync();
+        await using (var insert = new Npgsql.NpgsqlCommand(
+            """
+            INSERT INTO notification_rules
+                (id, key, name, trigger, scope_path_prefix, email_template_key, audience, is_enabled,
+                 created_at_utc, updated_at_utc)
+            VALUES
+                (@id, @key, 'Other session', 'PagePublished', @scope, @template, 'PageWatchers', true,
+                 now(), now())
+            """,
+            rawConnection, rawTx))
+        {
+            insert.Parameters.AddWithValue("id", otherRuleId);
+            insert.Parameters.AddWithValue("key", UniqueKey("race-enable-other"));
+            insert.Parameters.AddWithValue("scope", scope);
+            insert.Parameters.AddWithValue("template", templateKey);
+            await insert.ExecuteNonQueryAsync();
+        }
 
-        // Both attempt to enable at once. Whichever loses is stopped by Postgres's own partial
-        // unique index at save time — the backstop TrySaveAsync exists for — rather than always by
-        // the earlier in-service FindScopeConflictAsync pre-check, which only ever sees one
-        // request's own view of the table.
-        var taskA = Sut(ctxA).SetEnabledAsync(first.Id!.Value, true, "admin");
-        var taskB = Sut(ctxB).SetEnabledAsync(second.Id!.Value, true, "admin");
-        var results = await Task.WhenAll(taskA, taskB);
+        await using var ctx = fixture.CreateContext();
+        var setEnabledTask = Sut(ctx).SetEnabledAsync(mine.Id!.Value, true, "admin");
 
-        Assert.Single(results, r => r.Succeeded);
-        var refused = Assert.Single(results, r => !r.Succeeded);
-        Assert.Contains(refused.Errors, e =>
+        // Polls for the UPDATE to actually be waiting on the raw session's uncommitted row, rather
+        // than trusting a fixed delay to have been long enough.
+        var sawBlocked = false;
+        for (var i = 0; i < 50 && !sawBlocked; i++)
+        {
+            await using var pollConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await pollConnection.OpenAsync();
+            await using var poll = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%notification_rules%'",
+                pollConnection);
+            var waiting = (long)(await poll.ExecuteScalarAsync())!;
+            if (waiting > 0) { sawBlocked = true; break; }
+            if (setEnabledTask.IsCompleted) break;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.True(sawBlocked, "SetEnabledAsync's update should have blocked on the uncommitted row");
+        Assert.False(setEnabledTask.IsCompleted, "SetEnabledAsync should still be blocked on the uncommitted row");
+
+        await rawTx.CommitAsync();
+
+        var result = await setEnabledTask;
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e =>
             e.Key == nameof(NotificationRuleInput.ScopePathPrefix)
             && e.Value.Contains("already covers", StringComparison.Ordinal));
 
-        // The losing entity's change tracking was left usable, not forced into a false "Unchanged"
-        // state that lies about a row having been written: a fresh read still sees exactly one of
-        // the two rules enabled.
+        // The losing context's own tracked entity must not be left lying about what was actually
+        // written: reloaded from the database rather than forced to "Unchanged" against the
+        // in-memory IsEnabled=true that failed to save.
+        var entry = ctx.ChangeTracker.Entries<NotificationRule>().Single(e => e.Entity.Id == mine.Id!.Value);
+        Assert.Equal(EntityState.Unchanged, entry.State);
+        Assert.False(entry.Entity.IsEnabled);
+
         await using var verify = fixture.CreateContext();
         var enabledCount = await verify.NotificationRules
-            .CountAsync(r => (r.Id == first.Id || r.Id == second.Id) && r.IsEnabled);
+            .CountAsync(r => (r.Id == mine.Id || r.Id == otherRuleId) && r.IsEnabled);
         Assert.Equal(1, enabledCount);
     }
 

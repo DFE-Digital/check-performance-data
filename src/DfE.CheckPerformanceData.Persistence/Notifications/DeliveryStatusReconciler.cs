@@ -233,6 +233,12 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
         string status, DateTime completedAtUtc, CancellationToken cancellationToken) =>
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
+            // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault.
+            // Without clearing, a prior attempt's AuditEntry object (added inside SuppressAddressAsync
+            // below) would still be tracked as Added, and the retry's own Add would save a second copy
+            // alongside it — the same hazard EgressRunRepository's retried delegates guard against.
+            _dbContext.ChangeTracker.Clear();
+
             if (status == NotifyDeliveryStatus.TechnicalFailure && attempts < NotificationOutbox.MaxAttempts)
             {
                 var cancelledAtUtc = await _dbContext.NotificationSends

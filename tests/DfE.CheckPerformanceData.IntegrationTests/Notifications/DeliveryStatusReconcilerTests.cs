@@ -514,6 +514,34 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.NotNull(recipient.NotifyMessageId);
     }
 
+    // EnableRetryOnFailure re-runs the whole ApplyAsync delegate on a transient fault. A prior
+    // attempt's AuditEntry object stays tracked as Added (it was never persisted), and without
+    // clearing the tracker first, a retry's own Add would save a second copy alongside it.
+    // Reproduced by tracking a stale entry by hand rather than forcing a real transient Postgres
+    // fault, which the same ChangeTracker.Clear() at the top of the delegate must discard.
+    [Fact]
+    public async Task Reconcile_WithAStaleTrackedAuditEntryFromAnEarlierAttempt_DoesNotSaveItAlongsideTheRealOne()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, now)];
+
+        ctx.AuditEntries.Add(new AuditEntry
+        {
+            EntityType = "Subscriber", EntityId = subscriberId.ToString(), Action = "Suppress",
+            NewValues = "{}", Timestamp = now, UserId = "stale-attempt"
+        });
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.AuditEntries.CountAsync(
+            a => a.EntityType == "Subscriber" && a.Action == "Suppress" && a.EntityId == subscriberId.ToString()));
+    }
+
     // ── Retention ────────────────────────────────────────────────────────
 
     [Fact]

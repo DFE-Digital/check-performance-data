@@ -1,0 +1,362 @@
+using System.Text.RegularExpressions;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+// Which pages offer "publish and notify", and with which template.
+//
+// Reading (GetAll/Get/Resolve) and writing (Create/Update/SetEnabled/Delete) live on the one
+// interface rather than a separate resolver: this is one small table, and the publish path needs
+// exactly the same "is this rule usable right now" logic the admin list already computes.
+public sealed class NotificationRuleService : INotificationRuleService
+{
+    private readonly IPortalDbContext _dbContext;
+    private readonly IEmailTemplateService _templates;
+
+    public NotificationRuleService(IPortalDbContext dbContext, IEmailTemplateService templates)
+    {
+        _dbContext = dbContext;
+        _templates = templates;
+    }
+
+    public async Task<IReadOnlyList<NotificationRuleView>> GetAllAsync(CancellationToken ct = default)
+    {
+        var rules = await _dbContext.NotificationRules.ToListAsync(ct);
+        return await BuildViewsAsync(rules, ct);
+    }
+
+    public async Task<NotificationRuleView?> GetAsync(Guid id, CancellationToken ct = default)
+    {
+        var rule = await _dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
+        if (rule is null) return null;
+        return (await BuildViewsAsync([rule], ct)).Single();
+    }
+
+    public async Task<NotificationRuleSaveResult> CreateAsync(
+        NotificationRuleInput input, string? userId, CancellationToken ct = default)
+    {
+        var (errors, normalisedScope, template) = await ValidateAsync(input, existingId: null, ct);
+        if (errors.Count > 0) return new NotificationRuleSaveResult { Errors = errors };
+
+        var now = DateTime.UtcNow;
+        var rule = new NotificationRule
+        {
+            Id = Guid.NewGuid(),
+            Key = await UniqueKeyAsync(Slugify(input.Name!), ct),
+            Name = input.Name!.Trim(),
+            Trigger = EmailTemplateTriggers.PagePublished,
+            ScopePathPrefix = normalisedScope!,
+            EmailTemplateKey = template!.Key,
+            Audience = NotificationRuleAudiences.PageWatchers,
+            IsEnabled = input.IsEnabled,
+            CreatedAtUtc = now,
+            CreatedBy = userId,
+            UpdatedAtUtc = now,
+            UpdatedBy = userId
+        };
+
+        _dbContext.NotificationRules.Add(rule);
+        var saveErrors = await TrySaveAsync(ct);
+        return saveErrors.Count > 0
+            ? new NotificationRuleSaveResult { Errors = saveErrors }
+            : new NotificationRuleSaveResult { Id = rule.Id };
+    }
+
+    public async Task<NotificationRuleSaveResult> UpdateAsync(
+        Guid id, NotificationRuleInput input, string? userId, CancellationToken ct = default)
+    {
+        var rule = await _dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
+        if (rule is null) return new NotificationRuleSaveResult();
+
+        var (errors, normalisedScope, template) = await ValidateAsync(input, existingId: id, ct);
+        if (errors.Count > 0) return new NotificationRuleSaveResult { Errors = errors };
+
+        // Key, Trigger and Audience are immutable: the key is what the send history and any
+        // in-flight sends refer to, and the trigger/audience have nowhere else to go while only
+        // PagePublished/PageWatchers exist.
+        rule.Name = input.Name!.Trim();
+        rule.ScopePathPrefix = normalisedScope!;
+        rule.EmailTemplateKey = template!.Key;
+        rule.IsEnabled = input.IsEnabled;
+        rule.UpdatedAtUtc = DateTime.UtcNow;
+        rule.UpdatedBy = userId;
+
+        var saveErrors = await TrySaveAsync(ct);
+        return saveErrors.Count > 0
+            ? new NotificationRuleSaveResult { Errors = saveErrors }
+            : new NotificationRuleSaveResult { Id = rule.Id };
+    }
+
+    public async Task<NotificationRuleSaveResult> SetEnabledAsync(
+        Guid id, bool enabled, string? userId, CancellationToken ct = default)
+    {
+        var rule = await _dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
+        if (rule is null) return new NotificationRuleSaveResult();
+
+        // Already in the requested state: no save, no audit row, no error.
+        if (rule.IsEnabled == enabled) return new NotificationRuleSaveResult { Id = rule.Id };
+
+        if (enabled)
+        {
+            // A broken template does not block turning on — the rule will simply show red in the
+            // list, which is the feedback an administrator needs. Only a scope clash is refused.
+            var conflict = await FindScopeConflictAsync(rule.Trigger, rule.ScopePathPrefix, id, ct);
+            if (conflict is not null)
+            {
+                return new NotificationRuleSaveResult
+                {
+                    Errors = [new(nameof(NotificationRuleInput.ScopePathPrefix), conflict)]
+                };
+            }
+        }
+
+        rule.IsEnabled = enabled;
+        rule.UpdatedAtUtc = DateTime.UtcNow;
+        rule.UpdatedBy = userId;
+        var saveErrors = await TrySaveAsync(ct);
+        return saveErrors.Count > 0
+            ? new NotificationRuleSaveResult { Errors = saveErrors }
+            : new NotificationRuleSaveResult { Id = rule.Id };
+    }
+
+    public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
+    {
+        var rule = await _dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
+        if (rule is null) return false;
+
+        // Load-and-Remove rather than ExecuteDelete: the automatic SaveChanges audit only sees
+        // tracked entities, and a rule deletion is exactly the kind of action that must be audited.
+        _dbContext.NotificationRules.Remove(rule);
+        await _dbContext.SaveChangesAsync(ct);
+        return true;
+    }
+
+    public async Task<ResolvedNotificationRule?> ResolveForPagePublishAsync(
+        string pagePath, CancellationToken ct = default)
+    {
+        var rules = await _dbContext.NotificationRules
+            .Where(r => r.Trigger == EmailTemplateTriggers.PagePublished && r.IsEnabled)
+            .ToListAsync(ct);
+        if (rules.Count == 0) return null;
+
+        var templates = (await _templates.GetAllAsync(ct)).ToDictionary(t => t.Key, StringComparer.Ordinal);
+
+        // A rule whose template is missing, unpublished or for another trigger is treated as
+        // absent rather than as an error here — a broader enabled rule may still cover the page.
+        // That is the literal reading of "skipped at publish time": the administrator sees the
+        // problem on the list, not a failed send.
+        var candidates = rules
+            .Select(r => (Rule: r, Template: templates.GetValueOrDefault(r.EmailTemplateKey)))
+            .Where(x => x.Template is { PublishedVersion: not null }
+                     && x.Template.Trigger == EmailTemplateTriggers.PagePublished)
+            .Where(x => NotificationRuleScope.Covers(x.Rule.ScopePathPrefix, pagePath))
+            .ToList();
+        if (candidates.Count == 0) return null;
+
+        // Most specific prefix wins. Two enabled rules can never share a scope (enforced at save
+        // and by the database), so there is no tie to break.
+        var winner = candidates
+            .OrderByDescending(x => (NotificationRuleScope.Normalise(x.Rule.ScopePathPrefix) ?? string.Empty).Length)
+            .First();
+
+        var version = await _dbContext.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == winner.Template!.Id && v.VersionId == winner.Template.PublishedVersion)
+            .Select(v => new { v.Id, v.VersionId })
+            .SingleOrDefaultAsync(ct);
+        if (version is null) return null;
+
+        return new ResolvedNotificationRule
+        {
+            RuleId = winner.Rule.Id,
+            RuleKey = winner.Rule.Key,
+            RuleName = winner.Rule.Name,
+            TemplateId = winner.Template!.Id,
+            TemplateKey = winner.Template.Key,
+            TemplateName = winner.Template.Name,
+            TemplateVersionId = version.Id,
+            TemplateVersion = version.VersionId
+        };
+    }
+
+    // ── Internals ───────────────────────────────────────────────────────────
+
+    private async Task<(
+        IReadOnlyList<KeyValuePair<string, string>> Errors,
+        string? NormalisedScope,
+        EmailTemplateSummary? Template)> ValidateAsync(
+        NotificationRuleInput input, Guid? existingId, CancellationToken ct)
+    {
+        var errors = new List<KeyValuePair<string, string>>();
+
+        if (string.IsNullOrWhiteSpace(input.Name))
+        {
+            errors.Add(new(nameof(NotificationRuleInput.Name), "Enter a name for the rule"));
+        }
+        else if (input.Name.Trim().Length > 200)
+        {
+            errors.Add(new(nameof(NotificationRuleInput.Name), "Rule name must be 200 characters or fewer"));
+        }
+
+        var normalisedScope = NotificationRuleScope.Normalise(input.ScopePathPrefix);
+        if (normalisedScope is null)
+        {
+            errors.Add(new(nameof(NotificationRuleInput.ScopePathPrefix),
+                "Enter a page path like guidance or guidance/ks4, or leave it blank to cover every page"));
+        }
+
+        EmailTemplateSummary? template = null;
+        if (string.IsNullOrWhiteSpace(input.EmailTemplateKey))
+        {
+            errors.Add(new(nameof(NotificationRuleInput.EmailTemplateKey), "Select an email template"));
+        }
+        else
+        {
+            template = await _templates.GetByKeyAsync(input.EmailTemplateKey, ct);
+            if (template is null)
+            {
+                errors.Add(new(nameof(NotificationRuleInput.EmailTemplateKey), "Select an email template"));
+            }
+            else if (template.PublishedVersion is null)
+            {
+                errors.Add(new(nameof(NotificationRuleInput.EmailTemplateKey),
+                    "Select an email template that has been published"));
+            }
+            else if (template.Trigger != EmailTemplateTriggers.PagePublished)
+            {
+                errors.Add(new(nameof(NotificationRuleInput.EmailTemplateKey),
+                    "Select an email template that is used when a page is published"));
+            }
+        }
+
+        if (normalisedScope is not null && input.IsEnabled)
+        {
+            var conflict = await FindScopeConflictAsync(
+                EmailTemplateTriggers.PagePublished, normalisedScope, existingId, ct);
+            if (conflict is not null)
+            {
+                errors.Add(new(nameof(NotificationRuleInput.ScopePathPrefix), conflict));
+            }
+        }
+
+        return (errors, normalisedScope, template);
+    }
+
+    private async Task<string?> FindScopeConflictAsync(
+        string trigger, string normalisedScope, Guid? excludingId, CancellationToken ct)
+    {
+        var other = await _dbContext.NotificationRules
+            .Where(r => r.Trigger == trigger && r.IsEnabled && r.ScopePathPrefix == normalisedScope
+                     && (excludingId == null || r.Id != excludingId))
+            .Select(r => r.Name)
+            .FirstOrDefaultAsync(ct);
+
+        if (other is null) return null;
+
+        var pages = normalisedScope.Length == 0 ? "every page" : $"pages under /{normalisedScope}";
+        return $"The rule '{other}' already covers {pages}. Turn it off or change its pages first";
+    }
+
+    // Saves and turns the database's own scope-conflict constraint into the same friendly error
+    // the in-service check produces — the backstop for a race between two administrators turning
+    // on rules for the same scope at once. Empty list on success.
+    private async Task<IReadOnlyList<KeyValuePair<string, string>>> TrySaveAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _dbContext.SaveChangesAsync(ct);
+            return [];
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            ConstraintName: "ux_notification_rules_enabled_scope"
+        })
+        {
+            foreach (var entry in _dbContext.ChangeTracker.Entries<NotificationRule>().ToList())
+            {
+                entry.State = EntityState.Unchanged;
+            }
+
+            return
+            [
+                new(nameof(NotificationRuleInput.ScopePathPrefix),
+                    "Another rule was turned on for this scope at the same time. Reload the page and try again.")
+            ];
+        }
+    }
+
+    private async Task<IReadOnlyList<NotificationRuleView>> BuildViewsAsync(
+        IReadOnlyList<NotificationRule> rules, CancellationToken ct)
+    {
+        if (rules.Count == 0) return [];
+
+        var templates = (await _templates.GetAllAsync(ct)).ToDictionary(t => t.Key, StringComparer.Ordinal);
+
+        var prefixes = rules.Select(r => r.ScopePathPrefix).Where(p => p.Length > 0).Distinct().ToList();
+        var existingPaths = prefixes.Count == 0
+            ? []
+            : await _dbContext.PageNodes.Where(p => prefixes.Contains(p.Path)).Select(p => p.Path).ToListAsync(ct);
+        var existingPathSet = existingPaths.ToHashSet(StringComparer.Ordinal);
+
+        return rules
+            .Select(r =>
+            {
+                templates.TryGetValue(r.EmailTemplateKey, out var template);
+
+                var problem = template is null
+                    ? NotificationRuleProblem.TemplateMissing
+                    : template.PublishedVersion is null
+                        ? NotificationRuleProblem.TemplateNotPublished
+                        : template.Trigger != r.Trigger
+                            ? NotificationRuleProblem.TemplateForAnotherTrigger
+                            : NotificationRuleProblem.None;
+
+                var displayName = template?.Name ?? r.EmailTemplateKey;
+
+                return new NotificationRuleView
+                {
+                    Id = r.Id,
+                    Key = r.Key,
+                    Name = r.Name,
+                    Trigger = r.Trigger,
+                    ScopePathPrefix = r.ScopePathPrefix,
+                    EmailTemplateKey = r.EmailTemplateKey,
+                    TemplateName = template?.Name,
+                    TemplatePublishedVersion = template?.PublishedVersion,
+                    Audience = r.Audience,
+                    IsEnabled = r.IsEnabled,
+                    Problem = problem,
+                    ScopeHasPage = r.ScopePathPrefix.Length == 0 || existingPathSet.Contains(r.ScopePathPrefix),
+                    Sentence = NotificationRuleDescriber.Describe(r.Trigger, r.ScopePathPrefix, displayName),
+                    UpdatedAtUtc = r.UpdatedAtUtc,
+                    UpdatedBy = r.UpdatedBy
+                };
+            })
+            .OrderBy(v => v.ScopePathPrefix, StringComparer.Ordinal)
+            .ThenBy(v => v.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private async Task<string> UniqueKeyAsync(string baseSlug, CancellationToken ct)
+    {
+        var candidate = baseSlug;
+        var suffix = 1;
+        while (await _dbContext.NotificationRules.AnyAsync(r => r.Key == candidate, ct))
+        {
+            suffix++;
+            candidate = $"{baseSlug}-{suffix}";
+        }
+        return candidate;
+    }
+
+    private static string Slugify(string? name)
+    {
+        var lowered = (name ?? string.Empty).Trim().ToLowerInvariant();
+        var slug = Regex.Replace(lowered, "[^a-z0-9]+", "-").Trim('-');
+        if (slug.Length > 60) slug = slug[..60].Trim('-');
+        return string.IsNullOrEmpty(slug) ? "rule" : slug;
+    }
+}

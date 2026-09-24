@@ -100,6 +100,9 @@ public static class DependencyManager
         services.AddScoped<Application.Notifications.IPagePublishNotifier,
             Notifications.PagePublishNotifier>();
 
+        services.AddScoped<Application.Notifications.INotificationRuleService,
+            Notifications.NotificationRuleService>();
+
         services.AddScoped<Application.Notifications.IMailingListAdminService,
             Notifications.MailingListAdminService>();
 

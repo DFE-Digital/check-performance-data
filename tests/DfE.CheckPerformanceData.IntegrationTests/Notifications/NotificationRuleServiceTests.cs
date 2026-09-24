@@ -1,0 +1,810 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The rule service: create/edit/enable/disable/delete with validation and one audit entry per
+/// mutation, plus resolving which rule applies to a page at publish time. The seeded site-wide
+/// "page-change" rule is present in every run of this suite (see PostgresCollection); tests that
+/// need "no rule covers this page" disable every enabled PagePublished rule in their arrange step
+/// and restore them in DisposeAsync, which runs even on assertion failure.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly List<Guid> _ruleIds = [];
+    private readonly List<Guid> _templateIds = [];
+    private readonly List<Guid> _pageNodeIds = [];
+    private List<Guid> _disabledRuleIds = [];
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        if (_disabledRuleIds.Count > 0)
+        {
+            await ctx.NotificationRules.Where(r => _disabledRuleIds.Contains(r.Id))
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.IsEnabled, true));
+        }
+
+        // AuditEntries is append-only at the database (a trigger rejects DELETE), matching the
+        // audit log's own contract, so this class's audit rows are left in place like every other
+        // suite that asserts against them.
+        await ctx.NotificationRules.Where(r => _ruleIds.Contains(r.Id)).ExecuteDeleteAsync();
+        await ctx.EmailTemplateVersions.Where(v => _templateIds.Contains(v.EmailTemplateId)).ExecuteDeleteAsync();
+        await ctx.EmailTemplates.Where(t => _templateIds.Contains(t.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageNodeIds.Contains(p.Id)).ExecuteDeleteAsync();
+    }
+
+    private NotificationRuleService Sut(PortalDbContext ctx) => new(ctx, new EmailTemplateService(ctx));
+
+    private string UniqueScope(string label) => $"rt-{label}-{Guid.NewGuid():N}"[..24];
+    private string UniqueKey(string label) => $"rt-{label}-{Guid.NewGuid():N}"[..20];
+
+    private async Task<Guid> PublishTemplateAsync(
+        string? key = null, string trigger = "", string subject = "Scoped {{PageTitle}}",
+        string body = "{{PageTitle}} changed. [Unsubscribe]({{UnsubscribeUrl}})")
+    {
+        var templateKey = key ?? UniqueKey("tpl");
+        var id = Guid.NewGuid();
+        _templateIds.Add(id);
+        var actualTrigger = string.IsNullOrEmpty(trigger) ? EmailTemplateTriggers.PagePublished : trigger;
+
+        await using var ctx = fixture.CreateContext();
+        ctx.EmailTemplates.Add(new EmailTemplate
+        {
+            Id = id, Key = templateKey, Name = $"Template {templateKey}", Trigger = actualTrigger,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(id, "admin");
+        await templates.SaveDraftAsync(id, subject, body, "admin");
+        await templates.PublishDraftAsync(id, "admin");
+
+        return id;
+    }
+
+    private async Task<string> DraftOnlyTemplateAsync()
+    {
+        var key = UniqueKey("draft");
+        var id = Guid.NewGuid();
+        _templateIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.EmailTemplates.Add(new EmailTemplate
+        {
+            Id = id, Key = key, Name = $"Draft {key}", Trigger = EmailTemplateTriggers.PagePublished,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(id, "admin");
+        await templates.SaveDraftAsync(id, "Draft {{PageTitle}}", "Never published {{UnsubscribeUrl}}", "admin");
+        return key;
+    }
+
+    private async Task<Guid> AddPageAsync(string path)
+    {
+        var id = Guid.NewGuid();
+        _pageNodeIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = id, Segment = path.Split('/')[^1], Path = path, Title = "Test page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<List<AuditEntry>> AuditForAsync(Guid ruleId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.AuditEntries
+            .Where(a => a.EntityType == "NotificationRule" && a.EntityId == ruleId.ToString())
+            .ToListAsync();
+    }
+
+    // Disables every currently-enabled PagePublished rule (including the seeded one) so a test can
+    // exercise "nothing covers this page". Restored in DisposeAsync.
+    private async Task DisableAllEnabledRulesAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var ids = await ctx.NotificationRules
+            .Where(r => r.Trigger == EmailTemplateTriggers.PagePublished && r.IsEnabled)
+            .Select(r => r.Id).ToListAsync();
+        await ctx.NotificationRules.Where(r => ids.Contains(r.Id))
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.IsEnabled, false));
+        _disabledRuleIds = ids;
+    }
+
+    private NotificationRuleInput ValidInput(string? name = null, string? scope = "", Guid? templateId = null, string? templateKey = null, bool enabled = true) =>
+        new()
+        {
+            Name = name ?? "Guidance changes",
+            ScopePathPrefix = scope,
+            EmailTemplateKey = templateKey,
+            IsEnabled = enabled
+        };
+
+    // ── Create ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Create_ValidRule_PersistsItWithTheFixedTriggerAndAudience()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("a");
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).CreateAsync(
+            new NotificationRuleInput { Name = "Guidance changes", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        Assert.True(result.Succeeded);
+        _ruleIds.Add(result.Id!.Value);
+
+        var row = await ctx.NotificationRules.SingleAsync(r => r.Id == result.Id);
+        Assert.Equal(EmailTemplateTriggers.PagePublished, row.Trigger);
+        Assert.Equal(NotificationRuleAudiences.PageWatchers, row.Audience);
+        Assert.Equal(scope, row.ScopePathPrefix);
+        Assert.Equal("admin", row.CreatedBy);
+    }
+
+    [Fact]
+    public async Task Create_WritesExactlyOneInsertAuditEntry()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).CreateAsync(
+            new NotificationRuleInput { Name = "Audit rule", ScopePathPrefix = UniqueScope("b"), EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(result.Id!.Value);
+
+        var audit = await AuditForAsync(result.Id!.Value);
+        var entry = Assert.Single(audit);
+        Assert.Equal("Insert", entry.Action);
+    }
+
+    [Fact]
+    public async Task Create_DerivesTheKeyFromTheName()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        await using var ctx = fixture.CreateContext();
+
+        var name = $"Rule name {Guid.NewGuid():N}"[..20];
+        var result = await Sut(ctx).CreateAsync(
+            new NotificationRuleInput { Name = name, ScopePathPrefix = UniqueScope("c"), EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(result.Id!.Value);
+
+        var row = await ctx.NotificationRules.SingleAsync(r => r.Id == result.Id);
+        var expectedSlug = System.Text.RegularExpressions.Regex
+            .Replace(name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+        Assert.Equal(expectedSlug, row.Key);
+    }
+
+    [Fact]
+    public async Task Create_SuffixesTheKeyOnCollision()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var name = $"Collide {Guid.NewGuid():N}"[..16];
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var first = await sut.CreateAsync(
+            new NotificationRuleInput { Name = name, ScopePathPrefix = UniqueScope("d1"), EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(first.Id!.Value);
+        var second = await sut.CreateAsync(
+            new NotificationRuleInput { Name = name, ScopePathPrefix = UniqueScope("d2"), EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(second.Id!.Value);
+
+        var firstRow = await ctx.NotificationRules.SingleAsync(r => r.Id == first.Id);
+        var secondRow = await ctx.NotificationRules.SingleAsync(r => r.Id == second.Id);
+        Assert.Equal(secondRow.Key, firstRow.Key + "-2");
+    }
+
+    [Fact]
+    public async Task Create_BlankName_IsRejectedAndNothingPersists()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).CreateAsync(
+            new NotificationRuleInput { Name = "  ", ScopePathPrefix = UniqueScope("e"), EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Id);
+        Assert.Contains(result.Errors, e => e.Key == nameof(NotificationRuleInput.Name));
+    }
+
+    [Fact]
+    public async Task Create_MalformedPrefix_IsRejected()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).CreateAsync(
+            new NotificationRuleInput { Name = "Bad scope", ScopePathPrefix = "guid ance", EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Key == nameof(NotificationRuleInput.ScopePathPrefix));
+    }
+
+    [Fact]
+    public async Task Create_NoTemplateSelected_IsRejected()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).CreateAsync(
+            new NotificationRuleInput { Name = "No template", ScopePathPrefix = UniqueScope("f"), EmailTemplateKey = null, IsEnabled = false },
+            "admin");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Key == nameof(NotificationRuleInput.EmailTemplateKey));
+    }
+
+    [Fact]
+    public async Task Create_TemplateWithNoPublishedVersion_IsRejected()
+    {
+        var key = await DraftOnlyTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).CreateAsync(
+            new NotificationRuleInput { Name = "Unpublished template", ScopePathPrefix = UniqueScope("g"), EmailTemplateKey = key, IsEnabled = false },
+            "admin");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Key == nameof(NotificationRuleInput.EmailTemplateKey)
+            && e.Value.Contains("published", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Create_TemplateForAnotherTrigger_IsRejected()
+    {
+        var key = UniqueKey("wrongtrig");
+        await PublishTemplateAsync(
+            key, trigger: EmailTemplateTriggers.ListSignupConfirmation,
+            subject: "Confirm {{ListName}}",
+            body: "[Confirm]({{ConfirmUrl}})");
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).CreateAsync(
+            new NotificationRuleInput { Name = "Wrong trigger", ScopePathPrefix = UniqueScope("h"), EmailTemplateKey = key, IsEnabled = false },
+            "admin");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Key == nameof(NotificationRuleInput.EmailTemplateKey));
+    }
+
+    [Fact]
+    public async Task Create_SecondEnabledRuleForTheSameScope_IsRejectedNamingTheFirst()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("i");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var first = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "First rule", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(first.Id!.Value);
+
+        var second = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Second rule", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+
+        Assert.False(second.Succeeded);
+        Assert.Null(second.Id);
+        Assert.Contains(second.Errors, e => e.Value.Contains("First rule", StringComparison.Ordinal));
+        Assert.False(await ctx.NotificationRules.AnyAsync(r => r.Name == "Second rule"));
+    }
+
+    [Fact]
+    public async Task Create_SecondRuleForTheSameScope_IsAllowedWhenDisabled()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("j");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var first = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "First", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(first.Id!.Value);
+
+        var second = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Second", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        Assert.True(second.Succeeded);
+        _ruleIds.Add(second.Id!.Value);
+    }
+
+    // ── Update ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Update_ChangesNameScopeTemplateAndEnabled_ButNotKey()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var otherTemplateKey = UniqueKey("t2");
+        await PublishTemplateAsync(otherTemplateKey);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var created = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Original", ScopePathPrefix = UniqueScope("k1"), EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(created.Id!.Value);
+        var originalKey = (await ctx.NotificationRules.SingleAsync(r => r.Id == created.Id)).Key;
+
+        var newScope = UniqueScope("k2");
+        var updated = await sut.UpdateAsync(created.Id!.Value,
+            new NotificationRuleInput { Name = "Renamed", ScopePathPrefix = newScope, EmailTemplateKey = otherTemplateKey, IsEnabled = true },
+            "admin2");
+        Assert.True(updated.Succeeded);
+
+        var row = await ctx.NotificationRules.SingleAsync(r => r.Id == created.Id);
+        Assert.Equal(originalKey, row.Key);
+        Assert.Equal("Renamed", row.Name);
+        Assert.Equal(newScope, row.ScopePathPrefix);
+        Assert.Equal(otherTemplateKey, row.EmailTemplateKey);
+        Assert.True(row.IsEnabled);
+        Assert.Equal("admin2", row.UpdatedBy);
+    }
+
+    [Fact]
+    public async Task Update_WritesExactlyOneUpdateAuditEntry()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var created = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Original", ScopePathPrefix = UniqueScope("l"), EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(created.Id!.Value);
+
+        await sut.UpdateAsync(created.Id!.Value,
+            new NotificationRuleInput { Name = "Changed", ScopePathPrefix = UniqueScope("l2"), EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+
+        var audit = await AuditForAsync(created.Id!.Value);
+        Assert.Single(audit, a => a.Action == "Update");
+    }
+
+    [Fact]
+    public async Task Update_UnknownId_ReturnsNoIdAndNoErrors()
+    {
+        await using var ctx = fixture.CreateContext();
+        var result = await Sut(ctx).UpdateAsync(Guid.NewGuid(),
+            new NotificationRuleInput { Name = "X", ScopePathPrefix = "", EmailTemplateKey = "x", IsEnabled = false },
+            "admin");
+
+        Assert.Null(result.Id);
+        Assert.Empty(result.Errors);
+    }
+
+    // ── SetEnabled ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task SetEnabled_Off_WritesOneUpdateAuditNamingIsEnabled()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var created = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Toggle", ScopePathPrefix = UniqueScope("m"), EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(created.Id!.Value);
+
+        var result = await sut.SetEnabledAsync(created.Id!.Value, false, "admin");
+        Assert.True(result.Succeeded);
+
+        var audit = await AuditForAsync(created.Id!.Value);
+        var update = Assert.Single(audit, a => a.Action == "Update");
+        Assert.Contains("IsEnabled", update.ChangedColumns);
+    }
+
+    [Fact]
+    public async Task SetEnabled_On_ConflictingScope_IsRefusedAndWritesNoAudit()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("n");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var enabled = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Enabled one", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(enabled.Id!.Value);
+        var disabled = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Disabled one", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(disabled.Id!.Value);
+
+        var result = await sut.SetEnabledAsync(disabled.Id!.Value, true, "admin");
+
+        Assert.False(result.Succeeded);
+        var audit = await AuditForAsync(disabled.Id!.Value);
+        Assert.Single(audit); // only the original Insert
+    }
+
+    [Fact]
+    public async Task SetEnabled_On_RuleWithUnpublishedTemplate_IsAllowed()
+    {
+        var key = await DraftOnlyTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationRules.Add(new NotificationRule
+        {
+            Id = Guid.NewGuid(), Key = UniqueKey("broken"), Name = "Broken",
+            Trigger = EmailTemplateTriggers.PagePublished, ScopePathPrefix = UniqueScope("o"),
+            EmailTemplateKey = key, Audience = NotificationRuleAudiences.PageWatchers, IsEnabled = false,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        var ruleId = await ctx.NotificationRules.Where(r => r.EmailTemplateKey == key).Select(r => r.Id).SingleAsync();
+        _ruleIds.Add(ruleId);
+
+        var result = await Sut(ctx).SetEnabledAsync(ruleId, true, "admin");
+        Assert.True(result.Succeeded);
+    }
+
+    [Fact]
+    public async Task SetEnabled_AlreadyInThatState_WritesNoAudit()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var created = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Steady", ScopePathPrefix = UniqueScope("p"), EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(created.Id!.Value);
+
+        await sut.SetEnabledAsync(created.Id!.Value, true, "admin");
+
+        var audit = await AuditForAsync(created.Id!.Value);
+        Assert.Single(audit); // only the Insert; the no-op enable wrote nothing
+    }
+
+    // ── Delete ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Delete_RemovesTheRowAndWritesOneDeleteAuditEntry()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var created = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Doomed", ScopePathPrefix = UniqueScope("q"), EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+
+        var deleted = await sut.DeleteAsync(created.Id!.Value);
+        Assert.True(deleted);
+        Assert.False(await ctx.NotificationRules.AnyAsync(r => r.Id == created.Id));
+
+        var audit = await AuditForAsync(created.Id!.Value);
+        Assert.Single(audit, a => a.Action == "Delete");
+        _ruleIds.Add(created.Id!.Value); // for audit cleanup only; row itself is already gone
+    }
+
+    [Fact]
+    public async Task Delete_UnknownId_ReturnsFalse()
+    {
+        await using var ctx = fixture.CreateContext();
+        Assert.False(await Sut(ctx).DeleteAsync(Guid.NewGuid()));
+    }
+
+    // ── GetAll / Get ────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetAll_RuleWhoseTemplateDoesNotExist_ReportsTemplateMissing()
+    {
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationRules.Add(new NotificationRule
+        {
+            Id = Guid.NewGuid(), Key = UniqueKey("miss"), Name = "Missing template",
+            Trigger = EmailTemplateTriggers.PagePublished, ScopePathPrefix = UniqueScope("r"),
+            EmailTemplateKey = "no-such-template-key", Audience = NotificationRuleAudiences.PageWatchers,
+            IsEnabled = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        var ruleId = await ctx.NotificationRules.Where(r => r.EmailTemplateKey == "no-such-template-key").Select(r => r.Id).SingleAsync();
+        _ruleIds.Add(ruleId);
+
+        var all = await Sut(ctx).GetAllAsync();
+        var view = all.Single(r => r.Id == ruleId);
+        Assert.Equal(NotificationRuleProblem.TemplateMissing, view.Problem);
+        Assert.False(view.IsEffective);
+        Assert.NotEmpty(view.Sentence);
+    }
+
+    [Fact]
+    public async Task GetAll_RuleWhoseTemplateIsUnpublished_ReportsTemplateNotPublished()
+    {
+        var key = await DraftOnlyTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationRules.Add(new NotificationRule
+        {
+            Id = Guid.NewGuid(), Key = UniqueKey("unpub"), Name = "Unpublished",
+            Trigger = EmailTemplateTriggers.PagePublished, ScopePathPrefix = UniqueScope("s"),
+            EmailTemplateKey = key, Audience = NotificationRuleAudiences.PageWatchers,
+            IsEnabled = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        var ruleId = await ctx.NotificationRules.Where(r => r.EmailTemplateKey == key).Select(r => r.Id).SingleAsync();
+        _ruleIds.Add(ruleId);
+
+        var view = (await Sut(ctx).GetAllAsync()).Single(r => r.Id == ruleId);
+        Assert.Equal(NotificationRuleProblem.TemplateNotPublished, view.Problem);
+        Assert.False(view.IsEffective);
+    }
+
+    [Fact]
+    public async Task GetAll_RuleWhoseTemplateIsForAnotherTrigger_ReportsIt()
+    {
+        var key = UniqueKey("wrongtrig2");
+        await PublishTemplateAsync(
+            key, trigger: EmailTemplateTriggers.ListSignupConfirmation,
+            subject: "Confirm {{ListName}}", body: "[Confirm]({{ConfirmUrl}})");
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationRules.Add(new NotificationRule
+        {
+            Id = Guid.NewGuid(), Key = UniqueKey("wrongtrigrule"), Name = "Wrong trigger",
+            Trigger = EmailTemplateTriggers.PagePublished, ScopePathPrefix = UniqueScope("t2"),
+            EmailTemplateKey = key, Audience = NotificationRuleAudiences.PageWatchers,
+            IsEnabled = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        var ruleId = await ctx.NotificationRules.Where(r => r.EmailTemplateKey == key).Select(r => r.Id).SingleAsync();
+        _ruleIds.Add(ruleId);
+
+        var view = (await Sut(ctx).GetAllAsync()).Single(r => r.Id == ruleId);
+        Assert.Equal(NotificationRuleProblem.TemplateForAnotherTrigger, view.Problem);
+    }
+
+    [Fact]
+    public async Task GetAll_FlagsAScopeWithNoPage()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var pagePath = UniqueScope("realpage");
+        await AddPageAsync(pagePath);
+        var missingPath = UniqueScope("nopage");
+
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var withPage = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Has page", ScopePathPrefix = pagePath, EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(withPage.Id!.Value);
+        var withoutPage = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "No page", ScopePathPrefix = missingPath, EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(withoutPage.Id!.Value);
+
+        var all = await sut.GetAllAsync();
+        Assert.True(all.Single(r => r.Id == withPage.Id).ScopeHasPage);
+        Assert.False(all.Single(r => r.Id == withoutPage.Id).ScopeHasPage);
+    }
+
+    // ── Resolution ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Resolve_PrefersTheMostSpecificPrefix()
+    {
+        var broadKey = UniqueKey("broad");
+        await PublishTemplateAsync(broadKey);
+        var narrowKey = UniqueKey("narrow");
+        await PublishTemplateAsync(narrowKey);
+        var broadScope = UniqueScope("res-a");
+        var narrowScope = $"{broadScope}/b";
+
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var broad = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Broad", ScopePathPrefix = broadScope, EmailTemplateKey = broadKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(broad.Id!.Value);
+        var narrow = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Narrow", ScopePathPrefix = narrowScope, EmailTemplateKey = narrowKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(narrow.Id!.Value);
+
+        var deep = await sut.ResolveForPagePublishAsync($"{narrowScope}/c");
+        Assert.Equal(narrowKey, deep!.TemplateKey);
+
+        var shallow = await sut.ResolveForPagePublishAsync($"{broadScope}/x");
+        Assert.Equal(broadKey, shallow!.TemplateKey);
+    }
+
+    [Fact]
+    public async Task Resolve_MatchesWholeSegmentsOnly()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("res-b");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var rule = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Segment", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(rule.Id!.Value);
+
+        var resolved = await sut.ResolveForPagePublishAsync($"{scope}xyz");
+        Assert.NotEqual(templateKey, resolved?.TemplateKey);
+    }
+
+    [Fact]
+    public async Task Resolve_IgnoresDisabledRules()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("res-c");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var rule = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Disabled", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(rule.Id!.Value);
+
+        var resolved = await sut.ResolveForPagePublishAsync(scope);
+        Assert.NotEqual(templateKey, resolved?.TemplateKey);
+    }
+
+    [Fact]
+    public async Task Resolve_SkipsARuleWhoseTemplateIsUnpublished_AndFallsBackToABroaderOne()
+    {
+        var broadKey = UniqueKey("broad2");
+        await PublishTemplateAsync(broadKey);
+        var brokenKey = await DraftOnlyTemplateAsync();
+        var broadScope = UniqueScope("res-d");
+        var narrowScope = $"{broadScope}/b";
+
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var broad = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Broad good", ScopePathPrefix = broadScope, EmailTemplateKey = broadKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(broad.Id!.Value);
+
+        // Broken rule inserted directly — the service would refuse to save it pointing at an
+        // unpublished template.
+        var brokenId = Guid.NewGuid();
+        ctx.NotificationRules.Add(new NotificationRule
+        {
+            Id = brokenId, Key = UniqueKey("narrowbroken"), Name = "Narrow broken",
+            Trigger = EmailTemplateTriggers.PagePublished, ScopePathPrefix = narrowScope,
+            EmailTemplateKey = brokenKey, Audience = NotificationRuleAudiences.PageWatchers, IsEnabled = true,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        _ruleIds.Add(brokenId);
+
+        var resolved = await sut.ResolveForPagePublishAsync($"{narrowScope}/c");
+        Assert.Equal(broadKey, resolved!.TemplateKey);
+    }
+
+    [Fact]
+    public async Task Resolve_SkipsARuleWhoseTemplateDoesNotExist()
+    {
+        var scope = UniqueScope("res-e");
+        await using var ctx = fixture.CreateContext();
+        var ruleId = Guid.NewGuid();
+        ctx.NotificationRules.Add(new NotificationRule
+        {
+            Id = ruleId, Key = UniqueKey("nofile"), Name = "No template row",
+            Trigger = EmailTemplateTriggers.PagePublished, ScopePathPrefix = scope,
+            EmailTemplateKey = "does-not-exist-anywhere", Audience = NotificationRuleAudiences.PageWatchers,
+            IsEnabled = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        _ruleIds.Add(ruleId);
+
+        var resolved = await Sut(ctx).ResolveForPagePublishAsync(scope);
+        Assert.Null(resolved);
+    }
+
+    [Fact]
+    public async Task Resolve_SkipsARuleWhoseTemplateIsForAnotherTrigger()
+    {
+        var key = UniqueKey("othertrigtpl");
+        await PublishTemplateAsync(
+            key, trigger: EmailTemplateTriggers.ListSignupConfirmation,
+            subject: "Confirm {{ListName}}", body: "[Confirm]({{ConfirmUrl}})");
+        var scope = UniqueScope("res-f");
+        await using var ctx = fixture.CreateContext();
+        var ruleId = Guid.NewGuid();
+        ctx.NotificationRules.Add(new NotificationRule
+        {
+            Id = ruleId, Key = UniqueKey("othertrig"), Name = "Other trigger",
+            Trigger = EmailTemplateTriggers.PagePublished, ScopePathPrefix = scope,
+            EmailTemplateKey = key, Audience = NotificationRuleAudiences.PageWatchers,
+            IsEnabled = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        _ruleIds.Add(ruleId);
+
+        var resolved = await Sut(ctx).ResolveForPagePublishAsync(scope);
+        Assert.Null(resolved);
+    }
+
+    [Fact]
+    public async Task Resolve_WithEveryPagePublishedRuleDisabled_ReturnsNull()
+    {
+        await DisableAllEnabledRulesAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var resolved = await Sut(ctx).ResolveForPagePublishAsync($"anything-{Guid.NewGuid():N}");
+        Assert.Null(resolved);
+    }
+
+    [Fact]
+    public async Task Resolve_ReturnsThePublishedVersionIdAndNumber()
+    {
+        var templateKey = UniqueKey("t");
+        var templateId = await PublishTemplateAsync(templateKey, subject: "V1 {{PageTitle}}");
+        var scope = UniqueScope("res-g");
+
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var rule = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Versioned", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(rule.Id!.Value);
+
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(templateId, "admin");
+        await templates.SaveDraftAsync(templateId, "V2 {{PageTitle}}", "V2 body {{UnsubscribeUrl}}", "admin");
+        await templates.PublishDraftAsync(templateId, "admin");
+
+        var resolved = await sut.ResolveForPagePublishAsync(scope);
+        Assert.Equal(2, resolved!.TemplateVersion);
+    }
+
+    [Fact]
+    public async Task Resolve_IgnoresAnUnpublishedNewerDraft()
+    {
+        var templateKey = UniqueKey("t");
+        var templateId = await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("res-h");
+
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var rule = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Draft ignored", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(rule.Id!.Value);
+
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(templateId, "admin");
+        await templates.SaveDraftAsync(templateId, "Draft {{PageTitle}}", "Draft body {{UnsubscribeUrl}}", "admin");
+
+        var resolved = await sut.ResolveForPagePublishAsync(scope);
+        Assert.Equal(1, resolved!.TemplateVersion);
+    }
+}

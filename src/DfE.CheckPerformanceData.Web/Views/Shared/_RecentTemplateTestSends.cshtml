@@ -33,6 +33,10 @@ else
                     <td class="govuk-table__cell">
                         @send.MaskedRecipient
                         <span class="govuk-hint">(@send.Fingerprint)</span>
+                        @if (send.RecipientKind == "Own address")
+                        {
+                            <span class="govuk-hint">Own address</span>
+                        }
                     </td>
                     <td class="govuk-table__cell">
                         <strong class="govuk-tag @tagClass">@send.Outcome</strong>

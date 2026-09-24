@@ -29,7 +29,7 @@ public class NotifyMarkdownEscaperTests
     [InlineData("> quote")]
     [InlineData("---")]
     [InlineData("| a | b |")]
-    // Notify's inset-text marker (PRD §10.4).
+    // Notify's inset-text marker.
     [InlineData("^ inset text")]
     // An escape of an escape.
     [InlineData(@"\[not a link\]")]

@@ -38,6 +38,14 @@
     <iframe sandbox="" title="Email preview from GOV.UK Notify" srcdoc="@Model.Preview.NotifyHtml"
             class="app-email-preview" style="width:100%; min-height:30rem; border:1px solid #b1b4b6;"></iframe>
 }
+else if (Model.Preview.LiveAvailable)
+{
+    <div class="govuk-inset-text">
+        GOV.UK Notify did not return a formatted version of this email, so this shows the email
+        before Notify formats it. Headings, links and other formatting will look different in the
+        real email.
+    </div>
+}
 else
 {
     <div class="govuk-inset-text">

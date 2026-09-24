@@ -141,8 +141,11 @@ public class NotifyEmailClientTests
     }
 
     [Fact]
-    public async Task Preview_MapsSubjectBodyAndHtml()
+    public async Task Preview_WithoutTheConcreteSdkClient_FallsBackToTheSdkModel_AndHtmlIsNull()
     {
+        // _sdk here is a test double, not the SDK's concrete NotificationClient, so
+        // GeneratePreviewAsync cannot reach the raw response and falls back to the SDK's own
+        // model — which carries no rendered-HTML field on this SDK version.
         _sdk.GenerateTemplatePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
             .Returns(new TemplatePreviewResponse { subject = "Rendered subject", body = "Rendered body" });
 
@@ -150,7 +153,6 @@ public class NotifyEmailClientTests
 
         Assert.Equal("Rendered subject", result.Subject);
         Assert.Equal("Rendered body", result.Body);
-        // This SDK version's TemplatePreviewResponse carries no rendered-HTML field.
         Assert.Null(result.Html);
     }
 

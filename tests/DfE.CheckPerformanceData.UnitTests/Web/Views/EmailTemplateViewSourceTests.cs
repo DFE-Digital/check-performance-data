@@ -32,6 +32,19 @@ public sealed class EmailTemplateViewSourceTests
     }
 
     [Fact]
+    public void ThePreviewViewDistinguishesNotifyRespondingWithNoHtmlFromNotifyBeingUnavailable()
+    {
+        var view = ReadView("Preview.cshtml");
+
+        // Three distinct states: rendered HTML, a live answer with no HTML, and no live answer at
+        // all. Only the third may say the preview is unavailable — Notify answering with no HTML
+        // is a different, honest message.
+        Assert.Contains("else if (Model.Preview.LiveAvailable)", view);
+        Assert.Contains("GOV.UK Notify did not return a formatted version", view);
+        Assert.Contains("is not available right now", view);
+    }
+
+    [Fact]
     public void TheEditFormUsesFormactionForPreviewAndPublish()
     {
         var view = ReadView("Edit.cshtml");

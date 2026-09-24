@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using DfE.CheckPerformanceData.Application.Notify;
+using Notify.Client;
 using Notify.Interfaces;
 using Notify.Models.Responses;
 
@@ -45,11 +47,20 @@ public sealed class NotifyEmailClient : INotifyEmailClient
     public async Task<NotifyPreviewResult> GeneratePreviewAsync(
         string templateId, Dictionary<string, object> personalisation)
     {
-        var response = await _inner.GenerateTemplatePreviewAsync(templateId, personalisation);
+        // The SDK's own TemplatePreviewResponse model does not carry the response's "html" field
+        // on this SDK version, even though GOV.UK Notify's API returns one. Reading the raw
+        // response through the SDK's public BaseClient.POST, rather than through
+        // GenerateTemplatePreviewAsync, is what makes it available. _inner is only ever the
+        // concrete SDK client in production; a test double falls back to the SDK's own model,
+        // where Html stays null.
+        if (_inner is BaseClient baseClient)
+        {
+            var body = JsonSerializer.Serialize(new { personalisation });
+            var raw = await baseClient.POST($"v2/template/{templateId}/preview", body);
+            return NotifyPreviewJson.Parse(raw);
+        }
 
-        // GovukNotify 8.1.0's TemplatePreviewResponse carries only subject and body — no rendered
-        // HTML field exists on this SDK version. Html stays null; the preview view falls back to
-        // its Markdown pane when that happens.
+        var response = await _inner.GenerateTemplatePreviewAsync(templateId, personalisation);
         return new NotifyPreviewResult { Subject = response.subject, Body = response.body, Html = null };
     }
 

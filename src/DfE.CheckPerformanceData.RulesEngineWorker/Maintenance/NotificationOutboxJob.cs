@@ -17,8 +17,10 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 ///
 /// Both production replicas run this loop. That is safe because the claim is a single
 /// FOR UPDATE SKIP LOCKED statement — see NotificationOutbox — so each worker takes a disjoint
-/// batch and neither waits on the other. It is also why the batch size is modest: two workers at
-/// this rate stay well inside Notify's 3,000-per-minute ceiling.
+/// batch and neither waits on the other. The rate handed to GOV.UK Notify is capped across both
+/// workers together, not per worker: ClaimAsync's own budget counts every claim from either
+/// replica in the trailing sixty seconds, so the batch size here only bounds how much one pass can
+/// take, not how fast the service sends overall.
 ///
 /// Mirrors the retention jobs' two-overload shape (an IServiceProvider entry point forwarding to a
 /// directly-injected overload) so the drain can be tested without spinning a DI container.

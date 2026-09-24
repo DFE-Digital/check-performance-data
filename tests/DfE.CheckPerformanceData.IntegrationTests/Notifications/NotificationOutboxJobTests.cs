@@ -503,6 +503,50 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     }
 
     [Fact]
+    public async Task AStopLandingMidBatch_SendsAtMostOneMoreEmailPerWorker()
+    {
+        // The per-row cancellation check inside the drain (as opposed to the settle sweep at the
+        // top of the next pass) is what bounds a stop's damage to the one email a worker had
+        // already started when the stop landed. Every other stop test here cancels before the
+        // claim, so the send is excluded from the claim outright and this check is never reached —
+        // deleting it would leave the rest of the suite green.
+        var sendId = await SeedSendAsync(watchers: 5);
+        var started = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                started.TrySetResult();
+                await release.Task;
+                return new NotifySendOutcome { Succeeded = true, MessageId = "notify-abc" };
+            });
+
+        await using var services = BuildServices();
+        var runTask = NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await started.Task;
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new NotificationOutbox(ctx).CancelAsync(sendId, "admin");
+        }
+        release.SetResult();
+
+        await runTask;
+
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent"));
+        Assert.Equal(4, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId
+                           && r.Status == "Skipped" && r.SkipReason == "SendCancelled"));
+    }
+
+    [Fact]
     public async Task AStoppedSend_MintsNoUnsubscribeTokens_ForRowsItSkips()
     {
         var sendId = await SeedSendAsync(watchers: 2);

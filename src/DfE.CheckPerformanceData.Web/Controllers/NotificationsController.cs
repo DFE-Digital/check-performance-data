@@ -260,12 +260,14 @@ public sealed class NotificationsController : Controller
 
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
 
-        // A list nobody created, or one that has been closed, gets the same "no longer available"
-        // page rather than a form that would be refused on submit.
+        // A list nobody created gets the generic "not available" page; a closed one gets a page
+        // that says so — either way, ListName stays null so the view never renders the form for a
+        // list that would refuse the submission anyway.
         return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
         {
             ListKey = listKey,
-            ListName = list?.Name
+            ListName = ActiveListName(list),
+            IsClosed = list is { IsActive: false }
         });
     }
 
@@ -286,7 +288,8 @@ public sealed class NotificationsController : Controller
             return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
             {
                 ListKey = listKey,
-                ListName = list?.Name,
+                ListName = ActiveListName(list),
+                IsClosed = list is { IsActive: false },
                 Email = email,
                 Outcome = outcome
             });
@@ -323,6 +326,10 @@ public sealed class NotificationsController : Controller
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    // GetListByKeyAsync does not filter on IsActive, so the name of a closed list still comes back —
+    // this is the one place that decides whether a visitor-facing page is allowed to show it.
+    private static string? ActiveListName(MailingListDto? list) => list is { IsActive: true } ? list.Name : null;
 
     // Identifies the caller for rate-limiting purposes only, and is hashed before it is stored.
     // Falls back to a constant when there is no remote address, which makes every such caller share

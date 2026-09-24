@@ -9,10 +9,16 @@
     <div class="govuk-grid-column-two-thirds">
         @if (Model.ListName is null)
         {
-            <h1 class="govuk-heading-xl">This mailing list is not available</h1>
-            <p class="govuk-body">
-                The mailing list you tried to join does not exist, or is no longer taking sign-ups.
-            </p>
+            @if (Model.IsClosed)
+            {
+                <h1 class="govuk-heading-xl">This mailing list is closed</h1>
+                <p class="govuk-body">It is not taking new sign-ups.</p>
+            }
+            else
+            {
+                <h1 class="govuk-heading-xl">This mailing list is not available</h1>
+                <p class="govuk-body">The mailing list you tried to join does not exist.</p>
+            }
         }
         else
         {

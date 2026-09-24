@@ -195,6 +195,11 @@ public sealed class MailingListAdminViewRenderTests
         Assert.Contains("Nobody new can join", html);
         Assert.Contains("40", html);
         Assert.Contains("reopen the list", html, StringComparison.OrdinalIgnoreCase);
+        // The subscribe widget renders nothing at all for a closed list (see _Subscribe.cshtml) —
+        // it never shows a "this list is closed" message on the button itself — so the admin copy
+        // must not claim it does.
+        Assert.DoesNotContain("will say it is closed", html);
+        Assert.Contains("will no longer appear on pages", html);
     }
 
     // ── Harness ──────────────────────────────────────────────────────────────

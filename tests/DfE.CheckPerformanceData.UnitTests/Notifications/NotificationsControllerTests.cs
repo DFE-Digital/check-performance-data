@@ -332,6 +332,45 @@ public class NotificationsControllerTests
 
         var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Null(model.ListName);
+        Assert.False(model.IsClosed);
+    }
+
+    [Fact]
+    public async Task JoinListPage_ForAClosedList_OffersNoForm_AndSaysTheListIsClosed()
+    {
+        // The list exists — GetListByKeyAsync does not filter on IsActive — so ListName must be
+        // cleared explicitly rather than by the list being missing, the same way the send path
+        // (FindActiveListAsync) already refuses a closed list.
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
+        });
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.ListName);
+        Assert.True(model.IsClosed);
+    }
+
+    [Fact]
+    public async Task RequestJoinList_ForAClosedList_OffersNoForm()
+    {
+        // The send path already refuses a closed list (NoSuchList), but the page rendered back to
+        // the visitor must not still carry the list's name — that would render the live form again
+        // with no explanation of what went wrong.
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
+        });
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.NoSuchList);
+
+        var result = await Sut(signedIn: false).RequestJoinList("ks4", "someone@example.test", CancellationToken.None);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.ListName);
+        Assert.True(model.IsClosed);
     }
 
     [Fact]

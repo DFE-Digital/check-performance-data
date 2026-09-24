@@ -54,24 +54,26 @@
                   aria-describedby="@(descriptionError is not null ? "Description-error" : null)">@Model.Description</textarea>
     </div>
 
-    <fieldset class="govuk-fieldset">
-        <legend class="govuk-fieldset__legend govuk-fieldset__legend--m">What is this email for?</legend>
-        @if (triggerError is not null)
-        {
-            <p class="govuk-error-message" id="Trigger-error"><span class="govuk-visually-hidden">Error:</span> @triggerError</p>
-        }
-        <div class="govuk-radios" data-module="govuk-radios">
-            @foreach (var trigger in Model.Triggers)
+    <div class="govuk-form-group @(triggerError is not null ? "govuk-form-group--error" : "")">
+        <fieldset class="govuk-fieldset" aria-describedby="@(triggerError is not null ? "Trigger-error" : null)">
+            <legend class="govuk-fieldset__legend govuk-fieldset__legend--m">What is this email for?</legend>
+            @if (triggerError is not null)
             {
-                <div class="govuk-radios__item">
-                    <input class="govuk-radios__input" id="trigger-@trigger.Trigger" name="trigger" type="radio"
-                           value="@trigger.Trigger" checked="@(Model.Trigger == trigger.Trigger ? "checked" : null)" />
-                    <label class="govuk-label govuk-radios__label" for="trigger-@trigger.Trigger">@trigger.Label</label>
-                    <div class="govuk-hint govuk-radios__hint">@trigger.Hint</div>
-                </div>
+                <p class="govuk-error-message" id="Trigger-error"><span class="govuk-visually-hidden">Error:</span> @triggerError</p>
             }
-        </div>
-    </fieldset>
+            <div class="govuk-radios" data-module="govuk-radios">
+                @foreach (var trigger in Model.Triggers)
+                {
+                    <div class="govuk-radios__item">
+                        <input class="govuk-radios__input" id="trigger-@trigger.Trigger" name="trigger" type="radio"
+                               value="@trigger.Trigger" checked="@(Model.Trigger == trigger.Trigger ? "checked" : null)" />
+                        <label class="govuk-label govuk-radios__label" for="trigger-@trigger.Trigger">@trigger.Label</label>
+                        <div class="govuk-hint govuk-radios__hint">@trigger.Hint</div>
+                    </div>
+                }
+            </div>
+        </fieldset>
+    </div>
 
     <div class="govuk-button-group">
         <button class="govuk-button" data-module="govuk-button" type="submit">Create template</button>

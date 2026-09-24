@@ -53,6 +53,13 @@ public sealed class EmailTemplateViewSourceTests
         Assert.Contains("govuk-form-group--error", view);
         Assert.Contains("id=\"Name-error\"", view);
         Assert.Contains("id=\"Trigger-error\"", view);
+        // Without these two, a screen-reader user who follows the summary link to the trigger
+        // fieldset hears the radio's label but never the error: no red form-group bar and no
+        // aria-describedby announcing it when the group receives focus.
+        Assert.Contains("aria-describedby=\"@(triggerError", view);
+        Assert.Contains(
+            "<div class=\"govuk-form-group @(triggerError is not null ? \"govuk-form-group--error\" : \"\")\">",
+            view);
     }
 
     [Fact]

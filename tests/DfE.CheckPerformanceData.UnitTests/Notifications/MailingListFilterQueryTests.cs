@@ -51,6 +51,8 @@ public class MailingListFilterQueryTests
     [InlineData("seen", "45")]
     [InlineData("status", "everyone")]
     [InlineData("orgType", "11;drop")]
+    [InlineData("to", "9999-12-31")]
+    [InlineData("from", "0001-01-01")]
     public void InvalidInput_IsAnErrorOnThatField(string field, string value)
     {
         var query = new MailingListFilterQuery();
@@ -89,6 +91,18 @@ public class MailingListFilterQueryTests
         Assert.Equal(expected, query.PageNumber);
         Assert.True(query.TryParse(out _, out var errors));
         Assert.Empty(errors);
+    }
+
+    [Fact]
+    public void QLongerThan200Characters_IsAnErrorOnQ()
+    {
+        var query = new MailingListFilterQuery { Q = new string('a', 201) };
+
+        var ok = query.TryParse(out _, out var errors);
+
+        Assert.False(ok);
+        var error = Assert.Single(errors);
+        Assert.Equal("q", error.Field);
     }
 
     [Fact]

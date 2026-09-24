@@ -128,8 +128,18 @@ public sealed class MailingListAdminService : IMailingListAdminService
         var ordered = Ordered(Filtered(id, filter));
         var total = await ordered.CountAsync(cancellationToken);
 
-        var skip = Math.Max(0, (Math.Max(1, page) - 1) * Math.Max(1, pageSize));
-        var members = await Project(ordered.Skip(skip).Take(Math.Max(1, pageSize)))
+        var safePageSize = Math.Max(1, pageSize);
+
+        // Computed in long so a page number an admin can type straight into the URL — arbitrarily
+        // large — can never wrap an int multiplication back round into a small or negative skip that
+        // would silently re-serve an earlier page's rows.
+        var skip = (long)(Math.Max(1, page) - 1) * safePageSize;
+        if (skip >= total)
+        {
+            return new MailingListMemberPage { Members = [], Total = total };
+        }
+
+        var members = await Project(ordered.Skip((int)skip).Take(safePageSize))
             .ToListAsync(cancellationToken);
 
         return new MailingListMemberPage { Members = members, Total = total };
@@ -285,10 +295,12 @@ public sealed class MailingListAdminService : IMailingListAdminService
             query = query.Where(s => s.CreatedAtUtc >= fromUtc);
         }
 
-        if (filter.JoinedTo is { } to)
+        if (filter.JoinedTo is { } to && to < DateOnly.MaxValue)
         {
             // Exclusive upper bound one day past the requested day, so "to" is inclusive of the
-            // whole of that UTC day.
+            // whole of that UTC day. Guarded against DateOnly.MaxValue, whose AddDays(1) throws —
+            // the query filter simply carries no upper bound in that case, which is the same result
+            // as an unbounded "to" would give.
             var toExclusiveUtc = DateTime.SpecifyKind(to.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc);
             query = query.Where(s => s.CreatedAtUtc < toExclusiveUtc);
         }

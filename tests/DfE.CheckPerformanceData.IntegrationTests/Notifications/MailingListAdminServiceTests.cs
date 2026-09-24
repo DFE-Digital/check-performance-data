@@ -321,6 +321,21 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     }
 
     [Fact]
+    public async Task Filter_JoinedTo_AtDateOnlyMaxValue_DoesNotThrow()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow.AddDays(-1));
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter
+        {
+            Status = MailingListMemberStatus.All, JoinedTo = DateOnly.MaxValue
+        });
+
+        Assert.Single(members);
+    }
+
+    [Fact]
     public async Task Filter_LocalAuthority_MatchesTheLaestabPrefix()
     {
         var listId = await NewListAsync();
@@ -425,6 +440,23 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
 
         Assert.Single(page.Members);
         Assert.Equal(5, page.Total);
+    }
+
+    [Fact]
+    public async Task Page_OverflowingPageNumber_ReturnsAnEmptyPage_NotAWrappedSkip()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId);
+        await using var ctx = fixture.CreateContext();
+
+        // (page - 1) * pageSize must not be computed in a way that overflows int and wraps back
+        // round to a small or negative skip — that would silently return page-1 rows again.
+        var page = await Sut(ctx).GetMembersPageAsync(
+            listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All },
+            page: 107374184, pageSize: 20);
+
+        Assert.Empty(page.Members);
+        Assert.Equal(1, page.Total);
     }
 
     [Fact]

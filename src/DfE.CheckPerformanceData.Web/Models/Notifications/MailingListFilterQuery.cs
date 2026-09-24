@@ -56,6 +56,7 @@ public sealed partial class MailingListFilterQuery
         var orgType = ParseOrgType(found);
         var la = ParseLocalAuthority(found);
         var seen = ParseSeen(found);
+        ValidateSearchLength(found);
 
         errors = found;
         if (found.Count > 0)
@@ -118,12 +119,24 @@ public sealed partial class MailingListFilterQuery
         }
     }
 
+    // A list only exists to hold recent-ish sign-ups, so a sane window is generous either side of
+    // "ever" without reaching DateOnly's own min/max — those feed straight into AddDays(1) below in
+    // the service and would throw for a boundary an admin could otherwise type into the URL.
+    private static readonly DateOnly EarliestAllowedDate = new(2000, 1, 1);
+    private static readonly DateOnly LatestAllowedDate = new(2100, 12, 31);
+
     private static DateOnly? ParseDate(string? value, string field, string message, List<FilterError> errors)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
 
         if (DateOnly.TryParseExact(value.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
         {
+            if (date < EarliestAllowedDate || date > LatestAllowedDate)
+            {
+                errors.Add(new FilterError(field, message));
+                return null;
+            }
+
             return date;
         }
 
@@ -151,6 +164,17 @@ public sealed partial class MailingListFilterQuery
 
         errors.Add(new FilterError("la", "Local authority must be a 3-digit number, for example 933"));
         return null;
+    }
+
+    // The search term is stored verbatim in the export audit payload (see
+    // MailingListAdminService.RecordExportAsync), which has no retention policy of its own — so it
+    // gets the same length ceiling as any other free-text field, rather than growing unbounded.
+    private void ValidateSearchLength(List<FilterError> errors)
+    {
+        if (Q is { Length: > 200 })
+        {
+            errors.Add(new FilterError("q", "Search must be 200 characters or fewer"));
+        }
     }
 
     private int? ParseSeen(List<FilterError> errors)

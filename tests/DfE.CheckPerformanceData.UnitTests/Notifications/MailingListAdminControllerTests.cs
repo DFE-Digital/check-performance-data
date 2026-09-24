@@ -476,6 +476,30 @@ public sealed class MailingListAdminControllerTests
     }
 
     [Fact]
+    public async Task Detail_OverflowingPageNumber_ShowsTheLastPage()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.GetFilterOptionsAsync(ListId, Arg.Any<CancellationToken>())
+            .Returns(new MailingListFilterOptions { OrganisationTypeIds = [], LocalAuthorities = [] });
+        var member = new MailingListMember
+        {
+            Email = "a@school.test", JoinedAtUtc = DateTime.UtcNow, Confirmed = true, Suppressed = false
+        };
+        // A page number large enough to overflow int arithmetic in a naive (page - 1) * pageSize must
+        // still land on the real last page rather than wrapping into a negative skip.
+        _lists.GetMembersPageAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<int>(), 20, Arg.Any<CancellationToken>())
+            .Returns(new MailingListMemberPage { Members = [], Total = 65 });
+        _lists.GetMembersPageAsync(ListId, Arg.Any<MailingListMemberFilter>(), 4, 20, Arg.Any<CancellationToken>())
+            .Returns(new MailingListMemberPage { Members = [member], Total = 65 });
+
+        var result = await Build().Detail("ks4", new MailingListFilterQuery { Page = "107374184" }, CancellationToken.None);
+
+        var model = Assert.IsType<MailingListDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(4, model.Page);
+        Assert.Single(model.Members);
+    }
+
+    [Fact]
     public async Task Detail_InvalidFilter_ShowsErrors_AndQueriesNoMembers()
     {
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());

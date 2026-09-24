@@ -33,7 +33,15 @@ public sealed class EmailLinkGuardTests
         new object[] { "", "https://cpd.example.gov.uk/", false },
         new object[] { null!, "https://cpd.example.gov.uk/", false },
         new object[] { "https://cpd.example.gov.uk/x y", "https://cpd.example.gov.uk/", false },
-        new object[] { "https://cpd.example.gov.uk/x(y)", "https://cpd.example.gov.uk/", false }
+        new object[] { "https://cpd.example.gov.uk/x(y)", "https://cpd.example.gov.uk/", false },
+        // Browsers normalise a backslash to a forward slash, so "/\evil.example/x" becomes the
+        // protocol-relative "//evil.example/x" once rendered — a root-relative path must not be
+        // able to smuggle one past the no-base branch.
+        new object[] { "/\\evil.example/x", null!, false },
+        new object[] { "/\\evil.example/x", "https://cpd.example.gov.uk/", false },
+        // A zero-width space is invisible in an email client but still parses as part of the URL,
+        // and could be used to break up a host a reviewer would otherwise recognise as safe.
+        new object[] { "/guid​ance/x", null!, false }
     };
 
     [Theory]

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
@@ -10,8 +12,10 @@ public static class EmailLinkGuard
 {
     // Markdown-link-breaking characters. A value containing any of these could close the
     // "[text](" it sits inside and open a second, attacker-controlled link even though the guard
-    // otherwise accepted the host.
-    private static readonly char[] LinkBreakingChars = [' ', '\t', '\r', '\n', '(', ')', '[', ']', '<', '>', '"'];
+    // otherwise accepted the host. Backslash is here too: a browser normalises a leading "/\" to
+    // the protocol-relative "//", so a root-relative path could otherwise smuggle one past the
+    // no-base branch below.
+    private static readonly char[] LinkBreakingChars = [' ', '\t', '\r', '\n', '(', ')', '[', ']', '<', '>', '"', '\\'];
 
     /// <summary>Joins a root-relative path onto a base URL. A blank base returns the path unchanged.</summary>
     public static string Absolute(string pathOrUrl, string? linkBaseUrl)
@@ -30,6 +34,17 @@ public static class EmailLinkGuard
         if (string.IsNullOrWhiteSpace(value)) return false;
 
         if (value.IndexOfAny(LinkBreakingChars) >= 0) return false;
+
+        // Control characters and Unicode format characters (zero-width space, joiners, bidi
+        // overrides) are invisible in a rendered email but still part of the URL — a host that
+        // looks safe to a reviewer could hide one of these splitting it apart.
+        foreach (var ch in value)
+        {
+            if (char.IsControl(ch) || CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format)
+            {
+                return false;
+            }
+        }
 
         if (Uri.TryCreate(linkBaseUrl, UriKind.Absolute, out var baseUri))
         {

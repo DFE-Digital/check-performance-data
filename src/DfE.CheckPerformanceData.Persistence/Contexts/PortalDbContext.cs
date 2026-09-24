@@ -186,6 +186,13 @@ public sealed class PortalDbContext(
             // sex, UPN, every journey answer for every candidate — for the same reason as the two
             // learner rows above, and because AuditEntries has no retention purge of its own.
             if (entry.Entity is EgressRunOutput) continue;
+            // A page-change send already writes its own explicit "Queue" AuditEntry (see
+            // NotificationOutbox.EnqueuePageChangeAsync), which records who queued it and how many
+            // inboxes it reached. Auto-auditing the send row too would duplicate that, and
+            // auto-auditing a row per recipient would add thousands of audit_entries per send — the
+            // same high-volume shape excluded above, in a table with no retention purge.
+            if (entry.Entity is NotificationSend) continue;
+            if (entry.Entity is NotificationSendRecipient) continue;
             if (entry.State is EntityState.Detached or EntityState.Unchanged) continue;
 
             var audit = new AuditEntry

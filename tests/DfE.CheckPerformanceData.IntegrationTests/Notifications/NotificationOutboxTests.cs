@@ -103,6 +103,70 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
+    public async Task Enqueue_WritesOneQueueAuditEntry_WithTheSendHeader()
+    {
+        var templateVersionId = Guid.NewGuid();
+        await FollowerAsync();
+        var duplicateEmail = $"dup-{Guid.NewGuid():N}@school.test";
+        await FollowerAsync(email: duplicateEmail);
+        await FollowerAsync(email: duplicateEmail);
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(
+            _pageId, "Page updated", templateVersionId, "editor", "page-change");
+
+        var audit = await ctx.AuditEntries.SingleAsync(
+            a => a.EntityType == "NotificationSend" && a.Action == "Queue" && a.EntityId == sendId.ToString());
+        Assert.Equal("editor", audit.UserId);
+        Assert.Contains("\"recipientCount\":2", audit.NewValues);
+        Assert.Contains("\"duplicatesSkipped\":1", audit.NewValues);
+        Assert.Contains("\"subject\":\"Page updated\"", audit.NewValues);
+        Assert.Contains($"\"emailTemplateVersionId\":\"{templateVersionId}\"", audit.NewValues);
+        Assert.Contains("\"ruleKey\":\"page-change\"", audit.NewValues);
+    }
+
+    [Fact]
+    public async Task Enqueue_WritesNoAuditRowPerRecipient()
+    {
+        await FollowerAsync();
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+
+        Assert.False(await ctx.AuditEntries.AnyAsync(a => a.EntityType == "NotificationSendRecipient"));
+        Assert.Equal(1, await ctx.AuditEntries.CountAsync(a => a.EntityId == sendId.ToString()));
+    }
+
+    [Fact]
+    public async Task TheQueueAudit_CarriesNoAddressOrSubscriberId()
+    {
+        var followerId = await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+
+        var audit = await ctx.AuditEntries.SingleAsync(
+            a => a.EntityType == "NotificationSend" && a.EntityId == sendId.ToString());
+        Assert.DoesNotContain(followerId.ToString(), audit.NewValues);
+        Assert.DoesNotContain("@school.test", audit.NewValues);
+    }
+
+    [Fact]
+    public async Task AConfirmedOversizedSend_IsRecordedInTheQueueAudit()
+    {
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(
+            _pageId, "Page updated", null, "editor", null, recipientCeilingConfirmed: true);
+
+        var audit = await ctx.AuditEntries.SingleAsync(
+            a => a.EntityType == "NotificationSend" && a.EntityId == sendId.ToString());
+        Assert.Contains("\"recipientCeilingConfirmed\":true", audit.NewValues);
+    }
+
+    [Fact]
     public async Task Enqueue_WithNoFollowers_WritesNothing()
     {
         // An empty send in the history would say an email went out when none did.

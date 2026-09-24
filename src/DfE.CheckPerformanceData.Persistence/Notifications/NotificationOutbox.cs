@@ -1,3 +1,5 @@
+using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -29,7 +31,7 @@ public sealed class NotificationOutbox : INotificationOutbox
 
     public async Task<Guid?> EnqueuePageChangeAsync(
         Guid pageNodeId, string subject, Guid? templateVersionId, string? userId, string? ruleKey,
-        CancellationToken cancellationToken = default)
+        bool recipientCeilingConfirmed = false, CancellationToken cancellationToken = default)
     {
         // Suppressed addresses are excluded here rather than at send time, so the recipient count
         // recorded on the send is the number of people who will actually be emailed. The check is
@@ -90,6 +92,33 @@ public sealed class NotificationOutbox : INotificationOutbox
                 CreatedAtUtc = now
             });
         }
+
+        // One explicit entry for the send itself, in the same SaveChangesAsync as the rows it
+        // describes, so a failure to write it is also a failure to queue. Neither outbox entity is
+        // auto-audited (see PortalDbContext.CollectAuditEntries), because a row per recipient would
+        // be thousands of audit rows per send in a table with no retention purge, and this entry
+        // already records who queued it and how many inboxes it reached.
+        var payload = JsonSerializer.Serialize(new
+        {
+            sendId,
+            kind = "PageChanged",
+            pageNodeId,
+            subject,
+            emailTemplateVersionId = templateVersionId,
+            ruleKey,
+            recipientCount = keep.Count,
+            duplicatesSkipped = duplicates.Count,
+            recipientCeilingConfirmed
+        });
+        _dbContext.AuditEntries.Add(new AuditEntry
+        {
+            EntityType = "NotificationSend",
+            EntityId = sendId.ToString(),
+            Action = "Queue",
+            NewValues = payload,
+            Timestamp = now,
+            UserId = userId
+        });
 
         await _dbContext.SaveChangesAsync(cancellationToken);
         return sendId;

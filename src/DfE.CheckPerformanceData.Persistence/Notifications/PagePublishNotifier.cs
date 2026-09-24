@@ -189,7 +189,8 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
 
             await _outbox.EnqueuePageChangeAsync(
                 pageNodeId, preview.Subject, preview.TemplateVersionId, userId, preview.RuleKey,
-                cancellationToken);
+                recipientCeilingConfirmed: verdict.ExceedsCeiling && overrideCeiling,
+                cancellationToken: cancellationToken);
         }, cancellationToken);
 
         return PublishAndNotifyResult.Published;

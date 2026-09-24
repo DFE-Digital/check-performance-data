@@ -35,7 +35,7 @@ public interface INotificationOutbox
     /// </summary>
     Task<Guid?> EnqueuePageChangeAsync(
         Guid pageNodeId, string subject, Guid? templateVersionId, string? userId, string? ruleKey,
-        CancellationToken cancellationToken = default);
+        bool recipientCeilingConfirmed = false, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Claims up to <paramref name="batchSize"/> pending recipients for this worker, skipping rows

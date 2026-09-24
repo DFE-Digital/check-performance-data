@@ -37,10 +37,10 @@ public static class DeliveryOutcomes
 
         return deliveryStatus?.ToLowerInvariant() switch
         {
-            "delivered" => DeliveryOutcome.Delivered,
-            "temporary-failure" => DeliveryOutcome.TemporaryFailure,
-            "permanent-failure" => DeliveryOutcome.PermanentFailure,
-            "technical-failure" => DeliveryOutcome.TechnicalFailure,
+            NotifyDeliveryStatus.Delivered => DeliveryOutcome.Delivered,
+            NotifyDeliveryStatus.TemporaryFailure => DeliveryOutcome.TemporaryFailure,
+            NotifyDeliveryStatus.PermanentFailure => DeliveryOutcome.PermanentFailure,
+            NotifyDeliveryStatus.TechnicalFailure => DeliveryOutcome.TechnicalFailure,
             _ => DeliveryOutcome.Unknown
         };
     }

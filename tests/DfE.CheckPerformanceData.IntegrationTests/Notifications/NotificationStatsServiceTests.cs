@@ -1,0 +1,550 @@
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Runs against its own Postgres container (<see cref="NotificationStatsCollection"/>) because
+/// statistics are global aggregates: an exact-zero or exact-count assertion is untestable on a
+/// database shared with every other notification test class.
+/// </summary>
+[Collection(nameof(NotificationStatsCollection))]
+public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    public async Task InitializeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.Database.ExecuteSqlRawAsync("""
+            TRUNCATE subscription_events, notification_send_recipients, notification_sends,
+                page_subscriptions, list_subscriptions, subscriber_tokens, mailing_lists,
+                subscribers, "PageNodeVersions", "PageNodes"
+            RESTART IDENTITY CASCADE
+            """);
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    private static NotificationStatsService Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now) =>
+        new(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
+
+    [Fact]
+    public async Task OnAnEmptyDatabase_EveryTileIsZero()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+
+        var tiles = await Sut(ctx, now).GetTilesAsync();
+
+        Assert.Equal(0, tiles.Subscribers);
+        Assert.Equal(0, tiles.PageWatches);
+        Assert.Equal(0, tiles.ListMemberships);
+        Assert.Equal(0, tiles.SendsLast30Days);
+        Assert.Equal(0, tiles.EmailsSentLast30Days);
+        Assert.Equal(0, tiles.DeliveryLast30Days.Attempted);
+        Assert.Equal(0d, tiles.DeliveryLast30Days.RatePercent);
+        Assert.Equal(0, tiles.Suppressed);
+        Assert.Equal(0, tiles.UnsubscribesLast30Days);
+    }
+
+    [Fact]
+    public async Task OnAnEmptyDatabase_EverySeriesHasBucketsOfZero()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var window = NotificationStatsWindow.Resolve("90d", null, null, now);
+        var sut = Sut(ctx, now);
+
+        var trend = await sut.GetSubscriptionTrendAsync(window);
+        var joinsLeaves = await sut.GetJoinsAndLeavesAsync(window);
+        var emails = await sut.GetEmailsSentAsync(window);
+        var delivery = await sut.GetDeliveryOutcomesAsync(window);
+        var rates = await sut.GetUnsubscribeRatesAsync(window, 50);
+
+        Assert.True(trend.Count >= 13);
+        Assert.All(trend, p => { Assert.Equal(0, p.PageWatches); Assert.Equal(0, p.ListMemberships); });
+        Assert.True(joinsLeaves.Count >= 13);
+        Assert.All(joinsLeaves, p => { Assert.Equal(0, p.Joins); Assert.Equal(0, p.Leaves); });
+        Assert.True(emails.Count >= 13);
+        Assert.All(emails, b => Assert.Equal(0, b.SearchCount));
+        Assert.True(delivery.Count >= 13);
+        Assert.Empty(rates);
+    }
+
+    [Fact]
+    public async Task Subscribers_CountsPeopleNotSubscriptions()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+
+        var personA = await SubscriberAsync(ctx, signedIn: true);
+        var pageOne = await PageAsync(ctx);
+        var pageTwo = await PageAsync(ctx);
+        var listOne = await ListAsync(ctx);
+        var listTwo = await ListAsync(ctx);
+        await WatchAsync(ctx, personA, pageOne, now);
+        await WatchAsync(ctx, personA, pageTwo, now);
+        await JoinAsync(ctx, personA, listOne, now);
+
+        var personB = await SubscriberAsync(ctx, signedIn: true);
+        await JoinAsync(ctx, personB, listTwo, now);
+
+        var tiles = await Sut(ctx, now).GetTilesAsync();
+
+        Assert.Equal(2, tiles.Subscribers);
+        Assert.Equal(2, tiles.PageWatches);
+        Assert.Equal(2, tiles.ListMemberships);
+    }
+
+    [Fact]
+    public async Task SendsAndEmails_CountOnlyTheLast30Days()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+
+        var inWindow = await SendAsync(ctx, page, now.AddDays(-5));
+        await RecipientAsync(ctx, inWindow, sub, "Sent", "delivered", now.AddDays(-5));
+
+        var outOfWindow = await SendAsync(ctx, page, now.AddDays(-40));
+        await RecipientAsync(ctx, outOfWindow, sub, "Sent", "delivered", now.AddDays(-31));
+
+        var tiles = await Sut(ctx, now).GetTilesAsync();
+
+        Assert.Equal(1, tiles.SendsLast30Days);
+        Assert.Equal(1, tiles.EmailsSentLast30Days);
+    }
+
+    [Fact]
+    public async Task DeliveryTile_SplitsDeliveredFailedUnknown_AndSumsToAttempted()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddDays(-2));
+
+        for (var i = 0; i < 3; i++)
+        {
+            var s = await SubscriberAsync(ctx, signedIn: true);
+            await RecipientAsync(ctx, send, s, "Sent", "delivered", now.AddDays(-2));
+        }
+        var permanent = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, permanent, "Failed", "permanent-failure", null);
+        var failedNoStatus = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, failedNoStatus, "Failed", null, null);
+        for (var i = 0; i < 2; i++)
+        {
+            var s = await SubscriberAsync(ctx, signedIn: true);
+            await RecipientAsync(ctx, send, s, "Sent", null, now.AddDays(-2));
+        }
+        for (var i = 0; i < 4; i++)
+        {
+            var s = await SubscriberAsync(ctx, signedIn: true);
+            await RecipientAsync(ctx, send, s, "Pending", null, null);
+        }
+        var skipped = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, skipped, "Skipped", null, null);
+
+        var tiles = await Sut(ctx, now).GetTilesAsync();
+
+        Assert.Equal(3, tiles.DeliveryLast30Days.Delivered);
+        Assert.Equal(2, tiles.DeliveryLast30Days.Failed);
+        Assert.Equal(2, tiles.DeliveryLast30Days.Unknown);
+        Assert.Equal(7, tiles.DeliveryLast30Days.Attempted);
+        Assert.True(Math.Abs(tiles.DeliveryLast30Days.RatePercent - (300d / 7)) < 0.05);
+    }
+
+    [Fact]
+    public async Task Suppressed_CountsDistinctAddresses_NotRows()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var email = $"shared-{Guid.NewGuid():N}@school.test";
+
+        // Two rows sharing the same suppressed address must count once, address-level.
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = Guid.NewGuid(), UserSub = $"dsi-{Guid.NewGuid():N}", EmailNormalised = email,
+            Origin = "SignedIn", CreatedAtUtc = now, SuppressedAtUtc = now, SuppressionReason = "permanent-failure"
+        });
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = Guid.NewGuid(), UserSub = null, EmailNormalised = email,
+            Origin = "Anonymous", CreatedAtUtc = now, SuppressedAtUtc = now, SuppressionReason = "permanent-failure"
+        });
+        await ctx.SaveChangesAsync();
+
+        var tiles = await Sut(ctx, now).GetTilesAsync();
+
+        Assert.Equal(1, tiles.Suppressed);
+    }
+
+    [Fact]
+    public async Task Unsubscribes_ExcludeMerges()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "user", now.AddDays(-3));
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "merge", now.AddDays(-3));
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "user", now.AddDays(-45));
+
+        var tiles = await Sut(ctx, now).GetTilesAsync();
+
+        Assert.Equal(1, tiles.UnsubscribesLast30Days);
+    }
+
+    [Fact]
+    public async Task JoinsAndLeaves_ExcludeMerges()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+
+        await RawEventAsync(ctx, "Added", "Page", sub, null, "user", now.AddDays(-10));
+        await RawEventAsync(ctx, "Added", "Page", sub, null, "user", now.AddDays(-10));
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "user", now.AddDays(-10));
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "merge", now.AddDays(-10));
+
+        var points = await Sut(ctx, now).GetJoinsAndLeavesAsync(window);
+
+        Assert.Equal(2, points.Sum(p => p.Joins));
+        Assert.Equal(1, points.Sum(p => p.Leaves));
+    }
+
+    [Fact]
+    public async Task SubscriptionTrend_EndsAtTheLiveCount()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var subA = await SubscriberAsync(ctx, signedIn: true);
+        var subB = await SubscriberAsync(ctx, signedIn: true);
+        await WatchAsync(ctx, subA, page, now.AddDays(-20));
+        await WatchAsync(ctx, subB, page, now.AddDays(-5));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var trend = await Sut(ctx, now).GetSubscriptionTrendAsync(window);
+
+        Assert.Equal(2, trend[^1].PageWatches);
+    }
+
+    [Fact]
+    public async Task EmailsSent_BucketsBySentTime()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddDays(-5));
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, sub, "Sent", "delivered", now.AddDays(-5));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var buckets = await Sut(ctx, now).GetEmailsSentAsync(window);
+
+        Assert.Equal(1, buckets.Sum(b => b.SearchCount));
+    }
+
+    [Fact]
+    public async Task DeliveryOutcomes_BucketBySendCreation_AndClassify()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddDays(-3));
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, sub, "Sent", "delivered", now.AddDays(-3));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var points = await Sut(ctx, now).GetDeliveryOutcomesAsync(window);
+
+        var total = points.Sum(p => p.Counts.GetValueOrDefault(DeliveryOutcome.Delivered));
+        Assert.Equal(1, total);
+    }
+
+    [Fact]
+    public async Task UnsubscribeRate_CountsOnlyThatPageWithin72Hours()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var otherPage = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddDays(-10));
+        var sentAt = now.AddDays(-10);
+
+        var a = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, a, "Sent", "delivered", sentAt);
+        await RawEventAsync(ctx, "Removed", "Page", a, page, "user", sentAt.AddHours(2)); // counts
+
+        var b = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, b, "Sent", "delivered", sentAt);
+        await RawEventAsync(ctx, "Removed", "Page", b, page, "user", sentAt.AddHours(80)); // too late
+
+        var c = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, c, "Sent", "delivered", sentAt);
+        await RawEventAsync(ctx, "Removed", "List", c, null, "user", sentAt.AddHours(1)); // unrelated list
+
+        var d = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, d, "Sent", "delivered", sentAt);
+        await RawEventAsync(ctx, "Removed", "Page", d, page, "merge", sentAt.AddHours(1)); // merge
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rates = await Sut(ctx, now).GetUnsubscribeRatesAsync(window, 50);
+
+        var row = Assert.Single(rates);
+        Assert.Equal(4, row.Recipients);
+        Assert.Equal(1, row.Unsubscribed);
+        Assert.True(Math.Abs(row.RatePercent - 25d) < 0.01);
+    }
+
+    [Fact]
+    public async Task UnsubscribeRate_MarksARecentSendAsStillCounting()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var recent = await SendAsync(ctx, page, now.AddDays(-1));
+        var old = await SendAsync(ctx, page, now.AddDays(-4));
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, recent, sub, "Sent", "delivered", now.AddDays(-1));
+        var sub2 = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, old, sub2, "Sent", "delivered", now.AddDays(-4));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rates = await Sut(ctx, now).GetUnsubscribeRatesAsync(window, 50);
+
+        var recentRow = rates.Single(r => r.SendId == recent);
+        var oldRow = rates.Single(r => r.SendId == old);
+        Assert.True(recentRow.WindowOpen);
+        Assert.False(oldRow.WindowOpen);
+    }
+
+    [Fact]
+    public async Task UnsubscribeRate_WithNoSentRecipients_IsZeroNotNaN()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddDays(-2));
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, sub, "Pending", null, null);
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rates = await Sut(ctx, now).GetUnsubscribeRatesAsync(window, 50);
+
+        var row = Assert.Single(rates);
+        Assert.Equal(0, row.Recipients);
+        Assert.Equal(0d, row.RatePercent);
+        Assert.False(double.IsNaN(row.RatePercent));
+    }
+
+    [Fact]
+    public async Task MostWatchedPages_IncludesDeletedPages_OrderedByWatchers()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var popular = await PageAsync(ctx);
+        var quiet = await PageAsync(ctx);
+        var deleted = await PageAsync(ctx, deleted: true);
+
+        for (var i = 0; i < 3; i++) await WatchAsync(ctx, await SubscriberAsync(ctx, true), popular, now);
+        await WatchAsync(ctx, await SubscriberAsync(ctx, true), quiet, now);
+        for (var i = 0; i < 2; i++) await WatchAsync(ctx, await SubscriberAsync(ctx, true), deleted, now);
+
+        var rows = await Sut(ctx, now).GetMostWatchedPagesAsync(10);
+
+        Assert.Equal(popular, rows[0].PageNodeId);
+        Assert.Equal(3, rows[0].Watchers);
+        Assert.Contains(rows, r => r.PageNodeId == deleted && r.IsDeleted);
+    }
+
+    [Fact]
+    public async Task LargestLists_CountsMembersAndRecentJoiners()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var big = await ListAsync(ctx);
+        var small = await ListAsync(ctx);
+
+        await JoinAsync(ctx, await SubscriberAsync(ctx, true), big, now.AddDays(-40));
+        await JoinAsync(ctx, await SubscriberAsync(ctx, true), big, now.AddDays(-5));
+        await JoinAsync(ctx, await SubscriberAsync(ctx, true), small, now.AddDays(-40));
+
+        var rows = await Sut(ctx, now).GetLargestListsAsync(10);
+
+        Assert.Equal(big, rows[0].Id);
+        Assert.Equal(2, rows[0].Members);
+        Assert.Equal(1, rows[0].JoinedLast30Days);
+    }
+
+    [Fact]
+    public async Task RecentSends_NewestFirst_WithDeliveryBreakdown()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var older = await SendAsync(ctx, page, now.AddDays(-5));
+        var newer = await SendAsync(ctx, page, now.AddDays(-1));
+        var sub = await SubscriberAsync(ctx, true);
+        await RecipientAsync(ctx, newer, sub, "Sent", "delivered", now.AddDays(-1));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rows = await Sut(ctx, now).GetRecentSendsAsync(window, 10);
+
+        Assert.Equal(newer, rows[0].SendId);
+        Assert.Equal(older, rows[1].SendId);
+        Assert.Equal(1, rows[0].Delivery.Delivered);
+    }
+
+    [Fact]
+    public async Task StalePages_ListsNeverPublishedOldAndDeleted_NotRecent()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var stale = await PageAsync(ctx, lastPublished: now.AddDays(-200));
+        var fresh = await PageAsync(ctx, lastPublished: now.AddDays(-100));
+        var neverPublished = await PageAsync(ctx);
+        var deleted = await PageAsync(ctx, deleted: true, lastPublished: now.AddDays(-500));
+
+        foreach (var page in new[] { stale, fresh, neverPublished, deleted })
+        {
+            await WatchAsync(ctx, await SubscriberAsync(ctx, true), page, now);
+        }
+
+        var rows = await Sut(ctx, now).GetStaleWatchedPagesAsync(20);
+        var ids = rows.Select(r => r.PageNodeId).ToList();
+
+        Assert.Contains(stale, ids);
+        Assert.Contains(neverPublished, ids);
+        Assert.Contains(deleted, ids);
+        Assert.DoesNotContain(fresh, ids);
+    }
+
+    // ── Seeding helpers ─────────────────────────────────────────────────────
+
+    private static async Task<Guid> SubscriberAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, bool signedIn)
+    {
+        var id = Guid.NewGuid();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id,
+            UserSub = signedIn ? $"dsi-{id:N}" : null,
+            EmailNormalised = $"stats-{id:N}@school.test",
+            Origin = signedIn ? "SignedIn" : "Anonymous",
+            ConfirmedAtUtc = DateTime.UtcNow,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private static async Task<Guid> PageAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        bool deleted = false, DateTime? lastPublished = null)
+    {
+        var id = Guid.NewGuid();
+        var slug = id.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = id, Segment = slug, Path = $"stats-{slug}", Title = "Stats test page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow,
+            DeletedDate = deleted ? DateTime.UtcNow : null
+        });
+
+        if (lastPublished is { } published)
+        {
+            ctx.PageNodeVersions.Add(new PageNodeVersion
+            {
+                Id = Guid.NewGuid(), PageNodeId = id, VersionId = 1, IsCurrent = true,
+                PublishFrom = published, Content = "{}", BodyPlainText = string.Empty,
+                CreatedDate = published, UpdatedDate = published
+            });
+        }
+
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private static async Task<Guid> ListAsync(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx)
+    {
+        var id = Guid.NewGuid();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = id, Key = $"stats-{id:N}"[..30], Name = "Stats test list",
+            IsActive = true, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private static async Task WatchAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        Guid subscriberId, Guid pageId, DateTime createdAt)
+    {
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = pageId, CreatedAtUtc = createdAt
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    private static async Task JoinAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        Guid subscriberId, Guid listId, DateTime createdAt)
+    {
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, MailingListId = listId, CreatedAtUtc = createdAt
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    private static async Task<Guid> SendAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, Guid pageId, DateTime createdAt)
+    {
+        var id = Guid.NewGuid();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = id, Kind = "PageChanged", PageNodeId = pageId, Subject = "A page changed",
+            CreatedAtUtc = createdAt, RecipientCount = 0
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private static async Task RecipientAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        Guid sendId, Guid subscriberId, string status, string? deliveryStatus, DateTime? sentAt)
+    {
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+            Status = status, DeliveryStatus = deliveryStatus, SentAtUtc = sentAt,
+            CreatedAtUtc = sentAt ?? DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    // Bypasses the triggers deliberately: simulates a leave that happened in the past, which the
+    // real system only ever produces via an insert/delete on page_subscriptions / list_subscriptions
+    // (already covered by SubscriptionEventTriggerTests). This is a stats-service test, not a
+    // trigger test, so events are written directly.
+    private static async Task RawEventAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        string kind, string target, Guid subscriberId, Guid? pageId, string source, DateTime occurredAt)
+    {
+        ctx.SubscriptionEvents.Add(new SubscriptionEvent
+        {
+            Kind = kind, Target = target, SubscriberId = subscriberId, PageNodeId = pageId,
+            Source = source, OccurredAtUtc = occurredAt
+        });
+        await ctx.SaveChangesAsync();
+    }
+}

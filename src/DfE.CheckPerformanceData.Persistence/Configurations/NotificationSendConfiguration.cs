@@ -94,6 +94,12 @@ internal sealed class NotificationSendRecipientConfiguration
         builder.HasIndex(x => new { x.SubscriberId, x.SentAtUtc })
             .HasDatabaseName("ix_notification_send_recipients_subscriber_sent");
 
+        // Emails-sent-over-time and the 30-day tile read by send time. Partial: unsent rows have
+        // none.
+        builder.HasIndex(x => x.SentAtUtc)
+            .HasDatabaseName("ix_notification_send_recipients_sent_at_utc")
+            .HasFilter("sent_at_utc IS NOT NULL");
+
         builder.HasOne(x => x.Subscriber)
             .WithMany()
             .HasForeignKey(x => x.SubscriberId)

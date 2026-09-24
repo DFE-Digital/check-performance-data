@@ -1879,6 +1879,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex("NotifyMessageId")
                         .HasDatabaseName("ix_notification_send_recipients_notify_message_id");
 
+                    b.HasIndex("SentAtUtc")
+                        .HasDatabaseName("ix_notification_send_recipients_sent_at_utc")
+                        .HasFilter("sent_at_utc IS NOT NULL");
+
                     b.HasIndex("NotificationSendId", "SubscriberId")
                         .IsUnique()
                         .HasDatabaseName("ux_notification_send_recipients_send_subscriber");

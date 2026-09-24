@@ -96,9 +96,9 @@ public class GuidanceContentCopyServiceTests
     [Fact]
     public async Task Copy_DerivesThePlainTextSearchBodyFromTheTree()
     {
-        // A copied page has to be as findable as an authored one. This path used to pass "" for the
-        // plain-text body, so the two guidance pages were published with an empty FTS SearchVector
-        // and could never be found by their own prose.
+        // A copied page has to be as findable as an authored one, so the search body passed on must
+        // be the derived plain text, never an empty string — an empty one would publish with a blank
+        // FTS SearchVector and the page could never be found by its own prose.
         var guidanceId = Guid.NewGuid();
         var ks4Id = Guid.NewGuid();
 

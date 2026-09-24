@@ -511,8 +511,7 @@ public static class DependencyManager
                 .Bind(config.GetSection(NotifySettings.SectionName));
 
             // Registered together with the client it needs, on both branches, so no host can ever
-            // resolve one without the other — see AddCpdNotifications / the worker Program.cs, which
-            // used to register the mailer on their own and could get here before this ran.
+            // resolve one without the other.
             services.AddSingleton<INotifyEmailClient, DevConsoleNotifyEmailClient>();
             services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
 

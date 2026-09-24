@@ -149,6 +149,21 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
     }
 
     [Fact]
+    public async Task Create_WithADifferentlyCasedTrigger_StoresTheCanonicalValue()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+        var name = $"Casing check {Guid.NewGuid():N}";
+
+        var id = await sut.CreateAsync(name, null, "pagepublished", "admin");
+        _templateIds.Add(id);
+
+        await using var verify = fixture.CreateContext();
+        var reloaded = await verify.EmailTemplates.SingleAsync(t => t.Id == id);
+        Assert.Equal(EmailTemplateTriggers.PagePublished, reloaded.Trigger);
+    }
+
+    [Fact]
     public async Task Create_RefusesAnUnknownTrigger()
     {
         await using var ctx = fixture.CreateContext();

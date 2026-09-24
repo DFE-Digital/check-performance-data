@@ -40,7 +40,7 @@ public sealed class EmailTemplatesAdminController(
         var errors = ValidateNameAndDescription(name, description);
         if (string.IsNullOrWhiteSpace(trigger) || EmailTemplateCatalogue.ForTrigger(trigger) is null)
         {
-            errors.Add("Select what this email is for");
+            errors.Add(new TemplateValidationError("Trigger", "Select what this email is for"));
         }
 
         if (errors.Count > 0)
@@ -52,7 +52,8 @@ public sealed class EmailTemplatesAdminController(
             });
         }
 
-        var id = await templates.CreateAsync(name!.Trim(), NullIfBlank(description), trigger!, currentUser.UserId, cancellationToken);
+        var canonicalTrigger = EmailTemplateCatalogue.ForTrigger(trigger!)!.Trigger;
+        var id = await templates.CreateAsync(name!.Trim(), NullIfBlank(description), canonicalTrigger, currentUser.UserId, cancellationToken);
         TempData[ResultBannerKey] = $"Created {name}.";
         return Redirect($"/admin/notifications/templates/{id}");
     }
@@ -250,13 +251,16 @@ public sealed class EmailTemplatesAdminController(
         };
     }
 
-    private static List<string> ValidateNameAndDescription(string? name, string? description)
+    private static List<TemplateValidationError> ValidateNameAndDescription(string? name, string? description)
     {
-        var errors = new List<string>();
-        if (string.IsNullOrWhiteSpace(name)) errors.Add("Enter a name");
-        else if (name.Trim().Length > 200) errors.Add("Name must be 200 characters or fewer");
+        var errors = new List<TemplateValidationError>();
+        if (string.IsNullOrWhiteSpace(name)) errors.Add(new TemplateValidationError("Name", "Enter a name"));
+        else if (name.Trim().Length > 200) errors.Add(new TemplateValidationError("Name", "Name must be 200 characters or fewer"));
 
-        if (description is { Length: > 1000 }) errors.Add("Description must be 1,000 characters or fewer");
+        if (description is { Length: > 1000 })
+        {
+            errors.Add(new TemplateValidationError("Description", "Description must be 1,000 characters or fewer"));
+        }
 
         return errors;
     }

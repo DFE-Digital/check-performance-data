@@ -45,6 +45,47 @@ public sealed class EmailTemplateViewSourceTests
     }
 
     [Fact]
+    public void TheCreateFormLinksErrorsToTheirFieldsWithInlineMessages()
+    {
+        var view = ReadView("New.cshtml");
+
+        Assert.Contains("<a href=\"#@(error.Field", view);
+        Assert.Contains("govuk-form-group--error", view);
+        Assert.Contains("id=\"Name-error\"", view);
+        Assert.Contains("id=\"Trigger-error\"", view);
+    }
+
+    [Fact]
+    public void TheDetailsFormLinksErrorsToTheirFieldsWithInlineMessages()
+    {
+        var view = ReadView("Details.cshtml");
+
+        Assert.Contains("<a href=\"#@error.Field\">", view);
+        Assert.Contains("govuk-form-group--error", view);
+        Assert.Contains("id=\"Name-error\"", view);
+    }
+
+    [Fact]
+    public void TheEditFormsCharacterCountHasAMessageElementGovukFrontendCanInitialise()
+    {
+        var view = ReadView("Edit.cshtml");
+
+        // Without this element, govuk-frontend's character-count script never initialises — the
+        // count and status text it would otherwise write into the page simply never appear.
+        Assert.Contains("id=\"Subject-info\" class=\"govuk-hint govuk-character-count__message\"", view);
+        Assert.Contains("Subject-hint Subject-info", view);
+    }
+
+    [Fact]
+    public void TheEditFormsFieldsIncludeTheirErrorIdInAriaDescribedbyWhenInError()
+    {
+        var view = ReadView("Edit.cshtml");
+
+        Assert.Contains("Subject-hint Subject-info@(subjectError is not null ? \" Subject-error\" : \"\")", view);
+        Assert.Contains("Body-hint@(bodyError is not null ? \" Body-error\" : \"\")", view);
+    }
+
+    [Fact]
     public void TheEditFormUsesFormactionForPreviewAndPublish()
     {
         var view = ReadView("Edit.cshtml");

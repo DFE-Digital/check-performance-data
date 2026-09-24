@@ -104,7 +104,7 @@ public static class EmailTemplateCatalogue
     public static IReadOnlyList<SystemEmailTemplate> SystemTemplates { get; } =
     [
         new SystemEmailTemplate(
-            "page-changed",
+            IPagePublishNotifier.PageChangedTemplateKey,
             "Page changed",
             "Tells people following a page that it has been updated.",
             EmailTemplateTriggers.PagePublished,

@@ -156,7 +156,8 @@ public sealed class EmailTemplatesAdminControllerTests
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<EmailTemplateCreateViewModel>(view.Model);
-        Assert.Contains(model.Errors, e => e.Contains("name"));
+        var error = Assert.Single(model.Errors, e => e.Message.Contains("name"));
+        Assert.Equal("Name", error.Field);
         await _templates.DidNotReceiveWithAnyArgs().CreateAsync(default!, default, default!, default, default);
     }
 
@@ -167,8 +168,24 @@ public sealed class EmailTemplatesAdminControllerTests
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<EmailTemplateCreateViewModel>(view.Model);
-        Assert.Contains(model.Errors, e => e.Contains("Select what this email is for"));
+        var error = Assert.Single(model.Errors, e => e.Message.Contains("Select what this email is for"));
+        Assert.Equal("Trigger", error.Field);
         await _templates.DidNotReceiveWithAnyArgs().CreateAsync(default!, default, default!, default, default);
+    }
+
+    [Fact]
+    public async Task Create_WithADifferentlyCasedTrigger_StoresTheCanonicalValue()
+    {
+        var id = Guid.NewGuid();
+        _templates.CreateAsync("Name", null, EmailTemplateTriggers.PagePublished, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(id);
+
+        // ForTrigger matches case-insensitively, so a crafted lower-case trigger must not be
+        // stored verbatim — later equality checks on the trigger compare it exactly.
+        await Sut().Create("Name", null, "pagepublished", CancellationToken.None);
+
+        await _templates.Received(1).CreateAsync(
+            "Name", null, EmailTemplateTriggers.PagePublished, "admin-1", Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -432,7 +449,8 @@ public sealed class EmailTemplatesAdminControllerTests
         var result = await Sut().SaveDetails(id, new string('x', 201), null, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateDetailsViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.NotEmpty(model.Errors);
+        var error = Assert.Single(model.Errors);
+        Assert.Equal("Name", error.Field);
         await _templates.DidNotReceiveWithAnyArgs().UpdateDetailsAsync(default, default!, default, default, default);
     }
 

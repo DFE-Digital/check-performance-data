@@ -229,8 +229,8 @@ public sealed class EmailTemplateService : IEmailTemplateService
         string name, string? description, string trigger, string? userId,
         CancellationToken cancellationToken = default)
     {
-        if (EmailTemplateCatalogue.ForTrigger(trigger) is null)
-            throw new ArgumentException($"'{trigger}' is not a known trigger.", nameof(trigger));
+        var definition = EmailTemplateCatalogue.ForTrigger(trigger)
+            ?? throw new ArgumentException($"'{trigger}' is not a known trigger.", nameof(trigger));
 
         var key = await UniqueKeyAsync(Slugify(name), cancellationToken);
         var now = DateTime.UtcNow;
@@ -241,7 +241,9 @@ public sealed class EmailTemplateService : IEmailTemplateService
             Key = key,
             Name = name,
             Description = description,
-            Trigger = trigger,
+            // ForTrigger matches case-insensitively; storing its canonical value rather than
+            // whatever casing was passed in keeps every later exact-match comparison working.
+            Trigger = definition.Trigger,
             CreatedAtUtc = now,
             CreatedBy = userId,
             UpdatedAtUtc = now,

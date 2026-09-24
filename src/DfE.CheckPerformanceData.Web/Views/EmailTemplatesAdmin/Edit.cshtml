@@ -109,7 +109,8 @@
         }
         <div class="govuk-character-count" data-module="govuk-character-count" data-maxlength="500">
             <input class="govuk-input govuk-js-character-count" id="Subject" name="Subject" value="@Model.Subject"
-                   aria-describedby="Subject-hint" />
+                   aria-describedby="Subject-hint Subject-info@(subjectError is not null ? " Subject-error" : "")" />
+            <div id="Subject-info" class="govuk-hint govuk-character-count__message">You can enter up to 500 characters</div>
         </div>
     </div>
 
@@ -122,7 +123,8 @@
         {
             <p class="govuk-error-message" id="Body-error"><span class="govuk-visually-hidden">Error:</span> @bodyError</p>
         }
-        <textarea class="govuk-textarea" id="Body" name="Body" rows="18" aria-describedby="Body-hint">@Model.Body</textarea>
+        <textarea class="govuk-textarea" id="Body" name="Body" rows="18"
+                  aria-describedby="Body-hint@(bodyError is not null ? " Body-error" : "")">@Model.Body</textarea>
     </div>
 
     <details class="govuk-details" data-module="govuk-details">

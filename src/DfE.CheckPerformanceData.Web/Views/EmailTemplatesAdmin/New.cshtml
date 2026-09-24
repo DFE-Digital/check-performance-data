@@ -3,6 +3,10 @@
 @{
     ViewData["Title"] = "Create an email template";
     ViewData["HasError"] = Model.Errors.Count > 0;
+    var nameError = Model.Errors.FirstOrDefault(e => e.Field == "Name")?.Message;
+    var descriptionError = Model.Errors.FirstOrDefault(e => e.Field == "Description")?.Message;
+    var triggerError = Model.Errors.FirstOrDefault(e => e.Field == "Trigger")?.Message;
+    var firstTriggerId = Model.Triggers.Count > 0 ? $"trigger-{Model.Triggers[0].Trigger}" : "trigger";
 }
 
 <a href="/admin/notifications/templates" class="govuk-back-link">Email templates</a>
@@ -14,7 +18,10 @@
             <h2 class="govuk-error-summary__title">There is a problem</h2>
             <div class="govuk-error-summary__body">
                 <ul class="govuk-list govuk-error-summary__list">
-                    @foreach (var error in Model.Errors) { <li>@error</li> }
+                    @foreach (var error in Model.Errors)
+                    {
+                        <li><a href="#@(error.Field == "Trigger" ? firstTriggerId : error.Field)">@error.Message</a></li>
+                    }
                 </ul>
             </div>
         </div>
@@ -26,19 +33,33 @@
 <form method="post" action="/admin/notifications/templates/new">
     @Html.AntiForgeryToken()
 
-    <div class="govuk-form-group">
+    <div class="govuk-form-group @(nameError is not null ? "govuk-form-group--error" : "")">
         <label class="govuk-label govuk-label--s" for="Name">Name</label>
         <div id="Name-hint" class="govuk-hint">Shown to administrators only, for example 'Welcome to a mailing list'.</div>
-        <input class="govuk-input" id="Name" name="name" value="@Model.Name" aria-describedby="Name-hint" />
+        @if (nameError is not null)
+        {
+            <p class="govuk-error-message" id="Name-error"><span class="govuk-visually-hidden">Error:</span> @nameError</p>
+        }
+        <input class="govuk-input" id="Name" name="name" value="@Model.Name"
+               aria-describedby="Name-hint@(nameError is not null ? " Name-error" : "")" />
     </div>
 
-    <div class="govuk-form-group">
+    <div class="govuk-form-group @(descriptionError is not null ? "govuk-form-group--error" : "")">
         <label class="govuk-label govuk-label--s" for="Description">Description (optional)</label>
-        <textarea class="govuk-textarea" id="Description" name="description" rows="2">@Model.Description</textarea>
+        @if (descriptionError is not null)
+        {
+            <p class="govuk-error-message" id="Description-error"><span class="govuk-visually-hidden">Error:</span> @descriptionError</p>
+        }
+        <textarea class="govuk-textarea" id="Description" name="description" rows="2"
+                  aria-describedby="@(descriptionError is not null ? "Description-error" : null)">@Model.Description</textarea>
     </div>
 
     <fieldset class="govuk-fieldset">
         <legend class="govuk-fieldset__legend govuk-fieldset__legend--m">What is this email for?</legend>
+        @if (triggerError is not null)
+        {
+            <p class="govuk-error-message" id="Trigger-error"><span class="govuk-visually-hidden">Error:</span> @triggerError</p>
+        }
         <div class="govuk-radios" data-module="govuk-radios">
             @foreach (var trigger in Model.Triggers)
             {

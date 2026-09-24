@@ -16,7 +16,7 @@ public sealed record EmailTemplateCreateViewModel
     public string? Description { get; init; }
     public string? Trigger { get; init; }
     public required IReadOnlyList<EmailTriggerDefinition> Triggers { get; init; }
-    public IReadOnlyList<string> Errors { get; init; } = [];
+    public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
 }
 
 /// <summary>Bound form fields only — a separate record from the display view model so posting
@@ -54,7 +54,7 @@ public sealed record EmailTemplateDetailsViewModel
     public string? Description { get; init; }
     public string? Key { get; init; }
     public string? TriggerLabel { get; init; }
-    public IReadOnlyList<string> Errors { get; init; } = [];
+    public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
 }
 
 public sealed record EmailTemplateVersionsViewModel

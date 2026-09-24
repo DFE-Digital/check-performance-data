@@ -7,8 +7,11 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // whichever row happened to be on the send that resolved it, but a second DfE Sign-in account, a
 // re-addressed row, or the anonymous row an open signup or a fresh enqueue would otherwise write to
 // all share the same mailbox and must all stop being mailed together. Every place that decides
-// whether an address may be contacted — the enqueue filter, the claim, the editor's recipient count
-// and open signup — reads this one definition rather than each re-deriving it from a row's own flag.
+// whether an address may be contacted — the enqueue filter, the editor's recipient count, open
+// signup and the mailing-list admin queries — reads this one definition rather than each
+// re-deriving it from a row's own flag. The one exception is the outbox claim's own raw SQL, which
+// mirrors the same address-level EXISTS check directly rather than calling through to it, because
+// the claim is hand-written SQL rather than LINQ.
 internal static class AddressSuppression
 {
     public static IQueryable<string> SuppressedEmails(IPortalDbContext dbContext) =>

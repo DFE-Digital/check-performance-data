@@ -43,14 +43,14 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     private async Task<Guid> AddMemberAsync(
         Guid listId, string? organisation = "Test School", bool confirmed = true, bool suppressed = false,
         string? laestab = null, string? typeId = null, string? urn = null,
-        DateTime? joinedAtUtc = null, DateTime? lastSeenAtUtc = null)
+        DateTime? joinedAtUtc = null, DateTime? lastSeenAtUtc = null, string? email = null)
     {
         var id = Guid.NewGuid();
         _subscriberIds.Add(id);
         await using var ctx = fixture.CreateContext();
         ctx.Subscribers.Add(new Subscriber
         {
-            Id = id, EmailNormalised = $"{id:N}@school.test", Origin = "Anonymous",
+            Id = id, EmailNormalised = email ?? $"{id:N}@school.test", Origin = "Anonymous",
             OrganisationName = organisation,
             OrganisationLaestab = laestab, OrganisationTypeId = typeId, OrganisationUrn = urn,
             ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
@@ -62,6 +62,25 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         {
             Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId,
             CreatedAtUtc = joinedAtUtc ?? DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    // A second subscriber row, not on any list, sharing an address with a list member — the shape
+    // a second, un-merged DfE Sign-in account leaves behind (a second anonymous row on the same
+    // address is impossible; ux_subscribers_email_anonymous forbids it). Suppressed here so the
+    // member sharing its address is suppressed at address level without its own row saying so.
+    private async Task<Guid> AddSuppressedRowForAddressAsync(string email)
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = email, Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
         });
         await ctx.SaveChangesAsync();
         return id;
@@ -106,6 +125,72 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         var summary = await Sut(ctx).GetAsync(listId);
         Assert.False(summary!.IsActive);
         Assert.Equal(1, summary.ActiveMembers);
+    }
+
+    [Fact]
+    public async Task ActiveMembers_ExcludesAMemberSharingAnAddressWithASuppressedRow()
+    {
+        // The suppression is address-level: a member whose own row looks clean must not count as
+        // active, be offered under Mailable, or export with Suppressed=false, when the address it
+        // shares with another, unrelated row has bounced.
+        var listId = await NewListAsync();
+        var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";
+        await AddMemberAsync(listId, email: sharedEmail);
+        await AddSuppressedRowForAddressAsync(sharedEmail);
+        await using var ctx = fixture.CreateContext();
+
+        var summary = await Sut(ctx).GetAsync(listId);
+
+        Assert.Equal(0, summary!.ActiveMembers);
+    }
+
+    [Fact]
+    public async Task Filter_Mailable_ExcludesAMemberSharingAnAddressWithASuppressedRow()
+    {
+        var listId = await NewListAsync();
+        var sharedEmail = $"shared-mailable-{Guid.NewGuid():N}@school.test";
+        await AddMemberAsync(listId, email: sharedEmail);
+        await AddSuppressedRowForAddressAsync(sharedEmail);
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(
+            listId, new MailingListMemberFilter { Status = MailingListMemberStatus.Mailable });
+
+        Assert.Empty(members);
+    }
+
+    [Fact]
+    public async Task Filter_Suppressed_IncludesAMemberSharingAnAddressWithASuppressedRow()
+    {
+        var listId = await NewListAsync();
+        var sharedEmail = $"shared-suppressed-{Guid.NewGuid():N}@school.test";
+        await AddMemberAsync(listId, email: sharedEmail);
+        await AddSuppressedRowForAddressAsync(sharedEmail);
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(
+            listId, new MailingListMemberFilter { Status = MailingListMemberStatus.Suppressed });
+
+        Assert.Equal(sharedEmail, Assert.Single(members).Email);
+    }
+
+    [Fact]
+    public async Task TheExport_MarksAMemberSharingAnAddressWithASuppressedRowAsSuppressed()
+    {
+        var listId = await NewListAsync();
+        var sharedEmail = $"shared-export-{Guid.NewGuid():N}@school.test";
+        await AddMemberAsync(listId, email: sharedEmail);
+        await AddSuppressedRowForAddressAsync(sharedEmail);
+        await using var ctx = fixture.CreateContext();
+
+        var csv = Encoding.UTF8.GetString(await Sut(ctx).ExportCsvAsync(
+            listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All }));
+        var lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        var header = lines[0].TrimStart('﻿').Split(',');
+        var suppressedColumn = Array.IndexOf(header, "Suppressed");
+        var row = lines[1].Split(',');
+
+        Assert.Equal("Yes", row[suppressedColumn]);
     }
 
     [Fact]

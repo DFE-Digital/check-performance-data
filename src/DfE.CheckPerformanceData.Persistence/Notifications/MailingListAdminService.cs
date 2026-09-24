@@ -258,7 +258,8 @@ public sealed class MailingListAdminService : IMailingListAdminService
             IsActive = l.IsActive,
             CreatedAtUtc = l.CreatedAtUtc,
             ActiveMembers = l.Subscriptions.Count(s =>
-                s.Subscriber.ConfirmedAtUtc != null && s.Subscriber.SuppressedAtUtc == null),
+                s.Subscriber.ConfirmedAtUtc != null
+                && !AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised)),
             UnconfirmedMembers = l.Subscriptions.Count(s => s.Subscriber.ConfirmedAtUtc == null),
             TotalMembers = l.Subscriptions.Count(),
             JoinedLast7Days = l.Subscriptions.Count(s => s.CreatedAtUtc >= since7),
@@ -273,9 +274,11 @@ public sealed class MailingListAdminService : IMailingListAdminService
         query = filter.Status switch
         {
             MailingListMemberStatus.Mailable => query.Where(s =>
-                s.Subscriber.ConfirmedAtUtc != null && s.Subscriber.SuppressedAtUtc == null),
+                s.Subscriber.ConfirmedAtUtc != null
+                && !AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised)),
             MailingListMemberStatus.Unconfirmed => query.Where(s => s.Subscriber.ConfirmedAtUtc == null),
-            MailingListMemberStatus.Suppressed => query.Where(s => s.Subscriber.SuppressedAtUtc != null),
+            MailingListMemberStatus.Suppressed => query.Where(s =>
+                AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised)),
             MailingListMemberStatus.All => query,
             _ => query
         };
@@ -331,7 +334,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
     private static IQueryable<ListSubscription> Ordered(IQueryable<ListSubscription> query) =>
         query.OrderByDescending(s => s.CreatedAtUtc).ThenBy(s => s.Id);
 
-    private static IQueryable<MailingListMember> Project(IQueryable<ListSubscription> query) =>
+    private IQueryable<MailingListMember> Project(IQueryable<ListSubscription> query) =>
         query.Select(s => new MailingListMember
         {
             Email = s.Subscriber.EmailNormalised,
@@ -344,6 +347,6 @@ public sealed class MailingListAdminService : IMailingListAdminService
             JoinedAtUtc = s.CreatedAtUtc,
             LastSeenAtUtc = s.Subscriber.LastSeenAtUtc,
             Confirmed = s.Subscriber.ConfirmedAtUtc != null,
-            Suppressed = s.Subscriber.SuppressedAtUtc != null
+            Suppressed = AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised)
         });
 }

@@ -23,8 +23,8 @@ public sealed class AdminNavRegistryTests
 		// zone group and that browser are registered unconditionally, Reset seed data is not
 		// (includeResetSeedData defaults to false) — plus the Data egress group and its
 		// Start a new egress tile (AB#294553); plus the Notifications group, its Email
-		// templates tile, its Mailing lists tile and its Email rules tile.
-		Assert.Equal(36, entries.Count);
+		// templates tile, its Mailing lists tile, its Email rules tile and its Statistics tile.
+		Assert.Equal(37, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -78,6 +78,7 @@ public sealed class AdminNavRegistryTests
 		Assert.Contains("Email templates", titles);
 		Assert.Contains("Mailing lists", titles);
 		Assert.Contains("Email rules", titles);
+		Assert.Contains("Statistics", titles);
 	}
 
 	// --- NotificationsGroup_IsATopLevelContainer ---
@@ -205,6 +206,16 @@ public sealed class AdminNavRegistryTests
 			.OrderBy(o => o)
 			.ToArray();
 		Assert.Equal(new[] { 10, 20 }, messagesOrders);
+
+		// Notifications group has four children: Statistics (10), Email templates (20),
+		// Mailing lists (30) and Email rules (40). Send history has no owner yet, so order 50
+		// is reserved but nothing registers it.
+		var notificationsOrders = entries
+			.Where(e => e.ParentKey == AdminNavKeys.NotificationsGroup)
+			.Select(e => e.Order)
+			.OrderBy(o => o)
+			.ToArray();
+		Assert.Equal(new[] { 10, 20, 30, 40 }, notificationsOrders);
 	}
 
 	// --- DeletedPages_Tile_Links_To_Admin_Route ---

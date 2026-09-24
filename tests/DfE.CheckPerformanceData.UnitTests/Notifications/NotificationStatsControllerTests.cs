@@ -1,0 +1,161 @@
+using System.Globalization;
+using System.Reflection;
+using System.Security.Claims;
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class NotificationStatsControllerTests
+{
+    private readonly INotificationStatsService _stats = Substitute.For<INotificationStatsService>();
+    private readonly INotificationHealthService _health = Substitute.For<INotificationHealthService>();
+    private readonly INotificationRuleService _rules = Substitute.For<INotificationRuleService>();
+    private readonly IAdminAccessPolicy _access = Substitute.For<IAdminAccessPolicy>();
+
+    private NotificationStatsController Sut(bool notifyIsFake = true, DateTime? now = null)
+    {
+        StubEmpties();
+        var identity = new NotifyIdentity(notifyIsFake, notifyIsFake ? NotifyIdentity.UnlabelledFakeLabel : "Live");
+        var controller = new NotificationStatsController(
+            _stats, _health, _rules, _access, identity,
+            now is { } n ? new FixedTimeProvider(n) : null);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) }
+        };
+        return controller;
+    }
+
+    private void StubEmpties()
+    {
+        _stats.GetTilesAsync(Arg.Any<CancellationToken>()).Returns(new NotificationStatsTiles(
+            0, 0, 0, 0, 0, 0, new DeliveryBreakdown(0, 0, 0), 0, 0));
+        _stats.GetSubscriptionTrendAsync(Arg.Any<NotificationStatsWindow>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<SubscriptionTrendPoint>)[]);
+        _stats.GetJoinsAndLeavesAsync(Arg.Any<NotificationStatsWindow>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<JoinsLeavesPoint>)[]);
+        _stats.GetEmailsSentAsync(Arg.Any<NotificationStatsWindow>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<Application.Analytics.VolumeBucket>)[]);
+        _stats.GetDeliveryOutcomesAsync(Arg.Any<NotificationStatsWindow>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<DeliveryOutcomePoint>)[]);
+        _stats.GetUnsubscribeRatesAsync(Arg.Any<NotificationStatsWindow>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<SendUnsubscribeRate>)[]);
+        _stats.GetMostWatchedPagesAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<WatchedPageRow>)[]);
+        _stats.GetLargestListsAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<ListSizeRow>)[]);
+        _stats.GetRecentSendsAsync(Arg.Any<NotificationStatsWindow>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<RecentSendRow>)[]);
+        _stats.GetStaleWatchedPagesAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<StaleWatchedPageRow>)[]);
+        _health.GetReportAsync(Arg.Any<CancellationToken>()).Returns(
+            new NotificationHealthReport([], [], 0, 0, [], 0, null, []));
+        _rules.GetAllAsync(Arg.Any<CancellationToken>()).Returns((IReadOnlyList<NotificationRuleView>)[]);
+    }
+
+    [Fact]
+    public void TheControllerIsGatedOnTheStatisticsKey()
+    {
+        var gate = typeof(NotificationStatsController).GetCustomAttribute<RequireAdminSectionAttribute>();
+        Assert.NotNull(gate);
+        Assert.Equal(AdminNavKeys.NotificationStats, gate!.SectionKey);
+
+        var route = typeof(NotificationStatsController)
+            .GetMethod(nameof(NotificationStatsController.Index))!
+            .GetCustomAttribute<HttpGetAttribute>();
+        Assert.Equal("admin/notifications/stats", route!.Template);
+    }
+
+    [Fact]
+    public async Task Index_ResolvesTheWindowFromTheQuery()
+    {
+        var now = new DateTime(2026, 6, 15, 0, 0, 0, DateTimeKind.Utc);
+        var from = now.Date.AddDays(-10);
+        var to = now.Date.AddDays(-3);
+
+        var result = await Sut(now: now).Index(
+            "custom", from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<NotificationStatsViewModel>(view.Model);
+        Assert.Equal("custom", model.Window.RangeKey);
+        Assert.Equal(from, model.Window.FromUtc);
+        Assert.Equal(now.Date.AddDays(-2), model.Window.ToUtc);
+    }
+
+    [Fact]
+    public async Task Index_MalformedDates_FallBackToTheDefault()
+    {
+        var now = new DateTime(2026, 6, 15, 0, 0, 0, DateTimeKind.Utc);
+
+        var result = await Sut(now: now).Index("custom", "not-a-date", "also-not-a-date", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<NotificationStatsViewModel>(view.Model);
+        Assert.Equal("90d", model.Window.RangeKey);
+    }
+
+    [Fact]
+    public async Task Index_LinksFollowTheViewersGrants()
+    {
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.ContentPages).Returns(true);
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.MailingLists).Returns(false);
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplates).Returns(false);
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationRules).Returns(false);
+
+        var result = await Sut().Index(null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationStatsViewModel>(((ViewResult)result).Model);
+        Assert.True(model.CanOpenPages);
+        Assert.False(model.CanOpenLists);
+        Assert.False(model.CanOpenSuppression);
+        Assert.False(model.CanOpenTemplates);
+        Assert.False(model.CanOpenRules);
+    }
+
+    [Fact]
+    public async Task Index_LinksFollowTheViewersGrants_MailingLists()
+    {
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.MailingLists).Returns(true);
+
+        var result = await Sut().Index(null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationStatsViewModel>(((ViewResult)result).Model);
+        Assert.True(model.CanOpenLists);
+        Assert.True(model.CanOpenSuppression);
+    }
+
+    [Fact]
+    public async Task Index_ReportsFakeNotify()
+    {
+        var result = await Sut(notifyIsFake: true).Index(null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationStatsViewModel>(((ViewResult)result).Model);
+        Assert.True(model.NotifyIsFake);
+    }
+
+    [Fact]
+    public async Task Index_ReportsRealNotify()
+    {
+        var result = await Sut(notifyIsFake: false).Index(null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationStatsViewModel>(((ViewResult)result).Model);
+        Assert.False(model.NotifyIsFake);
+    }
+
+    private sealed class FixedTimeProvider(DateTime now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(now, TimeSpan.Zero);
+    }
+}

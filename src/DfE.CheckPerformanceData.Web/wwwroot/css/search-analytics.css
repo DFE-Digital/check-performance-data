@@ -67,6 +67,19 @@
     color: #505a5f;
 }
 
+/* A tile with nothing to switch to — the notification statistics tiles are always-visible
+   figures, not a tab control. Plain <div>, no aria-pressed, no data-sa-tile: the tile-switcher
+   JS only binds elements carrying that attribute, so a static tile is simply never touched. */
+.sa-tile--static {
+    cursor: default;
+}
+
+.sa-tile__hint {
+    margin-top: 4px;
+    margin-bottom: 0;
+    color: #505a5f;
+}
+
 /* --- Chart panel ---------------------------------------------------------- */
 
 .sa-chart-panel {

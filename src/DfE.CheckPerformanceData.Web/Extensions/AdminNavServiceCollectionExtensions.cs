@@ -69,6 +69,7 @@ public static class AdminNavServiceCollectionExtensions
         services.AddSingleton<IAdminNavEntry, EmailTemplatesNavEntry>();
         services.AddSingleton<IAdminNavEntry, MailingListsNavEntry>();
         services.AddSingleton<IAdminNavEntry, NotificationRulesNavEntry>();
+        services.AddSingleton<IAdminNavEntry, NotificationStatsNavEntry>();
 
         if (includeSampleSearchData)
         {

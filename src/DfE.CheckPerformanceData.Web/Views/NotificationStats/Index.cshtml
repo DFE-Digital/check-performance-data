@@ -1,0 +1,603 @@
+@using System.Globalization
+@using DfE.CheckPerformanceData.Application.Notifications.Statistics
+@using Microsoft.AspNetCore.Mvc.ViewFeatures
+@model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationStatsViewModel
+@{
+    ViewData["Title"] = "Notification statistics";
+    var tiles = Model.Tiles;
+    var health = Model.Health;
+    var window = Model.Window;
+
+    string N(int value) => value.ToString("N0", CultureInfo.CurrentCulture);
+    string Pct(double value) => value.ToString("0.0", CultureInfo.CurrentCulture) + "%";
+}
+<link rel="stylesheet" href="~/css/search-analytics.css" asp-append-version="true" />
+
+<span class="govuk-caption-l">Notifications</span>
+<h1 class="govuk-heading-xl">Notification statistics</h1>
+<p class="govuk-body-l">How many people follow pages and mailing lists, and what happened to the emails sent to them.</p>
+<div class="govuk-inset-text">
+    GOV.UK Notify does not record whether an email was read or which links in it were followed, so
+    this page has no figures for either. "Delivered" means the recipient's email provider accepted
+    the email.
+</div>
+
+<h2 class="govuk-heading-l">Health checks</h2>
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Sign-up widgets</dt>
+        <dd class="govuk-summary-list__value">
+            @if (health.Widgets.Count == 0)
+            {
+                <text>Every sign-up widget points at an open list.</text>
+            }
+            else
+            {
+                var red = health.Widgets.Any(w => w.Reason is MisconfiguredWidgetReason.NoListKey or MisconfiguredWidgetReason.NoSuchList);
+                <text>@N(health.Widgets.Count) widget(s) do not point at a working list.</text>
+                <strong class="govuk-tag @(red ? "govuk-tag--red" : "govuk-tag--yellow")">@(red ? "Needs attention" : "Check")</strong>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions"></dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Email rules</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.RulesWithProblems.Count == 0)
+            {
+                <text>Every email rule has a working template.</text>
+            }
+            else
+            {
+                <text>@N(Model.RulesWithProblems.Count) rule(s) will not send.</text>
+                <strong class="govuk-tag govuk-tag--red">Needs attention</strong>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions">
+            @if (Model.CanOpenRules)
+            {
+                <a class="govuk-link" href="/admin/notifications/rules">Email rules</a>
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Templates with unpublished changes</dt>
+        <dd class="govuk-summary-list__value">
+            @if (health.TemplateDrafts.Count == 0)
+            {
+                <text>No template has unpublished changes.</text>
+            }
+            else
+            {
+                <text>@N(health.TemplateDrafts.Count) template(s) have a newer draft than what is published.</text>
+                <strong class="govuk-tag govuk-tag--blue">Information</strong>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions">
+            @if (Model.CanOpenTemplates)
+            {
+                <a class="govuk-link" href="/admin/notifications/templates">Email templates</a>
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Suppressed subscribers</dt>
+        <dd class="govuk-summary-list__value">
+            @N(health.Suppressed) address(es) are not being emailed after delivery failures.
+            <strong class="govuk-tag govuk-tag--grey">Information</strong>
+        </dd>
+        <dd class="govuk-summary-list__actions">
+            @if (Model.CanOpenSuppression)
+            {
+                <a class="govuk-link" href="/admin/notifications/suppressions">Suppressions</a>
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Addresses shared by two accounts</dt>
+        <dd class="govuk-summary-list__value">
+            @if (health.SharedAddressCount == 0)
+            {
+                <text>No address is shared by more than one account.</text>
+            }
+            else
+            {
+                <text>@N(health.SharedAddressCount) address(es) are shared by more than one signed-in account:</text>
+                <text>@string.Join(", ", health.SharedAddressesMasked)</text>
+                <strong class="govuk-tag govuk-tag--yellow">Check</strong>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions"></dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Unconfirmed sign-ups</dt>
+        <dd class="govuk-summary-list__value">
+            @if (health.UnconfirmedSignups == 0)
+            {
+                <text>No sign-up is waiting to be confirmed.</text>
+            }
+            else
+            {
+                var oldestHours = health.OldestUnconfirmedSignupUtc is { } oldest
+                    ? (DateTime.UtcNow - oldest).TotalHours : 0;
+                <text>@N(health.UnconfirmedSignups) waiting</text>
+                @if (health.OldestUnconfirmedSignupUtc is not null)
+                {
+                    <text>, oldest @((DateTime.UtcNow - health.OldestUnconfirmedSignupUtc.Value).Days) day(s)</text>
+                }
+                <strong class="govuk-tag @(oldestHours > 48 ? "govuk-tag--yellow" : "govuk-tag--grey")">
+                    @(oldestHours > 48 ? "Check" : "Information")
+                </strong>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions"></dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Stuck sends</dt>
+        <dd class="govuk-summary-list__value">
+            @if (health.StuckSends.Count == 0)
+            {
+                <text>No send is stuck.</text>
+            }
+            else
+            {
+                <text>@N(health.StuckSends.Count) send(s) have been running for over an hour.</text>
+                <strong class="govuk-tag govuk-tag--red">Needs attention</strong>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions"></dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Email sending</dt>
+        <dd class="govuk-summary-list__value">
+            <partial name="_NotifyIdentity" />
+        </dd>
+        <dd class="govuk-summary-list__actions"></dd>
+    </div>
+</dl>
+
+@if (health.Widgets.Count > 0)
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-table__caption--s">Sign-up widgets that need attention</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Page</th>
+                <th scope="col" class="govuk-table__header">List key</th>
+                <th scope="col" class="govuk-table__header">Problem</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var widget in health.Widgets)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        @if (Model.CanOpenPages)
+                        {
+                            <a class="govuk-link" href="/admin/pages/@widget.PageNodeId/edit">@widget.PageTitle</a>
+                        }
+                        else
+                        {
+                            @widget.PageTitle
+                        }
+                    </td>
+                    <td class="govuk-table__cell">@(string.IsNullOrEmpty(widget.ListKey) ? "—" : widget.ListKey)</td>
+                    <td class="govuk-table__cell">
+                        @(widget.Reason switch
+                        {
+                            MisconfiguredWidgetReason.NoListKey => "No list chosen",
+                            MisconfiguredWidgetReason.NoSuchList => "No list with this key",
+                            _ => "List is closed"
+                        })
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@if (health.StuckSends.Count > 0)
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-table__caption--s">Stuck sends</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Subject</th>
+                <th scope="col" class="govuk-table__header">Queued</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Outstanding</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var send in health.StuckSends)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">@send.Subject</td>
+                    <td class="govuk-table__cell">@send.CreatedAtUtc.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@N(send.Outstanding)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h2 class="govuk-heading-l">Last 30 days</h2>
+<div class="govuk-grid-row sa-tiles">
+    <div class="govuk-grid-column-one-quarter">
+        <div class="sa-tile sa-tile--static">
+            <p class="govuk-heading-xl sa-tile__value">@N(tiles.Subscribers)</p>
+            <p class="govuk-body-s sa-tile__label">Subscribers</p>
+            <p class="govuk-body-s sa-tile__hint">People following at least one page or list</p>
+        </div>
+    </div>
+    <div class="govuk-grid-column-one-quarter">
+        <div class="sa-tile sa-tile--static">
+            <p class="govuk-heading-xl sa-tile__value">@N(tiles.PageWatches)</p>
+            <p class="govuk-body-s sa-tile__label">Page watches</p>
+        </div>
+    </div>
+    <div class="govuk-grid-column-one-quarter">
+        <div class="sa-tile sa-tile--static">
+            <p class="govuk-heading-xl sa-tile__value">@N(tiles.ListMemberships)</p>
+            <p class="govuk-body-s sa-tile__label">List memberships</p>
+        </div>
+    </div>
+    <div class="govuk-grid-column-one-quarter">
+        <div class="sa-tile sa-tile--static">
+            <p class="govuk-heading-xl sa-tile__value">@N(tiles.Suppressed)</p>
+            <p class="govuk-body-s sa-tile__label">Suppressed</p>
+            <p class="govuk-body-s sa-tile__hint">Not emailed after delivery failures</p>
+        </div>
+    </div>
+</div>
+<div class="govuk-grid-row sa-tiles">
+    <div class="govuk-grid-column-one-quarter">
+        <div class="sa-tile sa-tile--static">
+            <p class="govuk-heading-xl sa-tile__value">@N(tiles.SendsLast30Days)</p>
+            <p class="govuk-body-s sa-tile__label">Sends</p>
+            @if (tiles.CancelledSendsLast30Days > 0)
+            {
+                <p class="govuk-body-s sa-tile__hint">@N(tiles.CancelledSendsLast30Days) cancelled</p>
+            }
+        </div>
+    </div>
+    <div class="govuk-grid-column-one-quarter">
+        <div class="sa-tile sa-tile--static">
+            <p class="govuk-heading-xl sa-tile__value">@N(tiles.EmailsSentLast30Days)</p>
+            <p class="govuk-body-s sa-tile__label">Emails sent</p>
+        </div>
+    </div>
+    <div class="govuk-grid-column-one-quarter">
+        <div class="sa-tile sa-tile--static">
+            <p class="govuk-heading-xl sa-tile__value">@Pct(tiles.DeliveryLast30Days.RatePercent)</p>
+            <p class="govuk-body-s sa-tile__label">Delivery rate</p>
+            <p class="govuk-body-s sa-tile__hint">
+                @if (tiles.DeliveryLast30Days.Attempted == 0)
+                {
+                    <text>No emails in the last 30 days</text>
+                }
+                else
+                {
+                    <text>@N(tiles.DeliveryLast30Days.Delivered) delivered &middot; @N(tiles.DeliveryLast30Days.Failed) failed &middot; @N(tiles.DeliveryLast30Days.Unknown) unknown</text>
+                }
+            </p>
+        </div>
+    </div>
+    <div class="govuk-grid-column-one-quarter">
+        <div class="sa-tile sa-tile--static">
+            <p class="govuk-heading-xl sa-tile__value">@N(tiles.UnsubscribesLast30Days)</p>
+            <p class="govuk-body-s sa-tile__label">Unsubscribes</p>
+            <p class="govuk-body-s sa-tile__hint">Page watches and list memberships ended</p>
+        </div>
+    </div>
+</div>
+
+<h2 class="govuk-heading-l">Over time</h2>
+<form method="get" action="/admin/notifications/stats" class="sa-filters govuk-!-margin-bottom-6">
+    <div class="govuk-form-group">
+        <fieldset class="govuk-fieldset">
+            <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">Date range</legend>
+            <div class="govuk-radios govuk-radios--inline govuk-radios--small" data-module="govuk-radios">
+                <div class="govuk-radios__item">
+                    <input class="govuk-radios__input" id="range-30d" name="range" type="radio" value="30d" @(window.RangeKey == "30d" ? "checked" : null)>
+                    <label class="govuk-label govuk-radios__label" for="range-30d">Last 30 days</label>
+                </div>
+                <div class="govuk-radios__item">
+                    <input class="govuk-radios__input" id="range-90d" name="range" type="radio" value="90d" @(window.RangeKey == "90d" ? "checked" : null)>
+                    <label class="govuk-label govuk-radios__label" for="range-90d">Last 90 days</label>
+                </div>
+                <div class="govuk-radios__item">
+                    <input class="govuk-radios__input" id="range-12m" name="range" type="radio" value="12m" @(window.RangeKey == "12m" ? "checked" : null)>
+                    <label class="govuk-label govuk-radios__label" for="range-12m">Last 12 months</label>
+                </div>
+                <div class="govuk-radios__item">
+                    <input class="govuk-radios__input" id="range-custom" name="range" type="radio" value="custom" @(window.RangeKey == "custom" ? "checked" : null)>
+                    <label class="govuk-label govuk-radios__label" for="range-custom">Custom range</label>
+                </div>
+            </div>
+        </fieldset>
+    </div>
+    <div class="govuk-form-group">
+        <label class="govuk-label" for="from">From (UTC)</label>
+        <input class="govuk-input govuk-input--width-10" id="from" name="from" type="date"
+               value="@(window.RangeKey == "custom" ? window.FromUtc.ToString("yyyy-MM-dd") : "")">
+    </div>
+    <div class="govuk-form-group">
+        <label class="govuk-label" for="to">To (UTC)</label>
+        <input class="govuk-input govuk-input--width-10" id="to" name="to" type="date"
+               value="@(window.RangeKey == "custom" ? window.ToUtc.AddDays(-1).ToString("yyyy-MM-dd") : "")">
+    </div>
+    <button type="submit" class="govuk-button" data-module="govuk-button">Apply</button>
+    <a class="govuk-link" href="/admin/notifications/stats">Reset to last 90 days</a>
+</form>
+<p class="govuk-body">
+    Showing @window.FromUtc.ToString("d MMM yyyy", CultureInfo.InvariantCulture)
+    to @window.ToUtc.ToString("d MMM yyyy", CultureInfo.InvariantCulture) (UTC),
+    grouped by @window.BucketSize.ToString().ToLowerInvariant().
+</p>
+
+<section class="sa-chart-panel">
+    <h3 class="govuk-heading-m">Active subscriptions</h3>
+    <p class="govuk-hint">Page watches and list memberships at the end of each period.</p>
+    <partial name="~/Views/Shared/Charts/_MultiSeriesChart.cshtml" model="Model.SubscriptionTrendChart" />
+</section>
+
+<section class="sa-chart-panel">
+    <h3 class="govuk-heading-m">Joins and leaves</h3>
+    <p class="govuk-hint">New subscriptions and ended subscriptions in each period. Accounts being combined are not counted as leaving.</p>
+    <partial name="~/Views/Shared/Charts/_MultiSeriesChart.cshtml" model="Model.JoinsLeavesChart" />
+</section>
+
+@{
+    // Passed separately from the <partial> tag helper below: a C# object-initializer indexer
+    // inside a quoted tag-helper attribute confuses the Razor parser (the "[" reads as the start
+    // of a new attribute), so the ViewDataDictionary is built here instead and referenced by name.
+    var emailsSentViewData = new ViewDataDictionary(ViewData) { ["sa-inline-row-cap"] = int.MaxValue };
+}
+<section class="sa-chart-panel">
+    <h3 class="govuk-heading-m">Emails sent over time</h3>
+    <partial name="~/Views/Admin/Search/_SingleSeriesChart.cshtml" model="Model.EmailsSentChart" view-data="emailsSentViewData" />
+</section>
+
+<section class="sa-chart-panel">
+    <h3 class="govuk-heading-m">Delivery outcomes</h3>
+    <p class="govuk-hint">What happened to the emails from sends queued in each period.</p>
+    <partial name="~/Views/Shared/Charts/_MultiSeriesChart.cshtml" model="Model.DeliveryOutcomesChart" />
+</section>
+
+<section class="sa-chart-panel">
+    <h3 class="govuk-heading-m">Unsubscribe rate after each send</h3>
+    <p class="govuk-hint">
+        The share of people emailed who stopped following that page within 72 hours. Sends from the
+        last 72 hours are still counting.
+    </p>
+    <partial name="~/Views/Shared/Charts/_MultiSeriesChart.cshtml" model="Model.UnsubscribeRateChart" />
+    @if (Model.UnsubscribeRateRows.Count > 0)
+    {
+        <table class="govuk-table">
+            <thead class="govuk-table__head">
+                <tr class="govuk-table__row">
+                    <th scope="col" class="govuk-table__header">Sent</th>
+                    <th scope="col" class="govuk-table__header">Subject</th>
+                    <th scope="col" class="govuk-table__header govuk-table__header--numeric">Emailed</th>
+                    <th scope="col" class="govuk-table__header govuk-table__header--numeric">Unsubscribed</th>
+                    <th scope="col" class="govuk-table__header govuk-table__header--numeric">Rate</th>
+                    <th scope="col" class="govuk-table__header"></th>
+                </tr>
+            </thead>
+            <tbody class="govuk-table__body">
+                @foreach (var row in Model.UnsubscribeRateRows)
+                {
+                    <tr class="govuk-table__row">
+                        <td class="govuk-table__cell">@row.CreatedAtUtc.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</td>
+                        <td class="govuk-table__cell">@row.Subject</td>
+                        <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.Recipients)</td>
+                        <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.Unsubscribed)</td>
+                        <td class="govuk-table__cell govuk-table__cell--numeric">@Pct(row.RatePercent)</td>
+                        <td class="govuk-table__cell">
+                            @if (row.WindowOpen)
+                            {
+                                <strong class="govuk-tag govuk-tag--grey">Still counting</strong>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+<h3 class="govuk-heading-m">Most-watched pages</h3>
+@if (Model.MostWatchedPages.Count == 0)
+{
+    <p class="govuk-body">No pages are being watched yet.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Page</th>
+                <th scope="col" class="govuk-table__header">Path</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Watchers</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var row in Model.MostWatchedPages)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        @if (Model.CanOpenPages)
+                        {
+                            <a class="govuk-link" href="/admin/pages/@row.PageNodeId/edit">@row.Title</a>
+                        }
+                        else
+                        {
+                            @row.Title
+                        }
+                        @if (row.IsDeleted)
+                        {
+                            <strong class="govuk-tag govuk-tag--grey">Deleted</strong>
+                        }
+                    </td>
+                    <td class="govuk-table__cell">/@row.Path.TrimStart('/')</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.Watchers)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h3 class="govuk-heading-m">Largest mailing lists</h3>
+@if (Model.LargestLists.Count == 0)
+{
+    <p class="govuk-body">There are no mailing lists yet.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">List</th>
+                <th scope="col" class="govuk-table__header">Status</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Members</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Joined in last 30 days</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var row in Model.LargestLists)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        @if (Model.CanOpenLists)
+                        {
+                            <a class="govuk-link" href="/admin/notifications/lists/@row.Key">@row.Name</a>
+                        }
+                        else
+                        {
+                            @row.Name
+                        }
+                    </td>
+                    <td class="govuk-table__cell">
+                        <strong class="govuk-tag @(row.IsActive ? "govuk-tag--green" : "govuk-tag--grey")">@(row.IsActive ? "Open" : "Closed")</strong>
+                    </td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.Members)</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.JoinedLast30Days)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h3 class="govuk-heading-m">Recent sends</h3>
+@if (Model.RecentSends.Count == 0)
+{
+    <p class="govuk-body">No emails were sent in this period.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">When</th>
+                <th scope="col" class="govuk-table__header">Page</th>
+                <th scope="col" class="govuk-table__header">Subject</th>
+                <th scope="col" class="govuk-table__header">Sent by</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Recipients</th>
+                <th scope="col" class="govuk-table__header">Delivery</th>
+                <th scope="col" class="govuk-table__header">Status</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var row in Model.RecentSends)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">@row.CreatedAtUtc.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</td>
+                    <td class="govuk-table__cell">
+                        @if (row.PageNodeId is { } pageId && Model.CanOpenPages)
+                        {
+                            <a class="govuk-link" href="/admin/pages/@pageId/edit">@(row.PageTitle ?? "—")</a>
+                        }
+                        else
+                        {
+                            @(row.PageTitle ?? "—")
+                        }
+                    </td>
+                    <td class="govuk-table__cell">@row.Subject</td>
+                    <td class="govuk-table__cell">@(row.TriggeredBy ?? "—")</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.Recipients)</td>
+                    <td class="govuk-table__cell">
+                        @N(row.Delivery.Delivered) delivered &middot; @N(row.Delivery.Failed) failed &middot; @N(row.Delivery.Unknown) unknown
+                        @if (row.Pending > 0)
+                        {
+                            <text>&middot; @N(row.Pending) pending</text>
+                        }
+                        @if (row.Skipped > 0)
+                        {
+                            <text>&middot; @N(row.Skipped) skipped</text>
+                        }
+                    </td>
+                    <td class="govuk-table__cell">
+                        @if (row.Cancelled)
+                        {
+                            <strong class="govuk-tag govuk-tag--red">Cancelled</strong>
+                        }
+                        else if (row.Completed)
+                        {
+                            <strong class="govuk-tag govuk-tag--green">Finished</strong>
+                        }
+                        else
+                        {
+                            <strong class="govuk-tag govuk-tag--blue">In progress</strong>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h3 class="govuk-heading-m">Watched pages not updated in 180 days</h3>
+<p class="govuk-hint">Either the page is finished, or the people watching it are waiting for news that is not coming.</p>
+@if (Model.StaleWatchedPages.Count == 0)
+{
+    <p class="govuk-body">Every watched page has been published in the last 180 days.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Page</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Watchers</th>
+                <th scope="col" class="govuk-table__header">Last published</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var row in Model.StaleWatchedPages)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        @if (Model.CanOpenPages)
+                        {
+                            <a class="govuk-link" href="/admin/pages/@row.PageNodeId/edit">@row.Title</a>
+                        }
+                        else
+                        {
+                            @row.Title
+                        }
+                        @if (row.IsDeleted)
+                        {
+                            <strong class="govuk-tag govuk-tag--grey">Deleted</strong>
+                        }
+                    </td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.Watchers)</td>
+                    <td class="govuk-table__cell">
+                        @(row.IsDeleted ? "Deleted" : row.LastPublishedUtc is { } published ? published.ToString("d MMM yyyy", CultureInfo.InvariantCulture) : "Never")
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<script src="~/js/search-analytics.js" asp-append-version="true"></script>

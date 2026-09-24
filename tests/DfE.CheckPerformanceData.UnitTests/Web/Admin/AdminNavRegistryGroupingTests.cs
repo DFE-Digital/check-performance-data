@@ -75,8 +75,8 @@ public sealed class AdminNavRegistryGroupingTests
 		// Danger zone, which this overload registers along with the browser but without the
 		// gated Reset seed data tile — plus the Data egress group and its Start a new egress
 		// tile (AB#294553); plus the Notifications group, its Email templates tile, its
-		// Mailing lists tile and its Email rules tile.
-		Assert.Equal(36, keys.Count);
+		// Mailing lists tile, its Email rules tile and its Statistics tile.
+		Assert.Equal(37, keys.Count);
 		Assert.Equal(keys.Count, keys.Distinct().Count());
 	}
 

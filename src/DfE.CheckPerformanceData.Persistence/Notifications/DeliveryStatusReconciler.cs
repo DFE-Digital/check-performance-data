@@ -191,7 +191,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                     var row = live[message.Id];
                     var applied = await ApplyAsync(
                         row.RecipientId, message.Id, row.Email, row.Attempts, sendId,
-                        message.Status, message.CompletedAtUtc ?? nowUtc, cancellationToken);
+                        message.Status, message.CompletedAtUtc ?? nowUtc, nowUtc, cancellationToken);
 
                     stillLive.Remove(message.Id);
 
@@ -236,7 +236,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     // write can never land without its suppression (or its re-queue) in the same transaction.
     private async Task<ApplyOutcome> ApplyAsync(
         Guid recipientId, string notifyMessageId, string email, int attempts, Guid sendId,
-        string status, DateTime completedAtUtc, CancellationToken cancellationToken) =>
+        string status, DateTime completedAtUtc, DateTime nowUtc, CancellationToken cancellationToken) =>
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault.
@@ -268,7 +268,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                         .ExecuteUpdateAsync(set => set
                             .SetProperty(r => r.Status, "Pending")
                             .SetProperty(r => r.NotifyMessageId, (string?)null)
-                            .SetProperty(r => r.NextAttemptAtUtc, DateTime.UtcNow.Add(delay))
+                            .SetProperty(r => r.NextAttemptAtUtc, nowUtc.Add(delay))
                             .SetProperty(r => r.LastError,
                                 $"Notify reported a technical failure for message {notifyMessageId}; re-queued."),
                             cancellationToken);
@@ -295,7 +295,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             if (status == NotifyDeliveryStatus.PermanentFailure)
             {
                 var didSuppress = await SuppressAddressAsync(
-                    email, SuppressionReasons.PermanentFailure, sendId, cancellationToken);
+                    email, SuppressionReasons.PermanentFailure, sendId, nowUtc, cancellationToken);
                 return didSuppress ? ApplyOutcome.RecordedAndSuppressed : ApplyOutcome.Recorded;
             }
 
@@ -312,7 +312,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 if (await EvaluateConsecutiveTemporaryFailuresAsync(email, cancellationToken))
                 {
                     var didSuppress = await SuppressAddressAsync(
-                        email, SuppressionReasons.RepeatedTemporaryFailure, sendId, cancellationToken);
+                        email, SuppressionReasons.RepeatedTemporaryFailure, sendId, nowUtc, cancellationToken);
                     return didSuppress ? ApplyOutcome.RecordedAndSuppressed : ApplyOutcome.Recorded;
                 }
             }
@@ -324,10 +324,8 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     // a time. Conditional on suppressed_at_utc IS NULL, so a second pass or a second recipient
     // resolving to the same address writes nothing and audits nothing.
     private async Task<bool> SuppressAddressAsync(
-        string email, string reason, Guid sendId, CancellationToken cancellationToken)
+        string email, string reason, Guid sendId, DateTime now, CancellationToken cancellationToken)
     {
-        var now = DateTime.UtcNow;
-
         var suppressedIds = await _dbContext.Database
             .SqlQuery<Guid>($"""
                 UPDATE subscribers SET suppressed_at_utc = {now}, suppression_reason = {reason}

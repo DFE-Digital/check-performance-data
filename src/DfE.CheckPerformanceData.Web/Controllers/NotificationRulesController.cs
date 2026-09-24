@@ -35,10 +35,12 @@ public sealed class NotificationRulesController(
     [HttpGet("/admin/notifications/rules/new")]
     public async Task<IActionResult> Create(CancellationToken cancellationToken)
     {
+        var (options, hasPublished) = await BuildTemplateOptionsAsync(currentKey: null, cancellationToken);
         var model = new NotificationRuleFormModel
         {
             IsEnabled = true,
-            TemplateOptions = await BuildTemplateOptionsAsync(currentKey: null, cancellationToken)
+            TemplateOptions = options,
+            HasPublishedTemplates = hasPublished
         };
         return View("Edit", model);
     }
@@ -51,7 +53,8 @@ public sealed class NotificationRulesController(
         if (!result.Succeeded)
         {
             ApplyErrors(result.Errors);
-            model.TemplateOptions = await BuildTemplateOptionsAsync(model.EmailTemplateKey, cancellationToken);
+            (model.TemplateOptions, model.HasPublishedTemplates) =
+                await BuildTemplateOptionsAsync(model.EmailTemplateKey, cancellationToken);
             return View("Edit", model);
         }
 
@@ -65,6 +68,7 @@ public sealed class NotificationRulesController(
         var rule = await rules.GetAsync(id, cancellationToken);
         if (rule is null) return NotFound();
 
+        var (options, hasPublished) = await BuildTemplateOptionsAsync(rule.EmailTemplateKey, cancellationToken);
         var model = new NotificationRuleFormModel
         {
             Id = rule.Id,
@@ -72,7 +76,8 @@ public sealed class NotificationRulesController(
             ScopePathPrefix = rule.ScopePathPrefix,
             EmailTemplateKey = rule.EmailTemplateKey,
             IsEnabled = rule.IsEnabled,
-            TemplateOptions = await BuildTemplateOptionsAsync(rule.EmailTemplateKey, cancellationToken)
+            TemplateOptions = options,
+            HasPublishedTemplates = hasPublished
         };
         return View("Edit", model);
     }
@@ -88,7 +93,8 @@ public sealed class NotificationRulesController(
         {
             ApplyErrors(result.Errors);
             model.Id = id;
-            model.TemplateOptions = await BuildTemplateOptionsAsync(model.EmailTemplateKey, cancellationToken);
+            (model.TemplateOptions, model.HasPublishedTemplates) =
+                await BuildTemplateOptionsAsync(model.EmailTemplateKey, cancellationToken);
             return View("Edit", model);
         }
 
@@ -156,22 +162,24 @@ public sealed class NotificationRulesController(
     // or edited rule at words nobody would ever receive. When editing a rule whose current
     // template is missing or unpublished, its key is still included (labelled accordingly) so the
     // form round-trips without silently switching to a different template.
-    private async Task<IReadOnlyList<SelectListItem>> BuildTemplateOptionsAsync(
+    private async Task<(IReadOnlyList<SelectListItem> Options, bool HasPublished)> BuildTemplateOptionsAsync(
         string? currentKey, CancellationToken cancellationToken)
     {
         var all = await templates.GetAllAsync(cancellationToken);
         var options = new List<SelectListItem> { new("Select a template", "") };
 
-        options.AddRange(all
+        var published = all
             .Where(t => t.PublishedVersion is not null && t.Trigger == EmailTemplateTriggers.PagePublished)
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(t => new SelectListItem($"{t.Name} (version {t.PublishedVersion})", t.Key)));
+            .Select(t => new SelectListItem($"{t.Name} (version {t.PublishedVersion})", t.Key))
+            .ToList();
+        options.AddRange(published);
 
         if (currentKey is not null && options.All(o => o.Value != currentKey))
         {
             options.Add(new SelectListItem($"{currentKey} — not published", currentKey));
         }
 
-        return options;
+        return (options, published.Count > 0);
     }
 }

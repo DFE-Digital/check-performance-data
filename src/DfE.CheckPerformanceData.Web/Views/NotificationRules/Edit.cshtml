@@ -78,7 +78,7 @@
 
     <div class="govuk-form-group @(templateError is not null ? "govuk-form-group--error" : "")">
         <label class="govuk-label govuk-label--s" for="EmailTemplateKey">Email template</label>
-        @if (Model.TemplateOptions.Count <= 1)
+        @if (!Model.HasPublishedTemplates)
         {
             <div id="EmailTemplateKey-hint" class="govuk-hint">
                 No email templates have been published yet.

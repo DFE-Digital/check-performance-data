@@ -75,7 +75,7 @@ else
                         <p class="govuk-body-s">@rule.Sentence</p>
                         @if (rule.Problem != NotificationRuleProblem.None)
                         {
-                            <p class="govuk-body-s govuk-hint">
+                            <p class="govuk-body-s govuk-!-font-weight-bold">
                                 @switch (rule.Problem)
                                 {
                                     case NotificationRuleProblem.TemplateMissing:

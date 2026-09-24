@@ -122,6 +122,7 @@ public sealed class NotificationRulesControllerTests
         Assert.True(model.IsEnabled);
         Assert.Equal(["", "a-key"], model.TemplateOptions.Select(o => o.Value));
         Assert.Contains(model.TemplateOptions, o => o.Value == "a-key" && o.Text == "A (version 2)");
+        Assert.True(model.HasPublishedTemplates);
     }
 
     [Fact]
@@ -176,6 +177,11 @@ public sealed class NotificationRulesControllerTests
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<NotificationRuleFormModel>(view.Model);
         Assert.Contains(model.TemplateOptions, o => o.Value == "page-changed" && o.Text.Contains("not published"));
+
+        // The carried-over broken option (plus the blank placeholder) makes TemplateOptions.Count
+        // 2, which is not "nothing published yet" — the view must not use the raw count to decide
+        // which hint to show, or a rule stuck on a broken template gets told the wrong story.
+        Assert.False(model.HasPublishedTemplates);
     }
 
     [Fact]

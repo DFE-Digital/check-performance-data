@@ -19,4 +19,11 @@ public sealed class NotificationRuleFormModel
     public string? EmailTemplateKey { get; set; }
     public bool IsEnabled { get; set; }
     public IReadOnlyList<SelectListItem> TemplateOptions { get; set; } = [];
+
+    /// <summary>
+    /// Whether any template is actually published, independent of <see cref="TemplateOptions"/>'s
+    /// count — which also carries the fixed "Select a template" placeholder and, when editing a
+    /// rule whose current template is missing or unpublished, a labelled option for it.
+    /// </summary>
+    public bool HasPublishedTemplates { get; set; }
 }

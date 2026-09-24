@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Web.Analytics;
 using DfE.CheckPerformanceData.Web.Logging;
@@ -59,6 +60,32 @@ public sealed class WebHostCompositionTests
     }
 
     [Fact]
+    public void AddCpdWebHostServices_DevelopmentWithDevToolsEnabled_AllowsTheHashKeyFallback()
+    {
+        using var app = BuildWebHost(devToolsEnabled: true);
+
+        using var scope = app.Services.CreateScope();
+        var environment = scope.ServiceProvider.GetRequiredService<NotificationHostEnvironment>();
+
+        Assert.True(environment.AllowsDevelopmentHashKey);
+    }
+
+    [Fact]
+    public void AddCpdWebHostServices_ReviewWithDevToolsEnabled_DoesNotAllowTheHashKeyFallback()
+    {
+        // Review apps run ASPNETCORE_ENVIRONMENT=Review, so IsDevelopment() is false there even
+        // though review.yml does set Dev:ToolsEnabled=true — the committed fallback key must stay
+        // off regardless of that flag on a host that is not Development.
+        using var app = BuildWebHost(environmentName: "Review", devToolsEnabled: true);
+
+        using var scope = app.Services.CreateScope();
+        var environment = scope.ServiceProvider.GetRequiredService<NotificationHostEnvironment>();
+
+        Assert.False(environment.IsDevelopment);
+        Assert.False(environment.AllowsDevelopmentHashKey);
+    }
+
+    [Fact]
     public void AddCpdWebHostServices_EveryHostedServiceResolves()
     {
         using var app = BuildWebHost();
@@ -85,11 +112,12 @@ public sealed class WebHostCompositionTests
         Assert.Single(hostedServices.OfType<NotifyFakeStartupWarning>());
     }
 
-    private static WebApplication BuildWebHost()
+    private static WebApplication BuildWebHost(
+        string environmentName = "Development", bool? devToolsEnabled = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
-            EnvironmentName = Environments.Development
+            EnvironmentName = environmentName
         });
 
         // Replace every default configuration source (appsettings*.json, environment
@@ -99,7 +127,9 @@ public sealed class WebHostCompositionTests
         // reintroducing the live AzureStorage connection string this test deliberately
         // avoids (see the class comment).
         builder.Configuration.Sources.Clear();
-        builder.Configuration.AddInMemoryCollection(SyntheticConfig());
+        var config = SyntheticConfig();
+        if (devToolsEnabled is { } flag) config[SettingKeys.DevToolsEnabled] = flag ? "true" : "false";
+        builder.Configuration.AddInMemoryCollection(config);
 
         // The same check ASPNETCORE_ENVIRONMENT=Development already turns on for every
         // deployed pod, made explicit and deterministic here rather than relying on the

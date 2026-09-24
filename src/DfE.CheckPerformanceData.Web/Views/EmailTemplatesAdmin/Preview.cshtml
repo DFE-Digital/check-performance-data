@@ -37,8 +37,18 @@
 @if (Model.Preview.LiveAvailable && Model.Preview.NotifyHtml is not null)
 {
     <h2 class="govuk-heading-m">How it will look</h2>
-    <iframe sandbox="" title="Email preview from GOV.UK Notify" srcdoc="@Model.Preview.NotifyHtml"
-            class="app-email-preview" style="width:100%; min-height:30rem; border:1px solid #b1b4b6;"></iframe>
+    @* The GDS tabs component's markup is a list of anchor links to sections beneath it; with no
+       JS to hide anything, the two widths simply stack as ordinary sections one after the other. *@
+    <govuk-tabs>
+        <govuk-tabs-item id="preview-desktop" label="Desktop (680px)">
+            <iframe sandbox="" title="Email preview at 680 pixels wide" srcdoc="@Model.Preview.NotifyHtml"
+                    class="app-email-preview" style="width:680px; max-width:100%; min-height:30rem; border:1px solid #b1b4b6;"></iframe>
+        </govuk-tabs-item>
+        <govuk-tabs-item id="preview-mobile" label="Mobile (360px)">
+            <iframe sandbox="" title="Email preview at 360 pixels wide" srcdoc="@Model.Preview.NotifyHtml"
+                    class="app-email-preview" style="width:360px; max-width:100%; min-height:30rem; border:1px solid #b1b4b6;"></iframe>
+        </govuk-tabs-item>
+    </govuk-tabs>
 }
 else if (Model.Preview.LiveAvailable)
 {

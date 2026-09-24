@@ -45,6 +45,39 @@ public sealed class EmailTemplateViewSourceTests
     }
 
     [Fact]
+    public void ThePreviewOffersDesktopAndMobileWidthTabs_OnlyWhenNotifyReturnedHtml()
+    {
+        var view = ReadView("Preview.cshtml");
+
+        var htmlBranch = Section(view, "if (Model.Preview.LiveAvailable && Model.Preview.NotifyHtml is not null)", "else if (Model.Preview.LiveAvailable)");
+
+        // The GDS tabs component's own markup is a list of anchor links to sections, so with no JS
+        // to hide anything the two widths simply stack as sections one after the other — no
+        // fallback branch is needed for that case.
+        Assert.Contains("<govuk-tabs>", htmlBranch);
+        Assert.Contains("680", htmlBranch);
+        Assert.Contains("360", htmlBranch);
+        Assert.Contains("width:680px", htmlBranch);
+        Assert.Contains("width:360px", htmlBranch);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(htmlBranch, "<iframe").Count);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(htmlBranch, "sandbox=\"\"").Count);
+
+        // Neither the no-HTML nor the unavailable branch offers width tabs — there is no HTML to
+        // show at more than one width in either state.
+        var afterHtmlBranch = view[(view.IndexOf(htmlBranch, StringComparison.Ordinal) + htmlBranch.Length)..];
+        Assert.DoesNotContain("<govuk-tabs>", afterHtmlBranch);
+    }
+
+    private static string Section(string view, string startMarker, string endMarker)
+    {
+        var start = view.IndexOf(startMarker, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"'{startMarker}' not found");
+        var end = view.IndexOf(endMarker, start, StringComparison.Ordinal);
+        Assert.True(end >= 0, $"'{endMarker}' not found after the start marker");
+        return view[start..end];
+    }
+
+    [Fact]
     public void TheCreateFormLinksErrorsToTheirFieldsWithInlineMessages()
     {
         var view = ReadView("New.cshtml");

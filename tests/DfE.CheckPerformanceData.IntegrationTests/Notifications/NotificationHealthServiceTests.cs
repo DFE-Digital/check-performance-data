@@ -1,0 +1,398 @@
+using System.Text.Json.Nodes;
+using DfE.CheckPerformanceData.Application.ContentPages;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+[Collection(nameof(NotificationStatsCollection))]
+public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    public async Task InitializeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.Database.ExecuteSqlRawAsync("""
+            TRUNCATE subscriber_tokens, notification_send_recipients, notification_sends,
+                page_subscriptions, list_subscriptions, mailing_lists, subscribers,
+                email_template_versions, email_templates, "PageNodeVersions", "PageNodes"
+            RESTART IDENTITY CASCADE
+            """);
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    private static NotificationHealthService Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now) =>
+        new(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
+
+    [Fact]
+    public async Task AWidgetPointingAtAMissingList_IsReportedWithItsPage()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        await SubscribeWidgetPageAsync(ctx, "missing-list-key", now);
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        var widget = Assert.Single(report.Widgets);
+        Assert.Equal("missing-list-key", widget.ListKey);
+        Assert.Equal(MisconfiguredWidgetReason.NoSuchList, widget.Reason);
+    }
+
+    [Fact]
+    public async Task AWidgetWithNoListKey_IsReported()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        await SubscribeWidgetPageAsync(ctx, listKey: null, now);
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        var widget = Assert.Single(report.Widgets);
+        Assert.Equal(MisconfiguredWidgetReason.NoListKey, widget.Reason);
+    }
+
+    [Fact]
+    public async Task AWidgetOnAClosedList_IsReportedAsClosed()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = Guid.NewGuid(), Key = "closed-list", Name = "Closed", IsActive = false, CreatedAtUtc = now
+        });
+        await ctx.SaveChangesAsync();
+        await SubscribeWidgetPageAsync(ctx, "closed-list", now);
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        var widget = Assert.Single(report.Widgets);
+        Assert.Equal(MisconfiguredWidgetReason.ListClosed, widget.Reason);
+    }
+
+    [Fact]
+    public async Task AWidgetOnAnOpenList_IsNotReported()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = Guid.NewGuid(), Key = "open-list", Name = "Open", IsActive = true, CreatedAtUtc = now
+        });
+        await ctx.SaveChangesAsync();
+        await SubscribeWidgetPageAsync(ctx, "open-list", now);
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Empty(report.Widgets);
+    }
+
+    [Fact]
+    public async Task APageModeWidget_IsIgnored()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        await WidgetPageAsync(ctx, mode: "page", listKey: "irrelevant", isCurrent: true, now);
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Empty(report.Widgets);
+    }
+
+    [Fact]
+    public async Task ADraftOnlyWidget_IsIgnored()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        await WidgetPageAsync(ctx, mode: "list", listKey: "missing", isCurrent: false, now);
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Empty(report.Widgets);
+    }
+
+    [Fact]
+    public async Task AKeyDifferingOnlyInCase_Matches()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = Guid.NewGuid(), Key = "case-list", Name = "Case", IsActive = true, CreatedAtUtc = now
+        });
+        await ctx.SaveChangesAsync();
+        await SubscribeWidgetPageAsync(ctx, "CASE-LIST", now);
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Empty(report.Widgets);
+    }
+
+    [Fact]
+    public async Task MalformedContent_IsSkipped_NotThrown()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var pageId = Guid.NewGuid();
+        var slug = pageId.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = pageId, Segment = slug, Path = $"health-{slug}", Title = "Malformed",
+            PageType = "content", CreatedDate = now, UpdatedDate = now
+        });
+        ctx.PageNodeVersions.Add(new PageNodeVersion
+        {
+            Id = Guid.NewGuid(), PageNodeId = pageId, VersionId = 1, IsCurrent = true,
+            Content = "{ not valid json subscribe", BodyPlainText = string.Empty,
+            CreatedDate = now, UpdatedDate = now
+        });
+        await ctx.SaveChangesAsync();
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Empty(report.Widgets);
+    }
+
+    [Fact]
+    public async Task TemplatesWithADraftAboveThePublishedVersion_AreListed()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+
+        // v1 published, v2 draft: listed.
+        await TemplateWithVersionsAsync(ctx, "with-draft", now, (1, true), (2, false));
+        // v1 published only: not listed.
+        await TemplateWithVersionsAsync(ctx, "published-only", now, (1, true));
+        // v1 draft only, nothing published: listed with a null published version.
+        await TemplateWithVersionsAsync(ctx, "draft-only", now, (1, false));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Contains(report.TemplateDrafts, t => t.Key == "with-draft" && t.PublishedVersion == 1 && t.DraftVersion == 2);
+        Assert.DoesNotContain(report.TemplateDrafts, t => t.Key == "published-only");
+        Assert.Contains(report.TemplateDrafts, t => t.Key == "draft-only" && t.PublishedVersion == null);
+    }
+
+    [Fact]
+    public async Task SharedAddresses_AreCountedAndMasked()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var email = "alice@x.test";
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = Guid.NewGuid(), UserSub = $"dsi-{Guid.NewGuid():N}", EmailNormalised = email,
+            Origin = "SignedIn", CreatedAtUtc = now
+        });
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = Guid.NewGuid(), UserSub = $"dsi-{Guid.NewGuid():N}", EmailNormalised = email,
+            Origin = "SignedIn", CreatedAtUtc = now
+        });
+        // Anonymous row with the same address is not a pair (no UserSub).
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = Guid.NewGuid(), UserSub = null, EmailNormalised = email,
+            Origin = "Anonymous", CreatedAtUtc = now
+        });
+        await ctx.SaveChangesAsync();
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Equal(1, report.SharedAddressCount);
+        Assert.Contains(RecipientMask.Mask(email), report.SharedAddressesMasked);
+    }
+
+    [Fact]
+    public async Task UnconfirmedSignups_CountLiveTokensAndReportTheOldest()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = Guid.NewGuid();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = subscriberId, UserSub = null, EmailNormalised = $"unconf-{Guid.NewGuid():N}@school.test",
+            Origin = "Anonymous", CreatedAtUtc = now
+        });
+        await ctx.SaveChangesAsync();
+
+        var scope = SubscriberTokenScope.ConfirmAddress.ToString();
+        Token(ctx, subscriberId, scope, now.AddDays(-3)); // live, oldest
+        Token(ctx, subscriberId, scope, now.AddDays(-1)); // live
+        Token(ctx, subscriberId, scope, now.AddDays(-2), usedAtUtc: now); // used
+        Token(ctx, subscriberId, scope, now.AddDays(-2), expiresAtUtc: now.AddDays(-1)); // expired
+        Token(ctx, subscriberId, scope, now.AddDays(-2), revokedAtUtc: now); // revoked
+        await ctx.SaveChangesAsync();
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Equal(2, report.UnconfirmedSignups);
+        Assert.NotNull(report.OldestUnconfirmedSignupUtc);
+        Assert.True(Math.Abs((report.OldestUnconfirmedSignupUtc!.Value - now.AddDays(-3)).TotalSeconds) < 5);
+    }
+
+    [Fact]
+    public async Task StuckSends_AreOlderThanAnHourWithWorkOutstanding()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx, now);
+
+        var stuckId = await SendWithRecipientAsync(ctx, page, now.AddHours(-2), "Pending", null, null); // in
+        await SendWithRecipientAsync(ctx, page, now.AddHours(-2), "Sent", now, DateTime.UtcNow); // complete, out
+        await SendWithRecipientAsync(ctx, page, now.AddMinutes(-30), "Pending", null, null); // too recent, out
+
+        var cancelledSendId = Guid.NewGuid();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = cancelledSendId, Kind = "PageChanged", PageNodeId = page, Subject = "cancelled",
+            CreatedAtUtc = now.AddHours(-2), CancelledAtUtc = now, RecipientCount = 1
+        });
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = cancelledSendId, SubscriberId = await SubscriberAsync(ctx, now),
+            Status = "Pending", CreatedAtUtc = now.AddHours(-2)
+        });
+        await ctx.SaveChangesAsync();
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        var stuckIds = report.StuckSends.Select(s => s.SendId).ToList();
+        Assert.Contains(stuckId, stuckIds);
+        Assert.Single(report.StuckSends);
+    }
+
+    [Fact]
+    public async Task Suppressed_IsCounted()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = Guid.NewGuid(), UserSub = $"dsi-{Guid.NewGuid():N}",
+            EmailNormalised = $"suppressed-{Guid.NewGuid():N}@school.test",
+            Origin = "SignedIn", CreatedAtUtc = now, SuppressedAtUtc = now,
+            SuppressionReason = "permanent-failure"
+        });
+        await ctx.SaveChangesAsync();
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Equal(1, report.Suppressed);
+    }
+
+    // ── Seeding helpers ─────────────────────────────────────────────────────
+
+    private static async Task SubscribeWidgetPageAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, string? listKey, DateTime now) =>
+        await WidgetPageAsync(ctx, "list", listKey, isCurrent: true, now);
+
+    private static async Task WidgetPageAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        string mode, string? listKey, bool isCurrent, DateTime now)
+    {
+        var pageId = Guid.NewGuid();
+        var slug = pageId.ToString("N")[..12];
+        var props = new JsonObject { ["mode"] = mode };
+        if (listKey is not null) props["listKey"] = listKey;
+
+        var tree = new List<ContentNode> { new WidgetNode { Type = "subscribe", Props = props } };
+
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = pageId, Segment = slug, Path = $"health-{slug}", Title = "Health test page",
+            PageType = "content", CreatedDate = now, UpdatedDate = now
+        });
+        ctx.PageNodeVersions.Add(new PageNodeVersion
+        {
+            Id = Guid.NewGuid(), PageNodeId = pageId, VersionId = 1, IsCurrent = isCurrent,
+            Content = ContentPageJson.Serialize(tree), BodyPlainText = string.Empty,
+            CreatedDate = now, UpdatedDate = now
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    private static async Task TemplateWithVersionsAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        string key, DateTime now, params (int VersionId, bool Published)[] versions)
+    {
+        var templateId = Guid.NewGuid();
+        ctx.EmailTemplates.Add(new EmailTemplate
+        {
+            Id = templateId, Key = key, Name = key, CreatedAtUtc = now, UpdatedAtUtc = now
+        });
+        foreach (var (versionId, published) in versions)
+        {
+            ctx.EmailTemplateVersions.Add(new EmailTemplateVersion
+            {
+                Id = Guid.NewGuid(), EmailTemplateId = templateId, VersionId = versionId,
+                IsPublished = published, Subject = "s", Body = "b", CreatedAtUtc = now,
+                PublishedAtUtc = published ? now : null
+            });
+        }
+        await ctx.SaveChangesAsync();
+    }
+
+    private static void Token(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, Guid subscriberId, string scope,
+        DateTime createdAt, DateTime? usedAtUtc = null, DateTime? revokedAtUtc = null, DateTime? expiresAtUtc = null)
+    {
+        ctx.SubscriberTokens.Add(new SubscriberToken
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, TokenHash = Guid.NewGuid().ToString("N"),
+            Scope = scope, CreatedAtUtc = createdAt, UsedAtUtc = usedAtUtc, RevokedAtUtc = revokedAtUtc,
+            ExpiresAtUtc = expiresAtUtc ?? createdAt.AddDays(7)
+        });
+    }
+
+    private static async Task<Guid> PageAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now)
+    {
+        var id = Guid.NewGuid();
+        var slug = id.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = id, Segment = slug, Path = $"health-{slug}", Title = "Health send page",
+            PageType = "content", CreatedDate = now, UpdatedDate = now
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private static async Task<Guid> SubscriberAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now)
+    {
+        var id = Guid.NewGuid();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = $"health-{id:N}@school.test",
+            Origin = "SignedIn", CreatedAtUtc = now
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private static async Task<Guid> SendWithRecipientAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, Guid pageId, DateTime createdAt,
+        string status, DateTime? completedAt, DateTime? sentAt)
+    {
+        var sendId = Guid.NewGuid();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", PageNodeId = pageId, Subject = "s",
+            CreatedAtUtc = createdAt, RecipientCount = 1, CompletedAtUtc = completedAt
+        });
+        var subscriberId = await SubscriberAsync(ctx, createdAt);
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+            Status = status, CreatedAtUtc = createdAt, SentAtUtc = sentAt
+        });
+        await ctx.SaveChangesAsync();
+        return sendId;
+    }
+}

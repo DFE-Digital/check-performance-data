@@ -94,7 +94,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
                 // MergeIntoAsync saves on its own, but only when there is one to call; the ordinary,
                 // single-row claim above has nothing else to run, so it must save for itself here.
                 foreach (var extra in byAddress.Skip(1))
-                    await MergeIntoAsync(extra, claimed, cancellationToken);
+                    await MergeIntoAsync(extra, claimed, identity.UserSub, cancellationToken);
 
                 await _dbContext.SaveChangesAsync(cancellationToken);
                 return;
@@ -108,7 +108,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             foreach (var orphan in byAddress)
             {
                 if (orphan.Id == mine.Id) continue;
-                await MergeIntoAsync(orphan, mine, cancellationToken);
+                await MergeIntoAsync(orphan, mine, identity.UserSub, cancellationToken);
                 outcome = ReconcileOutcome.Merged;
             }
 
@@ -179,7 +179,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
 
     // Moves everything off the absorbed row and deletes it.
     private async Task MergeIntoAsync(
-        Subscriber absorbed, Subscriber survivor, CancellationToken cancellationToken)
+        Subscriber absorbed, Subscriber survivor, string? actorUserSub, CancellationToken cancellationToken)
     {
         // The absorbed row's duplicate subscriptions are about to be deleted below. That is one
         // person becoming one row, not anybody leaving, so the subscription ledger's triggers must
@@ -238,11 +238,25 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             token.SubscriberId = survivor.Id;
 
         // Suppression is kept if either side had it. Someone whose address hard-bounced must not
-        // become mailable again by signing in.
+        // become mailable again by signing in. Audited explicitly — this can run straight after
+        // Refresh lifted the survivor's own suppression in the same transaction (its old address
+        // wasn't known-bad, but the address it just moved to is), and without an audit of its own
+        // here the trail would end on that lift, wrongly implying the row is mailable again.
         if (absorbed.SuppressedAtUtc is not null && survivor.SuppressedAtUtc is null)
         {
             survivor.SuppressedAtUtc = absorbed.SuppressedAtUtc;
             survivor.SuppressionReason = absorbed.SuppressionReason;
+
+            _dbContext.AuditEntries.Add(new AuditEntry
+            {
+                EntityType = "Subscriber",
+                EntityId = survivor.Id.ToString(),
+                Action = "Suppress",
+                NewValues = JsonSerializer.Serialize(
+                    new { reason = survivor.SuppressionReason, mergedFromSubscriberId = absorbed.Id }),
+                Timestamp = DateTime.UtcNow,
+                UserId = actorUserSub
+            });
         }
 
         // The later boundary wins, whichever side it came from — it is the more recent evidence

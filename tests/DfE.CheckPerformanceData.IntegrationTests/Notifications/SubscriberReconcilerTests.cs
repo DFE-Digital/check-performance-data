@@ -140,6 +140,51 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal("HardBounce", row.SuppressionReason);
     }
 
+    [Fact]
+    public async Task Reconcile_WhenTheNewAddressIsAlsoKnownBad_TheMergeReSuppressesWithItsOwnAudit()
+    {
+        // The signed-in row is suppressed on its old address. The sign-in reports the new address,
+        // which an anonymous row already holds — and that anonymous row is itself suppressed. The
+        // clear (evidence the new address is fine) and the merge (evidence it is not) land in the
+        // same transaction; the audit trail must show both, not end on a bare "lifted" that is no
+        // longer true by the time the transaction commits.
+        var id = Guid.NewGuid();
+        var oldEmail = $"old-{Guid.NewGuid():N}@school.test";
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = _sub, EmailNormalised = oldEmail, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "HardBounce"
+            });
+            await seed.SaveChangesAsync();
+        }
+        await AnonymousAsync(suppressed: true);
+
+        await using var ctx = fixture.CreateContext();
+        var outcome = await Sut(ctx).ReconcileAsync(Identity());
+        Assert.Equal(ReconcileOutcome.Merged, outcome);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.Subscribers.SingleAsync(s => s.Id == id);
+        Assert.Equal(_email, row.EmailNormalised);
+        Assert.NotNull(row.SuppressedAtUtc);
+
+        // Refresh also touches unrelated fields (display name, organisation), which draws the
+        // context's own blanket per-entity "Update" audit alongside the two below — irrelevant
+        // here, so the two suppression-specific actions are what this asserts against, not
+        // "whichever audit row has the latest timestamp" (several of these share one transaction's
+        // clock reading and are not reliably orderable against each other).
+        var audits = await verify.AuditEntries
+            .Where(a => a.EntityType == "Subscriber" && a.EntityId == id.ToString()
+                     && (a.Action == "Unsuppress" || a.Action == "Suppress"))
+            .ToListAsync();
+        Assert.Contains(audits, a => a.Action == "Unsuppress");
+        var suppress = Assert.Single(audits, a => a.Action == "Suppress");
+        Assert.DoesNotContain('@', suppress.NewValues ?? string.Empty);
+    }
+
     private async Task<Guid> JoinListAsync(Guid subscriberId)
     {
         var listId = Guid.NewGuid();

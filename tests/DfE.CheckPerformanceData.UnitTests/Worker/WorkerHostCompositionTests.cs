@@ -1,6 +1,10 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Infrastructure.Notify;
+using DfE.CheckPerformanceData.Infrastructure.RulesEngine;
 using DfE.CheckPerformanceData.RulesEngineWorker;
+using DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
+using DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -48,6 +52,23 @@ public sealed class WorkerHostCompositionTests
         var hostedServices = provider.GetServices<IHostedService>().ToList();
 
         Assert.NotEmpty(hostedServices);
+
+        // Pinned by type rather than count, so a registration silently dropped, duplicated or
+        // renamed during a merge fails here instead of leaving the outbox, a retention job or the
+        // rules provider quietly un-hosted. Assert.Contains rather than exact set equality, so a
+        // registration the framework itself adds doesn't break this.
+        Assert.Contains(hostedServices, s => s is RulesConsumer);
+        Assert.Contains(hostedServices, s => s is ZendeskConsumer);
+        Assert.Contains(hostedServices, s => s is DlqRetentionJob);
+        Assert.Contains(hostedServices, s => s is MetricsRetentionJob);
+        Assert.Contains(hostedServices, s => s is SearchAnalyticsRetentionJob);
+        Assert.Contains(hostedServices, s => s is ContentStagingSessionRetentionJob);
+        Assert.Contains(hostedServices, s => s is NotificationOutboxJob);
+        Assert.Contains(hostedServices, s => s is RulesConfigSeeder);
+        Assert.Contains(hostedServices, s => s is BlobRulesProvider);
+        // Only present because the synthetic config below sets Notify:UseFake=true, matching every
+        // local and test environment default.
+        Assert.Contains(hostedServices, s => s is NotifyFakeStartupWarning);
     }
 
     private static ServiceProvider BuildWorkerServices()

@@ -1,5 +1,10 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Infrastructure.Notify;
+using DfE.CheckPerformanceData.Web.Analytics;
+using DfE.CheckPerformanceData.Web.Logging;
+using DfE.CheckPerformanceData.Web.Notify;
+using DfE.CheckPerformanceData.Web.Seeding;
 using DfE.CheckPerformanceData.Web.Startup;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,6 +50,21 @@ public sealed class WebHostCompositionTests
         var hostedServices = app.Services.GetServices<IHostedService>().ToList();
 
         Assert.NotEmpty(hostedServices);
+
+        // Pinned by type rather than count, so a hosted-service registration silently dropped,
+        // duplicated or renamed during a merge fails here instead of the search event writer, the
+        // app-log writer or the qualification-reference seeder quietly going un-hosted.
+        // Assert.Contains rather than exact set equality, so a registration the framework itself
+        // adds doesn't break this. ZendeskCredentialWarning and the rules-provider jobs are not
+        // asserted: the synthetic config steers the former away (see the class comment) and the
+        // latter is worker-only.
+        Assert.Contains(hostedServices, s => s is NotificationBackgroundService);
+        Assert.Contains(hostedServices, s => s is SearchEventWriter);
+        Assert.Contains(hostedServices, s => s is QualificationReferenceSeedingService);
+        Assert.Contains(hostedServices, s => s is DatabaseLogWriter);
+        // Only present because the synthetic config below sets Notify:UseFake=true, matching every
+        // local and test environment default.
+        Assert.Contains(hostedServices, s => s is NotifyFakeStartupWarning);
     }
 
     private static WebApplication BuildWebHost()

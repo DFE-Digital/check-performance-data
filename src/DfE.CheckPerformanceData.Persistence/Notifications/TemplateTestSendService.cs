@@ -171,15 +171,9 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
             masked = RecipientMask.Mask(normalised);
         }
 
-        var limited = await CheckLimitsAsync(sender.UserId, isSelf, hash, normalised, cancellationToken);
-        if (limited is not null)
-        {
-            _logger.LogWarning(
-                "Test send refused by the {Limit} limit for user {UserId} on template {TemplateKey}",
-                limited.Limit, sender.UserId, row.EmailTemplate.Key);
-            return limited with { MaskedRecipient = masked };
-        }
-
+        // Rendered — and its link guard checked — before the limits are touched: a misconfigured
+        // link address would otherwise reject every attempt while still spending the caller's
+        // hourly, daily, destination and environment slots on sends that were never going to happen.
         var sampleValues = EmailTemplateCatalogue.SampleValues(row.EmailTemplate.Trigger, _notifySettings.LinkBaseUrl);
         var rendered = await _templates.RenderVersionAsync(templateId, versionId, sampleValues, cancellationToken);
         if (rendered is null) return new TemplateTestSendResult { Status = TemplateTestSendStatus.NoSuchVersion };
@@ -191,6 +185,15 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
                 "link outside the configured service address ({Placeholders}).",
                 row.EmailTemplate.Key, string.Join(", ", rendered.RejectedLinks));
             return new TemplateTestSendResult { Status = TemplateTestSendStatus.LinkRejected, MaskedRecipient = masked };
+        }
+
+        var limited = await CheckLimitsAsync(sender.UserId, isSelf, hash, normalised, cancellationToken);
+        if (limited is not null)
+        {
+            _logger.LogWarning(
+                "Test send refused by the {Limit} limit for user {UserId} on template {TemplateKey}",
+                limited.Limit, sender.UserId, row.EmailTemplate.Key);
+            return limited with { MaskedRecipient = masked };
         }
 
         var label = _identity.IsFake || _identity.ServiceLabel == NotifyIdentity.UnlabelledRealLabel

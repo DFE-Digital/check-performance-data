@@ -251,6 +251,43 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         Assert.Equal(TemplateTestSendStatus.Sent, self.Status);
     }
 
+    // ── Link guard runs before the limits ───────────────────────────────
+
+    [Fact]
+    public async Task Send_WhenALinkIsRejected_ReturnsLinkRejected_AndConsumesNoSlot()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sender = Sender();
+        var abuse = new NotificationAbuseSettings { TestSendsPerUserPerWindow = 20, TestSendsPerUserPerDay = 1000 };
+        var environment = new NotificationHostEnvironment($"env-{Guid.NewGuid():N}", false);
+
+        var rejectingTemplates = Substitute.For<IEmailTemplateService>();
+        rejectingTemplates
+            .RenderVersionAsync(_templateId, 2, Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "Subject", Body = "Body", RejectedLinks = ["PageUrl"] });
+        var hasher = new HmacRecipientHasher(
+            Options.Create(new NotificationAbuseSettings { RecipientHashKey = "test-key" }),
+            environment, NullLogger<HmacRecipientHasher>.Instance);
+        var rejectingSut = new TemplateTestSendService(
+            ctx, rejectingTemplates, _mailer, new PostgresRateLimiter(ctx), hasher,
+            Options.Create(abuse), NotifySettingsOptions,
+            new NotifyIdentity(IsFake: false, ServiceLabel: "Test service"), environment,
+            TimeProvider.System, NullLogger<TemplateTestSendService>.Instance);
+
+        var rejected = await rejectingSut.SendToSelfAsync(_templateId, 2, sender);
+
+        Assert.Equal(TemplateTestSendStatus.LinkRejected, rejected.Status);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default);
+
+        // No slot consumed: the same sender can still exhaust the real hourly limit afterwards.
+        var realSut = Sut(ctx, abuse: abuse, environment: environment);
+        for (var i = 0; i < 20; i++)
+        {
+            var result = await realSut.SendToSelfAsync(_templateId, 2, sender);
+            Assert.Equal(TemplateTestSendStatus.Sent, result.Status);
+        }
+    }
+
     // ── Per-user hourly limit ───────────────────────────────────────────
 
     [Fact]

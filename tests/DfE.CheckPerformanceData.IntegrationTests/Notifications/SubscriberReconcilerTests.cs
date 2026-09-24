@@ -309,4 +309,31 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal("9331111", row2.OrganisationLaestab);
         Assert.Equal("28", row2.OrganisationTypeId);
     }
+
+    [Fact]
+    public async Task SignIn_WithABlankUrnOrTypeClaim_KeepsTheOldValue()
+    {
+        var id = await SignedInAsync();
+        await using (var seed = fixture.CreateContext())
+        {
+            var row = await seed.Subscribers.SingleAsync(s => s.Id == id);
+            row.OrganisationUrn = "100000";
+            row.OrganisationTypeId = "11";
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        // DfE Sign-in always sends an organisation_urn claim, even for a trust or LA organisation
+        // that has none — it arrives as an empty string, not a missing claim. Treating "" the same
+        // as a real value would overwrite a URN the subscriber joined with on their very next
+        // sign-in from such an organisation.
+        await Sut(ctx).ReconcileAsync(Identity() with
+        {
+            OrganisationUrn = string.Empty, OrganisationTypeId = string.Empty
+        });
+
+        var row2 = await ctx.Subscribers.SingleAsync(s => s.Id == id);
+        Assert.Equal("100000", row2.OrganisationUrn);
+        Assert.Equal("11", row2.OrganisationTypeId);
+    }
 }

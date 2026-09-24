@@ -119,9 +119,9 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         subscriber.DisplayName = identity.DisplayName ?? subscriber.DisplayName;
         subscriber.OrganisationName = identity.OrganisationName ?? subscriber.OrganisationName;
         subscriber.Ukprn = identity.Ukprn ?? subscriber.Ukprn;
-        subscriber.OrganisationUrn = identity.OrganisationUrn ?? subscriber.OrganisationUrn;
+        subscriber.OrganisationUrn = Blank(identity.OrganisationUrn) ?? subscriber.OrganisationUrn;
         subscriber.OrganisationLaestab = NormaliseLaestab(identity.OrganisationLaestab) ?? subscriber.OrganisationLaestab;
-        subscriber.OrganisationTypeId = identity.OrganisationTypeId ?? subscriber.OrganisationTypeId;
+        subscriber.OrganisationTypeId = Blank(identity.OrganisationTypeId) ?? subscriber.OrganisationTypeId;
         subscriber.LastSeenAtUtc = DateTime.UtcNow;
 
         // Signing in proves the address as well as any confirmation click would, so a row that was
@@ -205,4 +205,10 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         var digits = LaestabNormaliser.Normalise(laestab);
         return digits.Length == 0 ? null : digits;
     }
+
+    // DfE Sign-in always sends organisation_urn and organisation_type claims, even for an
+    // organisation that has neither — as an empty string, not a missing claim. Without this, an
+    // empty claim would satisfy the "?? existing" fallback above and overwrite a real value the
+    // subscriber already had.
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using CsvHelper;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -37,8 +40,10 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         return id.Value;
     }
 
-    private async Task AddMemberAsync(
-        Guid listId, string? organisation = "Test School", bool confirmed = true, bool suppressed = false)
+    private async Task<Guid> AddMemberAsync(
+        Guid listId, string? organisation = "Test School", bool confirmed = true, bool suppressed = false,
+        string? laestab = null, string? typeId = null, string? urn = null,
+        DateTime? joinedAtUtc = null, DateTime? lastSeenAtUtc = null)
     {
         var id = Guid.NewGuid();
         _subscriberIds.Add(id);
@@ -47,15 +52,19 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         {
             Id = id, EmailNormalised = $"{id:N}@school.test", Origin = "Anonymous",
             OrganisationName = organisation,
+            OrganisationLaestab = laestab, OrganisationTypeId = typeId, OrganisationUrn = urn,
             ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
             SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
-            CreatedAtUtc = DateTime.UtcNow
+            CreatedAtUtc = DateTime.UtcNow,
+            LastSeenAtUtc = lastSeenAtUtc
         });
         ctx.ListSubscriptions.Add(new ListSubscription
         {
-            Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow
+            Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId,
+            CreatedAtUtc = joinedAtUtc ?? DateTime.UtcNow
         });
         await ctx.SaveChangesAsync();
+        return id;
     }
 
     // ── Management ──────────────────────────────────────────────────────────
@@ -184,7 +193,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         await using var ctx = fixture.CreateContext();
 
         var csv = Encoding.UTF8.GetString(
-            await Sut(ctx).ExportCsvAsync(listId, new MailingListMemberFilter { OnlyMailable = false }));
+            await Sut(ctx).ExportCsvAsync(listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All }));
 
         Assert.Equal(3, csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length);
     }
@@ -213,5 +222,319 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
             listId, new MailingListMemberFilter { Search = "barnet" });
 
         Assert.Equal("Barnet High", Assert.Single(members).OrganisationName);
+    }
+
+    // ── Totals and recent joiners ───────────────────────────────────────────
+
+    [Fact]
+    public async Task IndexTotal_EqualsTheListSubscriptionRowCount()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId);
+        await AddMemberAsync(listId, confirmed: false);
+        await AddMemberAsync(listId, suppressed: true);
+        await using var ctx = fixture.CreateContext();
+
+        var summary = await Sut(ctx).GetAsync(listId);
+
+        Assert.Equal(3, summary!.TotalMembers);
+        Assert.Equal(3, await ctx.ListSubscriptions.CountAsync(s => s.MailingListId == listId));
+    }
+
+    [Fact]
+    public async Task IndexCountsRecentJoiners()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow.AddDays(-2));
+        await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow.AddDays(-20));
+        await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow.AddDays(-60));
+        await using var ctx = fixture.CreateContext();
+
+        var summary = await Sut(ctx).GetAsync(listId);
+
+        Assert.Equal(1, summary!.JoinedLast7Days);
+        Assert.Equal(2, summary.JoinedLast30Days);
+    }
+
+    // ── Lookup ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetByKey_FindsTheList_CaseInsensitively_AndIsNullForAnUnknownKey()
+    {
+        var listId = await NewListAsync();
+        await using var ctx = fixture.CreateContext();
+        var key = (await Sut(ctx).GetAsync(listId))!.Key;
+
+        var found = await Sut(ctx).GetByKeyAsync(key.ToUpperInvariant());
+
+        Assert.Equal(listId, found!.Id);
+        Assert.Null(await Sut(ctx).GetByKeyAsync("no-such-list"));
+    }
+
+    [Fact]
+    public async Task CreatingAList_WithTheReservedKeyNew_IsRefused()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).CreateAsync("new", "New list", null, "admin"));
+    }
+
+    // ── Filtering ───────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(MailingListMemberStatus.Mailable, 1)]
+    [InlineData(MailingListMemberStatus.All, 3)]
+    [InlineData(MailingListMemberStatus.Unconfirmed, 1)]
+    [InlineData(MailingListMemberStatus.Suppressed, 1)]
+    public async Task Filter_Status_Mailable_All_Unconfirmed_Suppressed(
+        MailingListMemberStatus status, int expectedCount)
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId);
+        await AddMemberAsync(listId, confirmed: false);
+        await AddMemberAsync(listId, suppressed: true);
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter { Status = status });
+
+        Assert.Equal(expectedCount, members.Count);
+    }
+
+    [Fact]
+    public async Task Filter_JoinedBetween_IncludesBothBoundaryDays()
+    {
+        var listId = await NewListAsync();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow.AddDays(-10));
+        await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow.AddDays(-5));
+        await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow.AddDays(-1));
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter
+        {
+            Status = MailingListMemberStatus.All,
+            JoinedFrom = today.AddDays(-5),
+            JoinedTo = today.AddDays(-1)
+        });
+
+        Assert.Equal(2, members.Count);
+    }
+
+    [Fact]
+    public async Task Filter_LocalAuthority_MatchesTheLaestabPrefix()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, laestab: "9334070");
+        await AddMemberAsync(listId, laestab: "9331234");
+        await AddMemberAsync(listId, laestab: "2011234");
+        await AddMemberAsync(listId, laestab: null);
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter
+        {
+            Status = MailingListMemberStatus.All, LocalAuthority = "933"
+        });
+
+        Assert.Equal(2, members.Count);
+    }
+
+    [Fact]
+    public async Task Filter_OrganisationType_MatchesExactly()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, typeId: "11");
+        await AddMemberAsync(listId, typeId: "28");
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter
+        {
+            Status = MailingListMemberStatus.All, OrganisationTypeId = "11"
+        });
+
+        Assert.Equal("11", Assert.Single(members).OrganisationTypeId);
+    }
+
+    [Fact]
+    public async Task Filter_SeenWithinDays_ExcludesStaleAndNeverSeen()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, lastSeenAtUtc: DateTime.UtcNow.AddDays(-3));
+        await AddMemberAsync(listId, lastSeenAtUtc: DateTime.UtcNow.AddDays(-60));
+        await AddMemberAsync(listId, lastSeenAtUtc: null);
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter
+        {
+            Status = MailingListMemberStatus.All, SeenWithinDays = 30
+        });
+
+        Assert.Single(members);
+    }
+
+    [Fact]
+    public async Task Filters_ComposeAsAnd()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, laestab: "9334070", typeId: "11");
+        await AddMemberAsync(listId, laestab: "9334070", typeId: "28");
+        await AddMemberAsync(listId, laestab: "2011234", typeId: "11");
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter
+        {
+            Status = MailingListMemberStatus.All, LocalAuthority = "933", OrganisationTypeId = "11"
+        });
+
+        Assert.Single(members);
+    }
+
+    [Fact]
+    public async Task Members_AreOrderedNewestJoinerFirst_WithAStableTieBreak()
+    {
+        var listId = await NewListAsync();
+        var same = DateTime.UtcNow.AddDays(-1);
+        var idA = await AddMemberAsync(listId, joinedAtUtc: same);
+        var idB = await AddMemberAsync(listId, joinedAtUtc: same);
+        await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var first = await sut.GetMembersAsync(listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All });
+        var second = await sut.GetMembersAsync(listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All });
+
+        var expectedTieOrder = new[] { idA, idB }.OrderBy(id => id).ToList();
+        var actualTieOrder = first.Skip(1).Select(m => m.Email).ToList();
+        Assert.Equal(
+            expectedTieOrder.Select(id => $"{id:N}@school.test"),
+            actualTieOrder);
+        Assert.Equal(first.Select(m => m.Email), second.Select(m => m.Email));
+    }
+
+    [Fact]
+    public async Task Page_ReturnsTheRequestedSliceAndTheTotal()
+    {
+        var listId = await NewListAsync();
+        for (var i = 0; i < 5; i++)
+        {
+            await AddMemberAsync(listId, joinedAtUtc: DateTime.UtcNow.AddMinutes(-i));
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).GetMembersPageAsync(
+            listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All }, page: 3, pageSize: 2);
+
+        Assert.Single(page.Members);
+        Assert.Equal(5, page.Total);
+    }
+
+    [Fact]
+    public async Task FilteredExport_ProducesExactlyTheScreenRows_InTheSameOrder()
+    {
+        var listId = await NewListAsync();
+        for (var i = 0; i < 7; i++)
+        {
+            var la = i % 2 == 0 ? "9330000" : "2010000";
+            await AddMemberAsync(listId, laestab: la, joinedAtUtc: DateTime.UtcNow.AddMinutes(-i));
+        }
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var filter = new MailingListMemberFilter { Status = MailingListMemberStatus.All, LocalAuthority = "933" };
+
+        var screenEmails = new List<string>();
+        for (var page = 1; ; page++)
+        {
+            var result = await sut.GetMembersPageAsync(listId, filter, page, pageSize: 2);
+            if (result.Members.Count == 0) break;
+            screenEmails.AddRange(result.Members.Select(m => m.Email));
+            if (screenEmails.Count >= result.Total) break;
+        }
+
+        var csv = Encoding.UTF8.GetString(await sut.ExportCsvAsync(listId, filter));
+        using var reader = new StringReader(csv);
+        using var csvReader = new CsvReader(reader, CultureInfo.InvariantCulture);
+        await csvReader.ReadAsync();
+        csvReader.ReadHeader();
+        var exportEmails = new List<string>();
+        while (await csvReader.ReadAsync())
+        {
+            exportEmails.Add(csvReader.GetField(0)!);
+        }
+
+        Assert.Equal(4, screenEmails.Count);
+        Assert.Equal(screenEmails, exportEmails);
+    }
+
+    [Fact]
+    public async Task FilterOptions_ListDistinctTypesAndLocalAuthorities_OnThisListOnly()
+    {
+        var listId = await NewListAsync();
+        var otherListId = await NewListAsync();
+        await AddMemberAsync(listId, laestab: "9334070", typeId: "11");
+        await AddMemberAsync(listId, laestab: "9331234", typeId: "11");
+        await AddMemberAsync(otherListId, laestab: "9999999", typeId: "99");
+        await using var ctx = fixture.CreateContext();
+
+        var options = await Sut(ctx).GetFilterOptionsAsync(listId);
+
+        Assert.Equal(["11"], options.OrganisationTypeIds);
+        Assert.Equal(["933"], options.LocalAuthorities);
+    }
+
+    // ── Export audit ────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task RecordExport_WritesAnAuditEntryWithTheKeyFiltersAndRowCount()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, laestab: "9334070");
+        await AddMemberAsync(listId, laestab: "9331234");
+        await using var ctx = fixture.CreateContext();
+        var filter = new MailingListMemberFilter { Status = MailingListMemberStatus.All, LocalAuthority = "933" };
+
+        var count = await Sut(ctx).RecordExportAsync(listId, filter, "admin-sub");
+
+        Assert.Equal(2, count);
+        var entry = await ctx.AuditEntries
+            .Where(a => a.EntityType == "MailingList" && a.Action == "MailingListExport")
+            .OrderByDescending(a => a.Id)
+            .FirstAsync();
+        Assert.Equal(listId.ToString(), entry.EntityId);
+        Assert.Equal("admin-sub", entry.UserId);
+
+        using var doc = JsonDocument.Parse(entry.NewValues!);
+        Assert.Equal(2, doc.RootElement.GetProperty("rowCount").GetInt32());
+        Assert.Equal("933", doc.RootElement.GetProperty("filters").GetProperty("localAuthority").GetString());
+        Assert.Equal("All", doc.RootElement.GetProperty("filters").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task RecordExport_PutsNoMemberAddressInTheAuditPayload()
+    {
+        var listId = await NewListAsync();
+        var subscriberId = await AddMemberAsync(listId);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).RecordExportAsync(listId, new MailingListMemberFilter(), "admin-sub");
+
+        var entry = await ctx.AuditEntries
+            .Where(a => a.EntityType == "MailingList" && a.Action == "MailingListExport")
+            .OrderByDescending(a => a.Id)
+            .FirstAsync();
+        Assert.DoesNotContain($"{subscriberId:N}@school.test", entry.NewValues);
+    }
+
+    [Fact]
+    public async Task ClosingAList_IsAuditedWithWhoDidIt()
+    {
+        var listId = await NewListAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).SetActiveAsync(listId, isActive: false, "admin-sub");
+
+        var entry = await ctx.AuditEntries
+            .Where(a => a.EntityType == "MailingList" && a.EntityId == listId.ToString() && a.Action == "Update")
+            .OrderByDescending(a => a.Id)
+            .FirstAsync();
+        Assert.Contains("IsActive", entry.ChangedColumns);
     }
 }

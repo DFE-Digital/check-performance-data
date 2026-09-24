@@ -14,6 +14,12 @@ public sealed record MailingListSummary
 
     /// <summary>Members whose address has never been confirmed, so nothing may email them.</summary>
     public required int UnconfirmedMembers { get; init; }
+
+    /// <summary>Every row on the list, whatever its status. The figure a member count must equal.</summary>
+    public required int TotalMembers { get; init; }
+
+    public required int JoinedLast7Days { get; init; }
+    public required int JoinedLast30Days { get; init; }
     public required DateTime CreatedAtUtc { get; init; }
 }
 
@@ -24,19 +30,68 @@ public sealed record MailingListMember
     public string? DisplayName { get; init; }
     public string? OrganisationName { get; init; }
     public string? Ukprn { get; init; }
+    public string? OrganisationUrn { get; init; }
+    public string? Laestab { get; init; }
+    public string? OrganisationTypeId { get; init; }
     public required DateTime JoinedAtUtc { get; init; }
+    public DateTime? LastSeenAtUtc { get; init; }
     public required bool Confirmed { get; init; }
     public required bool Suppressed { get; init; }
 }
 
-/// <summary>Narrows a membership listing or export.</summary>
+/// <summary>Which members a filter selects. Replaces a bare "mailable only" toggle so the same
+/// question ("who is on this list?") can be asked with the answer either narrowed to a sending
+/// audience or widened to everyone the row count on the index promises.</summary>
+public enum MailingListMemberStatus
+{
+    /// <summary>Confirmed and not suppressed — the audience a sending tool could actually use.</summary>
+    Mailable,
+
+    /// <summary>Every row, whatever its state.</summary>
+    All,
+    Unconfirmed,
+    Suppressed
+}
+
+/// <summary>Narrows a membership listing or export. Screen and export share this type, and both
+/// build their query the same way, so the two can never disagree about which rows a filter means.</summary>
 public sealed record MailingListMemberFilter
 {
-    /// <summary>Exclude unconfirmed and suppressed rows. What an export for sending wants.</summary>
-    public bool OnlyMailable { get; init; } = true;
+    public MailingListMemberStatus Status { get; init; } = MailingListMemberStatus.Mailable;
 
     /// <summary>Case-insensitive match against organisation name or address.</summary>
     public string? Search { get; init; }
+
+    /// <summary>Inclusive UTC day. Compared against when the row joined the list.</summary>
+    public DateOnly? JoinedFrom { get; init; }
+
+    /// <summary>Inclusive UTC day.</summary>
+    public DateOnly? JoinedTo { get; init; }
+
+    /// <summary>Exact match against the GIAS establishment type code.</summary>
+    public string? OrganisationTypeId { get; init; }
+
+    /// <summary>A 3-digit local-authority code, matched against the first three characters of the
+    /// digits-only LAESTAB.</summary>
+    public string? LocalAuthority { get; init; }
+
+    /// <summary>Signed in within the last N days. A row with no recorded sign-in never matches.</summary>
+    public int? SeenWithinDays { get; init; }
+}
+
+/// <summary>One page of a filtered, ordered membership listing.</summary>
+public sealed record MailingListMemberPage
+{
+    public required IReadOnlyList<MailingListMember> Members { get; init; }
+    public required int Total { get; init; }
+}
+
+/// <summary>The organisation-type and local-authority values actually present among a list's
+/// members, for populating the two segment filters as selects rather than free text.</summary>
+public sealed record MailingListFilterOptions
+{
+    public required IReadOnlyList<string> OrganisationTypeIds { get; init; }
+    public required IReadOnlyList<string> LocalAuthorities { get; init; }
 }
 
 /// <summary>
@@ -51,6 +106,10 @@ public interface IMailingListAdminService
     Task<IReadOnlyList<MailingListSummary>> GetAllAsync(CancellationToken cancellationToken = default);
 
     Task<MailingListSummary?> GetAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>Same lookup as <see cref="GetAsync"/>, by the stable key instead of the id. Keys are
+    /// matched case-insensitively; null when no list has one.</summary>
+    Task<MailingListSummary?> GetByKeyAsync(string key, CancellationToken cancellationToken = default);
 
     /// <summary>Creates a list. Returns null when the key is already taken.</summary>
     Task<Guid?> CreateAsync(
@@ -72,7 +131,28 @@ public interface IMailingListAdminService
     Task<IReadOnlyList<MailingListMember>> GetMembersAsync(
         Guid id, MailingListMemberFilter filter, CancellationToken cancellationToken = default);
 
+    /// <summary>One page of a filtered, newest-joiner-first membership listing.</summary>
+    Task<MailingListMemberPage> GetMembersPageAsync(
+        Guid id, MailingListMemberFilter filter, int page, int pageSize, CancellationToken cancellationToken = default);
+
+    /// <summary>The same filtered, ordered rows as <see cref="GetMembersPageAsync"/>, unpaged and
+    /// streamed, for an export that must never disagree with what the screen showed.</summary>
+    IAsyncEnumerable<MailingListMember> StreamMembersAsync(
+        Guid id, MailingListMemberFilter filter, CancellationToken cancellationToken = default);
+
+    /// <summary>The organisation-type and local-authority values present among this list's members,
+    /// for the filter selects.</summary>
+    Task<MailingListFilterOptions> GetFilterOptionsAsync(Guid id, CancellationToken cancellationToken = default);
+
     /// <summary>The membership as CSV bytes, ready to stream as a download.</summary>
     Task<byte[]> ExportCsvAsync(
         Guid id, MailingListMemberFilter filter, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Counts the rows the filter selects and records the export as an audit entry — key, filters
+    /// and row count, never a member address — before any byte of the file leaves the service.
+    /// Returns the row count so the caller can name the download without a second query.
+    /// </summary>
+    Task<int> RecordExportAsync(
+        Guid id, MailingListMemberFilter filter, string? userId, CancellationToken cancellationToken = default);
 }

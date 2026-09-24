@@ -1,5 +1,6 @@
 using System.Text;
-using DfE.CheckPerformanceData.Application.Common;
+using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -13,6 +14,9 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // the CSV the product rather than a convenience — and makes its safety the main risk here, since
 // an export is a file of addresses and organisation names that a person downloads and opens in a
 // spreadsheet.
+//
+// The screen and the export share one filtered, ordered query (Filtered/Ordered below) so they can
+// never disagree about which rows a filter selects or what order they come back in.
 public sealed class MailingListAdminService : IMailingListAdminService
 {
     private readonly IPortalDbContext _dbContext;
@@ -25,39 +29,31 @@ public sealed class MailingListAdminService : IMailingListAdminService
     public async Task<IReadOnlyList<MailingListSummary>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        var rows = await _dbContext.MailingLists
-            .Select(l => new
-            {
-                l.Id, l.Key, l.Name, l.Description, l.IsActive, l.CreatedAtUtc,
-                Active = l.Subscriptions.Count(s =>
-                    s.Subscriber.ConfirmedAtUtc != null && s.Subscriber.SuppressedAtUtc == null),
-                Unconfirmed = l.Subscriptions.Count(s => s.Subscriber.ConfirmedAtUtc == null)
-            })
-            .ToListAsync(cancellationToken);
+        var summaries = await SummaryQuery(DateTime.UtcNow).ToListAsync(cancellationToken);
 
-        return rows
-            .Select(r => new MailingListSummary
-            {
-                Id = r.Id, Key = r.Key, Name = r.Name, Description = r.Description,
-                IsActive = r.IsActive, CreatedAtUtc = r.CreatedAtUtc,
-                ActiveMembers = r.Active, UnconfirmedMembers = r.Unconfirmed
-            })
-            .OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        // Ordinal-ignore-case sort has no SQL translation, so it happens here rather than in the
+        // query above.
+        return summaries.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    public async Task<MailingListSummary?> GetAsync(Guid id, CancellationToken cancellationToken = default)
+    public Task<MailingListSummary?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
+        SummaryQuery(DateTime.UtcNow).SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
+
+    public Task<MailingListSummary?> GetByKeyAsync(string key, CancellationToken cancellationToken = default)
     {
-        var all = await GetAllAsync(cancellationToken);
-        return all.SingleOrDefault(l => l.Id == id);
+        var normalised = MailingListKey.Normalise(key);
+        return string.IsNullOrEmpty(normalised)
+            ? Task.FromResult<MailingListSummary?>(null)
+            : SummaryQuery(DateTime.UtcNow).SingleOrDefaultAsync(l => l.Key == normalised, cancellationToken);
     }
 
     public async Task<Guid?> CreateAsync(
         string key, string name, string? description, string? userId,
         CancellationToken cancellationToken = default)
     {
-        var normalised = Normalise(key);
+        var normalised = MailingListKey.Normalise(key);
         if (string.IsNullOrEmpty(normalised) || string.IsNullOrWhiteSpace(name)) return null;
+        if (MailingListKey.IsReserved(normalised) || normalised.Length > MailingListKey.MaxLength) return null;
 
         // Taken keys are refused rather than silently reusing the existing list: two lists sharing
         // a key would make which one a visitor joined depend on row order.
@@ -76,7 +72,21 @@ public sealed class MailingListAdminService : IMailingListAdminService
             CreatedBy = userId
         });
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
+        {
+            SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
+        })
+        {
+            // Two simultaneous creates on one key both pass the AnyAsync check above and both
+            // insert; the unique index turns the loser into a violation, which reads the same as
+            // "key taken" to the caller.
+            return null;
+        }
+
         return id;
     }
 
@@ -98,21 +108,167 @@ public sealed class MailingListAdminService : IMailingListAdminService
     public async Task SetActiveAsync(
         Guid id, bool isActive, string? userId, CancellationToken cancellationToken = default)
     {
-        await _dbContext.MailingLists
-            .Where(l => l.Id == id)
-            .ExecuteUpdateAsync(set => set.SetProperty(l => l.IsActive, isActive), cancellationToken);
+        // Loaded and tracked rather than an ExecuteUpdateAsync, so closing or reopening a list goes
+        // through the context's own change audit instead of bypassing it.
+        var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
+        if (list is null) return;
+
+        list.IsActive = isActive;
+        await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<MailingListMember>> GetMembersAsync(
+        Guid id, MailingListMemberFilter filter, CancellationToken cancellationToken = default) =>
+        await Project(Ordered(Filtered(id, filter))).ToListAsync(cancellationToken);
+
+    public async Task<MailingListMemberPage> GetMembersPageAsync(
+        Guid id, MailingListMemberFilter filter, int page, int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        var ordered = Ordered(Filtered(id, filter));
+        var total = await ordered.CountAsync(cancellationToken);
+
+        var skip = Math.Max(0, (Math.Max(1, page) - 1) * Math.Max(1, pageSize));
+        var members = await Project(ordered.Skip(skip).Take(Math.Max(1, pageSize)))
+            .ToListAsync(cancellationToken);
+
+        return new MailingListMemberPage { Members = members, Total = total };
+    }
+
+    public IAsyncEnumerable<MailingListMember> StreamMembersAsync(
+        Guid id, MailingListMemberFilter filter, CancellationToken cancellationToken = default) =>
+        Project(Ordered(Filtered(id, filter))).AsAsyncEnumerable();
+
+    public async Task<MailingListFilterOptions> GetFilterOptionsAsync(
+        Guid id, CancellationToken cancellationToken = default)
+    {
+        var subscribers = _dbContext.ListSubscriptions
+            .Where(s => s.MailingListId == id)
+            .Select(s => s.Subscriber);
+
+        var typeIds = await subscribers
+            .Where(s => s.OrganisationTypeId != null)
+            .Select(s => s.OrganisationTypeId!)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        var laestabs = await subscribers
+            .Where(s => s.OrganisationLaestab != null)
+            .Select(s => s.OrganisationLaestab!)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        // The local-authority code is the first three digits of the LAESTAB, which is stored
+        // digits-only — see Subscriber.OrganisationLaestab.
+        var localAuthorities = laestabs
+            .Where(l => l.Length >= 3)
+            .Select(l => l[..3])
+            .Distinct()
+            .OrderBy(l => l, StringComparer.Ordinal)
+            .ToList();
+
+        return new MailingListFilterOptions
+        {
+            OrganisationTypeIds = typeIds.OrderBy(t => t, StringComparer.Ordinal).ToList(),
+            LocalAuthorities = localAuthorities
+        };
+    }
+
+    public async Task<byte[]> ExportCsvAsync(
         Guid id, MailingListMemberFilter filter, CancellationToken cancellationToken = default)
+    {
+        await using var memoryStream = new MemoryStream();
+        await using (var writer = new StreamWriter(memoryStream, new UTF8Encoding(true), leaveOpen: true))
+        {
+            // A UTF-8 BOM, so Excel reads non-ASCII school names correctly instead of as mojibake.
+            await MailingListCsv.WriteAsync(writer, StreamMembersAsync(id, filter, cancellationToken), cancellationToken);
+        }
+
+        return memoryStream.ToArray();
+    }
+
+    public async Task<int> RecordExportAsync(
+        Guid id, MailingListMemberFilter filter, string? userId, CancellationToken cancellationToken = default)
+    {
+        // Counted and audited before any byte of the file is streamed — "no audit, no export". The
+        // trade-off: this is the row count at this moment, and a join or leave in the milliseconds
+        // before the stream actually runs could make the file differ from it by one row.
+        var count = await Filtered(id, filter).CountAsync(cancellationToken);
+        var key = await _dbContext.MailingLists
+            .Where(l => l.Id == id)
+            .Select(l => l.Key)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            listKey = key,
+            filters = new
+            {
+                status = filter.Status.ToString(),
+                search = filter.Search,
+                joinedFrom = filter.JoinedFrom?.ToString("yyyy-MM-dd"),
+                joinedTo = filter.JoinedTo?.ToString("yyyy-MM-dd"),
+                organisationTypeId = filter.OrganisationTypeId,
+                localAuthority = filter.LocalAuthority,
+                seenWithinDays = filter.SeenWithinDays
+            },
+            rowCount = count,
+            exportedBy = userId
+        });
+
+        // No member data in the payload — the point is a record of who looked, not a second copy of
+        // what they saw.
+        _dbContext.AuditEntries.Add(new AuditEntry
+        {
+            EntityType = "MailingList",
+            EntityId = id.ToString(),
+            Action = "MailingListExport",
+            NewValues = payload,
+            Timestamp = DateTime.UtcNow,
+            UserId = userId
+        });
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return count;
+    }
+
+    // ── Shared query building ───────────────────────────────────────────────
+
+    private IQueryable<MailingListSummary> SummaryQuery(DateTime now)
+    {
+        var since7 = now.AddDays(-7);
+        var since30 = now.AddDays(-30);
+
+        return _dbContext.MailingLists.Select(l => new MailingListSummary
+        {
+            Id = l.Id,
+            Key = l.Key,
+            Name = l.Name,
+            Description = l.Description,
+            IsActive = l.IsActive,
+            CreatedAtUtc = l.CreatedAtUtc,
+            ActiveMembers = l.Subscriptions.Count(s =>
+                s.Subscriber.ConfirmedAtUtc != null && s.Subscriber.SuppressedAtUtc == null),
+            UnconfirmedMembers = l.Subscriptions.Count(s => s.Subscriber.ConfirmedAtUtc == null),
+            TotalMembers = l.Subscriptions.Count(),
+            JoinedLast7Days = l.Subscriptions.Count(s => s.CreatedAtUtc >= since7),
+            JoinedLast30Days = l.Subscriptions.Count(s => s.CreatedAtUtc >= since30)
+        });
+    }
+
+    private IQueryable<ListSubscription> Filtered(Guid id, MailingListMemberFilter filter)
     {
         var query = _dbContext.ListSubscriptions.Where(s => s.MailingListId == id);
 
-        if (filter.OnlyMailable)
+        query = filter.Status switch
         {
-            query = query.Where(s =>
-                s.Subscriber.ConfirmedAtUtc != null && s.Subscriber.SuppressedAtUtc == null);
-        }
+            MailingListMemberStatus.Mailable => query.Where(s =>
+                s.Subscriber.ConfirmedAtUtc != null && s.Subscriber.SuppressedAtUtc == null),
+            MailingListMemberStatus.Unconfirmed => query.Where(s => s.Subscriber.ConfirmedAtUtc == null),
+            MailingListMemberStatus.Suppressed => query.Where(s => s.Subscriber.SuppressedAtUtc != null),
+            MailingListMemberStatus.All => query,
+            _ => query
+        };
 
         if (!string.IsNullOrWhiteSpace(filter.Search))
         {
@@ -123,69 +279,59 @@ public sealed class MailingListAdminService : IMailingListAdminService
                  s.Subscriber.OrganisationName.ToLower().Contains(term)));
         }
 
-        var rows = await query
-            .Select(s => new
-            {
-                s.Subscriber.EmailNormalised,
-                s.Subscriber.DisplayName,
-                s.Subscriber.OrganisationName,
-                s.Subscriber.Ukprn,
-                s.CreatedAtUtc,
-                Confirmed = s.Subscriber.ConfirmedAtUtc != null,
-                Suppressed = s.Subscriber.SuppressedAtUtc != null
-            })
-            .ToListAsync(cancellationToken);
-
-        return rows
-            .Select(r => new MailingListMember
-            {
-                Email = r.EmailNormalised,
-                DisplayName = r.DisplayName,
-                OrganisationName = r.OrganisationName,
-                Ukprn = r.Ukprn,
-                JoinedAtUtc = r.CreatedAtUtc,
-                Confirmed = r.Confirmed,
-                Suppressed = r.Suppressed
-            })
-            .OrderBy(m => m.Email, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    public async Task<byte[]> ExportCsvAsync(
-        Guid id, MailingListMemberFilter filter, CancellationToken cancellationToken = default)
-    {
-        var members = await GetMembersAsync(id, filter, cancellationToken);
-
-        var builder = new StringBuilder();
-        CsvField.AppendRow(builder,
-            "Email", "Name", "Organisation", "UKPRN", "Joined", "Confirmed", "Suppressed");
-
-        foreach (var member in members)
+        if (filter.JoinedFrom is { } from)
         {
-            // Every field goes through CsvField: organisation names and display names come from an
-            // identity provider and from open signup, so they are not values this service authored.
-            // An unescaped one beginning "=" becomes a live formula the moment somebody opens the
-            // download.
-            CsvField.AppendRow(builder,
-                member.Email,
-                member.DisplayName,
-                member.OrganisationName,
-                member.Ukprn,
-                member.JoinedAtUtc.ToString("yyyy-MM-dd"),
-                member.Confirmed ? "Yes" : "No",
-                member.Suppressed ? "Yes" : "No");
+            var fromUtc = DateTime.SpecifyKind(from.ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc);
+            query = query.Where(s => s.CreatedAtUtc >= fromUtc);
         }
 
-        // A UTF-8 BOM, so Excel reads non-ASCII school names correctly instead of as mojibake.
-        return Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(builder.ToString())).ToArray();
+        if (filter.JoinedTo is { } to)
+        {
+            // Exclusive upper bound one day past the requested day, so "to" is inclusive of the
+            // whole of that UTC day.
+            var toExclusiveUtc = DateTime.SpecifyKind(to.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc);
+            query = query.Where(s => s.CreatedAtUtc < toExclusiveUtc);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.OrganisationTypeId))
+        {
+            query = query.Where(s => s.Subscriber.OrganisationTypeId == filter.OrganisationTypeId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.LocalAuthority))
+        {
+            var prefix = filter.LocalAuthority;
+            query = query.Where(s =>
+                s.Subscriber.OrganisationLaestab != null && s.Subscriber.OrganisationLaestab.StartsWith(prefix));
+        }
+
+        if (filter.SeenWithinDays is { } days)
+        {
+            var since = DateTime.UtcNow.AddDays(-days);
+            query = query.Where(s => s.Subscriber.LastSeenAtUtc != null && s.Subscriber.LastSeenAtUtc >= since);
+        }
+
+        return query;
     }
 
-    // Keys are lower-cased and hyphenated so an editor typing "KS4 Updates" into a widget prop
-    // reaches the list created as "ks4-updates".
-    private static string Normalise(string? key) =>
-        string.IsNullOrWhiteSpace(key)
-            ? string.Empty
-            : new string(key.Trim().ToLowerInvariant()
-                .Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray())
-                .Trim('-');
+    // Newest joiner first, with a stable tie-break: a page boundary must never move under two
+    // members who joined at the exact same instant.
+    private static IQueryable<ListSubscription> Ordered(IQueryable<ListSubscription> query) =>
+        query.OrderByDescending(s => s.CreatedAtUtc).ThenBy(s => s.Id);
+
+    private static IQueryable<MailingListMember> Project(IQueryable<ListSubscription> query) =>
+        query.Select(s => new MailingListMember
+        {
+            Email = s.Subscriber.EmailNormalised,
+            DisplayName = s.Subscriber.DisplayName,
+            OrganisationName = s.Subscriber.OrganisationName,
+            Ukprn = s.Subscriber.Ukprn,
+            OrganisationUrn = s.Subscriber.OrganisationUrn,
+            Laestab = s.Subscriber.OrganisationLaestab,
+            OrganisationTypeId = s.Subscriber.OrganisationTypeId,
+            JoinedAtUtc = s.CreatedAtUtc,
+            LastSeenAtUtc = s.Subscriber.LastSeenAtUtc,
+            Confirmed = s.Subscriber.ConfirmedAtUtc != null,
+            Suppressed = s.Subscriber.SuppressedAtUtc != null
+        });
 }

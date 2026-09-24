@@ -646,6 +646,30 @@ public sealed class MailingListAdminControllerTests
     }
 
     [Fact]
+    public async Task Export_WhenCacheControlIsAlreadySetByTheResponseCacheAttribute_DoesNotAppendASecondValue()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(0);
+        _lists.StreamMembersAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<CancellationToken>())
+            .Returns(Members());
+
+        var result = await Build().Export("ks4", new MailingListFilterQuery(), CancellationToken.None);
+
+        var httpContext = new DefaultHttpContext();
+        var body = new MemoryStream();
+        httpContext.Response.Body = body;
+        // [ResponseCache(NoStore = true)] on the action has already written its own value by the
+        // time ExecuteResultAsync runs in the real pipeline; simulated here rather than run through
+        // the filter, since that is what an Append (as opposed to an assignment) would double up.
+        httpContext.Response.Headers.CacheControl = "no-cache, no-store";
+
+        await result.ExecuteResultAsync(new ActionContext(httpContext, new RouteData(), new ActionDescriptor()));
+
+        Assert.Single(httpContext.Response.Headers.CacheControl);
+    }
+
+    [Fact]
     public async Task Export_NeutralisesAFormulaInTheStreamedFile()
     {
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());

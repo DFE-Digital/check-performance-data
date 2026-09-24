@@ -275,7 +275,11 @@ public sealed class MailingListAdminController(
             var response = context.HttpContext.Response;
             response.ContentType = "text/csv; charset=utf-8";
             response.Headers.Append("Content-Disposition", $"attachment; filename=\"{fileName}\"");
-            response.Headers.Append("Cache-Control", "no-store");
+
+            // Assigned rather than appended: [ResponseCache(NoStore = true)] on the action has
+            // already written its own Cache-Control value by the time this runs, and Append would
+            // sit a second value alongside it instead of replacing it.
+            response.Headers.CacheControl = "no-store";
 
             // leaveOpen: true keeps the response body open for downstream middleware — the dev
             // diagnostic footer middleware wraps every response in a MemoryStream and reads it

@@ -480,7 +480,10 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         await using var ctxSut = fixture.CreateContext();
         var reconcileTask = Sut(ctxSut, client).ReconcileDueAsync(pass2);
 
-        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        // Confirms the reconciler is genuinely blocked on this address's advisory lock before
+        // releasing it, rather than assuming a fixed delay was long enough for it to have got
+        // there — a regression that stopped it taking the lock at all would otherwise still pass.
+        await WaitUntilWaitingOnAdvisoryLockAsync();
         await otherReplicaTx.CommitAsync();
         await reconcileTask;
 
@@ -707,6 +710,24 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
             await Task.Delay(TimeSpan.FromMilliseconds(50));
         }
         Assert.Fail($"Timed out waiting for {expectedWaiters} backend(s) blocked on notification_sends");
+    }
+
+    // As above, but for a backend genuinely blocked taking the temporary-failure address advisory
+    // lock, rather than trusting a fixed delay to mean it has reached that point.
+    private async Task WaitUntilWaitingOnAdvisoryLockAsync()
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            await using var pollConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await pollConnection.OpenAsync();
+            await using var poll = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%pg_advisory_xact_lock%'",
+                pollConnection);
+            var waiting = (long)(await poll.ExecuteScalarAsync())!;
+            if (waiting >= 1) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.Fail("Timed out waiting for a backend blocked on the address advisory lock");
     }
 
     [Fact]

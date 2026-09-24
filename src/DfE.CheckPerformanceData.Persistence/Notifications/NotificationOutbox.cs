@@ -223,26 +223,39 @@ public sealed class NotificationOutbox : INotificationOutbox
     }
 
     public async Task<int> CancelAsync(
-        Guid sendId, string? userId, CancellationToken cancellationToken = default)
-    {
-        // Only Pending rows. A row already claimed by a worker is mid-flight, and one already Sent
-        // cannot be recalled — the point of cancelling is to stop the remainder.
-        var stopped = await _dbContext.NotificationSendRecipients
-            .Where(r => r.NotificationSendId == sendId && r.Status == "Pending")
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(r => r.Status, "Skipped")
-                .SetProperty(r => r.SkipReason, "SendCancelled"),
-                cancellationToken);
+        Guid sendId, string? userId, CancellationToken cancellationToken = default) =>
+        await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault,
+            // and this method tracks nothing of its own, but the same discipline every other
+            // retried delegate in this module follows.
+            _dbContext.ChangeTracker.Clear();
 
-        await _dbContext.NotificationSends
-            .Where(s => s.Id == sendId && s.CancelledAtUtc == null)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(s => s.CancelledAtUtc, DateTime.UtcNow)
-                .SetProperty(s => s.CancelledBy, userId),
-                cancellationToken);
+            // Stamped before the sweep, in the same transaction and on the same row order
+            // ApplyAsync's own re-queue decision locks: ApplyAsync's technical-failure branch takes
+            // `SELECT cancelled_at_utc … FOR UPDATE` on the send row before it decides whether to
+            // re-queue, then writes the recipient row. Cancelling in the same order — send row
+            // first, recipient rows second — means the two can never interleave with the send row
+            // written but the recipient row not yet swept, or vice versa: whichever of the two
+            // transactions commits first is the one the other sees.
+            await _dbContext.NotificationSends
+                .Where(s => s.Id == sendId && s.CancelledAtUtc == null)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(s => s.CancelledAtUtc, DateTime.UtcNow)
+                    .SetProperty(s => s.CancelledBy, userId),
+                    cancellationToken);
 
-        return stopped;
-    }
+            // Only Pending rows. A row already claimed by a worker is mid-flight, and one already
+            // Sent cannot be recalled — the point of cancelling is to stop the remainder. A row
+            // ApplyAsync re-queues to Pending after this statement has already run is caught by
+            // ApplyAsync's own lock on the send row above, not by this sweep running twice.
+            return await _dbContext.NotificationSendRecipients
+                .Where(r => r.NotificationSendId == sendId && r.Status == "Pending")
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Skipped")
+                    .SetProperty(r => r.SkipReason, "SendCancelled"),
+                    cancellationToken);
+        }, cancellationToken);
 
     // Stamps the send complete once no row is left to process, so the history can distinguish
     // "still going" from "finished, some failed".

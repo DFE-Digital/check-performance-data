@@ -171,9 +171,16 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
             // A ceiling on top of the natural stopping conditions below: a response that keeps
             // claiming more is available, whether from a genuine API change or a cursor that never
-            // advances, must not turn this into an unbounded loop. Enough pages to cover every
-            // outstanding message twice over, plus a small margin.
-            var maxPages = (int)Math.Ceiling(live.Count / 250.0) + 2;
+            // advances, must not turn this into an unbounded loop. Sized from every message Notify
+            // could actually have on file for this send — SUM(attempts) counts a resolved message
+            // once and a technical-failure re-queue's extra attempts too — not from how many are
+            // still outstanding: on a large send where most of it has already resolved, the live
+            // remainder can sit far down Notify's own newest-first list, past where a ceiling sized
+            // on live.Count alone would ever reach.
+            var totalAttempts = await _dbContext.NotificationSendRecipients
+                .Where(r => r.NotificationSendId == sendId)
+                .SumAsync(r => r.Attempts, cancellationToken);
+            var maxPages = (int)Math.Ceiling(Math.Max(totalAttempts, live.Count) / 250.0) + 2;
 
             while (calls < maxPages)
             {
@@ -204,7 +211,11 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                     }
                 }
 
-                olderThanId = page.Messages[^1].Id;
+                var newOlderThanId = page.Messages[^1].Id;
+                // A cursor that never advances (a bug in the client, or an API that echoes the same
+                // tail forever) would otherwise spin through the rest of the ceiling to no purpose.
+                if (newOlderThanId == olderThanId) break;
+                olderThanId = newOlderThanId;
 
                 if (!page.HasMore || stillLive.Count == 0) break;
             }

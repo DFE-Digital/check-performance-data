@@ -243,6 +243,46 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Equal(3, client.Calls);
     }
 
+    // A large send where almost everything has already resolved must still be able to reach the
+    // handful of messages still outstanding, however far down Notify's own newest-first list they
+    // sit — the page ceiling has to be sized from what Notify could return for the whole send, not
+    // from how few messages are still outstanding.
+    [Fact]
+    public async Task Reconcile_ALargeSendMostlyAlreadyResolved_StillReachesTheOldestOutstandingMessages()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var (sendId, recipients) = await SeedBulkSendAsync(ctx, 1000, now.AddHours(-1));
+
+        // The first 995 (by seed order, standing in for "already resolved on an earlier pass") are
+        // marked resolved directly in the database, so the reconciler's own outstanding query
+        // excludes them — only the last 5 are still live and worth Notify asking about. Notify is
+        // given the full 1000-message history for the send, newest first, with those same 5 as the
+        // oldest entries — the last page a 250-per-page walk reaches.
+        var alreadyResolvedIds = recipients.Take(995).Select(r => r.MessageId).ToList();
+        await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId && alreadyResolvedIds.Contains(r.NotifyMessageId!))
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.DeliveryStatus, NotifyDeliveryStatus.Delivered)
+                .SetProperty(r => r.DeliveryStatusAtUtc, now));
+
+        var stillOutstanding = recipients.Skip(995).ToList();
+        var client = new RecordingStatusClient();
+        client.Statuses[sendId.ToString()] = recipients
+            .Select(r => new NotifyMessageStatus(r.MessageId, NotifyDeliveryStatus.Delivered, now))
+            .ToList();
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        foreach (var recipient in stillOutstanding)
+        {
+            var row = await verify.NotificationSendRecipients
+                .SingleAsync(r => r.NotificationSendId == sendId && r.NotifyMessageId == recipient.MessageId);
+            Assert.Equal(NotifyDeliveryStatus.Delivered, row.DeliveryStatus);
+        }
+    }
+
     // Always returns one page of a message the reconciler is not waiting on, with HasMore = true
     // regardless of what it is asked for — an API that never signals it has run out.
     private sealed class RunawayStatusClient : INotifyDeliveryStatusClient
@@ -597,6 +637,14 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
     [Fact]
     public async Task Reconcile_TechnicalFailure_WaitsForAConcurrentCancelRatherThanRequeuingPastIt()
     {
+        // Forces the exact interleaving the bug depended on: the reconciler's ApplyAsync wins the
+        // send row's lock first and re-queues the recipient to Pending, and only then does a real
+        // NotificationOutbox.CancelAsync get the same lock. A raw connection takes that lock first
+        // (after the claim, so it does not stop the claim itself) and holds it while both the
+        // reconciler and the cancel queue up behind it in that order — confirmed by polling
+        // pg_stat_activity for two genuinely blocked backends rather than assumed from a delay —
+        // so releasing it deterministically lets the reconciler run to completion first, with the
+        // cancel right behind it.
         var now = DateTime.UtcNow;
         var client = new RecordingStatusClient { Delay = TimeSpan.FromMilliseconds(300) };
         await using var ctx = fixture.CreateContext();
@@ -610,38 +658,55 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         // — otherwise the lock could make the claim itself skip the row via SKIP LOCKED.
         await Task.Delay(TimeSpan.FromMilliseconds(100));
 
-        await using var cancelConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
-        await cancelConnection.OpenAsync();
-        await using var cancelTx = await cancelConnection.BeginTransactionAsync();
+        await using var holdConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await holdConnection.OpenAsync();
+        await using var holdTx = await holdConnection.BeginTransactionAsync();
         await using (var lockCommand = new Npgsql.NpgsqlCommand(
             "SELECT cancelled_at_utc FROM notification_sends WHERE id = @id FOR UPDATE",
-            cancelConnection, cancelTx))
+            holdConnection, holdTx))
         {
             lockCommand.Parameters.AddWithValue("id", sendId);
             await using var reader = await lockCommand.ExecuteReaderAsync();
         }
 
-        // Held for comfortably longer than the reconciler's own delayed status call (300ms) plus its
-        // observed round-trip overhead in this environment, so its read of this row — whichever form
-        // that read takes — happens before this lock is released, not after.
-        await Task.Delay(TimeSpan.FromMilliseconds(2000));
+        // The reconciler, still inside its delayed status fetch, has not reached ApplyAsync's own
+        // lock attempt yet — wait for it to actually queue behind this hold before starting the
+        // cancel, so the two are confirmed to queue in the intended order rather than assumed to.
+        await WaitUntilWaitersReachAsync(1);
 
-        await using (var cancelCommand = new Npgsql.NpgsqlCommand(
-            "UPDATE notification_sends SET cancelled_at_utc = now(), cancelled_by = @by WHERE id = @id",
-            cancelConnection, cancelTx))
-        {
-            cancelCommand.Parameters.AddWithValue("id", sendId);
-            cancelCommand.Parameters.AddWithValue("by", "admin");
-            await cancelCommand.ExecuteNonQueryAsync();
-        }
-        await cancelTx.CommitAsync();
+        await using var cancelCtx = fixture.CreateContext();
+        var cancelTask = new NotificationOutbox(cancelCtx).CancelAsync(sendId, "admin");
+        await WaitUntilWaitersReachAsync(2);
+
+        await holdTx.CommitAsync();
         await reconcileTask;
+        await cancelTask;
 
         await using var verify = fixture.CreateContext();
         var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
-        Assert.Equal(NotifyDeliveryStatus.TechnicalFailure, recipient.DeliveryStatus);
-        Assert.Equal("Sent", recipient.Status);
-        Assert.NotNull(recipient.NotifyMessageId);
+        // Whichever of the two actually took the row lock second, the recipient must never be left
+        // Pending on a cancelled send — the drain claim excludes cancelled sends, so a Pending row
+        // there would never be picked up again.
+        Assert.NotEqual("Pending", recipient.Status);
+    }
+
+    // Polls pg_stat_activity for at least the given number of backends genuinely blocked waiting
+    // for a lock on notification_sends, rather than trusting a fixed delay to mean a task has
+    // reached that point. Bounded so a real regression fails the test instead of hanging it.
+    private async Task WaitUntilWaitersReachAsync(int expectedWaiters)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            await using var pollConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await pollConnection.OpenAsync();
+            await using var poll = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%notification_sends%'",
+                pollConnection);
+            var waiting = (long)(await poll.ExecuteScalarAsync())!;
+            if (waiting >= expectedWaiters) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.Fail($"Timed out waiting for {expectedWaiters} backend(s) blocked on notification_sends");
     }
 
     [Fact]

@@ -8,7 +8,8 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 public sealed record RateLimitDecision(bool Allowed, int Count, DateTime WindowStartUtc, DateTime ResetsAtUtc);
 
 /// <summary>
-/// A rolling-window counter keyed by an arbitrary string.
+/// A fixed-window counter keyed by an arbitrary string — a window opens at the first attempt
+/// against a key and resets once it has elapsed, rather than continuously sliding.
 ///
 /// Deliberately not ASP.NET Core's rate-limiting middleware: the limits here are per email address
 /// and per administrator, which are values known only after the request body has been bound and

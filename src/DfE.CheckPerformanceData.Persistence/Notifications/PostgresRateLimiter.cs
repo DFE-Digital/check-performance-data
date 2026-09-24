@@ -6,7 +6,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
-// Rolling-window rate limiting in one atomic statement.
+// Fixed-window rate limiting in one atomic statement: a window opens at the first attempt against a
+// key and resets once it has elapsed, rather than continuously sliding.
 //
 // The whole point is that it cannot be raced. A read-modify-write over IDistributedCache would let
 // N parallel requests all read the same count and all pass, and what is being limited here is how

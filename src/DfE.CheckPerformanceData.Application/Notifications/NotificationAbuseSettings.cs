@@ -14,13 +14,14 @@ public sealed class NotificationAbuseSettings
 {
     public const string SectionName = "NotificationAbuse";
 
-    /// <summary>How many signup requests one address may cause in the rolling window.</summary>
+    /// <summary>How many signup requests one address may cause in the fixed window.</summary>
     public int SignupsPerAddressPerWindow { get; set; } = 3;
 
-    /// <summary>How many signup requests one client address may make in the rolling window.</summary>
+    /// <summary>How many signup requests one client address may make in the fixed window.</summary>
     public int SignupsPerClientPerWindow { get; set; } = 10;
 
-    /// <summary>The rolling window both signup limits apply over.</summary>
+    /// <summary>The fixed window both signup limits apply over — it opens at the first request and
+    /// resets once it has elapsed, rather than continuously sliding.</summary>
     public TimeSpan SignupWindow { get; set; } = TimeSpan.FromHours(1);
 
     /// <summary>
@@ -29,28 +30,30 @@ public sealed class NotificationAbuseSettings
     /// </summary>
     public TimeSpan ConfirmationLifetime { get; set; } = TimeSpan.FromDays(7);
 
-    /// <summary>How many test sends one administrator may trigger in the rolling hourly window.</summary>
+    /// <summary>How many test sends one administrator may trigger in the fixed hourly window.</summary>
     public int TestSendsPerUserPerWindow { get; set; } = 20;
 
-    /// <summary>The rolling window the hourly test-send limit applies over.</summary>
+    /// <summary>The fixed window the hourly test-send limit applies over — it opens at the first
+    /// send and resets once it has elapsed, rather than continuously sliding.</summary>
     public TimeSpan TestSendWindow { get; set; } = TimeSpan.FromHours(1);
 
-    /// <summary>How many test sends one administrator may trigger in the rolling daily window.</summary>
+    /// <summary>How many test sends one administrator may trigger in the fixed 24-hour window.</summary>
     public int TestSendsPerUserPerDay { get; set; } = 60;
 
     /// <summary>
-    /// How many test sends one typed destination address may receive in the rolling daily window,
+    /// How many test sends one typed destination address may receive in the fixed 24-hour window,
     /// regardless of which administrator sent them. Does not apply to "send to me".
     /// </summary>
     public int TestSendsPerAddressPerDay { get; set; } = 5;
 
     /// <summary>
-    /// How many test sends this environment may send in total in the rolling daily window, across
+    /// How many test sends this environment may send in total in the fixed 24-hour window, across
     /// every administrator. A shared ceiling on the environment's Notify allowance.
     /// </summary>
     public int TestSendsPerEnvironmentPerDay { get; set; } = 200;
 
-    /// <summary>The rolling window the three daily test-send limits apply over.</summary>
+    /// <summary>The fixed window the three 24-hour test-send limits apply over — it opens at the
+    /// first send in each and resets once it has elapsed, rather than continuously sliding.</summary>
     public TimeSpan TestSendDayWindow { get; set; } = TimeSpan.FromHours(24);
 
     /// <summary>

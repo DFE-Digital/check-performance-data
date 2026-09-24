@@ -22,6 +22,24 @@ public sealed class TemplateTestSendMessagesTests
     }
 
     [Fact]
+    public void For_RateLimited_UserDay_DescribesAFixedTwentyFourHourWindow_NotACalendarDay()
+    {
+        // The window opens at the first send in the last 24 hours, not at midnight, so "today" is
+        // wrong whenever the reset time lands on the following calendar day.
+        var result = new TemplateTestSendResult
+        {
+            Status = TemplateTestSendStatus.RateLimited, Limit = TemplateTestLimit.UserDay, LimitValue = 60,
+            ResetsAtUtc = DateTime.UtcNow.AddHours(20)
+        };
+
+        var message = TemplateTestSendMessages.For(result, "field");
+
+        Assert.Contains("60 test emails", message!.Message, StringComparison.Ordinal);
+        Assert.Contains("in the last 24 hours", message.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("today", message.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void For_RateLimited_Address_NamesTheAddressLimit()
     {
         var result = new TemplateTestSendResult

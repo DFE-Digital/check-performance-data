@@ -48,7 +48,7 @@ public static class TemplateTestSendMessages
             TemplateTestLimit.UserHour =>
                 $"You have sent {result.LimitValue} test emails in the last hour, which is the most allowed. You can send another {when}.",
             TemplateTestLimit.UserDay =>
-                $"You have sent {result.LimitValue} test emails today, which is the most allowed. You can send another {when}.",
+                $"You have sent {result.LimitValue} test emails in the last 24 hours, which is the most allowed. You can send another {when}.",
             TemplateTestLimit.Address =>
                 $"This address has already been sent {result.LimitValue} test emails in the last 24 hours, which is the most allowed. You can send it another test {when}.",
             TemplateTestLimit.Environment =>

@@ -1,0 +1,295 @@
+using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+// Sends a test of one template version straight through INotificationMailer rather than the
+// outbox: this is one interactive send with an immediate answer, the same choice
+// PagePublishNotifier.SendMeACopyAsync already made. A side effect worth stating plainly: a test
+// send never writes a NotificationSend row, so it is invisible to delivery-status reconciliation and
+// to the statistics dashboard by construction — correct, because a test is not a send to a
+// subscriber.
+public sealed class TemplateTestSendService : ITemplateTestSendService
+{
+    private const string AuditEntityType = "EmailTemplateTest";
+    private const string AuditAction = "SendTest";
+    private const string ClientReference = "template-test-send";
+
+    private static readonly JsonSerializerOptions AuditJsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    private readonly IPortalDbContext _dbContext;
+    private readonly IEmailTemplateService _templates;
+    private readonly INotificationMailer _mailer;
+    private readonly IRateLimiter _rateLimiter;
+    private readonly IRecipientHasher _hasher;
+    private readonly NotificationAbuseSettings _abuse;
+    private readonly NotifySettings _notifySettings;
+    private readonly INotifyIdentity _identity;
+    private readonly NotificationHostEnvironment _environment;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<TemplateTestSendService> _logger;
+
+    public TemplateTestSendService(
+        IPortalDbContext dbContext,
+        IEmailTemplateService templates,
+        INotificationMailer mailer,
+        IRateLimiter rateLimiter,
+        IRecipientHasher hasher,
+        IOptions<NotificationAbuseSettings> abuse,
+        IOptions<NotifySettings> notifySettings,
+        INotifyIdentity identity,
+        NotificationHostEnvironment environment,
+        TimeProvider clock,
+        ILogger<TemplateTestSendService> logger)
+    {
+        _dbContext = dbContext;
+        _templates = templates;
+        _mailer = mailer;
+        _rateLimiter = rateLimiter;
+        _hasher = hasher;
+        _abuse = abuse.Value;
+        _notifySettings = notifySettings.Value;
+        _identity = identity;
+        _environment = environment;
+        _clock = clock;
+        _logger = logger;
+    }
+
+    public async Task<TemplateTestSendContext?> GetContextAsync(
+        Guid templateId, int versionId, CancellationToken cancellationToken = default)
+    {
+        var row = await LoadAsync(templateId, versionId, cancellationToken);
+        if (row is null) return null;
+
+        var sampleValues = EmailTemplateCatalogue.SampleValues(row.EmailTemplate.Trigger, _notifySettings.LinkBaseUrl);
+        var rendered = await _templates.RenderVersionAsync(templateId, versionId, sampleValues, cancellationToken);
+
+        return new TemplateTestSendContext(
+            TemplateId: templateId,
+            TemplateKey: row.EmailTemplate.Key,
+            TemplateName: row.EmailTemplate.Name,
+            VersionNumber: row.VersionId,
+            IsPublished: row.IsPublished,
+            PreviewSubject: rendered?.Subject ?? row.Subject,
+            MarkdownWarnings: NotifyMarkdownConformance.FindUnsupported(row.Body));
+    }
+
+    public Task<TemplateTestSendResult> SendToSelfAsync(
+        Guid templateId, int versionId, TemplateTestSender sender, CancellationToken cancellationToken = default) =>
+        SendAsync(templateId, versionId, sender, address: null, cancellationToken);
+
+    public Task<TemplateTestSendResult> SendToAddressAsync(
+        Guid templateId, int versionId, TemplateTestSender sender, string? address,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(templateId, versionId, sender, address, cancellationToken);
+
+    public async Task<IReadOnlyList<TemplateTestSendRecord>> RecentAsync(
+        Guid templateId, int take = 50, CancellationToken cancellationToken = default)
+    {
+        var versionIds = await _dbContext.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == templateId)
+            .Select(v => v.Id.ToString())
+            .ToListAsync(cancellationToken);
+
+        if (versionIds.Count == 0) return [];
+
+        var rows = await _dbContext.AuditEntries
+            .Where(a => a.EntityType == AuditEntityType && versionIds.Contains(a.EntityId))
+            .OrderByDescending(a => a.Timestamp)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+
+        var records = new List<TemplateTestSendRecord>(rows.Count);
+        foreach (var row in rows)
+        {
+            TestSendAuditPayload? payload;
+            try
+            {
+                payload = JsonSerializer.Deserialize<TestSendAuditPayload>(row.NewValues ?? string.Empty, AuditJsonOptions);
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogDebug(ex, "Could not parse a test-send audit row {Id}.", row.Id);
+                continue;
+            }
+
+            if (payload is null) continue;
+
+            records.Add(new TemplateTestSendRecord(
+                SentAtUtc: row.Timestamp,
+                SentBy: payload.SentBy ?? "Unknown",
+                VersionNumber: payload.VersionId,
+                RecipientKind: payload.RecipientKind == "Self" ? "Own address" : "Typed address",
+                MaskedRecipient: payload.RecipientMasked ?? "—",
+                Fingerprint: RecipientMask.Fingerprint(payload.RecipientHash),
+                Outcome: payload.Outcome ?? "Unknown"));
+        }
+
+        return records;
+    }
+
+    // ── Internals ───────────────────────────────────────────────────────────
+
+    private async Task<TemplateTestSendResult> SendAsync(
+        Guid templateId, int versionId, TemplateTestSender sender, string? address, CancellationToken cancellationToken)
+    {
+        var row = await LoadAsync(templateId, versionId, cancellationToken);
+        if (row is null) return new TemplateTestSendResult { Status = TemplateTestSendStatus.NoSuchVersion };
+
+        if (string.IsNullOrWhiteSpace(sender.UserId))
+            return new TemplateTestSendResult { Status = TemplateTestSendStatus.NoIdentity };
+
+        var isSelf = address is null;
+        string normalised;
+        string? hash;
+        string masked;
+
+        if (isSelf)
+        {
+            if (!EmailAddressNormaliser.TryNormalise(sender.Email, out normalised))
+                return new TemplateTestSendResult { Status = TemplateTestSendStatus.NoOwnAddress };
+
+            hash = null;
+            masked = RecipientMask.Mask(normalised);
+        }
+        else
+        {
+            if (!EmailAddressNormaliser.TryNormalise(address, out normalised))
+                return new TemplateTestSendResult { Status = TemplateTestSendStatus.InvalidAddress };
+
+            if (!_hasher.IsAvailable)
+                return new TemplateTestSendResult { Status = TemplateTestSendStatus.HashingUnavailable };
+
+            hash = _hasher.Hash(normalised);
+            masked = RecipientMask.Mask(normalised);
+        }
+
+        var limited = await CheckLimitsAsync(sender.UserId, isSelf, hash, normalised, cancellationToken);
+        if (limited is not null)
+        {
+            _logger.LogWarning(
+                "Test send refused by the {Limit} limit for user {UserId} on template {TemplateKey}",
+                limited.Limit, sender.UserId, row.EmailTemplate.Key);
+            return limited with { MaskedRecipient = masked };
+        }
+
+        var sampleValues = EmailTemplateCatalogue.SampleValues(row.EmailTemplate.Trigger, _notifySettings.LinkBaseUrl);
+        var rendered = await _templates.RenderVersionAsync(templateId, versionId, sampleValues, cancellationToken);
+        if (rendered is null) return new TemplateTestSendResult { Status = TemplateTestSendStatus.NoSuchVersion };
+
+        if (!rendered.IsSendable)
+        {
+            _logger.LogWarning(
+                "Test send for template {TemplateKey} rejected: the rendered version referred to a " +
+                "link outside the configured service address ({Placeholders}).",
+                row.EmailTemplate.Key, string.Join(", ", rendered.RejectedLinks));
+            return new TemplateTestSendResult { Status = TemplateTestSendStatus.LinkRejected, MaskedRecipient = masked };
+        }
+
+        var label = _identity.IsFake || _identity.ServiceLabel == NotifyIdentity.UnlabelledRealLabel
+            ? null
+            : _identity.ServiceLabel;
+        var composed = TestEmailComposer.Compose(rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime, label);
+
+        var outcome = await _mailer.SendRenderedAsync(
+            normalised, composed.Subject, composed.Body, unsubscribeUrl: null, ClientReference, cancellationToken);
+
+        TemplateTestSendStatus status;
+        if (_identity.IsFake && outcome.Succeeded) status = TemplateTestSendStatus.Logged;
+        else if (outcome.Succeeded) status = TemplateTestSendStatus.Sent;
+        else if (outcome.Error is not null &&
+                 (outcome.Error.Contains("trial mode", StringComparison.OrdinalIgnoreCase) ||
+                  outcome.Error.Contains("team-only", StringComparison.OrdinalIgnoreCase)))
+        {
+            status = TemplateTestSendStatus.NotOnGuestList;
+        }
+        else status = TemplateTestSendStatus.SendFailed;
+
+        await AuditAsync(row, sender, isSelf, hash, masked, status, cancellationToken);
+
+        return new TemplateTestSendResult { Status = status, MaskedRecipient = masked };
+    }
+
+    private async Task<TemplateTestSendResult?> CheckLimitsAsync(
+        string userId, bool isSelf, string? addressHash, string normalisedAddress, CancellationToken cancellationToken)
+    {
+        var userHour = await _rateLimiter.AcquireAsync(
+            $"test-send:user-hour:{userId}", _abuse.TestSendsPerUserPerWindow, _abuse.TestSendWindow, cancellationToken);
+        if (!userHour.Allowed) return Refused(TemplateTestLimit.UserHour, _abuse.TestSendsPerUserPerWindow, userHour.ResetsAtUtc);
+
+        var userDay = await _rateLimiter.AcquireAsync(
+            $"test-send:user-day:{userId}", _abuse.TestSendsPerUserPerDay, _abuse.TestSendDayWindow, cancellationToken);
+        if (!userDay.Allowed) return Refused(TemplateTestLimit.UserDay, _abuse.TestSendsPerUserPerDay, userDay.ResetsAtUtc);
+
+        if (!isSelf)
+        {
+            // The limiter hashes its own key again on top of this, so no form of the address ever
+            // reaches the rate-limit table — the HMAC hash is used here rather than the address so
+            // that key is derived from a value nobody could dictionary-reverse in the first place.
+            var address = await _rateLimiter.AcquireAsync(
+                $"test-send:addr-day:{addressHash}", _abuse.TestSendsPerAddressPerDay, _abuse.TestSendDayWindow, cancellationToken);
+            if (!address.Allowed) return Refused(TemplateTestLimit.Address, _abuse.TestSendsPerAddressPerDay, address.ResetsAtUtc);
+        }
+
+        var environment = await _rateLimiter.AcquireAsync(
+            $"test-send:env-day:{_environment.Name}", _abuse.TestSendsPerEnvironmentPerDay, _abuse.TestSendDayWindow, cancellationToken);
+        if (!environment.Allowed) return Refused(TemplateTestLimit.Environment, _abuse.TestSendsPerEnvironmentPerDay, environment.ResetsAtUtc);
+
+        return null;
+
+        static TemplateTestSendResult Refused(TemplateTestLimit limit, int value, DateTime resetsAtUtc) => new()
+        {
+            Status = TemplateTestSendStatus.RateLimited, Limit = limit, LimitValue = value, ResetsAtUtc = resetsAtUtc
+        };
+    }
+
+    private async Task AuditAsync(
+        EmailTemplateVersion row, TemplateTestSender sender, bool isSelf, string? hash, string masked,
+        TemplateTestSendStatus status, CancellationToken cancellationToken)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            templateKey = row.EmailTemplate.Key,
+            templateId = row.EmailTemplateId,
+            versionId = row.VersionId,
+            environment = _environment.Name,
+            serviceLabel = _identity.ServiceLabel,
+            recipientKind = isSelf ? "Self" : "Typed",
+            recipientHash = hash,
+            recipientMasked = masked,
+            sentBy = sender.DisplayName,
+            outcome = status.ToString()
+        });
+
+        _dbContext.AuditEntries.Add(new AuditEntry
+        {
+            EntityType = AuditEntityType,
+            EntityId = row.Id.ToString(),
+            Action = AuditAction,
+            NewValues = payload,
+            Timestamp = _clock.GetUtcNow().UtcDateTime,
+            UserId = sender.UserId
+        });
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private Task<EmailTemplateVersion?> LoadAsync(Guid templateId, int versionId, CancellationToken cancellationToken) =>
+        _dbContext.EmailTemplateVersions
+            .Include(v => v.EmailTemplate)
+            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId)
+            .SingleOrDefaultAsync(cancellationToken);
+
+    // camelCase to match how JsonSerializer.Serialize wrote the anonymous object above;
+    // PropertyNameCaseInsensitive means the PascalCase properties here still bind to it.
+    private sealed record TestSendAuditPayload(
+        string? TemplateKey, Guid TemplateId, int VersionId, string? Environment, string? ServiceLabel,
+        string? RecipientKind, string? RecipientHash, string? RecipientMasked, string? SentBy, string? Outcome);
+}

@@ -1,0 +1,41 @@
+using System.Globalization;
+
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>
+/// Turns a rendered template into a test send: a <c>[TEST] </c> subject prefix and a banner
+/// identifying it as a test, who sent it and when — so nobody who receives one can mistake it for a
+/// real send, and nobody reading a captured send can be unsure whether it went to a subscriber.
+/// </summary>
+public static class TestEmailComposer
+{
+    private static readonly TimeZoneInfo London = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+
+    public static RenderedTemplate Compose(
+        RenderedTemplate rendered, string senderName, DateTime sentAtUtc, string? serviceLabel)
+    {
+        var name = string.IsNullOrWhiteSpace(senderName)
+            ? "an administrator"
+            : NotifyMarkdownEscaper.Escape(senderName);
+
+        var london = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(sentAtUtc, DateTimeKind.Utc), London);
+        var time = london.ToString("h:mmtt", CultureInfo.InvariantCulture).ToLowerInvariant();
+        var date = london.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
+
+        var label = string.IsNullOrWhiteSpace(serviceLabel)
+            ? string.Empty
+            : $" through the {NotifyMarkdownEscaper.Escape(serviceLabel)} GOV.UK Notify service";
+
+        var banner =
+            $"^ This is a test email sent from the Check Performance Data admin area by {name} " +
+            $"at {time} on {date}{label}. It was not sent to any subscriber.";
+
+        var body = $"{banner}\n\n---\n\n{rendered.Body}";
+
+        return rendered with
+        {
+            Subject = $"[TEST] {rendered.Subject}",
+            Body = body
+        };
+    }
+}

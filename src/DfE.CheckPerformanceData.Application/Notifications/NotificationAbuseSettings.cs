@@ -29,9 +29,35 @@ public sealed class NotificationAbuseSettings
     /// </summary>
     public TimeSpan ConfirmationLifetime { get; set; } = TimeSpan.FromDays(7);
 
-    /// <summary>How many test sends one administrator may trigger in the rolling window.</summary>
+    /// <summary>How many test sends one administrator may trigger in the rolling hourly window.</summary>
     public int TestSendsPerUserPerWindow { get; set; } = 20;
 
-    /// <summary>The rolling window the test-send limit applies over.</summary>
+    /// <summary>The rolling window the hourly test-send limit applies over.</summary>
     public TimeSpan TestSendWindow { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>How many test sends one administrator may trigger in the rolling daily window.</summary>
+    public int TestSendsPerUserPerDay { get; set; } = 60;
+
+    /// <summary>
+    /// How many test sends one typed destination address may receive in the rolling daily window,
+    /// regardless of which administrator sent them. Does not apply to "send to me".
+    /// </summary>
+    public int TestSendsPerAddressPerDay { get; set; } = 5;
+
+    /// <summary>
+    /// How many test sends this environment may send in total in the rolling daily window, across
+    /// every administrator. A shared ceiling on the environment's Notify allowance.
+    /// </summary>
+    public int TestSendsPerEnvironmentPerDay { get; set; } = 200;
+
+    /// <summary>The rolling window the three daily test-send limits apply over.</summary>
+    public TimeSpan TestSendDayWindow { get; set; } = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Keys the hash that stands in for a test-send recipient's address in the audit trail and in
+    /// rate-limit keys. A secret: supplied through Key Vault in a deployed environment. When unset
+    /// outside Development, sending a test to a typed address is refused rather than falling back to
+    /// an unkeyed hash a dictionary of addresses could reverse.
+    /// </summary>
+    public string? RecipientHashKey { get; set; }
 }

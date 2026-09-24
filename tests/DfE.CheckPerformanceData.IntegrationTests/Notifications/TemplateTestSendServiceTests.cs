@@ -1,0 +1,514 @@
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The properties worth pinning: a test send never touches a real subscriber's data, it is limited
+/// per user, per destination and per environment, and every accepted attempt is audited by a keyed
+/// hash of the recipient rather than the address itself.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class TemplateTestSendServiceTests : IAsyncLifetime
+{
+    private readonly PostgresFixture _fixture;
+    private Guid _templateId;
+    private readonly List<Guid> _subscriberIds = [];
+    private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
+    private Guid _draftVersionRowId;
+    private Guid _publishedVersionRowId;
+
+    public TemplateTestSendServiceTests(PostgresFixture fixture) => _fixture = fixture;
+
+    public async Task InitializeAsync()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var templates = new EmailTemplateService(ctx);
+        _templateId = await templates.CreateAsync("Test template", null, EmailTemplateTriggers.PagePublished, "seed");
+
+        await templates.SaveDraftAsync(_templateId, "Published {{PageTitle}}", "Published body {{PageTitle}} {{UnsubscribeUrl}}", "seed");
+        await templates.PublishDraftAsync(_templateId, "seed");
+        await templates.SaveDraftAsync(_templateId, "Draft {{PageTitle}}", "Draft body for {{PageTitle}}", "seed");
+
+        var versions = await ctx.EmailTemplateVersions.Where(v => v.EmailTemplateId == _templateId).ToListAsync();
+        _publishedVersionRowId = versions.Single(v => v.IsPublished).Id;
+        _draftVersionRowId = versions.Single(v => !v.IsPublished).Id;
+
+        // Bait: a real subscriber whose data must never appear in a test send.
+        var subscriberId = Guid.NewGuid();
+        _subscriberIds.Add(subscriberId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = subscriberId, UserSub = $"dsi-{subscriberId:N}", EmailNormalised = $"{subscriberId:N}@real-subscriber.test",
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = true, MessageId = "n-1" });
+    }
+
+    public async Task DisposeAsync()
+    {
+        // audit_entries is append-only (a BEFORE DELETE/UPDATE trigger refuses both), so the audit
+        // rows this test writes are left in place, matching the precedent elsewhere in this suite.
+        await using var ctx = _fixture.CreateContext();
+        await ctx.EmailTemplateVersions.Where(v => v.EmailTemplateId == _templateId).ExecuteDeleteAsync();
+        await ctx.EmailTemplates.Where(t => t.Id == _templateId).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
+    }
+
+    private static readonly IOptions<NotifySettings> NotifySettingsOptions =
+        Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() });
+
+    private TemplateTestSendService Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        NotificationAbuseSettings? abuse = null,
+        string? hashKey = "test-key",
+        NotificationHostEnvironment? environment = null,
+        INotifyIdentity? identity = null)
+    {
+        environment ??= new NotificationHostEnvironment($"env-{Guid.NewGuid():N}", false);
+        var abuseOptions = Options.Create(abuse ?? new NotificationAbuseSettings());
+        var hasher = new HmacRecipientHasher(
+            Options.Create(new NotificationAbuseSettings { RecipientHashKey = hashKey }),
+            environment, NullLogger<HmacRecipientHasher>.Instance);
+
+        return new TemplateTestSendService(
+            ctx,
+            new EmailTemplateService(ctx, NotifySettingsOptions),
+            _mailer,
+            new PostgresRateLimiter(ctx),
+            hasher,
+            abuseOptions,
+            NotifySettingsOptions,
+            identity ?? new NotifyIdentity(IsFake: false, ServiceLabel: "Test service"),
+            environment,
+            TimeProvider.System,
+            NullLogger<TemplateTestSendService>.Instance);
+    }
+
+    private static TemplateTestSender Sender(string? userId = null, string? displayName = "Jane Admin", string? email = "jane.admin@education.gov.uk") =>
+        new(userId ?? $"user-{Guid.NewGuid():N}", displayName, email);
+
+    // ── Send to me, from the version being viewed ──────────────────────────
+
+    [Fact]
+    public async Task SendToSelf_SendsExactlyOneEmail_ToTheActingUser_FromTheDraftBeingViewed()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sender = Sender();
+
+        var result = await sut.SendToSelfAsync(_templateId, 2, sender);
+
+        Assert.Equal(TemplateTestSendStatus.Sent, result.Status);
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Is<string>(e => e == "jane.admin@education.gov.uk"),
+            Arg.Is<string>(s => s.StartsWith("[TEST] Draft ", StringComparison.Ordinal)),
+            Arg.Is<string>(b => b.Contains("Draft body for", StringComparison.Ordinal)),
+            Arg.Is<string?>(u => u == null),
+            Arg.Is<string?>(c => c == "template-test-send"),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendToSelf_FromThePublishedVersion_UsesThePublishedWords()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var result = await Sut(ctx).SendToSelfAsync(_templateId, 1, Sender());
+
+        Assert.Equal(TemplateTestSendStatus.Sent, result.Status);
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Is<string>(s => s.Contains("Published", StringComparison.Ordinal)),
+            Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Send_UnknownVersion_ReturnsNoSuchVersion_AndSendsNothing()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var result = await Sut(ctx).SendToSelfAsync(_templateId, 999, Sender());
+
+        Assert.Equal(TemplateTestSendStatus.NoSuchVersion, result.Status);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task SendToSelf_WithNoEmailOnAccount_ReturnsNoOwnAddress_AndConsumesNoSlot()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sender = Sender(email: null);
+
+        var result = await sut.SendToSelfAsync(_templateId, 2, sender);
+        Assert.Equal(TemplateTestSendStatus.NoOwnAddress, result.Status);
+
+        // No slot consumed: the same sender can still send 20 times afterwards.
+        var withEmail = Sender(userId: sender.UserId);
+        for (var i = 0; i < 20; i++)
+        {
+            var r = await sut.SendToSelfAsync(_templateId, 2, withEmail);
+            Assert.Equal(TemplateTestSendStatus.Sent, r.Status);
+        }
+    }
+
+    [Fact]
+    public async Task SendToSelf_WithBlankUserId_ReturnsNoIdentity()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var result = await Sut(ctx).SendToSelfAsync(_templateId, 2, Sender(userId: " "));
+
+        Assert.Equal(TemplateTestSendStatus.NoIdentity, result.Status);
+    }
+
+    // ── Prefix and banner ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task Send_CarriesTestPrefixAndBanner()
+    {
+        await using var ctx = _fixture.CreateContext();
+        await Sut(ctx).SendToSelfAsync(_templateId, 2, Sender());
+
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(),
+            Arg.Is<string>(s => s.StartsWith("[TEST] ", StringComparison.Ordinal)),
+            Arg.Is<string>(b =>
+                b.StartsWith("^ This is a test email", StringComparison.Ordinal) &&
+                b.Contains("by Jane Admin", StringComparison.Ordinal) &&
+                b.Contains("Test service", StringComparison.Ordinal) &&
+                b.Contains("It was not sent to any subscriber.", StringComparison.Ordinal)),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    // ── Never a real subscriber's data ──────────────────────────────────
+
+    [Fact]
+    public async Task Send_NeverUsesARealSubscribersData()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var subscriberEmail = await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).Select(s => s.EmailNormalised).SingleAsync();
+
+        await Sut(ctx).SendToSelfAsync(_templateId, 2, Sender());
+
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(),
+            Arg.Is<string>(s => !s.Contains(subscriberEmail, StringComparison.OrdinalIgnoreCase)),
+            Arg.Is<string>(b =>
+                !b.Contains(subscriberEmail, StringComparison.OrdinalIgnoreCase) &&
+                b.Contains("Key stage 4 performance tables", StringComparison.Ordinal)),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Service_TakesNoSubscriberReadingDependency()
+    {
+        var parameterTypes = typeof(TemplateTestSendService)
+            .GetConstructors().Single().GetParameters().Select(p => p.ParameterType.Name).ToList();
+
+        Assert.DoesNotContain("ISubscriptionReader", parameterTypes);
+        Assert.DoesNotContain("ISubscriptionService", parameterTypes);
+        Assert.DoesNotContain("ISubscriberTokenService", parameterTypes);
+        Assert.DoesNotContain("IOpenSignupService", parameterTypes);
+    }
+
+    // ── Typed address ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task SendToAddress_InvalidAddress_ReturnsInvalidAddress_SendsNothing_ConsumesNoSlot()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var result = await sut.SendToAddressAsync(_templateId, 2, Sender(), "not-an-address");
+
+        Assert.Equal(TemplateTestSendStatus.InvalidAddress, result.Status);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task SendToAddress_WhenHashingUnavailable_IsRefused_ButSendToSelfStillWorks()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var environment = new NotificationHostEnvironment("Production", false);
+        var sut = Sut(ctx, hashKey: null, environment: environment);
+        var sender = Sender();
+
+        var typed = await sut.SendToAddressAsync(_templateId, 2, sender, "target@example.com");
+        Assert.Equal(TemplateTestSendStatus.HashingUnavailable, typed.Status);
+
+        var self = await sut.SendToSelfAsync(_templateId, 2, sender);
+        Assert.Equal(TemplateTestSendStatus.Sent, self.Status);
+    }
+
+    // ── Per-user hourly limit ───────────────────────────────────────────
+
+    [Fact]
+    public async Task TwentyFirstSendInAnHour_IsRefused_WithLimitAndReset_AndNothingSent()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sender = Sender();
+
+        for (var i = 0; i < 20; i++)
+        {
+            Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToSelfAsync(_templateId, 2, sender)).Status);
+        }
+
+        var refused = await sut.SendToSelfAsync(_templateId, 2, sender);
+
+        Assert.Equal(TemplateTestSendStatus.RateLimited, refused.Status);
+        Assert.Equal(TemplateTestLimit.UserHour, refused.Limit);
+        Assert.Equal(20, refused.LimitValue);
+        Assert.InRange(refused.ResetsAtUtc!.Value, DateTime.UtcNow.AddMinutes(59), DateTime.UtcNow.AddMinutes(61));
+        await _mailer.Received(20).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SixtiethDailyLimit_IsEnforced()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var abuse = new NotificationAbuseSettings { TestSendsPerUserPerWindow = 1000, TestSendsPerUserPerDay = 3 };
+        var sut = Sut(ctx, abuse: abuse);
+        var sender = Sender();
+
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToSelfAsync(_templateId, 2, sender)).Status);
+        }
+
+        var fourth = await sut.SendToSelfAsync(_templateId, 2, sender);
+        Assert.Equal(TemplateTestSendStatus.RateLimited, fourth.Status);
+        Assert.Equal(TemplateTestLimit.UserDay, fourth.Limit);
+    }
+
+    // ── Per-destination daily limit ─────────────────────────────────────
+
+    [Fact]
+    public async Task SixthSendToOneAddress_IsRefused_RegardlessOfWhichAdministrator()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var abuse = new NotificationAbuseSettings { TestSendsPerUserPerWindow = 1000, TestSendsPerUserPerDay = 1000 };
+        var sut = Sut(ctx, abuse: abuse);
+        var senderA = Sender();
+        var senderB = Sender();
+
+        for (var i = 0; i < 3; i++)
+            Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToAddressAsync(_templateId, 2, senderA, "Target@Example.com")).Status);
+        Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToAddressAsync(_templateId, 2, senderB, "target@example.com")).Status);
+        Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToAddressAsync(_templateId, 2, senderB, "target@example.com")).Status);
+
+        var sixth = await sut.SendToAddressAsync(_templateId, 2, senderB, "target@example.com");
+        Assert.Equal(TemplateTestSendStatus.RateLimited, sixth.Status);
+        Assert.Equal(TemplateTestLimit.Address, sixth.Limit);
+        Assert.Equal(5, sixth.LimitValue);
+    }
+
+    [Fact]
+    public async Task SendToSelf_IsNotSubjectToTheAddressLimit()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var abuse = new NotificationAbuseSettings { TestSendsPerUserPerWindow = 1000, TestSendsPerUserPerDay = 1000 };
+        var sut = Sut(ctx, abuse: abuse);
+        var sender = Sender();
+
+        for (var i = 0; i < 6; i++)
+        {
+            Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToSelfAsync(_templateId, 2, sender)).Status);
+        }
+    }
+
+    // ── Per-environment cap ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task EnvironmentCap_HoldsAcrossTwoReplicas()
+    {
+        var environment = new NotificationHostEnvironment($"env-cap-{Guid.NewGuid():N}", false);
+        var abuse = new NotificationAbuseSettings
+        {
+            TestSendsPerUserPerWindow = 1000, TestSendsPerUserPerDay = 1000, TestSendsPerEnvironmentPerDay = 3
+        };
+
+        await using var ctxA = _fixture.CreateContext();
+        await using var ctxB = _fixture.CreateContext();
+        var sutA = Sut(ctxA, abuse: abuse, environment: environment);
+        var sutB = Sut(ctxB, abuse: abuse, environment: environment);
+        var senderA = Sender();
+        var senderB = Sender();
+
+        Assert.Equal(TemplateTestSendStatus.Sent, (await sutA.SendToSelfAsync(_templateId, 2, senderA)).Status);
+        Assert.Equal(TemplateTestSendStatus.Sent, (await sutB.SendToSelfAsync(_templateId, 2, senderB)).Status);
+        Assert.Equal(TemplateTestSendStatus.Sent, (await sutA.SendToSelfAsync(_templateId, 2, senderA)).Status);
+
+        var fourth = await sutB.SendToSelfAsync(_templateId, 2, senderB);
+        Assert.Equal(TemplateTestSendStatus.RateLimited, fourth.Status);
+        Assert.Equal(TemplateTestLimit.Environment, fourth.Limit);
+    }
+
+    // ── Audited by hash, never the address ──────────────────────────────
+
+    [Fact]
+    public async Task EveryAcceptedSend_WritesAnAuditWithAHash_NeverThePlainAddress()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sender = Sender();
+
+        await sut.SendToAddressAsync(_templateId, 2, sender, "Target.Person@Example.com");
+
+        await using var readCtx = _fixture.CreateContext();
+        var row = await readCtx.AuditEntries.SingleAsync(a =>
+            a.EntityType == "EmailTemplateTest" && a.EntityId == _draftVersionRowId.ToString());
+
+        Assert.Equal("SendTest", row.Action);
+        Assert.Equal(sender.UserId, row.UserId);
+
+        var hasher = new HmacRecipientHasher(
+            Options.Create(new NotificationAbuseSettings { RecipientHashKey = "test-key" }),
+            new NotificationHostEnvironment("QA", false), NullLogger<HmacRecipientHasher>.Instance);
+        var expectedHash = hasher.Hash("target.person@example.com");
+
+        Assert.Contains(expectedHash!, row.NewValues);
+        // Read back through the same deserialisation RecentAsync uses, rather than a raw substring
+        // match — System.Text.Json escapes the bullet character in the masked form, so it never
+        // appears literally in the stored text.
+        using var doc = System.Text.Json.JsonDocument.Parse(row.NewValues!);
+        Assert.Equal("t•••@e•••.com", doc.RootElement.GetProperty("recipientMasked").GetString());
+        Assert.DoesNotContain("target.person@example.com", row.NewValues, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Target.Person@Example.com", row.NewValues, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RateLimitedAttempts_WriteNoAudit()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sender = Sender();
+
+        for (var i = 0; i < 20; i++) await sut.SendToSelfAsync(_templateId, 2, sender);
+        await sut.SendToSelfAsync(_templateId, 2, sender); // refused
+
+        await using var readCtx = _fixture.CreateContext();
+        var count = await readCtx.AuditEntries.CountAsync(a =>
+            a.EntityType == "EmailTemplateTest" && a.UserId == sender.UserId);
+        Assert.Equal(20, count);
+    }
+
+    [Fact]
+    public async Task FailedNotifySend_IsStillAudited_AsFailed()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = "boom" });
+
+        await using var ctx = _fixture.CreateContext();
+        var result = await Sut(ctx).SendToSelfAsync(_templateId, 2, Sender());
+
+        Assert.Equal(TemplateTestSendStatus.SendFailed, result.Status);
+
+        await using var readCtx = _fixture.CreateContext();
+        var row = await readCtx.AuditEntries.SingleAsync(a =>
+            a.EntityType == "EmailTemplateTest" && a.EntityId == _draftVersionRowId.ToString());
+        Assert.Contains("Failed", row.NewValues);
+    }
+
+    [Fact]
+    public async Task TrialModeRejection_ReturnsNotOnGuestList()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = "Can't send to this recipient when service is in trial mode" });
+
+        await using var ctx = _fixture.CreateContext();
+        var result = await Sut(ctx).SendToSelfAsync(_templateId, 2, Sender());
+
+        Assert.Equal(TemplateTestSendStatus.NotOnGuestList, result.Status);
+    }
+
+    // ── Fake mode ────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task InFakeMode_StatusIsLogged_NotSent()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var identity = new NotifyIdentity(true, NotifyIdentity.UnlabelledFakeLabel);
+        var result = await Sut(ctx, identity: identity).SendToSelfAsync(_templateId, 2, Sender());
+
+        Assert.Equal(TemplateTestSendStatus.Logged, result.Status);
+
+        await using var readCtx = _fixture.CreateContext();
+        var row = await readCtx.AuditEntries.SingleAsync(a =>
+            a.EntityType == "EmailTemplateTest" && a.EntityId == _draftVersionRowId.ToString());
+        Assert.Contains("Logged", row.NewValues);
+    }
+
+    // ── The limiter key ──────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task RateLimitKeys_NeverContainTheAddress()
+    {
+        await using var ctx = _fixture.CreateContext();
+        await Sut(ctx).SendToAddressAsync(_templateId, 2, Sender(), "target@example.com");
+
+        await using var readCtx = _fixture.CreateContext();
+        var plainSha256Key = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes("test-send:addr-day:target@example.com")));
+
+        var hit = await readCtx.NotificationRateLimits.AnyAsync(r => r.Key == plainSha256Key);
+        Assert.False(hit);
+    }
+
+    // ── Recent ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Recent_ListsNewestFirst_CappedAtFifty_Masked()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var abuse = new NotificationAbuseSettings { TestSendsPerUserPerWindow = 1000, TestSendsPerUserPerDay = 1000 };
+        var sut = Sut(ctx, abuse: abuse);
+        var sender = Sender();
+
+        for (var i = 0; i < 52; i++) await sut.SendToSelfAsync(_templateId, 2, sender);
+
+        var recent = await sut.RecentAsync(_templateId);
+
+        Assert.Equal(50, recent.Count);
+        Assert.True(recent.SequenceEqual(recent.OrderByDescending(r => r.SentAtUtc)));
+        Assert.All(recent, r =>
+        {
+            Assert.Equal("j•••@e•••.uk", r.MaskedRecipient);
+            Assert.Equal("Own address", r.RecipientKind);
+            Assert.Equal(2, r.VersionNumber);
+        });
+    }
+
+    // ── Context (GET) ────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetContext_RendersPrefixedSubjectWithSampleData_AndReportsMarkdownWarnings()
+    {
+        await using var ctx = _fixture.CreateContext();
+        await new EmailTemplateService(ctx, NotifySettingsOptions).SaveDraftAsync(
+            _templateId, "Draft {{PageTitle}}", "Draft body with **bold** for {{PageTitle}}", "seed");
+
+        var context = await Sut(ctx).GetContextAsync(_templateId, 2);
+
+        Assert.NotNull(context);
+        Assert.Contains("Key stage 4 performance tables", context!.PreviewSubject, StringComparison.Ordinal);
+        Assert.Contains(context.MarkdownWarnings, w => w.Contains("bold", StringComparison.OrdinalIgnoreCase));
+    }
+}

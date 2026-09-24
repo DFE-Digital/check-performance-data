@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace DfE.CheckPerformanceData.Web.Startup;
 
@@ -18,6 +19,19 @@ public static class NotificationExtensions
             configuration.GetSection(NotificationAbuseSettings.SectionName));
 
         services.AddScoped<IEmailLinkGenerator, Notify.EmailLinkGenerator>();
+
+        // Web-only: neither Application nor Persistence references Hosting.Abstractions, so the
+        // hosting environment is captured here once and handed down as a plain record. Sending a
+        // test email is itself a Web-only feature (there is no worker surface for it), which is why
+        // this registration — and the hasher and service below — live here rather than in
+        // AddPersistenceDependencies alongside the rest of the notifications module.
+        services.AddSingleton(sp =>
+        {
+            var environment = sp.GetRequiredService<IHostEnvironment>();
+            return new NotificationHostEnvironment(environment.EnvironmentName, environment.IsDevelopment());
+        });
+        services.AddScoped<IRecipientHasher, DfE.CheckPerformanceData.Persistence.Notifications.HmacRecipientHasher>();
+        services.AddScoped<ITemplateTestSendService, DfE.CheckPerformanceData.Persistence.Notifications.TemplateTestSendService>();
 
         // The email-template admin area's preview pane. Web only — the worker never previews
         // anything, it only sends. AddMemoryCache is already registered by Persistence.

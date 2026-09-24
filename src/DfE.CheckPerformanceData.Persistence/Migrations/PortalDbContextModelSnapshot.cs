@@ -1679,6 +1679,14 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("created_by");
 
+                    b.Property<DateTime?>("DeliveryNextCheckAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivery_next_check_at_utc");
+
+                    b.Property<DateTime?>("DeliveryReconciledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivery_reconciled_at_utc");
+
                     b.Property<Guid?>("EmailTemplateVersionId")
                         .HasColumnType("uuid")
                         .HasColumnName("email_template_version_id");
@@ -1708,6 +1716,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex("CreatedAtUtc")
                         .HasDatabaseName("ix_notification_sends_created_at_utc");
 
+                    b.HasIndex("DeliveryNextCheckAtUtc")
+                        .HasDatabaseName("ix_notification_sends_delivery_due")
+                        .HasFilter("delivery_reconciled_at_utc IS NULL");
+
                     b.HasIndex("PageNodeId")
                         .HasDatabaseName("ix_notification_sends_page_node_id");
 
@@ -1732,6 +1744,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)")
                         .HasColumnName("delivery_status");
+
+                    b.Property<DateTime?>("DeliveryStatusAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivery_status_at_utc");
 
                     b.Property<string>("LastError")
                         .HasMaxLength(1000)
@@ -1775,8 +1791,6 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex("NotifyMessageId")
                         .HasDatabaseName("ix_notification_send_recipients_notify_message_id");
 
-                    b.HasIndex("SubscriberId");
-
                     b.HasIndex("NotificationSendId", "SubscriberId")
                         .IsUnique()
                         .HasDatabaseName("ux_notification_send_recipients_send_subscriber");
@@ -1784,6 +1798,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex("Status", "NextAttemptAtUtc")
                         .HasDatabaseName("ix_notification_send_recipients_claimable")
                         .HasFilter("status = 'Pending'");
+
+                    b.HasIndex("SubscriberId", "SentAtUtc")
+                        .HasDatabaseName("ix_notification_send_recipients_subscriber_sent");
 
                     b.ToTable("notification_send_recipients", (string)null);
                 });
@@ -2166,6 +2183,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<DateTime?>("SuppressedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("suppressed_at_utc");
+
+                    b.Property<DateTime?>("SuppressionClearedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("suppression_cleared_at_utc");
 
                     b.Property<string>("SuppressionReason")
                         .HasMaxLength(100)

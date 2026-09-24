@@ -25,6 +25,11 @@ public sealed class SubscriberSchemaTests(PostgresFixture fixture) : IAsyncLifet
     public async Task DisposeAsync()
     {
         await using var ctx = fixture.CreateContext();
+        var sendIds = await ctx.NotificationSends
+            .Where(s => s.PageNodeId != null && _pageNodeIds.Contains(s.PageNodeId!.Value))
+            .Select(s => s.Id).ToListAsync();
+        await ctx.NotificationSendRecipients.Where(r => sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.ListSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
@@ -294,6 +299,57 @@ public sealed class SubscriberSchemaTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Equal(1, await verify.PageSubscriptions.CountAsync(s => s.PageNodeId == page.Id));
         Assert.False(await verify.PageNodes.AnyAsync(p => p.Id == page.Id));
         Assert.True(await verify.PageNodes.IgnoreQueryFilters().AnyAsync(p => p.Id == page.Id));
+    }
+
+    // ── Delivery reconciliation columns ──────────────────────────────────────
+
+    [Fact]
+    public async Task DeliveryReconciliationColumns_RoundTrip()
+    {
+        await using var ctx = fixture.CreateContext();
+        var slug = Guid.NewGuid().ToString("N")[..12];
+        var page = new PageNode
+        {
+            Id = Guid.NewGuid(), Segment = slug, Path = $"delivery-cols-{slug}",
+            Title = "Delivery columns page", PageType = "content",
+            CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        };
+        _pageNodeIds.Add(page.Id);
+        ctx.PageNodes.Add(page);
+
+        var subscriber = SignedIn();
+        subscriber.SuppressionClearedAtUtc = DateTime.UtcNow.AddDays(-1);
+        ctx.Subscribers.Add(subscriber);
+
+        var send = new NotificationSend
+        {
+            Id = Guid.NewGuid(), Kind = "PageChanged", PageNodeId = page.Id,
+            Subject = "Subject", CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1,
+            DeliveryNextCheckAtUtc = DateTime.UtcNow.AddMinutes(10),
+            DeliveryReconciledAtUtc = DateTime.UtcNow
+        };
+        ctx.NotificationSends.Add(send);
+
+        var recipient = new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = send.Id, SubscriberId = subscriber.Id,
+            Status = "Sent", CreatedAtUtc = DateTime.UtcNow, SentAtUtc = DateTime.UtcNow,
+            NotifyMessageId = Guid.NewGuid().ToString(),
+            DeliveryStatus = "delivered", DeliveryStatusAtUtc = DateTime.UtcNow
+        };
+        ctx.NotificationSendRecipients.Add(recipient);
+
+        await ctx.SaveChangesAsync();
+
+        await using var verify = fixture.CreateContext();
+        var readBackSend = await verify.NotificationSends.SingleAsync(s => s.Id == send.Id);
+        var readBackRecipient = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipient.Id);
+        var readBackSubscriber = await verify.Subscribers.SingleAsync(s => s.Id == subscriber.Id);
+
+        Assert.Equal(send.DeliveryNextCheckAtUtc, readBackSend.DeliveryNextCheckAtUtc);
+        Assert.Equal(send.DeliveryReconciledAtUtc, readBackSend.DeliveryReconciledAtUtc);
+        Assert.Equal(recipient.DeliveryStatusAtUtc, readBackRecipient.DeliveryStatusAtUtc);
+        Assert.Equal(subscriber.SuppressionClearedAtUtc, readBackSubscriber.SuppressionClearedAtUtc);
     }
 
     [Fact]

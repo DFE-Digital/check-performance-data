@@ -37,5 +37,18 @@ public sealed class NotificationSend
 
     public DateTime? CompletedAtUtc { get; set; }
 
+    /// <summary>
+    /// When this send is next due a delivery-status poll. Null means due now. Also doubles as the
+    /// reconciler's lease, so two worker replicas cannot poll the same send at once.
+    /// </summary>
+    public DateTime? DeliveryNextCheckAtUtc { get; set; }
+
+    /// <summary>
+    /// Set once every recipient has a terminal delivery status, has aged past Notify's retention
+    /// window, or the send itself is old enough to give up on. Non-null means this send is never
+    /// polled again.
+    /// </summary>
+    public DateTime? DeliveryReconciledAtUtc { get; set; }
+
     public ICollection<NotificationSendRecipient> Recipients { get; set; } = [];
 }

@@ -49,6 +49,12 @@ public sealed class Subscriber
     public DateTime? SuppressedAtUtc { get; set; }
     public string? SuppressionReason { get; set; }
 
+    // When an admin last lifted a suppression on this address. The boundary the consecutive-
+    // temporary-failure rule uses: a fresh run of three has to start after this moment, so an
+    // address an admin just vouched for cannot be re-suppressed by evidence collected before the
+    // lift.
+    public DateTime? SuppressionClearedAtUtc { get; set; }
+
     // Organisation snapshot from the last sign-in, for segmenting a mailing list export. A
     // snapshot rather than a join: it is what was true when they subscribed, and the subscriber
     // may have no live login at all.

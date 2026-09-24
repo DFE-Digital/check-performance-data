@@ -26,6 +26,8 @@ internal sealed class SubscriberConfiguration : IEntityTypeConfiguration<Subscri
             .HasColumnName("suppressed_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.SuppressionReason)
             .HasColumnName("suppression_reason").HasMaxLength(100);
+        builder.Property(x => x.SuppressionClearedAtUtc)
+            .HasColumnName("suppression_cleared_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.OrganisationName)
             .HasColumnName("organisation_name").HasMaxLength(200);
         builder.Property(x => x.Ukprn).HasColumnName("ukprn").HasMaxLength(20);

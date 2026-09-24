@@ -25,9 +25,19 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
         builder.Property(x => x.CancelledBy).HasColumnName("cancelled_by").HasMaxLength(200);
         builder.Property(x => x.CompletedAtUtc)
             .HasColumnName("completed_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.DeliveryNextCheckAtUtc)
+            .HasColumnName("delivery_next_check_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.DeliveryReconciledAtUtc)
+            .HasColumnName("delivery_reconciled_at_utc").HasColumnType("timestamp with time zone");
 
         builder.HasIndex(x => x.CreatedAtUtc).HasDatabaseName("ix_notification_sends_created_at_utc");
         builder.HasIndex(x => x.PageNodeId).HasDatabaseName("ix_notification_sends_page_node_id");
+
+        // The reconcile claim's index: sends still due a poll, oldest first. Partial, so it stays
+        // small as reconciled history accumulates.
+        builder.HasIndex(x => x.DeliveryNextCheckAtUtc)
+            .HasDatabaseName("ix_notification_sends_delivery_due")
+            .HasFilter("delivery_reconciled_at_utc IS NULL");
 
         builder.HasMany(x => x.Recipients)
             .WithOne(r => r.NotificationSend)
@@ -52,6 +62,8 @@ internal sealed class NotificationSendRecipientConfiguration
         builder.Property(x => x.SkipReason).HasColumnName("skip_reason").HasMaxLength(40);
         builder.Property(x => x.NotifyMessageId).HasColumnName("notify_message_id").HasMaxLength(100);
         builder.Property(x => x.DeliveryStatus).HasColumnName("delivery_status").HasMaxLength(40);
+        builder.Property(x => x.DeliveryStatusAtUtc)
+            .HasColumnName("delivery_status_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.Attempts).HasColumnName("attempts");
         builder.Property(x => x.LastError).HasColumnName("last_error").HasMaxLength(1000);
         builder.Property(x => x.NextAttemptAtUtc)
@@ -75,6 +87,11 @@ internal sealed class NotificationSendRecipientConfiguration
 
         builder.HasIndex(x => x.NotifyMessageId)
             .HasDatabaseName("ix_notification_send_recipients_notify_message_id");
+
+        // The consecutive-temporary-failure rule's lookup: an address's recent rows, joined through
+        // subscribers by email, ordered by when they were sent.
+        builder.HasIndex(x => new { x.SubscriberId, x.SentAtUtc })
+            .HasDatabaseName("ix_notification_send_recipients_subscriber_sent");
 
         builder.HasOne(x => x.Subscriber)
             .WithMany()

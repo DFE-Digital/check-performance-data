@@ -27,6 +27,12 @@ public sealed class NotificationSendRecipient
     /// <summary>Notify's last reported delivery state.</summary>
     public string? DeliveryStatus { get; set; }
 
+    /// <summary>
+    /// When Notify says the message reached this terminal state, falling back to the time this row
+    /// was reconciled when Notify gives no <c>completedAt</c>.
+    /// </summary>
+    public DateTime? DeliveryStatusAtUtc { get; set; }
+
     public int Attempts { get; set; }
     public string? LastError { get; set; }
 

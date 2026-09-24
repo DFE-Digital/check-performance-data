@@ -108,6 +108,25 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task FollowPage_ForAnExistingSubscriber_DoesNotOverwriteTheStoredAddress()
+    {
+        // Address reconciliation belongs to the sign-in path (SubscriberReconciler), which runs
+        // before any page-follow request reaches this service and already applied the DECIDED
+        // clear-on-move rule. A page-follow finding the row already there must not silently move
+        // the address a second time from whatever claims happen to be on this request's session.
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), pageId);
+
+        var otherPage = await SeedPageAsync("Second page");
+        await sut.FollowPageAsync(Identity() with { Email = "different-address@school.test" }, otherPage);
+
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal("head.teacher@school.test", subscriber.EmailNormalised);
+    }
+
+    [Fact]
     public async Task UnfollowPage_RemovesOnlyThatPage()
     {
         var kept = await SeedPageAsync("Kept");

@@ -222,7 +222,11 @@ public sealed class SubscriptionService : ISubscriptionService
 
         if (existing is not null)
         {
-            existing.EmailNormalised = normalisedEmail;
+            // Not EmailNormalised: SubscriberReconciler owns that column. It runs at sign-in, ahead
+            // of any request that reaches this method, and already applies the address-move rules
+            // (clearing a stale suppression, folding in an anonymous row on the new address). This
+            // method is called from later, ordinary requests within that same session — writing the
+            // address again here would apply none of those rules and could revert a merge or move.
             existing.DisplayName = identity.DisplayName;
             existing.OrganisationName = identity.OrganisationName;
             existing.Ukprn = identity.Ukprn;

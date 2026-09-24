@@ -1,9 +1,5 @@
-using DfE.CheckPerformanceData.Application;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
-using DfE.CheckPerformanceData.Infrastructure;
-using DfE.CheckPerformanceData.Persistence;
-using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Startup;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,13 +7,14 @@ using Microsoft.Extensions.Hosting;
 
 namespace DfE.CheckPerformanceData.UnitTests.Web;
 
-// Builds the Web host's own registration chain — the same extension-method sequence
-// Program.cs calls, in the same order — against a synthetic configuration, with the
-// framework's own graph-completeness check (ValidateOnBuild + ValidateScopes) turned on.
-// NotifyServiceCompositionTests already pins AddNotifyService in isolation; this catches
-// the class of bug that test cannot see: a dependency the mailer (or anything else in this
-// chain) needs that one host's registration extensions supply and the other's do not.
-// WorkerHostCompositionTests is this test's sibling for the worker.
+// Builds the Web host by calling AddCpdWebHostServices — the exact same extension method
+// Program.cs calls — against a synthetic configuration, with the framework's own
+// graph-completeness check (ValidateOnBuild + ValidateScopes) turned on. Program.cs and
+// this test calling the same method is what keeps them from drifting apart: there is
+// nothing left here to hand-copy out of sync. NotifyServiceCompositionTests already pins
+// AddNotifyService in isolation; this catches the class of bug that test cannot see: a
+// dependency the mailer (or anything else in the chain) needs that is missing from this
+// host's registrations. WorkerHostCompositionTests is this test's sibling for the worker.
 //
 // Two registrations are deliberately steered away from live infrastructure rather than
 // faked out of the chain: ConnectionStrings:AzureStorage is left unset so
@@ -29,7 +26,7 @@ namespace DfE.CheckPerformanceData.UnitTests.Web;
 public sealed class WebHostCompositionTests
 {
     [Fact]
-    public void AddCpdWebServices_EveryRegistrationResolves()
+    public void AddCpdWebHostServices_EveryRegistrationResolves()
     {
         using var app = BuildWebHost();
 
@@ -38,6 +35,16 @@ public sealed class WebHostCompositionTests
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyEmailClient>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyIdentity>());
+    }
+
+    [Fact]
+    public void AddCpdWebHostServices_EveryHostedServiceResolves()
+    {
+        using var app = BuildWebHost();
+
+        var hostedServices = app.Services.GetServices<IHostedService>().ToList();
+
+        Assert.NotEmpty(hostedServices);
     }
 
     private static WebApplication BuildWebHost()
@@ -65,29 +72,7 @@ public sealed class WebHostCompositionTests
             options.ValidateScopes = true;
         });
 
-        builder.AddCpdCoreWeb();
-
-        builder.Services
-            .AddCpdSettings(builder.Configuration)
-            .AddDfeApiClient(builder.Configuration)
-            .AddDfeSignInAuthentication(builder.Configuration)
-            .AddCpdGovUkFrontend()
-            .AddPersistenceDependencies(builder.Configuration)
-            .AddApplicationDependencies()
-            .AddNotifyService(builder.Configuration)
-            .AddAdminNavEntries(includeResetSeedData: true, includeSampleSearchData: true)
-            .AddCpdSearchTelemetry()
-            .AddCpdNotifications(builder.Configuration)
-            .AddCpdAppLogSink(builder.Configuration)
-            .AddCpdQueue(builder.Configuration)
-            .AddCpdJourneyAndCmsServices()
-            .AddCpdBlobStorage(builder.Configuration)
-            .AddCpdEgress(builder.Configuration, builder.Environment)
-            .AddCpdBigQueryAnalytics(builder.Configuration);
-
-        builder.AddCpdDevImpersonation();
-        builder.AddCpdDataProtection();
-        builder.AddCpdSessionStore();
+        builder.AddCpdWebHostServices();
 
         return builder.Build();
     }

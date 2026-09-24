@@ -15,7 +15,10 @@ public sealed class RulesEngineWorkerProgramTests
     [Fact]
     public void Program_GatesDevZendeskFakeOnConfigFlagNotEnvironmentName()
     {
-        var src = File.ReadAllText(ResolveProgramPath());
+        // The registration chain, including this call, lives in
+        // WorkerHostServiceCollectionExtensions — Program.cs just calls it — so that is what
+        // this now reads.
+        var src = File.ReadAllText(ResolveWorkerHostServicesPath());
 
         // The dev outbox fake is selected through the Zendesk:UseFake config flag, not the
         // environment name, so the test site (which runs as Development) can be flipped to the
@@ -27,7 +30,7 @@ public sealed class RulesEngineWorkerProgramTests
     [Fact]
     public void Program_LeavesMailerRegistrationToAddNotifyService()
     {
-        var src = File.ReadAllText(ResolveProgramPath());
+        var src = File.ReadAllText(ResolveWorkerHostServicesPath());
 
         // INotificationMailer must be registered exactly where its INotifyEmailClient is — inside
         // AddNotifyService — so the worker can never resolve one without the other, which is the
@@ -36,7 +39,15 @@ public sealed class RulesEngineWorkerProgramTests
         Assert.Contains("AddNotifyService", src);
     }
 
-    private static string ResolveProgramPath([CallerFilePath] string testFile = "")
+    private static string ResolveProgramPath([CallerFilePath] string testFile = "") =>
+        Path.Combine(RepositoryRoot(testFile), "src", "DfE.CheckPerformanceData.RulesEngineWorker", "Program.cs");
+
+    private static string ResolveWorkerHostServicesPath([CallerFilePath] string testFile = "") =>
+        Path.Combine(
+            RepositoryRoot(testFile),
+            "src", "DfE.CheckPerformanceData.RulesEngineWorker", "WorkerHostServiceCollectionExtensions.cs");
+
+    private static string RepositoryRoot(string testFile)
     {
         var dir = new DirectoryInfo(Path.GetDirectoryName(testFile)!);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Makefile")))
@@ -49,10 +60,6 @@ public sealed class RulesEngineWorkerProgramTests
             throw new InvalidOperationException("Could not locate repository root from test file path.");
         }
 
-        return Path.Combine(
-            dir.FullName,
-            "src",
-            "DfE.CheckPerformanceData.RulesEngineWorker",
-            "Program.cs");
+        return dir.FullName;
     }
 }

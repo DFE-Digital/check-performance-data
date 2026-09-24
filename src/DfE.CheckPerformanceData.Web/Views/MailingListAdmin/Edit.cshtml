@@ -1,0 +1,99 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model MailingListFormViewModel
+@{
+    ViewData["Title"] = Model.IsNew ? "Create a mailing list" : $"Change '{Model.Name}'";
+    var keyError = ViewData.ModelState[nameof(Model.Key)]?.Errors.FirstOrDefault()?.ErrorMessage;
+    var nameError = ViewData.ModelState[nameof(Model.Name)]?.Errors.FirstOrDefault()?.ErrorMessage;
+    var descriptionError = ViewData.ModelState[nameof(Model.Description)]?.Errors.FirstOrDefault()?.ErrorMessage;
+    var hasErrors = keyError is not null || nameError is not null || descriptionError is not null;
+    var postUrl = Model.IsNew ? "/admin/notifications/lists/new" : $"/admin/notifications/lists/{Model.Key}/edit";
+}
+
+<a href="/admin/notifications/lists" class="govuk-back-link">Back to mailing lists</a>
+
+@if (hasErrors)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @if (keyError is not null) { <li><a href="#Key">@keyError</a></li> }
+                    @if (nameError is not null) { <li><a href="#Name">@nameError</a></li> }
+                    @if (descriptionError is not null) { <li><a href="#Description">@descriptionError</a></li> }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">@(Model.IsNew ? "Mailing lists" : "Mailing list")</span>
+<h1 class="govuk-heading-l">@(Model.IsNew ? "Create a mailing list" : $"Change '{Model.Name}'")</h1>
+
+<form method="post" action="@postUrl">
+    @Html.AntiForgeryToken()
+
+    <div class="govuk-form-group @(nameError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Name">Name</label>
+        <div id="Name-hint" class="govuk-hint">
+            What people see on the sign-up button and in their email preferences.
+        </div>
+        @if (nameError is not null)
+        {
+            <p class="govuk-error-message" id="Name-error"><span class="govuk-visually-hidden">Error:</span> @nameError</p>
+        }
+        <input class="govuk-input @(nameError is not null ? "govuk-input--error" : "")" id="Name" name="Name"
+               value="@Model.Name" aria-describedby="Name-hint@(nameError is not null ? " Name-error" : "")" />
+    </div>
+
+    @if (Model.IsNew)
+    {
+        <div class="govuk-form-group @(keyError is not null ? "govuk-form-group--error" : "")">
+            <label class="govuk-label govuk-label--s" for="Key">Key</label>
+            <div id="Key-hint" class="govuk-hint">
+                Used by sign-up buttons on pages and in exported files. Letters, numbers and hyphens.
+                It cannot be changed later.
+            </div>
+            @if (keyError is not null)
+            {
+                <p class="govuk-error-message" id="Key-error"><span class="govuk-visually-hidden">Error:</span> @keyError</p>
+            }
+            <input class="govuk-input govuk-input--width-20 @(keyError is not null ? "govuk-input--error" : "")"
+                   id="Key" name="Key" value="@Model.Key"
+                   aria-describedby="Key-hint@(keyError is not null ? " Key-error" : "")" />
+        </div>
+    }
+    else
+    {
+        <dl class="govuk-summary-list">
+            <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key">Key</dt>
+                <dd class="govuk-summary-list__value"><code>@Model.Key</code></dd>
+            </div>
+        </dl>
+        @if (keyError is not null)
+        {
+            <p class="govuk-error-message" id="Key-error"><span class="govuk-visually-hidden">Error:</span> @keyError</p>
+        }
+        <input type="hidden" id="Key" name="Key" value="@Model.Key" />
+    }
+
+    <div class="govuk-form-group @(descriptionError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Description">Description</label>
+        <div id="Description-hint" class="govuk-hint">Optional. Tells people what they are joining.</div>
+        @if (descriptionError is not null)
+        {
+            <p class="govuk-error-message" id="Description-error"><span class="govuk-visually-hidden">Error:</span> @descriptionError</p>
+        }
+        <textarea class="govuk-textarea @(descriptionError is not null ? "govuk-input--error" : "")" id="Description"
+                  name="Description" rows="3"
+                  aria-describedby="Description-hint@(descriptionError is not null ? " Description-error" : "")">@Model.Description</textarea>
+    </div>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit">
+            @(Model.IsNew ? "Create list" : "Save changes")
+        </button>
+        <a class="govuk-link" href="/admin/notifications/lists">Cancel</a>
+    </div>
+</form>

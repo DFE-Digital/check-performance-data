@@ -1,0 +1,78 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model MailingListIndexViewModel
+@{
+    ViewData["Title"] = "Mailing lists";
+    var flash = TempData["MailingListsResult"] as string;
+}
+
+<a href="/admin" class="govuk-back-link">Back to administration</a>
+
+<h1 class="govuk-heading-xl">Mailing lists</h1>
+
+@if (!string.IsNullOrEmpty(flash))
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="mailing-lists-flash-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="mailing-lists-flash-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@flash</p>
+        </div>
+    </div>
+}
+
+<p class="govuk-body">
+    People join these from sign-up buttons on pages. Lists are collected here and sent from
+    elsewhere; export a list to use it.
+</p>
+
+<a class="govuk-button" data-module="govuk-button" href="/admin/notifications/lists/new">Create a mailing list</a>
+
+@if (Model.Lists.Count == 0)
+{
+    <p class="govuk-body">There are no mailing lists yet.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-visually-hidden">Mailing lists</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">List</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Members</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Can be emailed</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Unconfirmed</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Joined in last 7 days</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Joined in last 30 days</th>
+                <th scope="col" class="govuk-table__header">Status</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var list in Model.Lists)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        <a class="govuk-link" href="/admin/notifications/lists/@list.Key">@list.Name</a>
+                        <div><code class="govuk-!-font-size-16">@list.Key</code></div>
+                    </td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric"><strong>@list.TotalMembers</strong></td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@list.ActiveMembers</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@list.UnconfirmedMembers</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@list.JoinedLast7Days</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@list.JoinedLast30Days</td>
+                    <td class="govuk-table__cell">
+                        @if (list.IsActive)
+                        {
+                            <strong class="govuk-tag govuk-tag--green">Open</strong>
+                        }
+                        else
+                        {
+                            <strong class="govuk-tag govuk-tag--grey">Closed</strong>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}

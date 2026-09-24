@@ -70,12 +70,13 @@ public sealed class AdminNavRegistryGroupingTests
 
 		var keys = entries.Select(e => e.Key).ToList();
 
-		// 34: the Amendment requests group and its Uncommitted requests tile were retired
+		// 35: the Amendment requests group and its Uncommitted requests tile were retired
 		// together and the Storage administration group went when the blob browser moved under
 		// Danger zone, which this overload registers along with the browser but without the
 		// gated Reset seed data tile — plus the Data egress group and its Start a new egress
-		// tile (AB#294553); plus the Notifications group and its Email templates tile.
-		Assert.Equal(34, keys.Count);
+		// tile (AB#294553); plus the Notifications group, its Email templates tile and its
+		// Mailing lists tile.
+		Assert.Equal(35, keys.Count);
 		Assert.Equal(keys.Count, keys.Distinct().Count());
 	}
 

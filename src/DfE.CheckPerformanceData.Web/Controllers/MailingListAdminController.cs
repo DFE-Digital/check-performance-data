@@ -1,0 +1,241 @@
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DfE.CheckPerformanceData.Web.Controllers;
+
+// Mailing lists: create, rename, close, look at who is on them, and hand the membership off as a
+// CSV. Gated by the mailing-lists grant; the download additionally needs mailing-list-export,
+// because an export takes personal data out of the service.
+[RequireAdminSection(AdminNavKeys.MailingLists)]
+public sealed class MailingListAdminController(
+    IMailingListAdminService lists,
+    ISettingService settings,
+    IAdminAccessPolicy access,
+    ICurrentUserService currentUser) : Controller
+{
+    private const string ResultBannerKey = "MailingListsResult";
+    private const int DefaultPageSize = 20;
+
+    public const string KeyImmutableMessage =
+        "The key cannot be changed. Sign-up buttons on pages and files already exported refer to " +
+        "this list by its key. Change the name instead.";
+
+    public const string KeyReservedMessage = "'new' cannot be used as a key. Choose a different key.";
+    public const string KeyEmptyMessage = "Enter a key using letters and numbers, for example ks4-updates";
+    public const string KeyTooLongMessage = "Key must be 100 characters or fewer";
+    public const string NameRequiredMessage = "Enter a name for the list";
+    public const string NameTooLongMessage = "Name must be 200 characters or fewer";
+    public const string DescriptionTooLongMessage = "Description must be 1,000 characters or fewer";
+
+    public static string KeyTakenMessage(string key) =>
+        $"A list with the key '{key}' already exists. Keys cannot be reused, even by a closed list.";
+
+    [HttpGet("/admin/notifications/lists")]
+    public async Task<IActionResult> Index(CancellationToken cancellationToken)
+    {
+        var all = await lists.GetAllAsync(cancellationToken);
+        return View(new MailingListIndexViewModel { Lists = all });
+    }
+
+    [HttpGet("/admin/notifications/lists/new")]
+    public IActionResult New() => View("Edit", new MailingListFormViewModel { IsNew = true });
+
+    [HttpPost("/admin/notifications/lists/new")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Create(MailingListFormViewModel form, CancellationToken cancellationToken)
+    {
+        form.IsNew = true;
+        ValidateKeyForCreate(form);
+        ValidateNameAndDescription(form);
+
+        if (!ModelState.IsValid)
+        {
+            return View("Edit", form);
+        }
+
+        var normalisedKey = MailingListKey.Normalise(form.Key);
+        var id = await lists.CreateAsync(normalisedKey, form.Name!.Trim(), form.Description, currentUser.UserId, cancellationToken);
+        if (id is null)
+        {
+            ModelState.AddModelError(nameof(form.Key), KeyTakenMessage(normalisedKey));
+            return View("Edit", form);
+        }
+
+        TempData[ResultBannerKey] = $"Mailing list '{form.Name}' created.";
+        return Redirect($"/admin/notifications/lists/{normalisedKey}");
+    }
+
+    [HttpGet("/admin/notifications/lists/{key}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Detail(
+        string key, [FromQuery] MailingListFilterQuery query, CancellationToken cancellationToken)
+    {
+        ViewData["AdminWide"] = true;
+
+        var summary = await lists.GetByKeyAsync(key, cancellationToken);
+        if (summary is null) return NotFound();
+
+        var canExport = await access.CanAccessAsync(User, AdminNavKeys.MailingListExport);
+        var exportUrl = $"/admin/notifications/lists/{summary.Key}/export.csv{query.ToQueryString()}";
+        var pageSize = await ResolvePageSizeAsync();
+
+        if (!query.TryParse(out var filter, out var errors))
+        {
+            return View(new MailingListDetailViewModel
+            {
+                Summary = summary, Query = query, Errors = errors,
+                Total = 0, Page = query.PageNumber, PageSize = pageSize,
+                CanExport = canExport, ExportUrl = exportUrl
+            });
+        }
+
+        var filterOptions = await lists.GetFilterOptionsAsync(summary.Id, cancellationToken);
+        var pageNumber = query.PageNumber;
+        var membersPage = await lists.GetMembersPageAsync(summary.Id, filter, pageNumber, pageSize, cancellationToken);
+
+        // A stale `?page=` on a filter that has since narrowed lands past the end — show the last
+        // real page rather than an empty one.
+        if (membersPage.Members.Count == 0 && pageNumber > 1 && membersPage.Total > 0)
+        {
+            pageNumber = Math.Max(1, (int)Math.Ceiling(membersPage.Total / (double)pageSize));
+            membersPage = await lists.GetMembersPageAsync(summary.Id, filter, pageNumber, pageSize, cancellationToken);
+        }
+
+        return View(new MailingListDetailViewModel
+        {
+            Summary = summary, Query = query, Errors = [],
+            Members = membersPage.Members, Total = membersPage.Total,
+            Page = pageNumber, PageSize = pageSize,
+            CanExport = canExport, ExportUrl = exportUrl, FilterOptions = filterOptions
+        });
+    }
+
+    [HttpGet("/admin/notifications/lists/{key}/edit")]
+    public async Task<IActionResult> Edit(string key, CancellationToken cancellationToken)
+    {
+        var summary = await lists.GetByKeyAsync(key, cancellationToken);
+        if (summary is null) return NotFound();
+
+        return View(new MailingListFormViewModel
+        {
+            IsNew = false, Key = summary.Key, Name = summary.Name, Description = summary.Description
+        });
+    }
+
+    [HttpPost("/admin/notifications/lists/{key}/edit")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Update(string key, MailingListFormViewModel form, CancellationToken cancellationToken)
+    {
+        var summary = await lists.GetByKeyAsync(key, cancellationToken);
+        if (summary is null) return NotFound();
+
+        form.IsNew = false;
+
+        // A posted key that normalises to something other than the list's own key is refused,
+        // naming the reason, and nothing is saved.
+        if (!string.IsNullOrWhiteSpace(form.Key) &&
+            !string.Equals(MailingListKey.Normalise(form.Key), summary.Key, StringComparison.Ordinal))
+        {
+            ModelState.AddModelError(nameof(form.Key), KeyImmutableMessage);
+        }
+
+        ValidateNameAndDescription(form);
+
+        if (!ModelState.IsValid)
+        {
+            form.Key = summary.Key;
+            return View("Edit", form);
+        }
+
+        await lists.UpdateAsync(summary.Id, form.Name!.Trim(), form.Description, currentUser.UserId, cancellationToken);
+        TempData[ResultBannerKey] = "Changes saved.";
+        return Redirect($"/admin/notifications/lists/{summary.Key}");
+    }
+
+    [HttpGet("/admin/notifications/lists/{key}/close")]
+    public async Task<IActionResult> ConfirmClose(string key, CancellationToken cancellationToken)
+    {
+        var summary = await lists.GetByKeyAsync(key, cancellationToken);
+        if (summary is null) return NotFound();
+        if (!summary.IsActive) return Redirect($"/admin/notifications/lists/{summary.Key}");
+
+        return View(new MailingListCloseViewModel
+        {
+            Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers
+        });
+    }
+
+    [HttpPost("/admin/notifications/lists/{key}/close")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Close(string key, CancellationToken cancellationToken)
+    {
+        var summary = await lists.GetByKeyAsync(key, cancellationToken);
+        if (summary is null) return NotFound();
+
+        await lists.SetActiveAsync(summary.Id, isActive: false, currentUser.UserId, cancellationToken);
+        TempData[ResultBannerKey] = $"'{summary.Name}' is closed. Nobody new can join it.";
+        return Redirect($"/admin/notifications/lists/{summary.Key}");
+    }
+
+    [HttpPost("/admin/notifications/lists/{key}/reopen")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Reopen(string key, CancellationToken cancellationToken)
+    {
+        var summary = await lists.GetByKeyAsync(key, cancellationToken);
+        if (summary is null) return NotFound();
+
+        await lists.SetActiveAsync(summary.Id, isActive: true, currentUser.UserId, cancellationToken);
+        TempData[ResultBannerKey] = $"'{summary.Name}' is open again.";
+        return Redirect($"/admin/notifications/lists/{summary.Key}");
+    }
+
+    // ── Internals ───────────────────────────────────────────────────────────
+
+    private void ValidateKeyForCreate(MailingListFormViewModel form)
+    {
+        var normalised = MailingListKey.Normalise(form.Key);
+        if (normalised.Length == 0)
+        {
+            ModelState.AddModelError(nameof(form.Key), KeyEmptyMessage);
+        }
+        else if (MailingListKey.IsReserved(normalised))
+        {
+            ModelState.AddModelError(nameof(form.Key), KeyReservedMessage);
+        }
+        else if (normalised.Length > MailingListKey.MaxLength)
+        {
+            ModelState.AddModelError(nameof(form.Key), KeyTooLongMessage);
+        }
+    }
+
+    private void ValidateNameAndDescription(MailingListFormViewModel form)
+    {
+        if (string.IsNullOrWhiteSpace(form.Name))
+        {
+            ModelState.AddModelError(nameof(form.Name), NameRequiredMessage);
+        }
+        else if (form.Name.Trim().Length > 200)
+        {
+            ModelState.AddModelError(nameof(form.Name), NameTooLongMessage);
+        }
+
+        if (form.Description is { Length: > 1000 })
+        {
+            ModelState.AddModelError(nameof(form.Description), DescriptionTooLongMessage);
+        }
+    }
+
+    // Reads CMS:PageLength. The admin setting is trusted verbatim (floor only, no upper clamp) —
+    // the same convention as AppLogsController and SearchAnalyticsController.
+    private async Task<int> ResolvePageSizeAsync()
+    {
+        var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
+        return size > 0 ? size : DefaultPageSize;
+    }
+}

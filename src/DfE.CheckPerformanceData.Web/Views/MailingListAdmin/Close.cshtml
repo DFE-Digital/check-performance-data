@@ -1,0 +1,25 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model MailingListCloseViewModel
+@{
+    ViewData["Title"] = $"Close '{Model.Name}'?";
+}
+
+<a href="/admin/notifications/lists/@Model.Key" class="govuk-back-link">@Model.Name</a>
+
+<h1 class="govuk-heading-l">Close '@Model.Name'?</h1>
+
+<p class="govuk-body">
+    The @Model.TotalMembers people on this list stay on it, and you can still export it.
+</p>
+<p class="govuk-body">
+    Nobody new can join. Sign-up buttons for this list on pages will say it is closed.
+</p>
+<p class="govuk-body">You can reopen the list at any time.</p>
+
+<form method="post" action="/admin/notifications/lists/@Model.Key/close">
+    @Html.AntiForgeryToken()
+    <div class="govuk-button-group">
+        <button class="govuk-button govuk-button--warning" data-module="govuk-button" type="submit">Close list</button>
+        <a class="govuk-link" href="/admin/notifications/lists/@Model.Key">Cancel</a>
+    </div>
+</form>

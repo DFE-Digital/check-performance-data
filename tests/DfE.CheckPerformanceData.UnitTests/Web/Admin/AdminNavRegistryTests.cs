@@ -17,14 +17,14 @@ public sealed class AdminNavRegistryTests
 		using var provider = services.BuildServiceProvider();
 		var entries = provider.GetServices<IAdminNavEntry>().ToList();
 
-		// 34: the Amendment requests group and its single Uncommitted requests tile were retired
+		// 35: the Amendment requests group and its single Uncommitted requests tile were retired
 		// (the requests page is per window now, reached from the windows table) and the Storage
 		// administration group went when the blob browser moved under Danger zone; the Danger
 		// zone group and that browser are registered unconditionally, Reset seed data is not
 		// (includeResetSeedData defaults to false) — plus the Data egress group and its
-		// Start a new egress tile (AB#294553); plus the Notifications group and its Email
-		// templates tile.
-		Assert.Equal(34, entries.Count);
+		// Start a new egress tile (AB#294553); plus the Notifications group, its Email
+		// templates tile and its Mailing lists tile.
+		Assert.Equal(35, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -76,6 +76,7 @@ public sealed class AdminNavRegistryTests
 		Assert.Contains("Manage windows", titles);
 		Assert.Contains("Notifications", titles);
 		Assert.Contains("Email templates", titles);
+		Assert.Contains("Mailing lists", titles);
 	}
 
 	// --- NotificationsGroup_IsATopLevelContainer ---
@@ -109,6 +110,23 @@ public sealed class AdminNavRegistryTests
 		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
 		Assert.Equal("/admin/notifications/templates", entry.Url);
 		Assert.Equal(20, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- MailingListsTile_SitsUnderNotifications_AndLinksToTheListIndex ---
+
+	[Fact]
+	public void MailingListsTile_SitsUnderNotifications_AndLinksToTheListIndex()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.MailingLists);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("/admin/notifications/lists", entry.Url);
+		Assert.Equal(30, entry.Order);
 		Assert.True(entry.Enabled);
 	}
 

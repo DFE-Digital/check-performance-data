@@ -79,7 +79,7 @@ public sealed class NotificationStatsControllerTests
     [Fact]
     public async Task Index_ResolvesTheWindowFromTheQuery()
     {
-        var now = new DateTime(2026, 6, 15, 0, 0, 0, DateTimeKind.Utc);
+        var now = DateTime.UtcNow;
         var from = now.Date.AddDays(-10);
         var to = now.Date.AddDays(-3);
 
@@ -97,7 +97,7 @@ public sealed class NotificationStatsControllerTests
     [Fact]
     public async Task Index_MalformedDates_FallBackToTheDefault()
     {
-        var now = new DateTime(2026, 6, 15, 0, 0, 0, DateTimeKind.Utc);
+        var now = DateTime.UtcNow;
 
         var result = await Sut(now: now).Index("custom", "not-a-date", "also-not-a-date", CancellationToken.None);
 

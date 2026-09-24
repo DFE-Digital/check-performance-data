@@ -1,8 +1,12 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
@@ -31,6 +35,8 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     private readonly INotificationMailer _mailer;
     private readonly INotificationRuleService _rules;
     private readonly string? _linkBaseUrl;
+    private readonly ISettingService? _settings;
+    private readonly ILogger<PagePublishNotifier> _logger;
 
     public PagePublishNotifier(
         IPortalDbContext dbContext,
@@ -39,7 +45,9 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         INotificationOutbox outbox,
         INotificationMailer mailer,
         IOptions<NotifySettings> notifySettings,
-        INotificationRuleService rules)
+        INotificationRuleService rules,
+        ISettingService? settings = null,
+        ILogger<PagePublishNotifier>? logger = null)
     {
         _dbContext = dbContext;
         _pageNodes = pageNodes;
@@ -48,6 +56,8 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         _mailer = mailer;
         _rules = rules;
         _linkBaseUrl = notifySettings.Value.LinkBaseUrl;
+        _settings = settings;
+        _logger = logger ?? NullLogger<PagePublishNotifier>.Instance;
     }
 
     public Task<int> CountRecipientsAsync(Guid pageNodeId, CancellationToken cancellationToken = default) =>
@@ -93,13 +103,14 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
             TemplateName = rule?.TemplateName,
             TemplateVersion = rule?.TemplateVersion,
             RuleKey = rule?.RuleKey,
-            RuleName = rule?.RuleName
+            RuleName = rule?.RuleName,
+            RecipientCeiling = await ReadRecipientCeilingAsync()
         };
     }
 
     public async Task<PublishAndNotifyResult> PublishAndNotifyAsync(
         Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        string? userId, CancellationToken cancellationToken = default)
+        string? userId, bool overrideCeiling = false, CancellationToken cancellationToken = default)
     {
         var preview = await PreviewAsync(pageNodeId, cancellationToken);
         if (preview is null) return PublishAndNotifyResult.NoSuchPage;
@@ -135,6 +146,39 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // decision, and it is theirs to take again.
         if (HasDrifted(approvedCount, preview.WatcherCount))
             return PublishAndNotifyResult.CountDrifted;
+
+        // The backstop for an audience that resolves to "everyone": an admin-set ceiling, plus a
+        // median-relative anomaly check that only warns (it never blocks) so an unusually large but
+        // legitimate send still goes out.
+        var trailing = await _dbContext.NotificationSends
+            .OrderByDescending(s => s.CreatedAtUtc)
+            .Take(SendVolumeGuard.TrailingSends)
+            .Select(s => s.RecipientCount)
+            .ToListAsync(cancellationToken);
+        var verdict = SendVolumeGuard.Evaluate(preview.WatcherCount, preview.RecipientCeiling, trailing);
+
+        if (verdict.ExceedsCeiling && !overrideCeiling)
+        {
+            _logger.LogWarning(
+                "Refused a send to {RecipientCount} people for page {PageNodeId}: above the ceiling of {Ceiling}",
+                preview.WatcherCount, pageNodeId, preview.RecipientCeiling);
+            return PublishAndNotifyResult.RecipientCeilingExceeded;
+        }
+
+        if (verdict.ExceedsCeiling)
+        {
+            _logger.LogWarning(
+                "A send to {RecipientCount} people for page {PageNodeId} exceeded the ceiling of " +
+                "{Ceiling} and was confirmed explicitly", preview.WatcherCount, pageNodeId, preview.RecipientCeiling);
+        }
+
+        if (verdict.IsAnomalous)
+        {
+            _logger.LogWarning(
+                "A send to {RecipientCount} people for page {PageNodeId} is {Multiple:0.0} times the " +
+                "median of the last {Count} sends ({Median})", preview.WatcherCount, pageNodeId,
+                preview.WatcherCount / verdict.TrailingMedian!.Value, trailing.Count, verdict.TrailingMedian);
+        }
 
         // Publish first, queue second, both in one transaction: a page must never be announced
         // without actually being live, and a failure to queue must not leave it published and
@@ -189,5 +233,15 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     {
         var allowance = Math.Max(DriftFloor, (int)Math.Ceiling(approved * DriftFraction));
         return Math.Abs(live - approved) > allowance;
+    }
+
+    // Floored at 1, no upper clamp: an admin setting is trusted, the same convention every other
+    // paged-rows setting in this codebase already follows.
+    private async Task<int> ReadRecipientCeilingAsync()
+    {
+        if (_settings is null) return int.Parse(
+            SettingDefinitions.Find(SettingKeys.NotificationsMaxRecipientsPerSend)!.DefaultValue);
+
+        return Math.Max(1, await _settings.GetIntAsync(SettingKeys.NotificationsMaxRecipientsPerSend));
     }
 }

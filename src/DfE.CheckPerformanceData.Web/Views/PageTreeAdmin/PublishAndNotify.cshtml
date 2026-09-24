@@ -7,6 +7,8 @@
     var blocked = Model.Failure is PublishAndNotifyResult.NoTemplate or PublishAndNotifyResult.NoRule;
     var drifted = Model.Failure is PublishAndNotifyResult.CountDrifted;
     var ruleChanged = Model.Failure is PublishAndNotifyResult.RuleChanged;
+    var ceilingRefused = Model.Failure is PublishAndNotifyResult.RecipientCeilingExceeded;
+    var overCeiling = preview.WatcherCount > preview.RecipientCeiling;
 }
 @*
     The confirmation step for an irreversible outbound send. A page rather than a dialog: the GOV.UK
@@ -29,14 +31,20 @@
             </div>
         }
 
-        @if (drifted || blocked || ruleChanged)
+        @if (drifted || blocked || ruleChanged || ceilingRefused)
         {
             <div class="govuk-error-summary" data-module="govuk-error-summary">
                 <div role="alert">
                     <h2 class="govuk-error-summary__title">Nothing has been published</h2>
                     <div class="govuk-error-summary__body">
                         <ul class="govuk-list govuk-error-summary__list">
-                            @if (drifted)
+                            @if (ceilingRefused)
+                            {
+                                <li>
+                                    <a class="govuk-link" href="#overrideCeiling">Confirm that @preview.WatcherCount.ToString("N0") people should be emailed</a>
+                                </li>
+                            }
+                            else if (drifted)
                             {
                                 @* The editor approved a number, not a button. *@
                                 <li>
@@ -149,6 +157,18 @@
             </strong>
         </div>
 
+        @if (overCeiling)
+        {
+            <div class="govuk-warning-text">
+                <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+                <strong class="govuk-warning-text__text">
+                    <span class="govuk-visually-hidden">Warning</span>
+                    This will email @preview.WatcherCount.ToString("N0") people. Sends to more than
+                    @preview.RecipientCeiling.ToString("N0") people need you to confirm the number.
+                </strong>
+            </div>
+        }
+
         @if (!blocked)
         {
             <form method="post" action="/admin/pages/@preview.PageNodeId/publish-and-notify/preview"
@@ -171,6 +191,28 @@
             <input type="hidden" name="approvedCount" value="@preview.WatcherCount" />
             <input type="hidden" name="approvedRuleKey" value="@preview.RuleKey" />
             <input type="hidden" name="approvedTemplateVersionId" value="@preview.TemplateVersionId" />
+            @if (overCeiling)
+            {
+                <div class="govuk-form-group @(ceilingRefused ? "govuk-form-group--error" : null)">
+                    @if (ceilingRefused)
+                    {
+                        <p class="govuk-error-message" id="overrideCeiling-error">
+                            <span class="govuk-visually-hidden">Error:</span>
+                            Confirm that @preview.WatcherCount.ToString("N0") people should be emailed
+                        </p>
+                    }
+                    <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+                        <div class="govuk-checkboxes__item">
+                            <input class="govuk-checkboxes__input" id="overrideCeiling" name="overrideCeiling"
+                                   type="checkbox" value="true"
+                                   aria-describedby="@(ceilingRefused ? "overrideCeiling-error" : null)" />
+                            <label class="govuk-label govuk-checkboxes__label" for="overrideCeiling">
+                                I have checked that @preview.WatcherCount.ToString("N0") people should be emailed
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            }
             <div class="govuk-button-group">
                 <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
                         @(blocked ? "disabled" : null)>

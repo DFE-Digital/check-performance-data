@@ -1,10 +1,12 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
@@ -104,6 +106,32 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         var templates = new EmailTemplateService(ctx);
         return new(ctx, _pageNodes, templates, new NotificationOutbox(ctx), _mailer, NoLinkBase,
             new NotificationRuleService(ctx, templates));
+    }
+
+    private PagePublishNotifier Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        ISettingService settings, ILogger<PagePublishNotifier>? logger = null)
+    {
+        var templates = new EmailTemplateService(ctx);
+        return new(ctx, _pageNodes, templates, new NotificationOutbox(ctx), _mailer, NoLinkBase,
+            new NotificationRuleService(ctx, templates), settings, logger);
+    }
+
+    // Captures warning-level messages so the volume guard's logging can be asserted rather than
+    // taken on trust.
+    private sealed class CapturingLogger : ILogger<PagePublishNotifier>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= LogLevel.Warning) Warnings.Add(formatter(state, exception));
+        }
     }
 
     private async Task PublishTemplateAsync(string subject = "{{PageTitle}} has changed")
@@ -618,6 +646,86 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
             _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
+    }
+
+    // ── Volume guard ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ASendAboveTheCeiling_IsRefused_PublishesNothing_AndWarns()
+    {
+        await AddWatchersAsync(3);
+        await PublishTemplateAsync();
+        var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 2);
+        var logger = new CapturingLogger();
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
+        Assert.Equal(2, preview!.RecipientCeiling);
+
+        var result = await Sut(ctx, settings, logger).PublishAndNotifyAsync(
+            _pageId, approvedCount: 3, preview.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.RecipientCeilingExceeded, result);
+        await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+        Assert.Contains(logger.Warnings, w => w.Contains("Refused a send", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Warnings, w => w.Contains('@'));
+    }
+
+    [Fact]
+    public async Task ASendAboveTheCeiling_WithTheOverride_GoesAhead_AndWarns()
+    {
+        await AddWatchersAsync(3);
+        await PublishTemplateAsync();
+        var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 2);
+        var logger = new CapturingLogger();
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
+
+        var result = await Sut(ctx, settings, logger).PublishAndNotifyAsync(
+            _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor", overrideCeiling: true);
+
+        Assert.Equal(PublishAndNotifyResult.Published, result);
+        Assert.True(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+        Assert.Contains(logger.Warnings, w => w.Contains("confirmed explicitly", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ASendAtTheCeiling_NeedsNoOverride()
+    {
+        await AddWatchersAsync(3);
+        await PublishTemplateAsync();
+        var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 3);
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
+
+        var result = await Sut(ctx, settings).PublishAndNotifyAsync(
+            _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.Published, result);
+    }
+
+    [Fact]
+    public async Task PreviewCarriesTheCeiling()
+    {
+        await PublishTemplateAsync();
+        var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 250);
+        await using var ctx = fixture.CreateContext();
+
+        var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
+
+        Assert.Equal(250, preview!.RecipientCeiling);
+    }
+
+    [Fact]
+    public async Task ANonPositiveCeilingSetting_IsTreatedAsOne()
+    {
+        await PublishTemplateAsync();
+        var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 0);
+        await using var ctx = fixture.CreateContext();
+
+        var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
+
+        Assert.Equal(1, preview!.RecipientCeiling);
     }
 
     // ── Send me a copy ──────────────────────────────────────────────────────

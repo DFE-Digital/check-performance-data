@@ -33,6 +33,7 @@ public static class SettingKeys
     public const string DevToolsEnabled = "Dev:ToolsEnabled";
     public const string ZendeskUseFake = "Zendesk:UseFake";
     public const string NotifyUseFake = "Notify:UseFake";
+    public const string NotificationsMaxRecipientsPerSend = "Notifications:MaxRecipientsPerSend";
 }
 
 // The data type of a setting's value, used by the settings editor to choose how to render
@@ -150,7 +151,11 @@ public static class SettingDefinitions
         new(SettingKeys.SearchAnalyticsSeedSecondsPerEvent,
             "Per-event throughput estimate (seconds) used to render the initial ETA on the dev-only Seed sample search data modal. Updated with an EMA blend after each non-cancelled seed so it converges on the actual host's throughput. Default is deliberately high so first-run estimates look conservative rather than optimistic.",
             "0.1",
-            SettingKind.String)
+            SettingKind.String),
+        new(SettingKeys.NotificationsMaxRecipientsPerSend,
+            "The most people a single notification may email without the sender ticking an explicit confirmation. A larger send is refused until they do, and is logged.",
+            "5000",
+            SettingKind.Int)
     ];
 
     public static SettingDefinition? Find(string key) =>

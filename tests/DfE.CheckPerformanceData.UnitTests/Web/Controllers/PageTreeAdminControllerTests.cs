@@ -912,7 +912,7 @@ public sealed class PageTreeAdminControllerTests
         var id = Guid.NewGuid();
         _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
         {
-            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 3
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 3, RecipientCeiling = 5000
         });
 
         var result = await Sut().ConfirmPublishAndNotify(id, CancellationToken.None);
@@ -927,13 +927,49 @@ public sealed class PageTreeAdminControllerTests
     {
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
-        _publishNotifier.PublishAndNotifyAsync(id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+        _publishNotifier.PublishAndNotifyAsync(
+                id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.Published);
 
-        await Sut().PublishAndNotify(id, 5, "page-change", versionId, CancellationToken.None);
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, false, CancellationToken.None);
 
         await _publishNotifier.Received(1).PublishAndNotifyAsync(
-            id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<CancellationToken>());
+            id, 5, "page-change", versionId, Arg.Any<string?>(), false, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_PassesTheOverrideThrough()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.Published);
+
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, true, CancellationToken.None);
+
+        await _publishNotifier.Received(1).PublishAndNotifyAsync(
+            id, 5, "page-change", versionId, Arg.Any<string?>(), true, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_CeilingRefusal_ReRendersTheInterstitial()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, 5000, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.RecipientCeilingExceeded);
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 5000, RecipientCeiling = 100
+        });
+
+        var result = await Sut().PublishAndNotify(id, 5000, "page-change", versionId, false, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
+        Assert.Equal(PublishAndNotifyResult.RecipientCeilingExceeded, vm.Failure);
     }
 
     [Fact]
@@ -941,15 +977,16 @@ public sealed class PageTreeAdminControllerTests
     {
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
-        _publishNotifier.PublishAndNotifyAsync(id, 5, "stale-key", versionId, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+        _publishNotifier.PublishAndNotifyAsync(
+                id, 5, "stale-key", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.RuleChanged);
         _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
         {
             PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 5,
-            RuleKey = "new-key", RuleName = "New rule"
+            RuleKey = "new-key", RuleName = "New rule", RecipientCeiling = 5000
         });
 
-        var result = await Sut().PublishAndNotify(id, 5, "stale-key", versionId, CancellationToken.None);
+        var result = await Sut().PublishAndNotify(id, 5, "stale-key", versionId, false, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);

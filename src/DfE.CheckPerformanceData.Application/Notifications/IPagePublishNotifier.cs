@@ -25,6 +25,13 @@ public sealed record PublishAndNotifyPreview
     /// <summary>Null when no email rule covers this page — nobody can be notified about it.</summary>
     public string? RuleKey { get; init; }
     public string? RuleName { get; init; }
+
+    /// <summary>
+    /// The configured backstop on how many people a single send may reach without an explicit
+    /// confirmation (<see cref="Application.Settings.SettingKeys.NotificationsMaxRecipientsPerSend"/>).
+    /// Carried on the preview so the confirmation screen can warn before the send exists.
+    /// </summary>
+    public required int RecipientCeiling { get; init; }
 }
 
 public enum PublishAndNotifyResult
@@ -51,7 +58,13 @@ public enum PublishAndNotifyResult
     /// different rule, or the same rule pointing at different words. Nothing published: the editor
     /// approved specific words, and a re-scoped rule is a different decision to take again.
     /// </summary>
-    RuleChanged
+    RuleChanged,
+
+    /// <summary>
+    /// More people than the configured ceiling, and the editor did not confirm the size
+    /// explicitly. Nothing published, nothing queued.
+    /// </summary>
+    RecipientCeilingExceeded
 }
 
 /// <summary>
@@ -99,9 +112,13 @@ public interface IPagePublishNotifier
     /// newer version — so the key matching is not enough on its own; a mismatch here is also
     /// <see cref="PublishAndNotifyResult.RuleChanged"/>.
     /// </param>
+    /// <param name="overrideCeiling">
+    /// True when the editor ticked the explicit confirmation that a send above the configured
+    /// recipient ceiling should go ahead anyway.
+    /// </param>
     Task<PublishAndNotifyResult> PublishAndNotifyAsync(
         Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        string? userId, CancellationToken cancellationToken = default);
+        string? userId, bool overrideCeiling = false, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sends exactly one email, to the acting editor, rendered from the real template with the real

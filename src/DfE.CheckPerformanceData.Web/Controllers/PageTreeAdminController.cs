@@ -251,11 +251,11 @@ public sealed class PageTreeAdminController(
     [RequireAdminSection(AdminNavKeys.NotificationSend)]
     public async Task<IActionResult> PublishAndNotify(
         Guid id, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        CancellationToken cancellationToken)
+        bool overrideCeiling, CancellationToken cancellationToken)
     {
         var result = await publishNotifier.PublishAndNotifyAsync(
             id, approvedCount, approvedRuleKey, approvedTemplateVersionId, User?.Identity?.Name,
-            cancellationToken);
+            overrideCeiling, cancellationToken);
 
         if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
 

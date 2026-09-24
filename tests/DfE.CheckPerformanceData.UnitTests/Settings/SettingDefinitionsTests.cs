@@ -92,4 +92,15 @@ public sealed class SettingDefinitionsTests
         Assert.Equal(SettingKind.Bool, definition.Kind);
         Assert.Equal("false", definition.DefaultValue);
     }
+
+    [Fact]
+    public void NotificationsMaxRecipientsPerSend_IsRegistered_AsInt_DefaultsTo5000()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.NotificationsMaxRecipientsPerSend);
+
+        Assert.NotNull(definition);
+        Assert.Equal("Notifications:MaxRecipientsPerSend", definition!.Key);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+        Assert.Equal("5000", definition.DefaultValue);
+    }
 }

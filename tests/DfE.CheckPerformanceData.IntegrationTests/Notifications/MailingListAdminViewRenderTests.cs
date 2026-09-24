@@ -113,6 +113,28 @@ public sealed class MailingListAdminViewRenderTests
 
         Assert.Contains("govuk-error-summary", html);
         Assert.Contains("href=\"#la\"", html);
+        // GDS puts the error summary before the heading, so a screen-reader user meets it first
+        // rather than after reading the whole filter form.
+        Assert.True(html.IndexOf("govuk-error-summary", StringComparison.Ordinal) <
+                    html.IndexOf("<h1", StringComparison.Ordinal));
+        Assert.Contains("govuk-form-group govuk-form-group--error", html);
+    }
+
+    [Fact]
+    public async Task Detail_WithErrors_StillOffersTheFilterOptions()
+    {
+        var model = DetailModel(errors: [new FilterError("la", "Local authority must be a 3-digit number, for example 933")]);
+        model = model with
+        {
+            FilterOptions = new MailingListFilterOptions { OrganisationTypeIds = ["11"], LocalAuthorities = ["933"] }
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        // An admin correcting a typo should not also lose the options for every other select while
+        // they do it.
+        Assert.Contains("<option value=\"11\"", html);
+        Assert.Contains("<option value=\"933\"", html);
     }
 
     [Fact]

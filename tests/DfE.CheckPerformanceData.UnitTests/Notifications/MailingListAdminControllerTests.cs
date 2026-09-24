@@ -509,7 +509,23 @@ public sealed class MailingListAdminControllerTests
         var model = Assert.IsType<MailingListDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.NotEmpty(model.Errors);
         await _lists.DidNotReceiveWithAnyArgs().GetMembersPageAsync(default, default!, default, default, default);
-        await _lists.DidNotReceiveWithAnyArgs().GetFilterOptionsAsync(default, default);
+    }
+
+    [Fact]
+    public async Task Detail_InvalidFilter_StillOffersTheFilterOptions()
+    {
+        // An admin fixing one bad field should not also see every other select collapse to "Any"
+        // while they do it.
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.GetFilterOptionsAsync(ListId, Arg.Any<CancellationToken>())
+            .Returns(new MailingListFilterOptions { OrganisationTypeIds = ["11"], LocalAuthorities = ["933"] });
+
+        var result = await Build().Detail("ks4", new MailingListFilterQuery { La = "9x" }, CancellationToken.None);
+
+        var model = Assert.IsType<MailingListDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.NotEmpty(model.Errors);
+        Assert.Equal(["11"], model.FilterOptions.OrganisationTypeIds);
+        Assert.Equal(["933"], model.FilterOptions.LocalAuthorities);
     }
 
     [Fact]

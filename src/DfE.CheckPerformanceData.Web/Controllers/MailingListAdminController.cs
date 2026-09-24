@@ -86,17 +86,20 @@ public sealed class MailingListAdminController(
         var exportUrl = $"/admin/notifications/lists/{summary.Key}/export.csv{query.ToQueryString()}";
         var pageSize = await ResolvePageSizeAsync();
 
+        // Fetched before parsing so an admin correcting one bad field still sees every select
+        // populated, rather than everything but the field they are fixing collapsing to "Any".
+        var filterOptions = await lists.GetFilterOptionsAsync(summary.Id, cancellationToken);
+
         if (!query.TryParse(out var filter, out var errors))
         {
             return View(new MailingListDetailViewModel
             {
                 Summary = summary, Query = query, Errors = errors,
                 Total = 0, Page = query.PageNumber, PageSize = pageSize,
-                CanExport = canExport, ExportUrl = exportUrl
+                CanExport = canExport, ExportUrl = exportUrl, FilterOptions = filterOptions
             });
         }
 
-        var filterOptions = await lists.GetFilterOptionsAsync(summary.Id, cancellationToken);
         var pageNumber = query.PageNumber;
         var membersPage = await lists.GetMembersPageAsync(summary.Id, filter, pageNumber, pageSize, cancellationToken);
 

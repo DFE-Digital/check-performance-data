@@ -43,10 +43,11 @@ public sealed class NotificationRuleService : INotificationRuleService
         if (errors.Count > 0) return new NotificationRuleSaveResult { Errors = errors };
 
         var now = DateTime.UtcNow;
+        var baseSlug = Slugify(input.Name!);
         var rule = new NotificationRule
         {
             Id = Guid.NewGuid(),
-            Key = await UniqueKeyAsync(Slugify(input.Name!), ct),
+            Key = await UniqueKeyAsync(baseSlug, ct),
             Name = input.Name!.Trim(),
             Trigger = EmailTemplateTriggers.PagePublished,
             ScopePathPrefix = normalisedScope!,
@@ -60,7 +61,7 @@ public sealed class NotificationRuleService : INotificationRuleService
         };
 
         _dbContext.NotificationRules.Add(rule);
-        var saveErrors = await TrySaveAsync(ct);
+        var saveErrors = await TrySaveAsync(rule, baseSlug, ct);
         return saveErrors.Count > 0
             ? new NotificationRuleSaveResult { Errors = saveErrors }
             : new NotificationRuleSaveResult { Id = rule.Id };
@@ -85,7 +86,7 @@ public sealed class NotificationRuleService : INotificationRuleService
         rule.UpdatedAtUtc = DateTime.UtcNow;
         rule.UpdatedBy = userId;
 
-        var saveErrors = await TrySaveAsync(ct);
+        var saveErrors = await TrySaveAsync(rule, baseSlugForKeyRetry: null, ct);
         return saveErrors.Count > 0
             ? new NotificationRuleSaveResult { Errors = saveErrors }
             : new NotificationRuleSaveResult { Id = rule.Id };
@@ -117,7 +118,7 @@ public sealed class NotificationRuleService : INotificationRuleService
         rule.IsEnabled = enabled;
         rule.UpdatedAtUtc = DateTime.UtcNow;
         rule.UpdatedBy = userId;
-        var saveErrors = await TrySaveAsync(ct);
+        var saveErrors = await TrySaveAsync(rule, baseSlugForKeyRetry: null, ct);
         return saveErrors.Count > 0
             ? new NotificationRuleSaveResult { Errors = saveErrors }
             : new NotificationRuleSaveResult { Id = rule.Id };
@@ -260,10 +261,16 @@ public sealed class NotificationRuleService : INotificationRuleService
         return $"The rule '{other}' already covers {pages}. Turn it off or change its pages first";
     }
 
-    // Saves and turns the database's own scope-conflict constraint into the same friendly error
-    // the in-service check produces — the backstop for a race between two administrators turning
-    // on rules for the same scope at once. Empty list on success.
-    private async Task<IReadOnlyList<KeyValuePair<string, string>>> TrySaveAsync(CancellationToken ct)
+    // Saves and turns the database's own constraints into the same friendly errors the in-service
+    // checks produce — the backstop for a race between two administrators that neither one's own
+    // pre-check (FindScopeConflictAsync, UniqueKeyAsync) can see, because each only queries its own
+    // request's view of the table before either has committed. Empty list on success.
+    //
+    // baseSlugForKeyRetry is the un-suffixed slug Create derived the key from — only Create can hit
+    // the key-uniqueness race, because Update and SetEnabled never change Key, so the other two
+    // callers pass null and simply let that exception surface (it cannot occur for them).
+    private async Task<IReadOnlyList<KeyValuePair<string, string>>> TrySaveAsync(
+        NotificationRule rule, string? baseSlugForKeyRetry, CancellationToken ct)
     {
         try
         {
@@ -275,16 +282,59 @@ public sealed class NotificationRuleService : INotificationRuleService
             ConstraintName: "ux_notification_rules_enabled_scope"
         })
         {
-            foreach (var entry in _dbContext.ChangeTracker.Entries<NotificationRule>().ToList())
-            {
-                entry.State = EntityState.Unchanged;
-            }
+            DetachOrReloadFailedEntry(rule);
 
+            // The identical message FindScopeConflictAsync itself would have given, had its own
+            // pre-check run a moment later and actually seen the other side's now-committed row.
+            var conflict = await FindScopeConflictAsync(rule.Trigger, rule.ScopePathPrefix, rule.Id, ct);
             return
             [
                 new(nameof(NotificationRuleInput.ScopePathPrefix),
-                    "Another rule was turned on for this scope at the same time. Reload the page and try again.")
+                    conflict ?? "Another rule was turned on for this scope at the same time. Reload the page and try again.")
             ];
+        }
+        catch (DbUpdateException ex) when (baseSlugForKeyRetry is not null && ex.InnerException is PostgresException
+        {
+            ConstraintName: "ux_notification_rules_key"
+        })
+        {
+            // The same recovery a same-request double-submit already gets from UniqueKeyAsync's own
+            // pre-check, one race window later: pick a fresh key against what is now actually
+            // committed, and retry exactly once.
+            rule.Key = await UniqueKeyAsync(baseSlugForKeyRetry, ct);
+
+            try
+            {
+                await _dbContext.SaveChangesAsync(ct);
+                return [];
+            }
+            catch (DbUpdateException)
+            {
+                DetachOrReloadFailedEntry(rule);
+                return
+                [
+                    new(nameof(NotificationRuleInput.Name),
+                        "Another rule was created with a clashing name at the same time. Reload the page and try again.")
+                ];
+            }
+        }
+    }
+
+    // A failed save must not leave the change tracker lying about what was actually written: a
+    // rejected Create's entity is detached (it was never persisted, so "Unchanged" would claim a row
+    // exists that does not), and a rejected Update/SetEnabled's entity is reloaded from the database
+    // it actually still holds, rather than forced to "Unchanged" against the in-memory values that
+    // failed to save.
+    private void DetachOrReloadFailedEntry(NotificationRule rule)
+    {
+        var entry = _dbContext.ChangeTracker.Entries<NotificationRule>().Single(e => e.Entity == rule);
+        if (entry.State == EntityState.Added)
+        {
+            entry.State = EntityState.Detached;
+        }
+        else if (entry.State == EntityState.Modified)
+        {
+            entry.Reload();
         }
     }
 

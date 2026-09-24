@@ -490,6 +490,127 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
         Assert.Single(audit); // only the Insert; the no-op enable wrote nothing
     }
 
+    // ── Save-time races (the backstop behind the in-service pre-checks) ───────
+
+    [Fact]
+    public async Task SetEnabled_On_RaceForTheSameScope_TheLoserGetsAFriendlyErrorNotAnException()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("race-enable");
+        await using var seedCtx = fixture.CreateContext();
+        var seedSut = Sut(seedCtx);
+
+        var first = await seedSut.CreateAsync(
+            new NotificationRuleInput { Name = "Race winner", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(first.Id!.Value);
+        var second = await seedSut.CreateAsync(
+            new NotificationRuleInput { Name = "Race loser", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(second.Id!.Value);
+
+        await using var ctxA = fixture.CreateContext();
+        await using var ctxB = fixture.CreateContext();
+
+        // Both attempt to enable at once. Whichever loses is stopped by Postgres's own partial
+        // unique index at save time — the backstop TrySaveAsync exists for — rather than always by
+        // the earlier in-service FindScopeConflictAsync pre-check, which only ever sees one
+        // request's own view of the table.
+        var taskA = Sut(ctxA).SetEnabledAsync(first.Id!.Value, true, "admin");
+        var taskB = Sut(ctxB).SetEnabledAsync(second.Id!.Value, true, "admin");
+        var results = await Task.WhenAll(taskA, taskB);
+
+        Assert.Single(results, r => r.Succeeded);
+        var refused = Assert.Single(results, r => !r.Succeeded);
+        Assert.Contains(refused.Errors, e =>
+            e.Key == nameof(NotificationRuleInput.ScopePathPrefix)
+            && e.Value.Contains("already covers", StringComparison.Ordinal));
+
+        // The losing entity's change tracking was left usable, not forced into a false "Unchanged"
+        // state that lies about a row having been written: a fresh read still sees exactly one of
+        // the two rules enabled.
+        await using var verify = fixture.CreateContext();
+        var enabledCount = await verify.NotificationRules
+            .CountAsync(r => (r.Id == first.Id || r.Id == second.Id) && r.IsEnabled);
+        Assert.Equal(1, enabledCount);
+    }
+
+    [Fact]
+    public async Task Create_RaceForTheSameDerivedKey_SucceedsWithAFreshKeyNotAnException()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var name = $"Race name {Guid.NewGuid():N}"[..20];
+        var slug = System.Text.RegularExpressions.Regex
+            .Replace(name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+
+        // Forces the exact interleaving CreateAsync's own UniqueKeyAsync pre-check cannot see: a
+        // raw connection inserts the same derived key on another session and holds it uncommitted,
+        // so CreateAsync's own pre-check (running after this insert but before it commits) does not
+        // see it under READ COMMITTED and independently believes that key is free. Its own insert
+        // then blocks on the not-yet-committed unique index entry; only once the other session
+        // commits does the real ux_notification_rules_key violation land on CreateAsync's save —
+        // reproducing a genuine race rather than one that never actually interleaved.
+        var otherRuleId = Guid.NewGuid();
+        _ruleIds.Add(otherRuleId);
+        await using var rawConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await rawConnection.OpenAsync();
+        await using var rawTx = await rawConnection.BeginTransactionAsync();
+        await using (var insert = new Npgsql.NpgsqlCommand(
+            """
+            INSERT INTO notification_rules
+                (id, key, name, trigger, scope_path_prefix, email_template_key, audience, is_enabled,
+                 created_at_utc, updated_at_utc)
+            VALUES
+                (@id, @key, 'Other session', 'PagePublished', @scope, @template, 'PageWatchers', false,
+                 now(), now())
+            """,
+            rawConnection, rawTx))
+        {
+            insert.Parameters.AddWithValue("id", otherRuleId);
+            insert.Parameters.AddWithValue("key", slug);
+            insert.Parameters.AddWithValue("scope", UniqueScope("race-key-other"));
+            insert.Parameters.AddWithValue("template", templateKey);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var createTask = Sut(ctx).CreateAsync(
+            new NotificationRuleInput { Name = name, ScopePathPrefix = UniqueScope("race-key-mine"), EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+
+        // Polls for CreateAsync's own INSERT to actually be waiting on the raw session's uncommitted
+        // key, rather than trusting a fixed delay to have been long enough — this is the same
+        // condition the INSERT statement itself blocks on, observed directly rather than guessed at.
+        var sawBlocked = false;
+        for (var i = 0; i < 50 && !sawBlocked; i++)
+        {
+            await using var pollConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await pollConnection.OpenAsync();
+            await using var poll = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%notification_rules%'",
+                pollConnection);
+            var waiting = (long)(await poll.ExecuteScalarAsync())!;
+            if (waiting > 0) { sawBlocked = true; break; }
+            if (createTask.IsCompleted) break;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.True(sawBlocked, "CreateAsync's insert should have blocked on the uncommitted key");
+        Assert.False(createTask.IsCompleted, "CreateAsync should still be blocked on the uncommitted key");
+
+        await rawTx.CommitAsync();
+
+        var result = await createTask;
+
+        Assert.True(result.Succeeded, result.Errors.Count > 0 ? result.Errors[0].Value : "create failed silently");
+        _ruleIds.Add(result.Id!.Value);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationRules.SingleAsync(r => r.Id == result.Id);
+        Assert.NotEqual(slug, row.Key);
+    }
+
     // ── Delete ──────────────────────────────────────────────────────────────
 
     [Fact]
@@ -610,6 +731,32 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
         var all = await sut.GetAllAsync();
         Assert.True(all.Single(r => r.Id == withPage.Id).ScopeHasPage);
         Assert.False(all.Single(r => r.Id == withoutPage.Id).ScopeHasPage);
+    }
+
+    [Fact]
+    public async Task GetAll_OrdersSiteWideFirstThenByName()
+    {
+        var templateKey = UniqueKey("t");
+        await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("order");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var zebra = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Zebra scoped", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(zebra.Id!.Value);
+        var apple = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Apple site-wide", ScopePathPrefix = "", EmailTemplateKey = templateKey, IsEnabled = false },
+            "admin");
+        _ruleIds.Add(apple.Id!.Value);
+
+        var all = await sut.GetAllAsync();
+        var ordered = all.Where(r => r.Id == zebra.Id || r.Id == apple.Id).ToList();
+
+        // Empty scope sorts first (ordinal "" < any non-empty string), then alphabetically by name
+        // within a scope — so a site-wide rule always leads the list regardless of its name.
+        Assert.Equal([apple.Id!.Value, zebra.Id!.Value], ordered.Select(r => r.Id));
     }
 
     // ── Resolution ──────────────────────────────────────────────────────────

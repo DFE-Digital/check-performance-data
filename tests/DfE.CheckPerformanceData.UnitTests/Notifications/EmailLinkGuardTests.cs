@@ -43,7 +43,7 @@ public sealed class EmailLinkGuardTests
         // and could be used to break up a host a reviewer would otherwise recognise as safe.
         // Written as an escape rather than the raw character so it stays visible in source and an
         // editor cannot silently "tidy" it away.
-        new object[] { "/guid​ance/x", null!, false }
+        new object[] { "/guid\u200Bance/x", null!, false }
     };
 
     [Theory]

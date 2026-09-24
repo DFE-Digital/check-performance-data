@@ -31,6 +31,7 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
     [InlineData("/admin/Search/ZeroResults")]
     [InlineData("/admin/messages")]
     [InlineData("/admin/notifications/templates")]
+    [InlineData("/admin/notifications/stats")]
     public async Task AdminPage_HasNoWcagViolations(string path)
     {
         Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),

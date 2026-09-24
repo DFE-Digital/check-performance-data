@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Dashboard;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -118,6 +119,9 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         subscriber.DisplayName = identity.DisplayName ?? subscriber.DisplayName;
         subscriber.OrganisationName = identity.OrganisationName ?? subscriber.OrganisationName;
         subscriber.Ukprn = identity.Ukprn ?? subscriber.Ukprn;
+        subscriber.OrganisationUrn = identity.OrganisationUrn ?? subscriber.OrganisationUrn;
+        subscriber.OrganisationLaestab = NormaliseLaestab(identity.OrganisationLaestab) ?? subscriber.OrganisationLaestab;
+        subscriber.OrganisationTypeId = identity.OrganisationTypeId ?? subscriber.OrganisationTypeId;
         subscriber.LastSeenAtUtc = DateTime.UtcNow;
 
         // Signing in proves the address as well as any confirmation click would, so a row that was
@@ -191,5 +195,14 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             absorbed.Id, survivor.Id, movingPages.Count, movingLists.Count, tokens.Count);
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    // Digits only, so the local-authority filter can match a prefix regardless of how the claim
+    // was punctuated. Blank becomes null, so an absent claim never overwrites a real value via the
+    // caller's "?? existing" fallback.
+    private static string? NormaliseLaestab(string? laestab)
+    {
+        var digits = LaestabNormaliser.Normalise(laestab);
+        return digits.Length == 0 ? null : digits;
     }
 }

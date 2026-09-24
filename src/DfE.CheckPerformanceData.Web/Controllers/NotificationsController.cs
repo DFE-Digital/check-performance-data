@@ -343,7 +343,10 @@ public sealed class NotificationsController : Controller
             Email = _currentUser.Email,
             DisplayName = string.IsNullOrWhiteSpace(_currentUser.DisplayName) ? null : _currentUser.DisplayName,
             OrganisationName = string.IsNullOrWhiteSpace(_currentUser.OrganisationName) ? null : _currentUser.OrganisationName,
-            Ukprn = string.IsNullOrWhiteSpace(_currentUser.Ukprn) ? null : _currentUser.Ukprn
+            Ukprn = string.IsNullOrWhiteSpace(_currentUser.Ukprn) ? null : _currentUser.Ukprn,
+            OrganisationUrn = string.IsNullOrWhiteSpace(_currentUser.OrganisationUrn) ? null : _currentUser.OrganisationUrn,
+            OrganisationLaestab = string.IsNullOrWhiteSpace(_currentUser.OrganisationLaestab) ? null : _currentUser.OrganisationLaestab,
+            OrganisationTypeId = string.IsNullOrWhiteSpace(_currentUser.OrganisationTypeId) ? null : _currentUser.OrganisationTypeId
         });
 
     // Back to the page the control was on. Built from the stored path rather than a Referer header

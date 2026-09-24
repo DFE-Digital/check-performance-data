@@ -116,6 +116,40 @@ public class NotificationsControllerTests
             pageId, Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task JoinListPage_PassesTheSignedInUsersOrganisationSegments()
+    {
+        _currentUser.OrganisationUrn.Returns("100000");
+        _currentUser.OrganisationLaestab.Returns("9334070");
+        _currentUser.OrganisationTypeId.Returns("11");
+
+        await Sut().JoinListPage("ks4", CancellationToken.None);
+
+        await _subscriptions.Received(1).JoinListAsync(
+            Arg.Is<SubscriberIdentity>(i =>
+                i.OrganisationUrn == "100000" &&
+                i.OrganisationLaestab == "9334070" &&
+                i.OrganisationTypeId == "11"),
+            "ks4", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task JoinListPage_BlankOrganisationClaims_BecomeNull()
+    {
+        _currentUser.OrganisationUrn.Returns(string.Empty);
+        _currentUser.OrganisationLaestab.Returns(string.Empty);
+        _currentUser.OrganisationTypeId.Returns(string.Empty);
+
+        await Sut().JoinListPage("ks4", CancellationToken.None);
+
+        await _subscriptions.Received(1).JoinListAsync(
+            Arg.Is<SubscriberIdentity>(i =>
+                i.OrganisationUrn == null &&
+                i.OrganisationLaestab == null &&
+                i.OrganisationTypeId == null),
+            "ks4", Arg.Any<CancellationToken>());
+    }
+
     // ── Redirect behaviour ──────────────────────────────────────────────────
 
     [Fact]

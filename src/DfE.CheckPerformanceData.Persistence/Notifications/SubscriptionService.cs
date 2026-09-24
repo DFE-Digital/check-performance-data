@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Dashboard;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -205,12 +206,17 @@ public sealed class SubscriptionService : ISubscriptionService
 
         var normalisedEmail = identity.Email.Trim().ToLowerInvariant();
 
+        var laestab = NormaliseLaestab(identity.OrganisationLaestab);
+
         if (existing is not null)
         {
             existing.EmailNormalised = normalisedEmail;
             existing.DisplayName = identity.DisplayName;
             existing.OrganisationName = identity.OrganisationName;
             existing.Ukprn = identity.Ukprn;
+            existing.OrganisationUrn = identity.OrganisationUrn;
+            existing.OrganisationLaestab = laestab;
+            existing.OrganisationTypeId = identity.OrganisationTypeId;
             existing.LastSeenAtUtc = DateTime.UtcNow;
             await _dbContext.SaveChangesAsync(cancellationToken);
             return existing;
@@ -228,6 +234,9 @@ public sealed class SubscriptionService : ISubscriptionService
             ConfirmedAtUtc = DateTime.UtcNow,
             OrganisationName = identity.OrganisationName,
             Ukprn = identity.Ukprn,
+            OrganisationUrn = identity.OrganisationUrn,
+            OrganisationLaestab = laestab,
+            OrganisationTypeId = identity.OrganisationTypeId,
             CreatedAtUtc = DateTime.UtcNow,
             LastSeenAtUtc = DateTime.UtcNow
         };
@@ -253,5 +262,14 @@ public sealed class SubscriptionService : ISubscriptionService
         {
             // Intentionally swallowed: the row exists, which is what was wanted.
         }
+    }
+
+    // Digits only, so a mailing-list export can match on the first three (the local authority)
+    // without caring whether the claim arrived as "933/4070" or "9334070". Blank becomes null
+    // rather than an empty string, matching every other optional snapshot field on the entity.
+    private static string? NormaliseLaestab(string? laestab)
+    {
+        var digits = LaestabNormaliser.Normalise(laestab);
+        return digits.Length == 0 ? null : digits;
     }
 }

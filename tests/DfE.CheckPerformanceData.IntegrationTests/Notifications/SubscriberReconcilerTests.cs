@@ -282,4 +282,31 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal("New School", row.OrganisationName);
         Assert.Equal("99999999", row.Ukprn);
     }
+
+    [Fact]
+    public async Task SignIn_RefreshesTheOrganisationSegments_AndKeepsOldValuesWhenAClaimIsMissing()
+    {
+        var id = await SignedInAsync();
+        await using (var seed = fixture.CreateContext())
+        {
+            var row = await seed.Subscribers.SingleAsync(s => s.Id == id);
+            row.OrganisationUrn = "100000";
+            row.OrganisationLaestab = "9331111";
+            row.OrganisationTypeId = "11";
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        // A later sign-in whose token carries a new URN and type but no laestab: the missing claim
+        // must not blank out a value that was there before.
+        await Sut(ctx).ReconcileAsync(Identity() with
+        {
+            OrganisationUrn = "200000", OrganisationLaestab = null, OrganisationTypeId = "28"
+        });
+
+        var row2 = await ctx.Subscribers.SingleAsync(s => s.Id == id);
+        Assert.Equal("200000", row2.OrganisationUrn);
+        Assert.Equal("9331111", row2.OrganisationLaestab);
+        Assert.Equal("28", row2.OrganisationTypeId);
+    }
 }

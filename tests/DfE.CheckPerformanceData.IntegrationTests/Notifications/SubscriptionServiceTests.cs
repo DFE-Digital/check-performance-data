@@ -215,6 +215,58 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
     }
 
+    // ── Organisation segments ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task JoiningAList_RecordsTheOrganisationUrnLaestabAndType()
+    {
+        var key = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var identity = Identity() with
+        {
+            OrganisationUrn = "100000", OrganisationLaestab = "933/4070", OrganisationTypeId = "11"
+        };
+
+        await Sut(ctx).JoinListAsync(identity, key);
+
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal("100000", subscriber.OrganisationUrn);
+        Assert.Equal("9334070", subscriber.OrganisationLaestab);
+        Assert.Equal("11", subscriber.OrganisationTypeId);
+    }
+
+    [Fact]
+    public async Task JoiningAgain_RefreshesTheOrganisationSegments()
+    {
+        var key = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.JoinListAsync(
+            Identity() with { OrganisationUrn = "100000", OrganisationLaestab = "9331111", OrganisationTypeId = "11" },
+            key);
+
+        await sut.JoinListAsync(
+            Identity() with { OrganisationUrn = "200000", OrganisationLaestab = "2012222", OrganisationTypeId = "28" },
+            key);
+
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal("200000", subscriber.OrganisationUrn);
+        Assert.Equal("2012222", subscriber.OrganisationLaestab);
+        Assert.Equal("28", subscriber.OrganisationTypeId);
+    }
+
+    [Fact]
+    public async Task ABlankLaestab_IsStoredAsNull()
+    {
+        var key = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(Identity() with { OrganisationLaestab = "" }, key);
+
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Null(subscriber.OrganisationLaestab);
+    }
+
     // ── Preferences ─────────────────────────────────────────────────────────
 
     [Fact]

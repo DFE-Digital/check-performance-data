@@ -29,6 +29,9 @@ internal sealed class SubscriberConfiguration : IEntityTypeConfiguration<Subscri
         builder.Property(x => x.OrganisationName)
             .HasColumnName("organisation_name").HasMaxLength(200);
         builder.Property(x => x.Ukprn).HasColumnName("ukprn").HasMaxLength(20);
+        builder.Property(x => x.OrganisationUrn).HasColumnName("organisation_urn").HasMaxLength(20);
+        builder.Property(x => x.OrganisationLaestab).HasColumnName("organisation_laestab").HasMaxLength(20);
+        builder.Property(x => x.OrganisationTypeId).HasColumnName("organisation_type_id").HasMaxLength(20);
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.LastSeenAtUtc)

@@ -13,4 +13,7 @@ public sealed record SubscriberIdentity
     public string? DisplayName { get; init; }
     public string? OrganisationName { get; init; }
     public string? Ukprn { get; init; }
+    public string? OrganisationUrn { get; init; }
+    public string? OrganisationLaestab { get; init; }
+    public string? OrganisationTypeId { get; init; }
 }

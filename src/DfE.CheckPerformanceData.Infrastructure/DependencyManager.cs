@@ -265,7 +265,10 @@ public static class DependencyManager
                                 Email = email,
                                 DisplayName = rolesIdentity.FindFirst(ClaimTypes.Name)?.Value,
                                 OrganisationName = rolesIdentity.FindFirst("organisation_name")?.Value,
-                                Ukprn = rolesIdentity.FindFirst("ukprn")?.Value
+                                Ukprn = rolesIdentity.FindFirst("ukprn")?.Value,
+                                OrganisationUrn = rolesIdentity.FindFirst("organisation_urn")?.Value,
+                                OrganisationLaestab = rolesIdentity.FindFirst("organisation_laestab")?.Value,
+                                OrganisationTypeId = rolesIdentity.FindFirst("organisation_type_id")?.Value
                             });
                         }
                     }

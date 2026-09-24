@@ -55,6 +55,13 @@ public sealed class Subscriber
     public string? OrganisationName { get; set; }
     public string? Ukprn { get; set; }
 
+    // Same snapshot idea as OrganisationName/Ukprn above, added to answer the two segmentation
+    // questions a name alone cannot: which establishment (URN) and which local authority (the
+    // first digits of the LAESTAB). Stored digits-only so a filter can match on a LA prefix.
+    public string? OrganisationUrn { get; set; }
+    public string? OrganisationLaestab { get; set; }
+    public string? OrganisationTypeId { get; set; }
+
     public DateTime CreatedAtUtc { get; set; }
 
     // Refreshed at each sign-in. Lets an "are these addresses still live?" question be answered

@@ -19,6 +19,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     private readonly string _sub = $"dsi-{Guid.NewGuid():N}";
     private readonly List<Guid> _pageIds = [];
     private readonly List<Guid> _listIds = [];
+    private readonly List<Guid> _sendIds = [];
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -27,6 +28,8 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         await using var ctx = fixture.CreateContext();
         var ids = await ctx.Subscribers
             .Where(s => s.EmailNormalised == _email).Select(s => s.Id).ToListAsync();
+        await ctx.NotificationSendRecipients.Where(r => _sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.ListSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => ids.Contains(t.SubscriberId)).ExecuteDeleteAsync();
@@ -183,6 +186,33 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.Contains(audits, a => a.Action == "Unsuppress");
         var suppress = Assert.Single(audits, a => a.Action == "Suppress");
         Assert.DoesNotContain('@', suppress.NewValues ?? string.Empty);
+    }
+
+    private async Task<Guid> SeedSendAsync()
+    {
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", Subject = "Recon test send",
+            CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+        });
+        await ctx.SaveChangesAsync();
+        return sendId;
+    }
+
+    private async Task<Guid> SendRecipientAsync(Guid sendId, Guid subscriberId)
+    {
+        var id = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = id, NotificationSendId = sendId, SubscriberId = subscriberId,
+            Status = "Sent", CreatedAtUtc = DateTime.UtcNow, SentAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
     }
 
     private async Task<Guid> JoinListAsync(Guid subscriberId)
@@ -346,6 +376,44 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         await Sut(ctx).ReconcileAsync(Identity());
 
         Assert.Equal(1, await ctx.ListSubscriptions.CountAsync(s => s.MailingListId == listId));
+    }
+
+    [Fact]
+    public async Task MergingRePointsSendHistoryInsteadOfDeletingIt()
+    {
+        // A merge is one person becoming one row, not that row's mailing history disappearing.
+        // Deleting the absorbed row's recipient rows along with it would shrink "Emails sent" and
+        // the delivery mix on the stats dashboard retroactively, for a send that genuinely went out.
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var sendId = await SeedSendAsync();
+        var recipientId = await SendRecipientAsync(sendId, anonId);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
+        Assert.Equal(mineId, row.SubscriberId);
+    }
+
+    [Fact]
+    public async Task MergingDropsADuplicateSendRecipientRatherThanViolatingTheUniqueIndex()
+    {
+        // Both rows already have a recipient row on the same send — the collision a naive re-point
+        // would crash on, the same shape as the list-membership and page-follow cases above.
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var sendId = await SeedSendAsync();
+        await SendRecipientAsync(sendId, mineId);
+        await SendRecipientAsync(sendId, anonId);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(mineId, row.SubscriberId);
     }
 
     [Fact]

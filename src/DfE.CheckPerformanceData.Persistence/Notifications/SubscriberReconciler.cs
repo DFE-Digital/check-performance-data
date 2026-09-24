@@ -44,10 +44,27 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             // them rather than against a clean read.
             _dbContext.ChangeTracker.Clear();
 
-            // Both candidates are locked, ordered by id, before anything is written. Two concurrent
-            // sign-ins for the same person — two tabs, or a retry — would otherwise be able to take
-            // the two rows in opposite orders and deadlock with each other, or with something else
-            // locking the same rows in id order (the suppressions admin lift does).
+            // Recipient rows on either candidate are locked first, before the subscriber rows below
+            // — the module's fixed lock order (see NotificationOutbox's class comment). A merge is
+            // about to re-point this subject's or address's notification_send_recipients rows onto
+            // the survivor, and the delivery reconciler locks a recipient row before it ever locks a
+            // subscriber row, so taking these first here is what keeps the two paths from ever being
+            // able to deadlock against each other.
+            await _dbContext.Database
+                .SqlQuery<Guid>($"""
+                    SELECT r.id AS "Value"
+                    FROM notification_send_recipients r
+                    JOIN subscribers s ON s.id = r.subscriber_id
+                    WHERE s.user_sub = {identity.UserSub} OR s.email_normalised = {email}
+                    ORDER BY r.id
+                    FOR UPDATE OF r
+                    """)
+                .ToListAsync(cancellationToken);
+
+            // Both candidates are locked, ordered by id, next. Two concurrent sign-ins for the same
+            // person — two tabs, or a retry — would otherwise be able to take the two rows in
+            // opposite orders and deadlock with each other, or with something else locking the same
+            // rows in id order (the suppressions admin lift does).
             var candidates = await _dbContext.Subscribers
                 .FromSql($"""
                     SELECT * FROM subscribers
@@ -236,6 +253,30 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
 
         foreach (var token in tokens)
             token.SubscriberId = survivor.Id;
+
+        // Send history is re-pointed too, for the same reason: the absorbed row's recipient rows
+        // are real emails that genuinely went out, and cascade-deleting them with the row would
+        // retroactively shrink the survivor's "Emails sent" figure and the delivery mix on the
+        // stats dashboard for something that already happened. The one collision is a send both
+        // rows already have a recipient row on — the survivor's own copy already records it, so the
+        // absorbed row's copy is dropped, the same choice made for a duplicate page follow or list
+        // membership above.
+        var existingSends = await _dbContext.NotificationSendRecipients
+            .Where(r => r.SubscriberId == survivor.Id)
+            .Select(r => r.NotificationSendId)
+            .ToListAsync(cancellationToken);
+
+        var movingRecipients = await _dbContext.NotificationSendRecipients
+            .Where(r => r.SubscriberId == absorbed.Id)
+            .ToListAsync(cancellationToken);
+
+        foreach (var recipient in movingRecipients)
+        {
+            if (existingSends.Contains(recipient.NotificationSendId))
+                _dbContext.NotificationSendRecipients.Remove(recipient);
+            else
+                recipient.SubscriberId = survivor.Id;
+        }
 
         // Suppression is kept if either side had it. Someone whose address hard-bounced must not
         // become mailable again by signing in. Audited explicitly — this can run straight after

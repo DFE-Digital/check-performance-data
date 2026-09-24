@@ -1,0 +1,151 @@
+@using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model NotificationRulesIndexViewModel
+@{
+    ViewData["Title"] = "Email rules";
+}
+
+<a href="/admin" class="govuk-back-link">Back to administration</a>
+
+@if (!string.IsNullOrEmpty(Model.Result))
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="rules-result-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="rules-result-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@Model.Result</p>
+        </div>
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(Model.Error))
+{
+    <div class="govuk-notification-banner" role="region"
+         aria-labelledby="rules-error-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="rules-error-title">Rule not turned on</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@Model.Error</p>
+        </div>
+    </div>
+}
+
+<h1 class="govuk-heading-xl">Email rules</h1>
+
+<p class="govuk-body">
+    Email rules decide which pages offer <strong>Publish and notify</strong>, and which email
+    template the people watching a page receive. A page offers it only when an enabled rule covers
+    it and that rule's template is published. The most specific rule wins.
+</p>
+
+<div class="govuk-inset-text">
+    Publishing a page never emails anyone by itself. The editor still chooses Publish and notify,
+    and confirms the number of people, every time.
+</div>
+
+<a class="govuk-button" data-module="govuk-button" href="/admin/notifications/rules/new">Add a rule</a>
+
+@if (Model.Rules.Count == 0)
+{
+    <p class="govuk-body">There are no email rules, so no page offers Publish and notify.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-visually-hidden">Email rules</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Rule</th>
+                <th scope="col" class="govuk-table__header">Status</th>
+                <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Change</span></th>
+                <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Turn on or off</span></th>
+                <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Delete</span></th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var rule in Model.Rules)
+            {
+                var modalId = $"confirm-delete-rule-{rule.Id}";
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        <strong>@rule.Name</strong>
+                        <p class="govuk-body-s">@rule.Sentence</p>
+                        @if (rule.Problem != NotificationRuleProblem.None)
+                        {
+                            <p class="govuk-body-s govuk-hint">
+                                @switch (rule.Problem)
+                                {
+                                    case NotificationRuleProblem.TemplateMissing:
+                                        @($"No email template has the key {rule.EmailTemplateKey}, so this rule is skipped.")
+                                        break;
+                                    case NotificationRuleProblem.TemplateNotPublished:
+                                        @($"The {rule.TemplateName} template has not been published, so this rule is skipped.")
+                                        break;
+                                    case NotificationRuleProblem.TemplateForAnotherTrigger:
+                                        @($"The {rule.TemplateName} template is not used for page publications, so this rule is skipped.")
+                                        break;
+                                }
+                            </p>
+                        }
+                        @if (!rule.ScopeHasPage && rule.ScopePathPrefix.Length > 0)
+                        {
+                            <p class="govuk-body-s govuk-hint">No page exists at /@rule.ScopePathPrefix yet.</p>
+                        }
+                    </td>
+                    <td class="govuk-table__cell">
+                        @if (rule.Problem != NotificationRuleProblem.None)
+                        {
+                            <strong class="govuk-tag govuk-tag--red">Not sending</strong>
+                        }
+                        else if (rule.IsEnabled)
+                        {
+                            <strong class="govuk-tag govuk-tag--green">On</strong>
+                        }
+                        else
+                        {
+                            <strong class="govuk-tag govuk-tag--grey">Off</strong>
+                        }
+                    </td>
+                    <td class="govuk-table__cell">
+                        <a class="govuk-link" href="/admin/notifications/rules/@rule.Id/edit">
+                            Change<span class="govuk-visually-hidden"> @rule.Name</span>
+                        </a>
+                    </td>
+                    <td class="govuk-table__cell">
+                        <form method="post"
+                              action="/admin/notifications/rules/@rule.Id/@(rule.IsEnabled ? "disable" : "enable")">
+                            @Html.AntiForgeryToken()
+                            <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0"
+                                    data-module="govuk-button" data-prevent-double-click="true">
+                                @(rule.IsEnabled ? "Turn off" : "Turn on")
+                                <span class="govuk-visually-hidden"> @rule.Name</span>
+                            </button>
+                        </form>
+                    </td>
+                    <td class="govuk-table__cell">
+                        <button type="button" class="govuk-button govuk-button--warning govuk-!-margin-bottom-0"
+                                data-module="govuk-button" data-confirm-trigger="@modalId"
+                                aria-haspopup="dialog" aria-controls="@modalId">
+                            Delete<span class="govuk-visually-hidden"> @rule.Name</span>
+                        </button>
+                        <govuk-confirm-modal id="@modalId"
+                                             title="@($"Delete the rule '{rule.Name}'?")"
+                                             warning-text="@(rule.ScopePathPrefix.Length == 0
+                                                 ? "No page will offer Publish and notify unless another rule covers it."
+                                                 : $"Pages under /{rule.ScopePathPrefix} will fall back to a broader rule, or stop offering Publish and notify.")"
+                                             body="Emails already sent or queued are not affected."
+                                             confirm-label="Yes, delete rule"
+                                             destructive="true"
+                                             form-action="@($"/admin/notifications/rules/{rule.Id}/delete")"
+                                             form-method="post">
+                            @Html.AntiForgeryToken()
+                        </govuk-confirm-modal>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}

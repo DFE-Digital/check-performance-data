@@ -23,8 +23,8 @@ public sealed class AdminNavRegistryTests
 		// zone group and that browser are registered unconditionally, Reset seed data is not
 		// (includeResetSeedData defaults to false) — plus the Data egress group and its
 		// Start a new egress tile (AB#294553); plus the Notifications group, its Email
-		// templates tile and its Mailing lists tile.
-		Assert.Equal(35, entries.Count);
+		// templates tile, its Mailing lists tile and its Email rules tile.
+		Assert.Equal(36, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -77,6 +77,7 @@ public sealed class AdminNavRegistryTests
 		Assert.Contains("Notifications", titles);
 		Assert.Contains("Email templates", titles);
 		Assert.Contains("Mailing lists", titles);
+		Assert.Contains("Email rules", titles);
 	}
 
 	// --- NotificationsGroup_IsATopLevelContainer ---
@@ -127,6 +128,23 @@ public sealed class AdminNavRegistryTests
 		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
 		Assert.Equal("/admin/notifications/lists", entry.Url);
 		Assert.Equal(30, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- EmailRulesTile_SitsUnderNotifications_AndLinksToTheRulesIndex ---
+
+	[Fact]
+	public void EmailRulesTile_SitsUnderNotifications_AndLinksToTheRulesIndex()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.NotificationRules);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("/admin/notifications/rules", entry.Url);
+		Assert.Equal(40, entry.Order);
 		Assert.True(entry.Enabled);
 	}
 

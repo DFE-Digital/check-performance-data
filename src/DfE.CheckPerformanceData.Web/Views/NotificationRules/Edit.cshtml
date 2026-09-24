@@ -1,0 +1,127 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model NotificationRuleFormModel
+@{
+    var isNew = Model.Id is null;
+    ViewData["Title"] = isNew ? "Add an email rule" : "Change email rule";
+    var nameError = ViewData.ModelState[nameof(Model.Name)]?.Errors.FirstOrDefault()?.ErrorMessage;
+    var scopeError = ViewData.ModelState[nameof(Model.ScopePathPrefix)]?.Errors.FirstOrDefault()?.ErrorMessage;
+    var templateError = ViewData.ModelState[nameof(Model.EmailTemplateKey)]?.Errors.FirstOrDefault()?.ErrorMessage;
+    var hasErrors = nameError is not null || scopeError is not null || templateError is not null;
+    var postUrl = isNew ? "/admin/notifications/rules/new" : $"/admin/notifications/rules/{Model.Id}/edit";
+}
+
+<a href="/admin/notifications/rules" class="govuk-back-link">Back to email rules</a>
+
+@if (hasErrors)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @if (nameError is not null) { <li><a href="#Name">@nameError</a></li> }
+                    @if (scopeError is not null) { <li><a href="#ScopePathPrefix">@scopeError</a></li> }
+                    @if (templateError is not null) { <li><a href="#EmailTemplateKey">@templateError</a></li> }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<h1 class="govuk-heading-l">@(isNew ? "Add an email rule" : "Change email rule")</h1>
+
+<form method="post" action="@postUrl">
+    @Html.AntiForgeryToken()
+
+    <div class="govuk-form-group @(nameError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Name">Rule name</label>
+        <div id="Name-hint" class="govuk-hint">
+            Shown in this list and in the send history. For example, Guidance changes.
+        </div>
+        @if (nameError is not null)
+        {
+            <p class="govuk-error-message" id="Name-error"><span class="govuk-visually-hidden">Error:</span> @nameError</p>
+        }
+        <input class="govuk-input govuk-!-width-two-thirds @(nameError is not null ? "govuk-input--error" : "")"
+               id="Name" name="Name" value="@Model.Name"
+               aria-describedby="Name-hint@(nameError is not null ? " Name-error" : "")" />
+    </div>
+
+    <dl class="govuk-summary-list govuk-summary-list--no-border">
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">When</dt>
+            <dd class="govuk-summary-list__value">A page is published and the editor chooses to notify</dd>
+        </div>
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Who is emailed</dt>
+            <dd class="govuk-summary-list__value">Everyone watching that page</dd>
+        </div>
+    </dl>
+
+    <div class="govuk-form-group @(scopeError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="ScopePathPrefix">Which pages</label>
+        <div id="ScopePathPrefix-hint" class="govuk-hint">
+            Leave blank to cover every page. Enter a path such as guidance to cover that page and
+            every page under it.
+        </div>
+        @if (scopeError is not null)
+        {
+            <p class="govuk-error-message" id="ScopePathPrefix-error"><span class="govuk-visually-hidden">Error:</span> @scopeError</p>
+        }
+        <div class="govuk-input__wrapper">
+            <div class="govuk-input__prefix" aria-hidden="true">/</div>
+            <input class="govuk-input @(scopeError is not null ? "govuk-input--error" : "")"
+                   id="ScopePathPrefix" name="ScopePathPrefix" value="@Model.ScopePathPrefix"
+                   aria-describedby="ScopePathPrefix-hint@(scopeError is not null ? " ScopePathPrefix-error" : "")" />
+        </div>
+    </div>
+
+    <div class="govuk-form-group @(templateError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="EmailTemplateKey">Email template</label>
+        @if (Model.TemplateOptions.Count <= 1)
+        {
+            <div id="EmailTemplateKey-hint" class="govuk-hint">
+                No email templates have been published yet.
+                <a class="govuk-link" href="/admin/notifications/templates">Manage email templates</a>.
+            </div>
+        }
+        else
+        {
+            <div id="EmailTemplateKey-hint" class="govuk-hint">Only published templates are offered.</div>
+        }
+        @if (templateError is not null)
+        {
+            <p class="govuk-error-message" id="EmailTemplateKey-error"><span class="govuk-visually-hidden">Error:</span> @templateError</p>
+        }
+        <select class="govuk-select @(templateError is not null ? "govuk-select--error" : "")"
+                id="EmailTemplateKey" name="EmailTemplateKey"
+                aria-describedby="EmailTemplateKey-hint@(templateError is not null ? " EmailTemplateKey-error" : "")">
+            @foreach (var option in Model.TemplateOptions)
+            {
+                <option value="@option.Value" selected="@(option.Value == Model.EmailTemplateKey)">@option.Text</option>
+            }
+        </select>
+    </div>
+
+    <div class="govuk-form-group">
+        <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+            <div class="govuk-checkboxes__item">
+                @* Order matters twice over: the browser posts IsEnabled=true&IsEnabled=false when
+                   ticked (first-value-wins model binding gives true), and the GOV.UK Frontend tick
+                   mark and focus ring are drawn by CSS that needs the label directly after the
+                   input — the hidden input must come after the label, not between them. *@
+                <input class="govuk-checkboxes__input" id="IsEnabled" name="IsEnabled" type="checkbox"
+                       value="true" @(Model.IsEnabled ? "checked" : null) />
+                <label class="govuk-label govuk-checkboxes__label" for="IsEnabled">Turn this rule on</label>
+                <input type="hidden" name="IsEnabled" value="false" />
+            </div>
+        </div>
+    </div>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true">
+            Save rule
+        </button>
+        <a class="govuk-link" href="/admin/notifications/rules">Cancel</a>
+    </div>
+</form>

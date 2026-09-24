@@ -1,0 +1,258 @@
+using System.Reflection;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class NotificationRulesControllerTests
+{
+    private static readonly Guid RuleId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+    private readonly INotificationRuleService _rules = Substitute.For<INotificationRuleService>();
+    private readonly IEmailTemplateService _templates = Substitute.For<IEmailTemplateService>();
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+
+    private NotificationRulesController Build()
+    {
+        _currentUser.UserId.Returns("admin-sub");
+        var httpContext = new DefaultHttpContext();
+        var controller = new NotificationRulesController(_rules, _templates, _currentUser)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext }
+        };
+        controller.TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>());
+        return controller;
+    }
+
+    private static NotificationRuleView View(
+        Guid? id = null, string name = "Page change", string scope = "", bool enabled = true,
+        NotificationRuleProblem problem = NotificationRuleProblem.None) => new()
+        {
+            Id = id ?? RuleId, Key = "page-change", Name = name, Trigger = EmailTemplateTriggers.PagePublished,
+            ScopePathPrefix = scope, EmailTemplateKey = "page-changed", Audience = NotificationRuleAudiences.PageWatchers,
+            IsEnabled = enabled, Problem = problem, ScopeHasPage = true, Sentence = "Sentence", UpdatedAtUtc = DateTime.UtcNow
+        };
+
+    private static EmailTemplateSummary Published(string key, string name, int version = 1) => new()
+    {
+        Id = Guid.NewGuid(), Key = key, Name = name, Trigger = EmailTemplateTriggers.PagePublished,
+        PublishedVersion = version, LatestVersion = version
+    };
+
+    // ── Gates ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Controller_IsGatedByTheNotificationRulesSection()
+    {
+        var gate = typeof(NotificationRulesController).GetCustomAttribute<RequireAdminSectionAttribute>();
+        Assert.NotNull(gate);
+        Assert.Equal(AdminNavKeys.NotificationRules, gate!.SectionKey);
+    }
+
+    [Fact]
+    public void EveryPostAction_ValidatesTheAntiforgeryToken()
+    {
+        var postMethods = typeof(NotificationRulesController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetCustomAttribute<HttpPostAttribute>() is not null)
+            .ToList();
+
+        Assert.NotEmpty(postMethods);
+        Assert.All(postMethods, m => Assert.NotNull(m.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>()));
+    }
+
+    // ── Index ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Index_ReturnsTheRulesInServiceOrder()
+    {
+        var rules = new[] { View(name: "B"), View(Guid.NewGuid(), name: "A") };
+        _rules.GetAllAsync(Arg.Any<CancellationToken>()).Returns(rules);
+
+        var result = await Build().Index(CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<NotificationRulesIndexViewModel>(view.Model);
+        Assert.Same(rules, vm.Rules);
+    }
+
+    [Fact]
+    public async Task Index_SurfacesTheResultAndErrorBanners()
+    {
+        _rules.GetAllAsync(Arg.Any<CancellationToken>()).Returns([]);
+        var controller = Build();
+        controller.TempData["NotificationRulesResult"] = "Rule added";
+        controller.TempData["NotificationRulesError"] = "Conflict";
+
+        var result = await controller.Index(CancellationToken.None);
+
+        var vm = Assert.IsType<NotificationRulesIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("Rule added", vm.Result);
+        Assert.Equal("Conflict", vm.Error);
+    }
+
+    // ── Create ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Create_Get_DefaultsToEnabled_AndOffersOnlyPublishedTemplates()
+    {
+        _templates.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
+        [
+            Published("a-key", "A", 2),
+            new EmailTemplateSummary
+            {
+                Id = Guid.NewGuid(), Key = "b-key", Name = "B", Trigger = EmailTemplateTriggers.PagePublished,
+                PublishedVersion = null, LatestVersion = 1
+            }
+        ]);
+
+        var result = await Build().Create(CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("Edit", view.ViewName);
+        var model = Assert.IsType<NotificationRuleFormModel>(view.Model);
+        Assert.True(model.IsEnabled);
+        Assert.Equal(["", "a-key"], model.TemplateOptions.Select(o => o.Value));
+        Assert.Contains(model.TemplateOptions, o => o.Value == "a-key" && o.Text == "A (version 2)");
+    }
+
+    [Fact]
+    public async Task Create_Post_Invalid_ReRendersWithModelStateErrorsInFormOrder()
+    {
+        _rules.CreateAsync(Arg.Any<NotificationRuleInput>(), "admin-sub", Arg.Any<CancellationToken>()).Returns(
+            new NotificationRuleSaveResult
+            {
+                Errors =
+                [
+                    new(nameof(NotificationRuleInput.Name), "Enter a name for the rule"),
+                    new(nameof(NotificationRuleInput.ScopePathPrefix), "Bad scope")
+                ]
+            });
+        _templates.GetAllAsync(Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await Build().Create(new NotificationRuleFormModel { Name = "" }, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("Edit", view.ViewName);
+        Assert.True(view.ViewData.ModelState.ContainsKey(nameof(NotificationRuleInput.Name)));
+        Assert.True(view.ViewData.ModelState.ContainsKey(nameof(NotificationRuleInput.ScopePathPrefix)));
+    }
+
+    [Fact]
+    public async Task Create_Post_Valid_RedirectsToIndexWithABanner()
+    {
+        _rules.CreateAsync(Arg.Any<NotificationRuleInput>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new NotificationRuleSaveResult { Id = RuleId });
+
+        var controller = Build();
+        var result = await controller.Create(
+            new NotificationRuleFormModel { Name = "Guidance changes" }, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("/admin/notifications/rules", redirect.Url);
+        Assert.Equal("Rule 'Guidance changes' added", controller.TempData["NotificationRulesResult"]);
+        await _rules.Received(1).CreateAsync(
+            Arg.Any<NotificationRuleInput>(), "admin-sub", Arg.Any<CancellationToken>());
+    }
+
+    // ── Edit ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Edit_Get_KeepsTheCurrentTemplateEvenIfUnpublished()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View());
+        _templates.GetAllAsync(Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await Build().Edit(RuleId, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<NotificationRuleFormModel>(view.Model);
+        Assert.Contains(model.TemplateOptions, o => o.Value == "page-changed" && o.Text.Contains("not published"));
+    }
+
+    [Fact]
+    public async Task Edit_Get_UnknownRule_Returns404()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns((NotificationRuleView?)null);
+
+        var result = await Build().Edit(RuleId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task Edit_Post_UnknownRule_Returns404()
+    {
+        _rules.UpdateAsync(RuleId, Arg.Any<NotificationRuleInput>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new NotificationRuleSaveResult());
+
+        var result = await Build().Edit(RuleId, new NotificationRuleFormModel(), CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    // ── Enable / Disable / Delete ──────────────────────────────────────────
+
+    [Fact]
+    public async Task Enable_Conflict_RedirectsWithTheErrorBanner()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View(enabled: false));
+        _rules.SetEnabledAsync(RuleId, true, "admin-sub", Arg.Any<CancellationToken>()).Returns(
+            new NotificationRuleSaveResult
+            {
+                Errors = [new(nameof(NotificationRuleInput.ScopePathPrefix), "The rule 'Other' already covers every page")]
+            });
+
+        var controller = Build();
+        var result = await controller.Enable(RuleId, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        Assert.Equal(
+            "The rule 'Other' already covers every page", controller.TempData["NotificationRulesError"]);
+    }
+
+    [Fact]
+    public async Task Disable_RedirectsWithABanner()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View());
+        _rules.SetEnabledAsync(RuleId, false, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new NotificationRuleSaveResult { Id = RuleId });
+
+        var controller = Build();
+        var result = await controller.Disable(RuleId, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        Assert.Equal("Rule 'Page change' turned off", controller.TempData["NotificationRulesResult"]);
+    }
+
+    [Fact]
+    public async Task Delete_UnknownRule_Returns404()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns((NotificationRuleView?)null);
+
+        var result = await Build().Delete(RuleId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task Delete_Known_RedirectsWithABanner()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View());
+        _rules.DeleteAsync(RuleId, Arg.Any<CancellationToken>()).Returns(true);
+
+        var controller = Build();
+        var result = await controller.Delete(RuleId, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        Assert.Equal("Rule 'Page change' deleted", controller.TempData["NotificationRulesResult"]);
+    }
+}

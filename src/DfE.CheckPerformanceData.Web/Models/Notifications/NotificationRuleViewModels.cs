@@ -1,0 +1,22 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using Microsoft.AspNetCore.Mvc.Rendering;
+
+namespace DfE.CheckPerformanceData.Web.Models.Notifications;
+
+public sealed record NotificationRulesIndexViewModel
+{
+    public required IReadOnlyList<NotificationRuleView> Rules { get; init; }
+    public string? Result { get; init; }
+    public string? Error { get; init; }
+}
+
+/// <summary>Create and edit share one view (<c>Edit.cshtml</c>) and one bound shape.</summary>
+public sealed class NotificationRuleFormModel
+{
+    public Guid? Id { get; set; }
+    public string? Name { get; set; }
+    public string? ScopePathPrefix { get; set; }
+    public string? EmailTemplateKey { get; set; }
+    public bool IsEnabled { get; set; }
+    public IReadOnlyList<SelectListItem> TemplateOptions { get; set; } = [];
+}

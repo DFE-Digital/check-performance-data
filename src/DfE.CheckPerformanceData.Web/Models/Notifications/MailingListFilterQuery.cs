@@ -46,8 +46,8 @@ public sealed partial class MailingListFilterQuery
         var found = new List<FilterError>();
 
         var status = ParseStatus(found);
-        var from = ParseDate(From, "from", "Joined from must be a real date", found);
-        var to = ParseDate(To, "to", "Joined to must be a real date", found);
+        var from = ParseDate(From, "from", "Joined from must be a real date", "Joined from must be between 1 January 2000 and 31 December 2100", found);
+        var to = ParseDate(To, "to", "Joined to must be a real date", "Joined to must be between 1 January 2000 and 31 December 2100", found);
         if (from is not null && to is not null && to < from)
         {
             found.Add(new FilterError("to", "Joined to must be the same as or after joined from"));
@@ -120,12 +120,14 @@ public sealed partial class MailingListFilterQuery
     }
 
     // A list only exists to hold recent-ish sign-ups, so a sane window is generous either side of
-    // "ever" without reaching DateOnly's own min/max — those feed straight into AddDays(1) below in
-    // the service and would throw for a boundary an admin could otherwise type into the URL.
+    // "ever" without reaching DateOnly's own min/max — those feed straight into AddDays(1) in the
+    // service's upper-bound filter and would throw for a boundary an admin could otherwise type
+    // into the URL.
     private static readonly DateOnly EarliestAllowedDate = new(2000, 1, 1);
     private static readonly DateOnly LatestAllowedDate = new(2100, 12, 31);
 
-    private static DateOnly? ParseDate(string? value, string field, string message, List<FilterError> errors)
+    private static DateOnly? ParseDate(
+        string? value, string field, string notADateMessage, string outOfRangeMessage, List<FilterError> errors)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
 
@@ -133,14 +135,14 @@ public sealed partial class MailingListFilterQuery
         {
             if (date < EarliestAllowedDate || date > LatestAllowedDate)
             {
-                errors.Add(new FilterError(field, message));
+                errors.Add(new FilterError(field, outOfRangeMessage));
                 return null;
             }
 
             return date;
         }
 
-        errors.Add(new FilterError(field, message));
+        errors.Add(new FilterError(field, notADateMessage));
         return null;
     }
 

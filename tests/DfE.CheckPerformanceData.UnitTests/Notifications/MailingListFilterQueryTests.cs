@@ -51,8 +51,6 @@ public class MailingListFilterQueryTests
     [InlineData("seen", "45")]
     [InlineData("status", "everyone")]
     [InlineData("orgType", "11;drop")]
-    [InlineData("to", "9999-12-31")]
-    [InlineData("from", "0001-01-01")]
     public void InvalidInput_IsAnErrorOnThatField(string field, string value)
     {
         var query = new MailingListFilterQuery();
@@ -63,6 +61,25 @@ public class MailingListFilterQueryTests
         Assert.False(ok);
         var error = Assert.Single(errors);
         Assert.Equal(field, error.Field);
+    }
+
+    [Theory]
+    [InlineData("to", "9999-12-31")]
+    [InlineData("from", "0001-01-01")]
+    public void OutOfRangeDate_HasARangeSpecificMessage(string field, string value)
+    {
+        // A syntactically real date outside the 2000-2100 window is not the same problem as
+        // 30 February, and telling an admin "must be a real date" about a real date they just typed
+        // says the opposite of what went wrong.
+        var query = new MailingListFilterQuery();
+        Set(query, field, value);
+
+        var ok = query.TryParse(out _, out var errors);
+
+        Assert.False(ok);
+        var error = Assert.Single(errors);
+        Assert.Equal(field, error.Field);
+        Assert.Contains("must be between 1 January 2000 and 31 December 2100", error.Message);
     }
 
     [Fact]

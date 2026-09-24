@@ -407,6 +407,58 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task TheCountShownToTheEditor_EqualsTheRowsQueued()
+    {
+        // Every figure the editor can see, and the rows the send actually writes, have to agree —
+        // a mix of a duplicate address, a suppressed follower and an unconfirmed one is what would
+        // expose any of them counting differently from the others.
+        await AddWatchersAsync(2);
+        var sharedEmail = $"{Guid.NewGuid():N}@school.test";
+        await AddWatcherAsync(sharedEmail);
+        await AddWatcherAsync(sharedEmail);
+        var suppressedId = await AddWatcherAsync($"{Guid.NewGuid():N}@school.test");
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.Subscribers.Where(s => s.Id == suppressedId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow));
+        }
+        var unconfirmedId = Guid.NewGuid();
+        _subscriberIds.Add(unconfirmedId);
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = unconfirmedId, UserSub = $"dsi-{unconfirmedId:N}",
+                EmailNormalised = $"{unconfirmedId:N}@school.test",
+                Origin = "SignedIn", ConfirmedAtUtc = null, CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = unconfirmedId, PageNodeId = _pageId,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+        await PublishTemplateAsync();
+        await using var readCtx = fixture.CreateContext();
+
+        var recipientCount = await Sut(readCtx).CountRecipientsAsync(_pageId);
+        var preview = await Sut(readCtx).PreviewAsync(_pageId);
+
+        Assert.Equal(3, recipientCount);
+        Assert.Equal(3, preview!.WatcherCount);
+
+        var result = await Sut(readCtx).PublishAndNotifyAsync(
+            _pageId, approvedCount: preview.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.Published, result);
+        var send = await readCtx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
+        Assert.Equal(3, send.RecipientCount);
+        Assert.Equal(3, await readCtx.NotificationSendRecipients.CountAsync(
+            r => r.NotificationSendId == send.Id && r.Status == "Pending"));
+    }
+
+    [Fact]
     public async Task PublishAndNotify_WhenTheApprovedRuleNoLongerApplies_ReturnsRuleChanged_AndDoesNothing()
     {
         await AddWatchersAsync(2);
@@ -726,6 +778,27 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
 
         var result = await Sut(ctx, settings).PublishAndNotifyAsync(
             _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.Published, result);
+    }
+
+    [Fact]
+    public async Task TheRecipientCeiling_CountsInboxesNotRows()
+    {
+        // Two rows on the same address are one inbox — the ceiling has to compare against that,
+        // not against the row count, or an ordinary duplicate would refuse a send that was never
+        // actually going to reach more people than the ceiling allows.
+        var sharedEmail = $"{Guid.NewGuid():N}@school.test";
+        await AddWatcherAsync(sharedEmail);
+        await AddWatcherAsync(sharedEmail);
+        await PublishTemplateAsync();
+        var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 1);
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
+        Assert.Equal(1, preview!.WatcherCount);
+
+        var result = await Sut(ctx, settings).PublishAndNotifyAsync(
+            _pageId, approvedCount: preview.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
     }

@@ -318,4 +318,140 @@ public class NotifyEmailClientTests
         Assert.Empty(page.Messages);
         Assert.False(page.HasMore);
     }
+
+    // ── VerifyKeyAsync ──────────────────────────────────────────────────────
+
+    private static TemplateResponse Template(string type = "email", string subject = "((subject))", string body = "((body))") =>
+        new() { id = "template-abc", type = type, subject = subject, body = body, name = "Generic" };
+
+    [Fact]
+    public async Task Verify_WithATemplateId_FetchesTheTemplate_AndReportsWorks()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc").Returns(Template());
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.Works, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_WrongTemplateType_ReportsTemplateWrongShape()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc").Returns(Template(type: "sms"));
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.TemplateWrongShape, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_MissingSubjectPlaceholder_ReportsTemplateWrongShape()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc").Returns(Template(subject: "A fixed subject"));
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.TemplateWrongShape, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_MissingBodyPlaceholder_ReportsTemplateWrongShape()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc").Returns(Template(body: "A fixed body"));
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.TemplateWrongShape, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_NoTemplateId_ListsNotifications_AndReportsWorksNoTemplate()
+    {
+        _sdk.GetNotificationsAsync("email", "", "cpd-verify-key", "", false)
+            .Returns(new NotificationList { notifications = [] });
+
+        var outcome = await Sut().VerifyKeyAsync(null);
+
+        Assert.Equal(NotifyVerifyOutcome.WorksNoTemplate, outcome);
+        await _sdk.Received(1).GetNotificationsAsync("email", "", "cpd-verify-key", "", false);
+    }
+
+    [Fact]
+    public async Task Verify_BlankTemplateId_IsTreatedAsNoTemplateId()
+    {
+        _sdk.GetNotificationsAsync("email", "", "cpd-verify-key", "", false)
+            .Returns(new NotificationList { notifications = [] });
+
+        var outcome = await Sut().VerifyKeyAsync("   ");
+
+        Assert.Equal(NotifyVerifyOutcome.WorksNoTemplate, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_AuthExceptionOnTemplateLookup_ReportsKeyRejected()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc")
+            .Returns<Task<TemplateResponse>>(_ => throw new global::Notify.Exceptions.NotifyAuthException("Invalid token"));
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.KeyRejected, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_AuthExceptionOnNotificationsList_ReportsKeyRejected()
+    {
+        _sdk.GetNotificationsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
+            .Returns<Task<NotificationList>>(_ => throw new global::Notify.Exceptions.NotifyAuthException("Invalid token"));
+
+        var outcome = await Sut().VerifyKeyAsync(null);
+
+        Assert.Equal(NotifyVerifyOutcome.KeyRejected, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_ClientException404_ReportsTemplateNotFound()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc")
+            .Returns<Task<TemplateResponse>>(_ => throw new global::Notify.Exceptions.NotifyClientException(
+                "Status code 404: [{\"error\":\"NoResultFound\",\"message\":\"No result found\"}]"));
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.TemplateNotFound, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_ClientException403_ReportsKeyRejected()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc")
+            .Returns<Task<TemplateResponse>>(_ => throw new global::Notify.Exceptions.NotifyClientException(
+                "Status code 403: [{\"error\":\"AuthError\",\"message\":\"Invalid token\"}]"));
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.KeyRejected, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_UnrecognisedClientException_ReportsUnreachable()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc")
+            .Returns<Task<TemplateResponse>>(_ => throw new global::Notify.Exceptions.NotifyClientException("Status code 500: boom"));
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.Unreachable, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_NetworkFailure_ReportsUnreachable()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc")
+            .Returns<Task<TemplateResponse>>(_ => throw new System.Net.Http.HttpRequestException("timed out"));
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.Unreachable, outcome);
+    }
 }

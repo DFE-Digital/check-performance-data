@@ -20,7 +20,8 @@ public sealed class NotifySettingsController(
     ICurrentUserService currentUser,
     IOptions<NotifySettings> configuredSettings,
     NotifyUseFakeSetting useFake,
-    IAdminAccessPolicy adminAccess) : Controller
+    IAdminAccessPolicy adminAccess,
+    INotifyKeyVerifier keyVerifier) : Controller
 {
     private const string BannerHeadingKey = "NotifySettingsBannerHeading";
     private const string BannerBodyKey = "NotifySettingsBannerBody";
@@ -225,5 +226,48 @@ public sealed class NotifySettingsController(
             : "Emails already being handed to GOV.UK Notify may still go out over the next minute.";
         TempData[BannerIsSuccessKey] = true;
         return Redirect("/admin/notifications/settings");
+    }
+
+    [HttpPost("/admin/notifications/settings/verify")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Verify(CancellationToken cancellationToken)
+    {
+        var result = await keyVerifier.VerifyAsync(currentUser.UserId ?? "unknown", cancellationToken);
+
+        var (heading, body, isSuccess) = result.Status switch
+        {
+            NotifyVerifyStatus.Works => (
+                "The API key works", "GOV.UK Notify accepted the key and found the email template.", true),
+            NotifyVerifyStatus.WorksNoTemplate => (
+                "The API key works", "GOV.UK Notify accepted the key. Add the email template ID so emails can be sent.", true),
+            NotifyVerifyStatus.KeyRejected => (
+                "GOV.UK Notify did not accept the API key", "Check the key has not been revoked.", false),
+            NotifyVerifyStatus.TemplateNotFound => (
+                "GOV.UK Notify could not find the email template",
+                "Check the template ID belongs to the same GOV.UK Notify service as the API key.", false),
+            NotifyVerifyStatus.TemplateWrongShape => (
+                "The email template is not set up correctly",
+                "Its subject must be ((subject)) and its body must be ((body)).", false),
+            NotifyVerifyStatus.Unreachable => (
+                "GOV.UK Notify could not be reached", "Try again later.", false),
+            NotifyVerifyStatus.NoKey => ("There is no API key to check", (string?)null, false),
+            NotifyVerifyStatus.RateLimited => (
+                "You have checked the API key too many times", RateLimitedBody(result), false),
+            _ => ("Could not check the API key", (string?)null, false)
+        };
+
+        TempData[BannerHeadingKey] = heading;
+        TempData[BannerBodyKey] = body;
+        TempData[BannerIsSuccessKey] = isSuccess;
+        return Redirect("/admin/notifications/settings");
+    }
+
+    private static string RateLimitedBody(NotifyVerifyResult result)
+    {
+        var resets = result.ResetsAtUtc ?? DateTime.UtcNow;
+        var london = TimeZoneInfo.ConvertTimeFromUtc(
+            DateTime.SpecifyKind(resets, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Europe/London"));
+        var time = london.ToString("h:mmtt", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
+        return $"You have checked the API key {result.LimitValue} times in the last hour. Try again after {time}.";
     }
 }

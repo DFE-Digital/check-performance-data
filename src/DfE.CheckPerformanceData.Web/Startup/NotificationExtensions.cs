@@ -54,6 +54,9 @@ public static class NotificationExtensions
         services.AddScoped<ITestEmailService, DfE.CheckPerformanceData.Persistence.Notifications.TestEmailService>();
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Notifications.TestSendBatchRunner>();
 
+        // Checks the API key and template id from the settings page without sending anything.
+        services.AddScoped<INotifyKeyVerifier, DfE.CheckPerformanceData.Persistence.Notifications.NotifyKeyVerifier>();
+
         // The email-template admin area's preview pane. Web only — the worker never previews
         // anything, it only sends. AddMemoryCache is already registered by Persistence.
         services.AddScoped<IEmailTemplatePreviewService, DfE.CheckPerformanceData.Infrastructure.Notify.NotifyTemplatePreviewService>();

@@ -146,8 +146,16 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
             DirectSends: isFake ? DirectSendBehaviour.Mock : DirectSendBehaviour.Send,
             Outbox: isFake ? OutboxBehaviour.Simulate : OutboxBehaviour.Send));
 
+        // NotifyStatusViewComponent (the service-line strip the page's Health row renders) also
+        // needs IAdminAccessPolicy resolvable, even though the ServiceLine display never calls it.
+        var adminAccess = Substitute.For<DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy>();
+
         return await RazorPartialRenderer.RenderAsync(
-            ViewPath, model, configureServices: services => services.AddSingleton(runtime));
+            ViewPath, model, configureServices: services =>
+            {
+                services.AddSingleton(runtime);
+                services.AddSingleton(adminAccess);
+            });
     }
 
     [Fact]

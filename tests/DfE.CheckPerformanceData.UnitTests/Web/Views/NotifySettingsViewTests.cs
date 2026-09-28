@@ -32,4 +32,30 @@ public sealed class NotifySettingsViewTests
         Assert.DoesNotContain("value=\"@Model.ApiKey\"", view);
         Assert.DoesNotContain("value=\"@Model.ApiKeyValue\"", view);
     }
+
+    [Fact]
+    public void Index_HasACheckTheApiKeyWorksButton_PostingToVerify()
+    {
+        var view = ReadView("Index.cshtml");
+
+        Assert.Contains("action=\"/admin/notifications/settings/verify\"", view);
+        Assert.Contains("Check the API key works", view);
+    }
+
+    [Fact]
+    public void Index_NotesThatReplyToIdsCannotBeCheckedThisWay()
+    {
+        var view = ReadView("Index.cshtml");
+
+        Assert.Contains("Reply-to email IDs cannot be checked this way.", view);
+    }
+
+    [Fact]
+    public void Index_PageBanner_RendersForBothSuccessAndImportant()
+    {
+        var view = ReadView("Index.cshtml");
+
+        Assert.Contains("Model.BannerIsSuccess ? \"govuk-notification-banner--success\" : \"\"", view);
+        Assert.Contains("Model.BannerIsSuccess ? \"Success\" : \"Important\"", view);
+    }
 }

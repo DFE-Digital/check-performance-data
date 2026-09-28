@@ -88,6 +88,17 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
         });
     }
 
+    public Task<NotifyVerifyOutcome> VerifyKeyAsync(string? templateId, CancellationToken cancellationToken = default)
+    {
+        // Never reached in practice — INotifyKeyVerifier checks the channel's IsMocked flag and
+        // reports NoKey before ever calling this. Implemented harmlessly rather than throwing, so
+        // nothing breaks if that check is ever skipped.
+        _logger.LogDebug("[Notify:Fake] Verify requested with no real key configured.");
+        return Task.FromResult(string.IsNullOrWhiteSpace(templateId)
+            ? NotifyVerifyOutcome.WorksNoTemplate
+            : NotifyVerifyOutcome.Works);
+    }
+
     private static string DomainOnly(string email)
     {
         // A malformed address (no "@" at all, or one right at the end) must not fall back to a

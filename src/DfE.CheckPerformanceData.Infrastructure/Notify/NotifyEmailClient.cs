@@ -92,6 +92,59 @@ public sealed class NotifyEmailClient : INotifyEmailClient, INotifyDeliveryStatu
         return new NotifyStatusPage(messages, hasMore);
     }
 
+    public async Task<NotifyVerifyOutcome> VerifyKeyAsync(string? templateId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(templateId))
+            {
+                // No template id to check: a cheap, read-only list call proves only the key.
+                await _inner.GetNotificationsAsync(
+                    templateType: "email", status: "", reference: "cpd-verify-key",
+                    olderThanId: "", includeSpreadsheetUploads: false);
+                return NotifyVerifyOutcome.WorksNoTemplate;
+            }
+
+            var template = await _inner.GetTemplateByIdAsync(templateId);
+            var isEmail = string.Equals(template.type, "email", StringComparison.OrdinalIgnoreCase);
+            var hasSubjectPlaceholder = template.subject?.Contains("((subject))", StringComparison.Ordinal) == true;
+            var hasBodyPlaceholder = template.body?.Contains("((body))", StringComparison.Ordinal) == true;
+
+            return isEmail && hasSubjectPlaceholder && hasBodyPlaceholder
+                ? NotifyVerifyOutcome.Works
+                : NotifyVerifyOutcome.TemplateWrongShape;
+        }
+        catch (global::Notify.Exceptions.NotifyAuthException)
+        {
+            return NotifyVerifyOutcome.KeyRejected;
+        }
+        catch (global::Notify.Exceptions.NotifyClientException ex)
+        {
+            // The SDK does not surface the status code as a property (see NotificationMailer's
+            // send-failure handling), so the message is the only signal available.
+            var message = ex.Message ?? string.Empty;
+            if (message.Contains("404", StringComparison.Ordinal) ||
+                message.Contains("NoResultFound", StringComparison.OrdinalIgnoreCase))
+            {
+                return NotifyVerifyOutcome.TemplateNotFound;
+            }
+
+            if (message.Contains("403", StringComparison.Ordinal) ||
+                message.Contains("AuthError", StringComparison.OrdinalIgnoreCase))
+            {
+                return NotifyVerifyOutcome.KeyRejected;
+            }
+
+            return NotifyVerifyOutcome.Unreachable;
+        }
+        catch (Exception)
+        {
+            // A network failure, a timeout, a 5xx — none of these say anything about the key or
+            // the template, so they are all reported the same way: try again later.
+            return NotifyVerifyOutcome.Unreachable;
+        }
+    }
+
     // Notify sends an ISO-8601 timestamp as a plain string; a value it cannot parse is treated as
     // unknown rather than thrown on, because the status itself is still worth recording.
     private static DateTime? ParseCompletedAt(string? completedAt)

@@ -17,12 +17,14 @@
 }
 
 @section PageBanner {
-    @if (!string.IsNullOrEmpty(Model.BannerHeading) && Model.BannerIsSuccess)
+    @if (!string.IsNullOrEmpty(Model.BannerHeading))
     {
-        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+        <div class="govuk-notification-banner @(Model.BannerIsSuccess ? "govuk-notification-banner--success" : "")" role="@(Model.BannerIsSuccess ? "alert" : "region")"
              aria-labelledby="notify-settings-result-title" data-module="govuk-notification-banner">
             <div class="govuk-notification-banner__header">
-                <h2 class="govuk-notification-banner__title" id="notify-settings-result-title">Success</h2>
+                <h2 class="govuk-notification-banner__title" id="notify-settings-result-title">
+                    @(Model.BannerIsSuccess ? "Success" : "Important")
+                </h2>
             </div>
             <div class="govuk-notification-banner__content">
                 <p class="govuk-notification-banner__heading">@Model.BannerHeading</p>
@@ -151,6 +153,14 @@
     Email sending here covers sign-up confirmations, page-change emails and test emails.
     Submission confirmation emails are set up separately and are not affected.
 </div>
+
+<form method="post" action="/admin/notifications/settings/verify" class="govuk-!-margin-bottom-2">
+    @Html.AntiForgeryToken()
+    <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button" data-prevent-double-click="true">
+        Check the API key works
+    </button>
+</form>
+<p class="govuk-hint">Reply-to email IDs cannot be checked this way.</p>
 
 @if (Model.CanSendTestEmail)
 {

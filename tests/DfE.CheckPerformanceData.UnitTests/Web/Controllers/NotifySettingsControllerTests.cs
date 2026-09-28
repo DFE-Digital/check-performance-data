@@ -21,6 +21,7 @@ public sealed class NotifySettingsControllerTests
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy _adminAccess =
         Substitute.For<DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy>();
+    private readonly INotifyKeyVerifier _keyVerifier = Substitute.For<INotifyKeyVerifier>();
 
     private NotifySettingsController Sut(
         NotifySettings? configured = null, bool useFake = true)
@@ -32,7 +33,8 @@ public sealed class NotifySettingsControllerTests
         };
         var controller = new NotifySettingsController(
             _store, _runtime, _currentUser,
-            Options.Create(configured ?? new NotifySettings()), new NotifyUseFakeSetting(useFake), _adminAccess)
+            Options.Create(configured ?? new NotifySettings()), new NotifyUseFakeSetting(useFake), _adminAccess,
+            _keyVerifier)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -264,5 +266,63 @@ public sealed class NotifySettingsControllerTests
 
         var model = Assert.IsType<NotifySendingFormModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal("Select whether the system should send emails", model.Error);
+    }
+
+    // ── Verify ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task VerifyPost_ValidatesAntiforgery()
+    {
+        var method = typeof(NotifySettingsController).GetMethod(nameof(NotifySettingsController.Verify));
+        Assert.NotNull(method!.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+
+    [Theory]
+    [InlineData(NotifyVerifyStatus.Works, "The API key works", true)]
+    [InlineData(NotifyVerifyStatus.WorksNoTemplate, "The API key works", true)]
+    [InlineData(NotifyVerifyStatus.KeyRejected, "GOV.UK Notify did not accept the API key", false)]
+    [InlineData(NotifyVerifyStatus.TemplateNotFound, "GOV.UK Notify could not find the email template", false)]
+    [InlineData(NotifyVerifyStatus.TemplateWrongShape, "The email template is not set up correctly", false)]
+    [InlineData(NotifyVerifyStatus.Unreachable, "GOV.UK Notify could not be reached", false)]
+    [InlineData(NotifyVerifyStatus.NoKey, "There is no API key to check", false)]
+    public async Task VerifyPost_SetsTheBanner_ForEachOutcome(NotifyVerifyStatus status, string expectedHeading, bool expectedSuccess)
+    {
+        _keyVerifier.VerifyAsync("admin-1", Arg.Any<CancellationToken>())
+            .Returns(new NotifyVerifyResult { Status = status });
+
+        var sut = Sut();
+        var result = await sut.Verify(CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        Assert.Equal(expectedHeading, sut.TempData["NotifySettingsBannerHeading"]);
+        Assert.Equal(expectedSuccess, sut.TempData["NotifySettingsBannerIsSuccess"]);
+    }
+
+    [Fact]
+    public async Task VerifyPost_RateLimited_NamesTheConfiguredLimitAndTheResetTime()
+    {
+        _keyVerifier.VerifyAsync("admin-1", Arg.Any<CancellationToken>())
+            .Returns(new NotifyVerifyResult
+            {
+                Status = NotifyVerifyStatus.RateLimited, LimitValue = 20, ResetsAtUtc = DateTime.UtcNow.AddMinutes(30)
+            });
+
+        var sut = Sut();
+        await sut.Verify(CancellationToken.None);
+
+        var body = (string)sut.TempData["NotifySettingsBannerBody"]!;
+        Assert.Contains("20 times", body);
+        Assert.False((bool)sut.TempData["NotifySettingsBannerIsSuccess"]!);
+    }
+
+    [Fact]
+    public async Task VerifyPost_UsesTheCurrentUserId()
+    {
+        _keyVerifier.VerifyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifyVerifyResult { Status = NotifyVerifyStatus.Works });
+
+        await Sut().Verify(CancellationToken.None);
+
+        await _keyVerifier.Received(1).VerifyAsync("admin-1", Arg.Any<CancellationToken>());
     }
 }

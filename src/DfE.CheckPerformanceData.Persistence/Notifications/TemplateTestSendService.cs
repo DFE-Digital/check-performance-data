@@ -27,12 +27,11 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
     private readonly IPortalDbContext _dbContext;
     private readonly IEmailTemplateService _templates;
     private readonly INotificationMailer _mailer;
-    private readonly IRateLimiter _rateLimiter;
     private readonly IRecipientHasher _hasher;
-    private readonly NotificationAbuseSettings _abuse;
     private readonly NotifySettings _notifySettings;
     private readonly INotifyRuntime _runtime;
     private readonly NotificationHostEnvironment _environment;
+    private readonly TestSendRateLimits _rateLimits;
     private readonly TimeProvider _clock;
     private readonly ILogger<TemplateTestSendService> _logger;
 
@@ -52,12 +51,11 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         _dbContext = dbContext;
         _templates = templates;
         _mailer = mailer;
-        _rateLimiter = rateLimiter;
         _hasher = hasher;
-        _abuse = abuse.Value;
         _notifySettings = notifySettings.Value;
         _runtime = runtime;
         _environment = environment;
+        _rateLimits = new TestSendRateLimits(rateLimiter, abuse.Value, environment);
         _clock = clock;
         _logger = logger;
     }
@@ -184,13 +182,20 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
             return new TemplateTestSendResult { Status = TemplateTestSendStatus.LinkRejected, MaskedRecipient = masked };
         }
 
-        var limited = await CheckLimitsAsync(sender.UserId, isSelf, hash, normalised, cancellationToken);
-        if (limited is not null)
+        var refusal = await _rateLimits.CheckAsync(sender.UserId, isSelf, hash, cancellationToken);
+        if (refusal is not null)
         {
             _logger.LogWarning(
                 "Test send refused by the {Limit} limit for user {UserId} on template {TemplateKey}",
-                limited.Limit, sender.UserId, row.EmailTemplate.Key);
-            return limited with { MaskedRecipient = masked };
+                refusal.Limit, sender.UserId, row.EmailTemplate.Key);
+            return new TemplateTestSendResult
+            {
+                Status = TemplateTestSendStatus.RateLimited,
+                Limit = refusal.Limit,
+                LimitValue = refusal.LimitValue,
+                ResetsAtUtc = refusal.ResetsAtUtc,
+                MaskedRecipient = masked
+            };
         }
 
         var state = await _runtime.GetStateAsync(cancellationToken);
@@ -219,39 +224,6 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         await AuditAsync(row, sender, isSelf, hash, masked, status, cancellationToken);
 
         return new TemplateTestSendResult { Status = status, MaskedRecipient = masked, MockReason = mockReason };
-    }
-
-    private async Task<TemplateTestSendResult?> CheckLimitsAsync(
-        string userId, bool isSelf, string? addressHash, string normalisedAddress, CancellationToken cancellationToken)
-    {
-        var userHour = await _rateLimiter.AcquireAsync(
-            $"test-send:user-hour:{userId}", _abuse.TestSendsPerUserPerWindow, _abuse.TestSendWindow, cancellationToken);
-        if (!userHour.Allowed) return Refused(TemplateTestLimit.UserHour, _abuse.TestSendsPerUserPerWindow, userHour.ResetsAtUtc);
-
-        var userDay = await _rateLimiter.AcquireAsync(
-            $"test-send:user-day:{userId}", _abuse.TestSendsPerUserPerDay, _abuse.TestSendDayWindow, cancellationToken);
-        if (!userDay.Allowed) return Refused(TemplateTestLimit.UserDay, _abuse.TestSendsPerUserPerDay, userDay.ResetsAtUtc);
-
-        if (!isSelf)
-        {
-            // The limiter hashes its own key again on top of this, so no form of the address ever
-            // reaches the rate-limit table — the HMAC hash is used here rather than the address so
-            // that key is derived from a value nobody could dictionary-reverse in the first place.
-            var address = await _rateLimiter.AcquireAsync(
-                $"test-send:addr-day:{addressHash}", _abuse.TestSendsPerAddressPerDay, _abuse.TestSendDayWindow, cancellationToken);
-            if (!address.Allowed) return Refused(TemplateTestLimit.Address, _abuse.TestSendsPerAddressPerDay, address.ResetsAtUtc);
-        }
-
-        var environment = await _rateLimiter.AcquireAsync(
-            $"test-send:env-day:{_environment.Name}", _abuse.TestSendsPerEnvironmentPerDay, _abuse.TestSendDayWindow, cancellationToken);
-        if (!environment.Allowed) return Refused(TemplateTestLimit.Environment, _abuse.TestSendsPerEnvironmentPerDay, environment.ResetsAtUtc);
-
-        return null;
-
-        static TemplateTestSendResult Refused(TemplateTestLimit limit, int value, DateTime resetsAtUtc) => new()
-        {
-            Status = TemplateTestSendStatus.RateLimited, Limit = limit, LimitValue = value, ResetsAtUtc = resetsAtUtc
-        };
     }
 
     private async Task AuditAsync(

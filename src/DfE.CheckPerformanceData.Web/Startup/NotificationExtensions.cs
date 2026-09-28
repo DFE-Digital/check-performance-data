@@ -38,6 +38,15 @@ public static class NotificationExtensions
         services.AddNotificationRecipientHashing();
         services.AddNotifyServiceSettingsStore();
 
+        // Shared by TemplateTestSendService (built internally from the same three dependencies,
+        // to keep its own constructor and its integration tests unchanged) and by TestEmailService
+        // — the admin test-email form reuses the same limiter keys so the two forms share one
+        // allowance rather than each having its own.
+        services.AddScoped(sp => new TestSendRateLimits(
+            sp.GetRequiredService<IRateLimiter>(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<NotificationAbuseSettings>>().Value,
+            sp.GetRequiredService<NotificationHostEnvironment>()));
+
         services.AddScoped<ITemplateTestSendService, DfE.CheckPerformanceData.Persistence.Notifications.TemplateTestSendService>();
 
         // The email-template admin area's preview pane. Web only — the worker never previews

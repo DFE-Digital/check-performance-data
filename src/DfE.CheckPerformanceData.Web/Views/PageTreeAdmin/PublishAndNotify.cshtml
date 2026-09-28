@@ -157,6 +157,18 @@
             </strong>
         </div>
 
+        @if (Model.SendingHeld)
+        {
+            <div class="govuk-inset-text">
+                Email sending is currently turned off. Publishing will queue this email, but it
+                will wait until sending is turned back on before anyone receives it.
+                @if (Model.CanManageNotifySettings)
+                {
+                    <a class="govuk-link" href="/admin/notifications/settings/sending">Change email sending</a>
+                }
+            </div>
+        }
+
         @if (overCeiling)
         {
             <div class="govuk-warning-text">

@@ -1,0 +1,21 @@
+@using DfE.CheckPerformanceData.Web.ViewComponents
+@{
+    Layout = "_AdminLayout";
+}
+@*
+    Nested layout for every view under /admin/notifications (and /admin/notifications/settings).
+    Render order: the page's own back link, then the page's own flash banner (success or "not
+    turned on"), then the GOV.UK Notify status banner, then the page body. Back link first and the
+    flash banner before the status banner is what GDS expects — rendering the status banner
+    straight before RenderBody() would put it above every page's back link instead.
+
+    Every notifications view sets Layout via its folder's _ViewStart pointing here and never sets
+    Layout itself; a new view picks up the back link and status banner slots automatically.
+*@
+@RenderSection("BackLink", required: false)
+@RenderSection("PageBanner", required: false)
+@await Component.InvokeAsync("NotifyStatus", new { display = NotifyStatusDisplay.Banner })
+@RenderBody()
+@section Scripts {
+    @RenderSection("Scripts", required: false)
+}

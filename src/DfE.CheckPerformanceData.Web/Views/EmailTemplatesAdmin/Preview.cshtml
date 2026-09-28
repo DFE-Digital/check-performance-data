@@ -4,7 +4,9 @@
     ViewData["Title"] = $"Preview version {Model.VersionId}";
 }
 
-<a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+@section BackLink {
+    <a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+}
 
 <span class="govuk-caption-l">@Model.Name</span>
 <h1 class="govuk-heading-l">Preview version @Model.VersionId@(Model.IsDraft ? " (draft)" : "")</h1>

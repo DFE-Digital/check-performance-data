@@ -4,7 +4,9 @@
     ViewData["Title"] = "Email sending";
 }
 
-<a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+@section BackLink {
+    <a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+}
 
 @if (Model.Error is not null)
 {

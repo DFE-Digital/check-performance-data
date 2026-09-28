@@ -5,7 +5,9 @@
     var hasErrors = Model.GenericEmailTemplateIdError is not null || Model.ReplyToIdError is not null;
 }
 
-<a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+@section BackLink {
+    <a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+}
 
 @if (hasErrors)
 {

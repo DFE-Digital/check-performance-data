@@ -4,7 +4,9 @@
     ViewData["Title"] = $"Close '{Model.Name}'?";
 }
 
-<a href="/admin/notifications/lists/@Model.Key" class="govuk-back-link">@Model.Name</a>
+@section BackLink {
+    <a href="/admin/notifications/lists/@Model.Key" class="govuk-back-link">@Model.Name</a>
+}
 
 <h1 class="govuk-heading-l">Close '@Model.Name'?</h1>
 

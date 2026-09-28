@@ -6,6 +6,7 @@ using DfE.CheckPerformanceData.Application.ContentStaging;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -58,6 +59,15 @@ public sealed class PageTreeAdminControllerTests
                 Title = "Development testing",
                 PageType = "folder",
             });
+
+        // Live by default so tests that don't care about the SendingHeld inset (most of them)
+        // see the outbox sending rather than holding.
+        _notifyRuntime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.Live, KeySource: ValueSource.Admin, KeyName: "svc", KeyLast4: "AB12",
+            TemplateId: "t", TemplateIdSource: ValueSource.Admin,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true, ServiceLabel: "svc",
+            ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
     }
 
     private static void StubImport(IContentStagingService staging, ContentImportResult result) =>
@@ -69,6 +79,7 @@ public sealed class PageTreeAdminControllerTests
     private readonly IPagePublishNotifier _publishNotifier = Substitute.For<IPagePublishNotifier>();
     private readonly IAdminAccessPolicy _adminAccess = Substitute.For<IAdminAccessPolicy>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly INotifyRuntime _notifyRuntime = Substitute.For<INotifyRuntime>();
 
     // ── Publishing never notifies implicitly ────────────────────────────────
 
@@ -129,7 +140,7 @@ public sealed class PageTreeAdminControllerTests
             _publishNotifier, _adminAccess, _currentUser,
             new SamplePageNodeSeeder(_sampleStaging),
             new TestFixturePageNodeSeeder(_fixturePages, _fixtureRepository, _fixtureStaging),
-            environment);
+            environment, _notifyRuntime);
         controller.ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext()
@@ -920,6 +931,46 @@ public sealed class PageTreeAdminControllerTests
         var view = Assert.IsType<ViewResult>(result);
         var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
         Assert.Equal(PublishAndNotifyResult.NoRule, vm.Failure);
+    }
+
+    [Fact]
+    public async Task ConfirmPublishAndNotify_SendingOff_FlagsSendingHeld_AndGatesTheChangeLinkOnAccess()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", RuleKey = "page-change",
+            WatcherCount = 3, RecipientCeiling = 5000
+        });
+        _notifyRuntime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.SendingOff, KeySource: ValueSource.Admin, KeyName: "svc", KeyLast4: "AB12",
+            TemplateId: "t", TemplateIdSource: ValueSource.Admin,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: false, ServiceLabel: "svc",
+            ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold));
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSettings).Returns(true);
+
+        var result = await Sut().ConfirmPublishAndNotify(id, CancellationToken.None);
+
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(vm.SendingHeld);
+        Assert.True(vm.CanManageNotifySettings);
+    }
+
+    [Fact]
+    public async Task ConfirmPublishAndNotify_Live_DoesNotFlagSendingHeld()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", RuleKey = "page-change",
+            WatcherCount = 3, RecipientCeiling = 5000
+        });
+
+        var result = await Sut().ConfirmPublishAndNotify(id, CancellationToken.None);
+
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(vm.SendingHeld);
     }
 
     [Fact]

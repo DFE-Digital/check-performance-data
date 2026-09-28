@@ -17,7 +17,24 @@
         string.Equals(string.IsNullOrWhiteSpace(current) ? null : current.Trim(), value, StringComparison.OrdinalIgnoreCase);
 }
 
-<a href="/admin/notifications/lists" class="govuk-back-link">Back to mailing lists</a>
+@section BackLink {
+    <a href="/admin/notifications/lists" class="govuk-back-link">Back to mailing lists</a>
+}
+
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="mailing-list-flash-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="mailing-list-flash-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@flash</p>
+            </div>
+        </div>
+    }
+}
 
 @if (Model.Errors.Count > 0)
 {
@@ -32,19 +49,6 @@
                     }
                 </ul>
             </div>
-        </div>
-    </div>
-}
-
-@if (!string.IsNullOrEmpty(flash))
-{
-    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
-         aria-labelledby="mailing-list-flash-title" data-module="govuk-notification-banner">
-        <div class="govuk-notification-banner__header">
-            <h2 class="govuk-notification-banner__title" id="mailing-list-flash-title">Success</h2>
-        </div>
-        <div class="govuk-notification-banner__content">
-            <p class="govuk-notification-banner__heading">@flash</p>
         </div>
     </div>
 }

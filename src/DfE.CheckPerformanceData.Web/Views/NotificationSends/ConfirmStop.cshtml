@@ -4,7 +4,9 @@
     var send = Model.Send;
 }
 
-<a href="/admin/notifications/sends/@send.Id" class="govuk-back-link">Back to the send</a>
+@section BackLink {
+    <a href="/admin/notifications/sends/@send.Id" class="govuk-back-link">Back to the send</a>
+}
 
 <h1 class="govuk-heading-l">Stop sending this email?</h1>
 

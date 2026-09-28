@@ -14,11 +14,13 @@ public sealed class EmailTemplateViewSourceTests
     }
 
     [Fact]
-    public void EmailTemplatesIndex_RendersTheNotifyIdentityPartial()
+    public void EmailTemplatesIndex_RendersTheNotifyStatusServiceLineComponent()
     {
         var view = ReadView("Index.cshtml");
 
-        Assert.Contains("<partial name=\"_NotifyIdentity\" />", view);
+        Assert.Contains(
+            "@await Component.InvokeAsync(\"NotifyStatus\", new { display = NotifyStatusDisplay.ServiceLine })",
+            view);
     }
 
     [Fact]

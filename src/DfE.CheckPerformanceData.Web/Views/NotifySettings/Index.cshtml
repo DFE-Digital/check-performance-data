@@ -12,23 +12,27 @@
     };
 }
 
-<a href="/admin" class="govuk-back-link">Back to administration</a>
+@section BackLink {
+    <a href="/admin" class="govuk-back-link">Back to administration</a>
+}
 
-@if (!string.IsNullOrEmpty(Model.BannerHeading) && Model.BannerIsSuccess)
-{
-    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
-         aria-labelledby="notify-settings-result-title" data-module="govuk-notification-banner">
-        <div class="govuk-notification-banner__header">
-            <h2 class="govuk-notification-banner__title" id="notify-settings-result-title">Success</h2>
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(Model.BannerHeading) && Model.BannerIsSuccess)
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="notify-settings-result-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="notify-settings-result-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@Model.BannerHeading</p>
+                @if (!string.IsNullOrEmpty(Model.BannerBody))
+                {
+                    <p class="govuk-body">@Model.BannerBody</p>
+                }
+            </div>
         </div>
-        <div class="govuk-notification-banner__content">
-            <p class="govuk-notification-banner__heading">@Model.BannerHeading</p>
-            @if (!string.IsNullOrEmpty(Model.BannerBody))
-            {
-                <p class="govuk-body">@Model.BannerBody</p>
-            }
-        </div>
-    </div>
+    }
 }
 
 <span class="govuk-caption-l">Notifications</span>

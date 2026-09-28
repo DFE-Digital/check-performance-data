@@ -4,7 +4,9 @@
     ViewData["Title"] = Model.HasExistingKey ? "Replace the GOV.UK Notify API key" : "Add a GOV.UK Notify API key";
 }
 
-<a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+@section BackLink {
+    <a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+}
 
 @if (Model.ApiKeyError is not null)
 {

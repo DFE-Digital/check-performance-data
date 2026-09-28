@@ -4,7 +4,9 @@
     ViewData["Title"] = "Are you sure you want to remove the API key?";
 }
 
-<a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+@section BackLink {
+    <a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+}
 
 <h1 class="govuk-heading-l">@ViewData["Title"]</h1>
 

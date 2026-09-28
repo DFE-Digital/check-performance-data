@@ -7,7 +7,9 @@
     var descriptionError = Model.Errors.FirstOrDefault(e => e.Field == "Description")?.Message;
 }
 
-<a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+@section BackLink {
+    <a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+}
 
 @if (Model.Errors.Count > 0)
 {

@@ -5,22 +5,26 @@
     var flash = TempData["SuppressionsResult"] as string;
 }
 
-<a href="/admin/notifications/lists" class="govuk-back-link">Back to mailing lists</a>
+@section BackLink {
+    <a href="/admin/notifications/lists" class="govuk-back-link">Back to mailing lists</a>
+}
+
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="suppressions-flash-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="suppressions-flash-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@flash</p>
+            </div>
+        </div>
+    }
+}
 
 <h1 class="govuk-heading-xl">Suppressed addresses</h1>
-
-@if (!string.IsNullOrEmpty(flash))
-{
-    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
-         aria-labelledby="suppressions-flash-title" data-module="govuk-notification-banner">
-        <div class="govuk-notification-banner__header">
-            <h2 class="govuk-notification-banner__title" id="suppressions-flash-title">Success</h2>
-        </div>
-        <div class="govuk-notification-banner__content">
-            <p class="govuk-notification-banner__heading">@flash</p>
-        </div>
-    </div>
-}
 
 <p class="govuk-body">
     An address ends up here when GOV.UK Notify reports it cannot be delivered to, or after three

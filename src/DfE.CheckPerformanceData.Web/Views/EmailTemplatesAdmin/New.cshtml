@@ -9,7 +9,9 @@
     var firstTriggerId = Model.Triggers.Count > 0 ? $"trigger-{Model.Triggers[0].Trigger}" : "trigger";
 }
 
-<a href="/admin/notifications/templates" class="govuk-back-link">Email templates</a>
+@section BackLink {
+    <a href="/admin/notifications/templates" class="govuk-back-link">Email templates</a>
+}
 
 @if (Model.Errors.Count > 0)
 {

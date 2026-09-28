@@ -10,7 +10,9 @@
     var postUrl = isNew ? "/admin/notifications/rules/new" : $"/admin/notifications/rules/{Model.Id}/edit";
 }
 
-<a href="/admin/notifications/rules" class="govuk-back-link">Back to email rules</a>
+@section BackLink {
+    <a href="/admin/notifications/rules" class="govuk-back-link">Back to email rules</a>
+}
 
 @if (hasErrors)
 {

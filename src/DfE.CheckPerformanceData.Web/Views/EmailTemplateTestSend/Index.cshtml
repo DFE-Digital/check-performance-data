@@ -1,4 +1,5 @@
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@using DfE.CheckPerformanceData.Web.ViewComponents
 @model TemplateTestSendViewModel
 @{
     ViewData["Title"] = Model.AddressError is not null || Model.SelfError is not null
@@ -6,25 +7,29 @@
         : "Send a test email";
 }
 
-<a href="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/preview" class="govuk-back-link">Back to version @Model.VersionNumber</a>
+@section BackLink {
+    <a href="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/preview" class="govuk-back-link">Back to version @Model.VersionNumber</a>
+}
 
-@if (Model.BannerHeading is not null)
-{
-    <div class="govuk-notification-banner @(Model.BannerIsSuccess ? "govuk-notification-banner--success" : "")" role="alert"
-         aria-labelledby="test-send-banner-title" data-module="govuk-notification-banner">
-        <div class="govuk-notification-banner__header">
-            <h2 class="govuk-notification-banner__title" id="test-send-banner-title">
-                @(Model.BannerIsSuccess ? "Success" : "Important")
-            </h2>
+@section PageBanner {
+    @if (Model.BannerHeading is not null)
+    {
+        <div class="govuk-notification-banner @(Model.BannerIsSuccess ? "govuk-notification-banner--success" : "")" role="alert"
+             aria-labelledby="test-send-banner-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="test-send-banner-title">
+                    @(Model.BannerIsSuccess ? "Success" : "Important")
+                </h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@Model.BannerHeading</p>
+                @if (Model.BannerBody is not null)
+                {
+                    <p class="govuk-body">@Model.BannerBody</p>
+                }
+            </div>
         </div>
-        <div class="govuk-notification-banner__content">
-            <p class="govuk-notification-banner__heading">@Model.BannerHeading</p>
-            @if (Model.BannerBody is not null)
-            {
-                <p class="govuk-body">@Model.BannerBody</p>
-            }
-        </div>
-    </div>
+    }
 }
 
 @if (Model.AddressError is not null || Model.SelfError is not null)
@@ -58,7 +63,7 @@
     </div>
 }
 
-<partial name="_NotifyIdentity" />
+@await Component.InvokeAsync("NotifyStatus", new { display = NotifyStatusDisplay.ServiceLine })
 
 <dl class="govuk-summary-list">
     <div class="govuk-summary-list__row">

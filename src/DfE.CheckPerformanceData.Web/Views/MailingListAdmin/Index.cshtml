@@ -5,22 +5,26 @@
     var flash = TempData["MailingListsResult"] as string;
 }
 
-<a href="/admin" class="govuk-back-link">Back to administration</a>
+@section BackLink {
+    <a href="/admin" class="govuk-back-link">Back to administration</a>
+}
+
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="mailing-lists-flash-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="mailing-lists-flash-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@flash</p>
+            </div>
+        </div>
+    }
+}
 
 <h1 class="govuk-heading-xl">Mailing lists</h1>
-
-@if (!string.IsNullOrEmpty(flash))
-{
-    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
-         aria-labelledby="mailing-lists-flash-title" data-module="govuk-notification-banner">
-        <div class="govuk-notification-banner__header">
-            <h2 class="govuk-notification-banner__title" id="mailing-lists-flash-title">Success</h2>
-        </div>
-        <div class="govuk-notification-banner__content">
-            <p class="govuk-notification-banner__heading">@flash</p>
-        </div>
-    </div>
-}
 
 <p class="govuk-body">
     People join these from sign-up buttons on pages. Lists are collected here and sent from

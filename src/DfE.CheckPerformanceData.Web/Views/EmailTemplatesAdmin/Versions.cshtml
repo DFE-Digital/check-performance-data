@@ -5,7 +5,9 @@
     ViewData["Title"] = "Version history";
 }
 
-<a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+@section BackLink {
+    <a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+}
 
 <span class="govuk-caption-l">@Model.Name</span>
 <h1 class="govuk-heading-l">Version history</h1>

@@ -1,0 +1,10 @@
+@model DfE.CheckPerformanceData.Web.Controllers.ViewModels.NotifyStatusViewModel
+@* Replaces _NotifyIdentity.cshtml. Same markup (data-notify-identity, classes) so nothing that
+   styled or selected the old partial's output needs to change. *@
+<p class="govuk-body" data-notify-identity>
+    GOV.UK Notify service: <strong>@Model.ServiceLabel</strong>
+    @if (!Model.IsLive)
+    {
+        <strong class="govuk-tag govuk-tag--yellow">Not sending</strong>
+    }
+</p>

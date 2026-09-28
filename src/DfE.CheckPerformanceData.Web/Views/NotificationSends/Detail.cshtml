@@ -16,22 +16,26 @@
     if (currentState == "all") currentState = "";
 }
 
-<a href="/admin/notifications/sends" class="govuk-back-link">Back to send history</a>
+@section BackLink {
+    <a href="/admin/notifications/sends" class="govuk-back-link">Back to send history</a>
+}
 
-@if (!string.IsNullOrEmpty(flash))
-{
-    var bannerClass = flashKind == "success" ? "govuk-notification-banner--success" : "";
-    <div class="govuk-notification-banner @bannerClass" role="@(flashKind == "success" ? "alert" : "region")"
-         aria-labelledby="send-detail-flash-title" data-module="govuk-notification-banner">
-        <div class="govuk-notification-banner__header">
-            <h2 class="govuk-notification-banner__title" id="send-detail-flash-title">
-                @(flashKind == "success" ? "Success" : "Important")
-            </h2>
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        var bannerClass = flashKind == "success" ? "govuk-notification-banner--success" : "";
+        <div class="govuk-notification-banner @bannerClass" role="@(flashKind == "success" ? "alert" : "region")"
+             aria-labelledby="send-detail-flash-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="send-detail-flash-title">
+                    @(flashKind == "success" ? "Success" : "Important")
+                </h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@flash</p>
+            </div>
         </div>
-        <div class="govuk-notification-banner__content">
-            <p class="govuk-notification-banner__heading">@flash</p>
-        </div>
-    </div>
+    }
 }
 
 <span class="govuk-caption-l">Send history</span>

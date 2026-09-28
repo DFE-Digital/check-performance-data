@@ -24,25 +24,29 @@
     string KindLabel(string kind) => kind switch { "PageChanged" => "Page changed", _ => kind };
 }
 
-<a href="/admin" class="govuk-back-link">Back to administration</a>
+@section BackLink {
+    <a href="/admin" class="govuk-back-link">Back to administration</a>
+}
+
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        var bannerClass = flashKind == "success" ? "govuk-notification-banner--success" : "";
+        <div class="govuk-notification-banner @bannerClass" role="@(flashKind == "success" ? "alert" : "region")"
+             aria-labelledby="send-history-flash-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="send-history-flash-title">
+                    @(flashKind == "success" ? "Success" : "Important")
+                </h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@flash</p>
+            </div>
+        </div>
+    }
+}
 
 <h1 class="govuk-heading-xl">Send history</h1>
-
-@if (!string.IsNullOrEmpty(flash))
-{
-    var bannerClass = flashKind == "success" ? "govuk-notification-banner--success" : "";
-    <div class="govuk-notification-banner @bannerClass" role="@(flashKind == "success" ? "alert" : "region")"
-         aria-labelledby="send-history-flash-title" data-module="govuk-notification-banner">
-        <div class="govuk-notification-banner__header">
-            <h2 class="govuk-notification-banner__title" id="send-history-flash-title">
-                @(flashKind == "success" ? "Success" : "Important")
-            </h2>
-        </div>
-        <div class="govuk-notification-banner__content">
-            <p class="govuk-notification-banner__heading">@flash</p>
-        </div>
-    </div>
-}
 
 <p class="govuk-body-l">Emails sent to people who follow a page, newest first.</p>
 <p class="govuk-body">Test emails sent from a template are listed on that template, not here.</p>

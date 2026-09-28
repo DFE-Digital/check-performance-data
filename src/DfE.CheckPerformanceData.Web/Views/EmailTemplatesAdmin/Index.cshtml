@@ -1,27 +1,32 @@
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@using DfE.CheckPerformanceData.Web.ViewComponents
 @model EmailTemplateIndexViewModel
 @{
     ViewData["Title"] = "Email templates";
 }
 
-<a href="/admin" class="govuk-back-link">Back to administration</a>
+@section BackLink {
+    <a href="/admin" class="govuk-back-link">Back to administration</a>
+}
+
+@section PageBanner {
+    @if (TempData["EmailTemplateResult"] is string banner)
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="govuk-notification-banner-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="govuk-notification-banner-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@banner</p>
+            </div>
+        </div>
+    }
+}
 
 <h1 class="govuk-heading-xl">Email templates</h1>
 
-<partial name="_NotifyIdentity" />
-
-@if (TempData["EmailTemplateResult"] is string banner)
-{
-    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
-         aria-labelledby="govuk-notification-banner-title" data-module="govuk-notification-banner">
-        <div class="govuk-notification-banner__header">
-            <h2 class="govuk-notification-banner__title" id="govuk-notification-banner-title">Success</h2>
-        </div>
-        <div class="govuk-notification-banner__content">
-            <p class="govuk-notification-banner__heading">@banner</p>
-        </div>
-    </div>
-}
+@await Component.InvokeAsync("NotifyStatus", new { display = NotifyStatusDisplay.ServiceLine })
 
 <p class="govuk-body">
     The words of the emails this service sends. Edit a draft as often as you like — nothing

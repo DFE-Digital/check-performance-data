@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -31,7 +32,8 @@ public sealed class PageTreeAdminController(
     ICurrentUserService currentUser,
     SamplePageNodeSeeder samplePageSeeder,
     TestFixturePageNodeSeeder testFixtureSeeder,
-    IHostEnvironment hostEnvironment) : Controller
+    IHostEnvironment hostEnvironment,
+    INotifyRuntime notifyRuntime) : Controller
 {
     private const int DefaultPageLength = 20;
 
@@ -236,13 +238,18 @@ public sealed class PageTreeAdminController(
         var preview = await publishNotifier.PreviewAsync(id, cancellationToken);
         if (preview is null) return NotFound();
 
+        var notifyState = await notifyRuntime.GetStateAsync(cancellationToken);
+        var canManageNotifySettings = User is not null
+            && await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationSettings);
         return View("~/Views/PageTreeAdmin/PublishAndNotify.cshtml", new PublishAndNotifyViewModel
         {
             Preview = preview,
             YourEmail = currentUser.Email,
             // A direct GET on a page no rule covers explains itself immediately rather than
             // showing a confirm button that can only ever fail.
-            Failure = preview.RuleKey is null ? PublishAndNotifyResult.NoRule : null
+            Failure = preview.RuleKey is null ? PublishAndNotifyResult.NoRule : null,
+            SendingHeld = notifyState.Outbox == OutboxBehaviour.Hold,
+            CanManageNotifySettings = canManageNotifySettings
         });
     }
 
@@ -267,11 +274,16 @@ public sealed class PageTreeAdminController(
             var preview = await publishNotifier.PreviewAsync(id, cancellationToken);
             if (preview is null) return NotFound();
 
+            var notifyState = await notifyRuntime.GetStateAsync(cancellationToken);
+            var canManageNotifySettings = user is not null
+                && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSettings);
             return View("~/Views/PageTreeAdmin/PublishAndNotify.cshtml", new PublishAndNotifyViewModel
             {
                 Preview = preview,
                 YourEmail = currentUser.Email,
-                Failure = result
+                Failure = result,
+                SendingHeld = notifyState.Outbox == OutboxBehaviour.Hold,
+                CanManageNotifySettings = canManageNotifySettings
             });
         }
 

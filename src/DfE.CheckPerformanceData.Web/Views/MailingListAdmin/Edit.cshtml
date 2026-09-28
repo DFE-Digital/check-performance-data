@@ -9,7 +9,9 @@
     var postUrl = Model.IsNew ? "/admin/notifications/lists/new" : $"/admin/notifications/lists/{Model.Key}/edit";
 }
 
-<a href="/admin/notifications/lists" class="govuk-back-link">Back to mailing lists</a>
+@section BackLink {
+    <a href="/admin/notifications/lists" class="govuk-back-link">Back to mailing lists</a>
+}
 
 @if (hasErrors)
 {

@@ -2,6 +2,7 @@
 @using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Application.Notifications.Statistics
 @using DfE.CheckPerformanceData.Web.Extensions
+@using DfE.CheckPerformanceData.Web.ViewComponents
 @using Microsoft.AspNetCore.Mvc.ViewFeatures
 @model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationStatsViewModel
 @{
@@ -152,7 +153,7 @@
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Email sending</dt>
         <dd class="govuk-summary-list__value">
-            <partial name="_NotifyIdentity" />
+            @await Component.InvokeAsync("NotifyStatus", new { display = NotifyStatusDisplay.ServiceLine })
         </dd>
         <dd class="govuk-summary-list__actions"></dd>
     </div>
@@ -196,6 +197,14 @@
             }
         </tbody>
     </table>
+}
+
+@if (health.SendingHeld && health.StuckSends.Count > 0)
+{
+    <div class="govuk-inset-text">
+        Emails are not currently being sent, so these sends are waiting rather than genuinely
+        stuck. They will carry on once email sending is turned back on.
+    </div>
 }
 
 @if (health.StuckSends.Count > 0)

@@ -1,38 +1,81 @@
 # GOV.UK Notify configuration
 
 The service sends email through [GOV.UK Notify](https://www.notifications.service.gov.uk/). This
-page covers how an environment chooses which Notify identity to use, what each setting means, and
-how to add a new one.
+page covers how an environment's effective Notify configuration is decided, what an administrator
+can change from the admin area without a deployment, what each environment-level setting means, and
+how to add a new Notify identity.
 
-## How the app chooses
+## The admin area is the primary way to configure this
 
-`Notify:UseFake` (default `true`) selects between two implementations of the email client:
+**Email settings** (`/admin/notifications/settings`) lets an administrator set the API key, the
+email template id, the reply-to id, and whether the system sends email at all — all without a
+deployment or a restart. A value entered here is stored encrypted in the database and takes effect
+on the next request or outbox pass, on every replica, in both the web app and the worker.
 
-- **The console fake** — never contacts Notify. It logs a summary (recipient domain only, template
-  id) at Information level with an `[Notify:Fake]` prefix, and logs the personalisation values
-  themselves — confirmation tokens, unsubscribe links, rendered subject/body — at Debug, so a
-  confirmation or unsubscribe link can still be followed locally without those values shipping at
-  a deployed environment's default log level. Every notification feature works against it:
-  subscribing, confirming a mailing-list signup, publish-and-notify, the outbox drain. This is the
-  default everywhere a real Notify identity has not been configured, and a hosted service logs a
-  warning naming the fake as the host starts. (The six existing transactional journey emails use a
-  separate fake, `DevConsoleNotifyService`, which logs the full recipient address rather than the
-  domain only — its emails carry no confirmation tokens or unsubscribe links.)
-- **The real client** — sends through Notify using the API key and template configured for the
-  environment.
+An API key entered in the admin area always wins over the environment's configured key. The email
+template id and reply-to id each win independently — you can, for example, enter a template id in
+the admin area while still relying on the environment's configured key. Sending on/off has no
+environment-level equivalent at all: it is purely an admin setting, defaulting to on, and it takes
+precedence over every other reason emails might not be going out for real.
 
-The notification admin screens show which of the two is in use, and tag the fake clearly, so
-nobody mistakes a logged send for a delivered one.
+The settings page shows, for each value, whether it came from the admin area or from the
+environment's configuration, and a "Check the API key works" button makes one read-only call to
+GOV.UK Notify to confirm the key is accepted and the template exists with the right shape —
+without sending anything. Reply-to ids cannot be checked this way, because GOV.UK Notify's API has
+no endpoint for them.
 
-## Settings
+### What happens when something is missing or sending is off
 
-| Setting | Where it lives | Required on the real path |
+| Situation | Confirmations, test emails | Page-change emails |
+|---|---|---|
+| No usable key at all | Logged, not sent | Held in the queue until a key is added |
+| Sending switched off | Logged, not sent | Held in the queue until sending is turned back on |
+| No email template id | Logged, not sent | Held in the queue until a template id is added |
+| `Notify:LinkBaseUrl` isn't a full web address | Logged, not sent | Held in the queue |
+
+A held page-change email is never lost or silently discarded — it stays queued with its original
+audience and content, and drains automatically once the missing piece is fixed. An administrator
+publishing a page while sending is off, or while there's no key, sees a warning on the confirmation
+screen before they publish, and the notification statistics page's stuck-sends panel explains why
+a send looks stuck rather than reporting it as a fault.
+
+A held or logged send never claims to have delivered anything: the statistics and send-history
+pages only ever count what genuinely went out.
+
+## Sending a test without a real subscriber
+
+Two admin forms let an administrator check that email actually works, both rate-limited per
+administrator, per destination address and per environment so neither can be used to relay
+unwanted mail:
+
+- **A template test send**, from an email template's page — sends the template, rendered with
+  sample data, to the administrator's own address or to up to ten typed addresses at once.
+- **A plain test email** (`/admin/notifications/settings/test-email`, gated separately from the
+  rest of the settings area) — sends a subject and body an administrator types, to up to ten
+  addresses, with no template involved. The nearest thing in the service to a mail relay, which is
+  why it needs its own permission on top of the settings area's.
+
+Both report per-address results — sent, logged (with the reason sending was mocked), or refused by
+a limit, naming the limit and how many the address, the administrator, or the environment has sent
+already.
+
+## Environment-level settings
+
+These are the fallback an environment falls back to before any admin-entered value, and the only
+configuration a brand new environment needs before an administrator has visited the settings page.
+
+| Setting | Where it lives | Required to start either host |
 |---|---|---|
 | `Notify:UseFake` | ConfigMap per environment; `${NOTIFY_USEFAKE}` locally | No — defaults to `true` |
-| `Notify:ApiKey` | Key Vault → Secret per environment; `${NOTIFY_API_KEY}` locally | Yes |
-| `Notify:GenericEmailTemplateId` | `terraform/application/config/<env>.yml`; `${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID}` locally | Yes — startup fails if missing or not a valid GOV.UK Notify template id |
+| `Notify:ApiKey` | Key Vault → Secret per environment; `${NOTIFY_API_KEY}` locally | No |
+| `Notify:GenericEmailTemplateId` | `terraform/application/config/<env>.yml`; `${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID}` locally | No |
 | `Notify:ReplyToId` | `terraform/application/config/<env>.yml`; `${NOTIFY_REPLY_TO_ID}` locally | No — blank means the service's default reply-to applies |
-| `Notify:ServiceLabel` | `terraform/application/config/<env>.yml`; `${NOTIFY_SERVICE_LABEL}` locally | No — a missing label falls back to a generic display value, never to a startup failure |
+| `Notify:ServiceLabel` | `terraform/application/config/<env>.yml`; `${NOTIFY_SERVICE_LABEL}` locally | No — a missing label falls back to a generic display value |
+| `Notify:LinkBaseUrl` | `terraform/application/config/<env>.yml`, already set per deployed environment | No — links simply can't be built until it's a full web address |
+
+None of these stop either host from starting: a missing or malformed value here is one of the
+reasons the effective configuration isn't ready to send for real, reported the same way an
+incomplete admin-entered configuration is, rather than a startup failure.
 
 `Notify:ReplyToId` is used only by the module's own mail (subscription confirmations, page-change
 notices) — it does not change the handful of existing transactional emails elsewhere in the
@@ -42,18 +85,13 @@ configured.
 
 ## Test-send recipient hashing
 
-Sending a test of an email template to a typed address is audited by a keyed hash of that address,
-never the address itself. The key lives in `NotificationAbuse:RecipientHashKey`:
-
-| Setting | Where it lives | Required on the real path |
-|---|---|---|
-| `NotificationAbuse:RecipientHashKey` | Key Vault → Secret per environment | Yes, in every deployed environment, including DEV |
-
-Without a configured key, sending a test to a typed address is refused — "send to me" is unaffected,
-because the acting administrator's own account already identifies that recipient. A committed
-fallback key exists only for a local development host running with `Dev:ToolsEnabled` set; it is
-never used in any deployed environment, DEV included, so DEV needs its own real key like every other
-environment.
+Every test send — a template test or a plain test email, to a typed address — is audited by a
+keyed hash of that address, never the address itself. Unlike every setting above, this key needs
+no configuration at all: it is generated automatically the first time it's needed, encrypted with
+the same Data Protection key ring the admin-entered API key uses, and stored in the database, where
+both hosts read the same value. If the stored value is ever unreadable — for example after a key
+ring is rotated without carrying the old keys forward — a fresh key is generated automatically
+rather than the feature breaking.
 
 ## The generic template
 
@@ -64,18 +102,24 @@ two placeholders:
 - Subject: `((subject))`
 - Body: `((body))`
 
-Nothing else — every word an administrator writes travels through those two placeholders. Copy the
-template's id into `Notify:GenericEmailTemplateId` for that environment.
+Nothing else — every word an administrator writes, whether from the email-template admin area or
+the plain test-email form, travels through those two placeholders. Copy the template's id into the
+admin area's Email settings page (or, as a fallback, `Notify:GenericEmailTemplateId` for that
+environment).
 
-## Adding an identity is configuration, never code
+## Adding an identity
 
-A new Notify identity — a new Notify service, or a new API key on an existing one — is added purely
-through configuration:
+A new Notify identity — a new Notify service, or a new API key on an existing one — can be added
+two ways:
 
-1. Create the key in that Notify service and put it in the environment's Key Vault.
-2. Create the generic template in that service (see above) and note its id.
-3. Set `Notify__GenericEmailTemplateId`, `Notify__ReplyToId` (optional) and `Notify__ServiceLabel` in
-   `terraform/application/config/<env>.yml`.
+- **From the admin area**, with no deployment at all: create the key and the generic template in
+  the new Notify service, then enter the key and the template id on the Email settings page. This
+  is the quicker path and the one to prefer.
+- **Through configuration**, when the identity is meant to be an environment's baseline rather than
+  something entered by hand: create the key in that Notify service and put it in the environment's
+  Key Vault, create the generic template and note its id, then set
+  `Notify__GenericEmailTemplateId`, `Notify__ReplyToId` (optional) and `Notify__ServiceLabel` in
+  `terraform/application/config/<env>.yml`.
 
 In practice there are two identities: a production live service, and a pre-production trial service
 that QA also uses unless it gets its own. More are allowed — nothing in the code assumes a fixed
@@ -93,5 +137,7 @@ reasons to set up your own Notify service instead:
   guest addresses (your own Outlook, Gmail, Hotmail, etc. work well) — useful for seeing an actual
   rendered email land in an inbox.
 
-Neither uses the shared production or pre-production allowance. Set `NOTIFY_USEFAKE=false` and the
-four `NOTIFY_*` values in `.env` (see `.env.example`) to opt in.
+Neither uses the shared production or pre-production allowance. Either set `NOTIFY_USEFAKE=false`
+and the Notify values in `.env` (see `.env.example`) before the containers start, or enter the key
+and template id on the Email settings page once they're running — the admin route takes effect
+immediately, with no restart.

@@ -22,6 +22,8 @@ services:
       # GOV.UK Notify. With nothing set, the console fake is used and every notification surface
       # works; emails are logged, not sent. To send through your own Notify service set
       # NOTIFY_USEFAKE=false and the four values below in .env (see docs/notify-configuration.md).
+      # These are only the fallback: the admin area's Email settings page can set the key,
+      # template id, reply-to id and the sending switch itself, taking effect immediately.
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
       - Notify__ApiKey=${NOTIFY_API_KEY:-}
       - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}

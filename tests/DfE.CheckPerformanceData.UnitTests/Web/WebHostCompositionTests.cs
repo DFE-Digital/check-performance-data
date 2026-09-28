@@ -41,9 +41,16 @@ public sealed class WebHostCompositionTests
 
         using var scope = app.Services.CreateScope();
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotificationMailer>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyEmailClient>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyService>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyIdentity>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyRuntime>());
+    }
+
+    [Fact]
+    public void AddCpdWebHostServices_DoesNotRegisterAStaticNotifyEmailClient()
+    {
+        using var app = BuildWebHost();
+
+        Assert.Null(app.Services.GetService<INotifyEmailClient>());
     }
 
     [Fact]
@@ -96,7 +103,7 @@ public sealed class WebHostCompositionTests
         Assert.Single(hostedServices.OfType<DatabaseLogWriter>());
         // Only present because the synthetic config below sets Notify:UseFake=true, matching every
         // local and test environment default.
-        Assert.Single(hostedServices.OfType<NotifyFakeStartupWarning>());
+        Assert.Single(hostedServices.OfType<NotifyJourneyFallbackWarning>());
     }
 
     private static WebApplication BuildWebHost(

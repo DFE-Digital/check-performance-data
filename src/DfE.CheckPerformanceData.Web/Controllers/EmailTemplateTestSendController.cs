@@ -17,7 +17,7 @@ public sealed class EmailTemplateTestSendController(
     ITemplateTestSendService testSends,
     IAdminAccessPolicy adminAccess,
     ICurrentUserService currentUser,
-    INotifyIdentity identity) : Controller
+    INotifyRuntime notifyRuntime) : Controller
 {
     private const string BannerHeadingKey = "TestSendBannerHeading";
     private const string BannerBodyKey = "TestSendBannerBody";
@@ -108,6 +108,7 @@ public sealed class EmailTemplateTestSendController(
     {
         var canSendToAddress = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTemplateTestSend);
         var recent = await testSends.RecentAsync(context.TemplateId, cancellationToken: cancellationToken);
+        var notifyState = await notifyRuntime.GetStateAsync(cancellationToken);
 
         return new TemplateTestSendViewModel
         {
@@ -118,7 +119,7 @@ public sealed class EmailTemplateTestSendController(
             PreviewSubject = context.PreviewSubject,
             YourEmail = string.IsNullOrWhiteSpace(currentUser.Email) ? null : currentUser.Email,
             CanSendToAddress = canSendToAddress,
-            IsFakeNotify = identity.IsFake,
+            IsFakeNotify = !notifyState.IsLive,
             MarkdownWarnings = context.MarkdownWarnings,
             Recent = recent,
             Address = address,

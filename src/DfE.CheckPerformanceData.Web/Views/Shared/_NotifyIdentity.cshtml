@@ -1,12 +1,15 @@
-@inject DfE.CheckPerformanceData.Application.Notify.INotifyIdentity NotifyIdentity
+@inject DfE.CheckPerformanceData.Application.Notify.INotifyRuntime NotifyRuntime
+@{
+    var notifyState = await NotifyRuntime.GetStateAsync();
+}
 @* Shows which GOV.UK Notify identity is behind outbound mail on this environment. Shared across
    every notification admin surface (test-send banner, health panel, email-template screens) so an
-   operator always sees the same thing when asking "which service is this?" and so a fake send can
-   never be mistaken for a real delivery. *@
+   operator always sees the same thing when asking "which service is this?" and so a mocked send
+   can never be mistaken for a real delivery. *@
 <p class="govuk-body" data-notify-identity>
-    GOV.UK Notify service: <strong>@NotifyIdentity.ServiceLabel</strong>
-    @if (NotifyIdentity.IsFake)
+    GOV.UK Notify service: <strong>@notifyState.ServiceLabel</strong>
+    @if (!notifyState.IsLive)
     {
-        <strong class="govuk-tag govuk-tag--yellow">Fake: emails are logged, not sent</strong>
+        <strong class="govuk-tag govuk-tag--yellow">Not sending</strong>
     }
 </p>

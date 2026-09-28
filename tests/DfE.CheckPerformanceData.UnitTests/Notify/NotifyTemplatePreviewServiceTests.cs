@@ -11,18 +11,25 @@ namespace DfE.CheckPerformanceData.UnitTests.Notify;
 public sealed class NotifyTemplatePreviewServiceTests
 {
     private readonly INotifyEmailClient _client = Substitute.For<INotifyEmailClient>();
+    private readonly INotifyRuntime _runtime = Substitute.For<INotifyRuntime>();
     private readonly IMemoryCache _cache = new MemoryCache(new MemoryCacheOptions());
     private static readonly string ValidTemplateId = Guid.NewGuid().ToString();
 
     private NotifyTemplatePreviewService Sut(
-        bool isFake = false, string? templateId = null, TimeSpan? timeout = null) =>
-        new(
-            _client,
-            new NotifyIdentity(isFake, "Test"),
-            Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = templateId ?? ValidTemplateId }),
+        bool mocked = false, NotifyMockReason? mockReason = NotifyMockReason.NoKey,
+        string? templateId = null, TimeSpan? timeout = null)
+    {
+        var channel = new NotifyChannel(
+            _client, null, mocked, mocked ? mockReason : null,
+            mocked ? null : (templateId ?? ValidTemplateId), null);
+        _runtime.GetChannelAsync(NotifyChannelPurpose.Preview, Arg.Any<CancellationToken>()).Returns(channel);
+
+        return new NotifyTemplatePreviewService(
+            _runtime,
             _cache,
             NullLogger<NotifyTemplatePreviewService>.Instance,
             timeout ?? TimeSpan.FromSeconds(5));
+    }
 
     private static RenderedTemplate Composed(string subject = "Subject", string body = "Body") =>
         new() { Subject = subject, Body = body };
@@ -148,14 +155,14 @@ public sealed class NotifyTemplatePreviewServiceTests
     }
 
     [Fact]
-    public async Task OnTheFake_NotifyIsNotCalled_AndThePreviewDegrades()
+    public async Task OnAMockedChannel_NotifyIsNotCalled_AndThePreviewDegrades()
     {
-        var sut = Sut(isFake: true);
+        var sut = Sut(mocked: true, mockReason: NotifyMockReason.NoKey);
 
         var preview = await sut.PreviewAsync(Guid.NewGuid(), 0, "sample", Composed());
 
         Assert.False(preview.LiveAvailable);
-        Assert.Equal("fake", preview.UnavailableReason);
+        Assert.Equal(NotifyMockReason.NoKey.ToString(), preview.UnavailableReason);
         await _client.DidNotReceive().GeneratePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>());
     }
 

@@ -137,10 +137,15 @@ public sealed class NotificationStatsLatencyTests
     {
         var access = Substitute.For<IAdminAccessPolicy>();
         access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(true);
-        var identity = new NotifyIdentity(IsFake: true, NotifyIdentity.UnlabelledFakeLabel);
+        var runtime = Substitute.For<INotifyRuntime>();
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.NoKey, KeySource: ValueSource.None, KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.None, ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true, ServiceLabel: NotifyRuntimeState.UnlabelledNotSendingLabel,
+            ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Simulate));
         var rules = new NotificationRuleService(ctx, Substitute.For<IEmailTemplateService>());
         var controller = new NotificationStatsController(
-            new NotificationStatsService(ctx), new NotificationHealthService(ctx), rules, access, identity)
+            new NotificationStatsService(ctx), new NotificationHealthService(ctx), rules, access, runtime)
         {
             ControllerContext = new ControllerContext
             {

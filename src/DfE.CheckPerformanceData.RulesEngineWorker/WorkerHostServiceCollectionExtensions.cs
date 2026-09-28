@@ -77,13 +77,13 @@ public static class WorkerHostServiceCollectionExtensions
         services.AddInfrastructureDependencies(configuration);
         services.AddNotifyService(configuration);
 
-        // The delivery-status reader has no fake registered by AddNotifyService itself (the web
-        // host never needs one), so the worker adds it here on the same switch that chooses the
-        // fake email client — scoped, because it reads through IPortalDbContext.
-        if (NotifyServiceRegistration.ShouldUseFake(configuration))
-        {
-            services.AddScoped<INotifyDeliveryStatusClient, FakeNotifyDeliveryStatusClient>();
-        }
+        // The delivery-status reader is worker-only (the web host never polls Notify), so it is
+        // added here rather than by AddNotifyService. FakeNotifyDeliveryStatusClient is always
+        // registered as a concrete type, database-backed and stateless, so
+        // ResolvedNotifyDeliveryStatusClient can fall back to it whenever no real key is
+        // currently effective — not only when this environment defaults to the fake.
+        services.AddScoped<FakeNotifyDeliveryStatusClient>();
+        services.AddScoped<INotifyDeliveryStatusClient, ResolvedNotifyDeliveryStatusClient>();
 
         // The notification module's own services. Registered explicitly for the same reason as the
         // analytics sinks above — the worker opts out of the shared persistence bundle, so anything

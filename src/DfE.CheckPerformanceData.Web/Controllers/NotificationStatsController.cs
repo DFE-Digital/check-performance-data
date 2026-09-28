@@ -20,7 +20,7 @@ public sealed class NotificationStatsController(
     INotificationHealthService healthService,
     INotificationRuleService ruleService,
     IAdminAccessPolicy accessPolicy,
-    INotifyIdentity notifyIdentity,
+    INotifyRuntime notifyRuntime,
     TimeProvider? clock = null) : Controller
 {
     private const int TableRowLimit = 10;
@@ -46,6 +46,7 @@ public sealed class NotificationStatsController(
 
         var health = await healthService.GetReportAsync(ct);
         var rules = await ruleService.GetAllAsync(ct);
+        var notifyState = await notifyRuntime.GetStateAsync(ct);
 
         var model = new NotificationStatsViewModel
         {
@@ -75,7 +76,7 @@ public sealed class NotificationStatsController(
             CanOpenSuppression = await accessPolicy.CanAccessAsync(User, AdminNavKeys.MailingLists),
             CanOpenRules = await accessPolicy.CanAccessAsync(User, AdminNavKeys.NotificationRules),
             CanOpenSends = await accessPolicy.CanAccessAsync(User, AdminNavKeys.NotificationSends),
-            NotifyIsFake = notifyIdentity.IsFake,
+            NotifyIsFake = !notifyState.IsLive,
             RulesWithProblems = rules.Where(r => r.Problem != NotificationRuleProblem.None).ToList()
         };
 

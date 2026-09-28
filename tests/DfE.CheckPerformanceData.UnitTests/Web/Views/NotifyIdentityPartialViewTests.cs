@@ -14,12 +14,12 @@ public sealed class NotifyIdentityPartialViewTests
     }
 
     [Fact]
-    public void Partial_InjectsTheNotifyIdentity()
+    public void Partial_InjectsTheNotifyRuntime()
     {
         var view = ReadPartial();
 
         Assert.Contains(
-            "@inject DfE.CheckPerformanceData.Application.Notify.INotifyIdentity NotifyIdentity",
+            "@inject DfE.CheckPerformanceData.Application.Notify.INotifyRuntime NotifyRuntime",
             view);
     }
 
@@ -28,18 +28,17 @@ public sealed class NotifyIdentityPartialViewTests
     {
         var view = ReadPartial();
 
-        Assert.Contains("NotifyIdentity.ServiceLabel", view);
+        Assert.Contains("notifyState.ServiceLabel", view);
     }
 
     [Fact]
-    public void Partial_ShowsTheFakeTag_OnlyWhenFake()
+    public void Partial_ShowsTheNotSendingTag_UnlessLive()
     {
         var view = ReadPartial();
 
-        Assert.Contains("@if (", view);
-        Assert.Contains("NotifyIdentity.IsFake)", view);
+        Assert.Contains("@if (!notifyState.IsLive)", view);
         Assert.Contains("govuk-tag--yellow", view);
-        Assert.Contains("emails are logged, not sent", view);
+        Assert.Contains("Not sending", view);
     }
 
     [Fact]

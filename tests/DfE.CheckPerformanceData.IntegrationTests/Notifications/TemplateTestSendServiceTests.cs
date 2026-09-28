@@ -98,11 +98,28 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         return new HmacRecipientHasher(store);
     }
 
+    private static INotifyRuntime BuildRuntime(bool isLive = true)
+    {
+        var runtime = Substitute.For<INotifyRuntime>();
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: isLive ? NotifyMode.Live : NotifyMode.NoKey,
+            KeySource: isLive ? ValueSource.Configuration : ValueSource.None,
+            KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true,
+            ServiceLabel: isLive ? "Test service" : NotifyRuntimeState.UnlabelledNotSendingLabel,
+            ConfiguredValueWarnings: [],
+            DirectSends: isLive ? DirectSendBehaviour.Send : DirectSendBehaviour.Mock,
+            Outbox: isLive ? OutboxBehaviour.Send : OutboxBehaviour.Simulate));
+        return runtime;
+    }
+
     private TemplateTestSendService Sut(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
         NotificationAbuseSettings? abuse = null,
         NotificationHostEnvironment? environment = null,
-        INotifyIdentity? identity = null)
+        INotifyRuntime? runtime = null)
     {
         environment ??= new NotificationHostEnvironment($"env-{Guid.NewGuid():N}", false);
         var abuseOptions = Options.Create(abuse ?? new NotificationAbuseSettings());
@@ -116,7 +133,7 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
             hasher,
             abuseOptions,
             NotifySettingsOptions,
-            identity ?? new NotifyIdentity(IsFake: false, ServiceLabel: "Test service"),
+            runtime ?? BuildRuntime(),
             environment,
             TimeProvider.System,
             NullLogger<TemplateTestSendService>.Instance);
@@ -278,7 +295,7 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         var rejectingSut = new TemplateTestSendService(
             ctx, rejectingTemplates, _mailer, new PostgresRateLimiter(ctx), hasher,
             Options.Create(abuse), NotifySettingsOptions,
-            new NotifyIdentity(IsFake: false, ServiceLabel: "Test service"), environment,
+            BuildRuntime(), environment,
             TimeProvider.System, NullLogger<TemplateTestSendService>.Instance);
 
         var rejected = await rejectingSut.SendToSelfAsync(_templateId, 2, sender);
@@ -521,8 +538,11 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
     public async Task InFakeMode_StatusIsLogged_NotSent()
     {
         await using var ctx = _fixture.CreateContext();
-        var identity = new NotifyIdentity(true, NotifyIdentity.UnlabelledFakeLabel);
-        var result = await Sut(ctx, identity: identity).SendToSelfAsync(_templateId, 2, Sender());
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = true, MessageId = "n-1", Mocked = true, MockReason = NotifyMockReason.NoKey });
+        var result = await Sut(ctx, runtime: BuildRuntime(isLive: false)).SendToSelfAsync(_templateId, 2, Sender());
 
         Assert.Equal(TemplateTestSendStatus.Logged, result.Status);
 

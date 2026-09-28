@@ -6,35 +6,35 @@ using DfE.CheckPerformanceData.Web.Startup;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
-// Guards the composition: with nothing configured, every host that calls AddNotifyService must
-// resolve the full mailer graph — the email client and the mailer are registered together so
-// neither can exist without the other, whichever host calls in and whatever else that host
-// registers around it.
+// Guards the composition: AddNotifyService no longer picks the fake or the real Notify identity
+// once at startup — INotifyRuntime resolves it per scope instead (see NotifyRuntimeTests) — so
+// what's left to guard here is the shape of the registrations themselves: no static
+// INotifyEmailClient for anything to accidentally depend on, the module's own services resolving
+// regardless of configuration, and the journey path (INotifyService) choosing real or fake from
+// configuration exactly once, independent of the admin-configured key.
 public sealed class NotifyServiceCompositionTests
 {
     private static readonly string ValidTemplateId = Guid.NewGuid().ToString();
+
+    // Shaped like a real GOV.UK Notify API key (name-serviceId-secret) so NotifyApiKeyFormat, and
+    // a test that actually constructs the SDK's NotificationClient, both accept it.
+    private static readonly string ValidApiKey = $"test-{Guid.NewGuid()}-{Guid.NewGuid()}";
 
     private static IConfiguration FakeConfig() =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Notify:UseFake"] = "true" })
             .Build();
 
-    // Shaped like a real GOV.UK Notify API key (name-serviceId-secret) so a test that actually
-    // constructs the SDK's NotificationClient — which parses this eagerly — does not fail before
-    // reaching what it is testing.
-    private static readonly string ValidApiKey = $"test-{Guid.NewGuid():D}-{Guid.NewGuid():D}";
-
-    private static IConfiguration RealConfig() =>
+    private static IConfiguration RealConfig(string? apiKey = null) =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Notify:UseFake"] = "false",
-                ["Notify:ApiKey"] = ValidApiKey,
+                ["Notify:ApiKey"] = apiKey ?? ValidApiKey,
                 ["Notify:GenericEmailTemplateId"] = ValidTemplateId,
                 ["Notify:LinkBaseUrl"] = "https://cpd.example.gov.uk/",
                 ["Notify:ServiceLabel"] = "Test service",
@@ -44,111 +44,94 @@ public sealed class NotifyServiceCompositionTests
             })
             .Build();
 
-    [Fact]
-    public void FakeMode_NoNotifyConfiguration_EveryServiceAddNotifyServiceRegisters_Resolves()
+    private static ServiceCollection BaseServices()
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
-        services.AddNotifyService(FakeConfig());
+        services.AddDataProtection();
+        // The template store and the settings store are registered by the host's persistence
+        // layer (AddNotifyServiceSettingsStore) — substituted here, since this class guards
+        // AddNotifyService's own graph, not that registration.
+        services.AddScoped(_ => Substitute.For<IEmailTemplateService>());
+        services.AddScoped(_ => Substitute.For<INotifyServiceSettingsStore>());
+        return services;
+    }
+
+    [Theory]
+    [MemberData(nameof(BothModes))]
+    public void INotifyEmailClient_IsNotRegistered(IConfiguration config)
+    {
+        var services = BaseServices();
+        services.AddNotifyService(config);
+
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(INotifyEmailClient));
+    }
+
+    [Theory]
+    [MemberData(nameof(BothModes))]
+    public void ModuleServicesResolveInBothModes(IConfiguration config)
+    {
+        var services = BaseServices();
+        services.AddNotifyService(config);
 
         using var sp = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 
         using var scope = sp.CreateScope();
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotificationMailer>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyEmailClient>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyService>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyIdentity>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyRuntime>());
+    }
+
+    public static TheoryData<IConfiguration> BothModes() => new() { FakeConfig(), RealConfig() };
+
+    [Fact]
+    public void JourneyService_IsRealOnlyWhenNotUseFakeAndConfiguredKeyValid()
+    {
+        var services = BaseServices();
+        services.AddNotifyService(RealConfig());
+
+        using var sp = services.BuildServiceProvider();
+        var journeyService = sp.GetRequiredService<INotifyService>();
+
+        Assert.IsType<NotifyService>(journeyService);
     }
 
     [Fact]
-    public void FakeMode_RegistersTheConsoleEmailClient()
+    public void JourneyService_UseFake_IsTheConsoleFake()
     {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
+        var services = BaseServices();
         services.AddNotifyService(FakeConfig());
 
         using var sp = services.BuildServiceProvider();
-        var client = sp.GetRequiredService<INotifyEmailClient>();
+        var journeyService = sp.GetRequiredService<INotifyService>();
 
-        Assert.IsType<DevConsoleNotifyEmailClient>(client);
+        Assert.IsType<DevConsoleNotifyService>(journeyService);
     }
 
     [Fact]
-    public void FakeMode_IdentityIsFake()
+    public void JourneyService_MalformedConfiguredKey_FallsBackToConsoleAndWarns()
     {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
-        services.AddNotifyService(FakeConfig());
+        var services = BaseServices();
+        // UseFake=false, but the key is nowhere near a valid shape.
+        services.AddNotifyService(RealConfig(apiKey: "not-a-real-key"));
 
         using var sp = services.BuildServiceProvider();
-        var identity = sp.GetRequiredService<INotifyIdentity>();
+        var journeyService = sp.GetRequiredService<INotifyService>();
+        var hostedServices = sp.GetServices<IHostedService>().ToList();
 
-        Assert.True(identity.IsFake);
-    }
-
-    [Fact]
-    public void RealMode_CompleteSettings_EveryRegistrationValidatesOnBuild()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
-        services.AddNotifyService(RealConfig());
-
-        // Factories are not invoked by ValidateOnBuild, so no network/NotificationClient key
-        // parsing happens here — this only proves every dependency in the graph is registered.
-        using var sp = services.BuildServiceProvider(
-            new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
-
-        Assert.NotNull(sp);
-    }
-
-    [Fact]
-    public void RealMode_DeliveryStatusClientIsTheSameInstanceAsTheEmailClient()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
-        services.AddNotifyService(RealConfig());
-
-        using var sp = services.BuildServiceProvider();
-
-        var emailClient = sp.GetRequiredService<INotifyEmailClient>();
-        var statusClient = sp.GetRequiredService<INotifyDeliveryStatusClient>();
-
-        Assert.Same(emailClient, statusClient);
-    }
-
-    [Fact]
-    public void RealMode_IdentityCarriesTheConfiguredLabel_AndIsNotFake()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
-        services.AddNotifyService(RealConfig());
-
-        using var sp = services.BuildServiceProvider();
-        var identity = sp.GetRequiredService<INotifyIdentity>();
-
-        Assert.False(identity.IsFake);
-        Assert.Equal("Test service", identity.ServiceLabel);
+        Assert.IsType<DevConsoleNotifyService>(journeyService);
+        Assert.Contains(hostedServices, s => s is NotifyJourneyFallbackWarning);
     }
 
     [Fact]
     public void Mailer_IsRegisteredByAddNotifyService_SoEveryHostGetsItWithItsClient()
     {
-        var fake = new ServiceCollection();
-        fake.AddLogging();
-        fake.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
+        var fake = BaseServices();
         fake.AddNotifyService(FakeConfig());
         Assert.Contains(fake, d => d.ServiceType == typeof(INotificationMailer));
 
-        var real = new ServiceCollection();
-        real.AddLogging();
-        real.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
+        var real = BaseServices();
         real.AddNotifyService(RealConfig());
         Assert.Contains(real, d => d.ServiceType == typeof(INotificationMailer));
     }
@@ -156,9 +139,7 @@ public sealed class NotifyServiceCompositionTests
     [Fact]
     public void WebNotificationExtensions_DoNotRegisterTheMailerAgain()
     {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
+        var services = BaseServices();
         services.AddNotifyService(FakeConfig());
         services.AddCpdNotifications(FakeConfig());
 
@@ -168,30 +149,15 @@ public sealed class NotifyServiceCompositionTests
     }
 
     [Fact]
-    public void FakeMode_RegistersTheStartupWarning()
+    public void WebHost_RegistersNoDeliveryStatusClient()
     {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
+        // The web host never polls Notify for delivery status — that is worker-only (see
+        // WorkerHostServiceCollectionExtensions). Neither AddNotifyService nor the web-only
+        // notification registrations add one.
+        var services = BaseServices();
         services.AddNotifyService(FakeConfig());
+        services.AddCpdNotifications(FakeConfig());
 
-        Assert.Contains(
-            services,
-            d => d.ServiceType == typeof(IHostedService)
-                && d.ImplementationType == typeof(NotifyFakeStartupWarning));
-    }
-
-    [Fact]
-    public void RealMode_DoesNotRegisterTheStartupWarning()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddScoped(_ => Substitute.For<IEmailTemplateService>()); // the template store is registered by the host's persistence layer
-        services.AddNotifyService(RealConfig());
-
-        Assert.DoesNotContain(
-            services,
-            d => d.ServiceType == typeof(IHostedService)
-                && d.ImplementationType == typeof(NotifyFakeStartupWarning));
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(INotifyDeliveryStatusClient));
     }
 }

@@ -25,9 +25,20 @@ public sealed class NotificationStatsControllerTests
     private NotificationStatsController Sut(bool notifyIsFake = true, DateTime? now = null)
     {
         StubEmpties();
-        var identity = new NotifyIdentity(notifyIsFake, notifyIsFake ? NotifyIdentity.UnlabelledFakeLabel : "Live");
+        var runtime = Substitute.For<INotifyRuntime>();
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: notifyIsFake ? NotifyMode.NoKey : NotifyMode.Live,
+            KeySource: notifyIsFake ? ValueSource.None : ValueSource.Configuration,
+            KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true,
+            ServiceLabel: notifyIsFake ? NotifyRuntimeState.UnlabelledNotSendingLabel : "Live",
+            ConfiguredValueWarnings: [],
+            DirectSends: notifyIsFake ? DirectSendBehaviour.Mock : DirectSendBehaviour.Send,
+            Outbox: notifyIsFake ? OutboxBehaviour.Simulate : OutboxBehaviour.Send));
         var controller = new NotificationStatsController(
-            _stats, _health, _rules, _access, identity,
+            _stats, _health, _rules, _access, runtime,
             now is { } n ? new FixedTimeProvider(n) : null);
         controller.ControllerContext = new ControllerContext
         {

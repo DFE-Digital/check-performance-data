@@ -24,7 +24,7 @@ public sealed class EmailTemplateTestSendControllerTests
     private readonly ITemplateTestSendService _testSends = Substitute.For<ITemplateTestSendService>();
     private readonly IAdminAccessPolicy _adminAccess = Substitute.For<IAdminAccessPolicy>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
-    private readonly INotifyIdentity _identity = Substitute.For<INotifyIdentity>();
+    private readonly INotifyRuntime _runtime = Substitute.For<INotifyRuntime>();
     private readonly Guid _templateId = Guid.NewGuid();
 
     public EmailTemplateTestSendControllerTests()
@@ -32,16 +32,29 @@ public sealed class EmailTemplateTestSendControllerTests
         _currentUser.UserId.Returns("admin-1");
         _currentUser.DisplayName.Returns("Jane Admin");
         _currentUser.Email.Returns("jane.admin@education.gov.uk");
-        _identity.IsFake.Returns(true);
+        SetNotifyIsLive(false);
         _testSends.GetContextAsync(_templateId, Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new TemplateTestSendContext(
                 _templateId, "test-key", "Test template", 2, false, "Draft PageTitle", []));
         _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplateTestSend).Returns(true);
     }
 
+    private void SetNotifyIsLive(bool isLive) =>
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: isLive ? NotifyMode.Live : NotifyMode.NoKey,
+            KeySource: isLive ? ValueSource.Configuration : ValueSource.None,
+            KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true,
+            ServiceLabel: isLive ? "Live" : NotifyRuntimeState.UnlabelledNotSendingLabel,
+            ConfiguredValueWarnings: [],
+            DirectSends: isLive ? DirectSendBehaviour.Send : DirectSendBehaviour.Mock,
+            Outbox: isLive ? OutboxBehaviour.Send : OutboxBehaviour.Simulate));
+
     private EmailTemplateTestSendController Sut()
     {
-        var controller = new EmailTemplateTestSendController(_testSends, _adminAccess, _currentUser, _identity);
+        var controller = new EmailTemplateTestSendController(_testSends, _adminAccess, _currentUser, _runtime);
         var httpContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin-1")], "test"))
@@ -142,7 +155,7 @@ public sealed class EmailTemplateTestSendControllerTests
     [Fact]
     public async Task Index_InFakeMode_SetsIsFakeNotify()
     {
-        _identity.IsFake.Returns(true);
+        SetNotifyIsLive(false);
 
         var result = await Sut().Index(_templateId, 2, CancellationToken.None);
 

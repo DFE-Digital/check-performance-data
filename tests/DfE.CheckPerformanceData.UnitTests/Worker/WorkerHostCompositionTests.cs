@@ -38,9 +38,17 @@ public sealed class WorkerHostCompositionTests
 
         using var scope = provider.CreateScope();
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotificationMailer>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyEmailClient>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyService>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyIdentity>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyRuntime>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyDeliveryStatusClient>());
+    }
+
+    [Fact]
+    public void AddCpdWorkerHostServices_DoesNotRegisterAStaticNotifyEmailClient()
+    {
+        using var provider = BuildWorkerServices();
+
+        Assert.Null(provider.GetService<INotifyEmailClient>());
     }
 
     [Fact]
@@ -101,7 +109,7 @@ public sealed class WorkerHostCompositionTests
         Assert.Single(hostedServices.OfType<BlobRulesProvider>());
         // Only present because the synthetic config below sets Notify:UseFake=true, matching every
         // local and test environment default.
-        Assert.Single(hostedServices.OfType<NotifyFakeStartupWarning>());
+        Assert.Single(hostedServices.OfType<NotifyJourneyFallbackWarning>());
     }
 
     private static ServiceProvider BuildWorkerServices()

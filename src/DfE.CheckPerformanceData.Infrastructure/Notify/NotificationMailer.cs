@@ -5,28 +5,26 @@ using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 
-// The module's own outbound mail. Goes through INotifyEmailClient, the same chokepoint the
-// transactional journey emails use, but with its own templates and its own failure contract:
-// nothing here throws, because every caller is a public form or a background job for which a Notify
+// The module's own outbound mail. Resolves a channel per call from INotifyRuntime rather than
+// holding a single client and identity for the process's whole lifetime, so a key an admin just
+// entered, or the sending switch, takes effect on the very next send with no restart. Nothing
+// here throws, because every caller is a public form or a background job for which a Notify
 // outage must not become an error page or a lost row.
 public sealed class NotificationMailer : INotificationMailer
 {
-    private readonly INotifyEmailClient _client;
+    private readonly INotifyRuntime _runtime;
     private readonly NotifySettings _settings;
-    private readonly INotifyIdentity _identity;
     private readonly IEmailTemplateService _templates;
     private readonly ILogger<NotificationMailer> _logger;
 
     public NotificationMailer(
-        INotifyEmailClient client,
+        INotifyRuntime runtime,
         IOptions<NotifySettings> settings,
-        INotifyIdentity identity,
         IEmailTemplateService templates,
         ILogger<NotificationMailer> logger)
     {
-        _client = client;
+        _runtime = runtime;
         _settings = settings.Value;
-        _identity = identity;
         _templates = templates;
         _logger = logger;
     }
@@ -35,9 +33,7 @@ public sealed class NotificationMailer : INotificationMailer
         string email, string listName, string confirmUrl, CancellationToken cancellationToken = default)
     {
         // The CMS template, once an administrator has published it, is what actually gets sent —
-        // the confirmation email is authored in the admin area rather than hard-coded here. Falls
-        // back to the interim template id only when nothing is published yet, so no environment
-        // regresses before somebody publishes the CMS version.
+        // the confirmation email is authored in the admin area rather than hard-coded here.
         var rendered = await _templates.RenderPublishedAsync(
             EmailTemplateCatalogue.ListSignupConfirmationKey,
             new Dictionary<string, string?>
@@ -57,20 +53,29 @@ public sealed class NotificationMailer : INotificationMailer
                 return false;
             }
 
-            return await SendGenericTemplateAsync(
+            var outcome = await SendGenericTemplateAsync(
                 email, rendered.Subject, rendered.Body, unsubscribeUrl: null,
-                clientReference: "list-signup-confirmation");
+                clientReference: "list-signup-confirmation", cancellationToken);
+            return outcome.Succeeded;
         }
 
+        // Interim fallback, only reached when nothing is published yet: belongs to the Notify
+        // service the deployment's own configuration names, not to an admin-entered key from a
+        // possibly different service — so it still goes through the Delivery channel (mocked
+        // whenever direct sends are), but always with this configured id rather than the
+        // channel's effective template id.
         var templateId = _settings.ListSignupConfirmTemplateId;
+        var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
 
-        // The "no template configured" guard only applies to the real service: the fake never talks
-        // to Notify, so a blank id is passed through untouched and the fake ignores it.
-        if (!_identity.IsFake && string.IsNullOrWhiteSpace(templateId))
+        if (channel.IsMocked)
         {
-            // One warning naming the setting, not one per recipient. An unconfigured template in a
-            // new environment is a deployment gap, and the signup still succeeds — the row and the
-            // token exist, so a link can be re-sent once the template is set.
+            _logger.LogInformation(
+                "Mailing-list confirmation for {ListName} logged, not sent ({Reason}).",
+                listName, channel.MockReason);
+        }
+
+        if (string.IsNullOrWhiteSpace(templateId))
+        {
             _logger.LogWarning(
                 "No GOV.UK Notify template is configured for mailing-list confirmations; no email " +
                 "was sent. Set Notify:ListSignupConfirmTemplateId.");
@@ -79,69 +84,58 @@ public sealed class NotificationMailer : INotificationMailer
 
         try
         {
-            await _client.SendEmailAsync(
+            await channel.Client.SendEmailAsync(
                 email,
-                templateId ?? string.Empty,
+                templateId,
                 new Dictionary<string, object>
                 {
                     ["list name"] = listName,
                     ["confirm url"] = Absolute(confirmUrl)
                 },
-                // Named so a confirmation can be told from a notification when reconciling delivery
-                // statuses, without carrying anything about who it went to.
                 clientReference: "list-signup-confirmation",
-                emailReplyToId: NullIfBlank(_settings.ReplyToId),
-                // The list name and the URL are ours, not user input, so there is nothing here to
-                // sanitise — and sanitising the URL would strip the link we are asking them to click.
+                emailReplyToId: NullIfBlank(channel.ReplyToId),
                 sanitiseContentFor: null);
 
             return true;
         }
         catch (Exception ex)
         {
-            // Address deliberately absent from the log line.
             _logger.LogError(ex, "Failed to send a mailing-list confirmation email.");
             return false;
         }
     }
 
-    public async Task<NotifySendOutcome> SendRenderedAsync(
+    public Task<NotifySendOutcome> SendRenderedAsync(
         string email,
         string subject,
         string body,
         string? unsubscribeUrl,
         string? clientReference,
-        CancellationToken cancellationToken = default)
-    {
-        var templateId = _settings.GenericEmailTemplateId;
+        CancellationToken cancellationToken = default) =>
+        SendGenericTemplateAsync(email, subject, body, unsubscribeUrl, clientReference, cancellationToken);
 
-        // Same fake exemption as above: on the fake, a blank template id is passed through rather
-        // than treated as a configuration gap.
-        if (!_identity.IsFake && string.IsNullOrWhiteSpace(templateId))
-        {
-            _logger.LogWarning(
-                "No generic GOV.UK Notify template is configured, so no administrator-authored " +
-                "email can be sent. Set Notify:GenericEmailTemplateId.");
-            // Not retryable: this is a configuration gap, and retrying it fills the outbox with
-            // rows that will fail identically until somebody sets the value.
-            return new NotifySendOutcome { Succeeded = false, Error = "No generic template configured", Retryable = false };
-        }
+    // The single code path every generic-template send goes through, so the list confirmation
+    // (once it has a published CMS template) and page-change notifications cannot drift apart in
+    // how they call Notify.
+    private async Task<NotifySendOutcome> SendGenericTemplateAsync(
+        string email, string subject, string body, string? unsubscribeUrl, string? clientReference,
+        CancellationToken cancellationToken)
+    {
+        var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
 
         try
         {
-            var response = await _client.SendEmailAsync(
+            var response = await channel.Client.SendEmailAsync(
                 email,
-                templateId ?? string.Empty,
+                channel.TemplateId ?? string.Empty,
                 new Dictionary<string, object>
                 {
                     ["subject"] = subject,
                     ["body"] = body
                 },
                 clientReference: clientReference,
-                emailReplyToId: NullIfBlank(_settings.ReplyToId),
-                oneClickUnsubscribeUrl: string.IsNullOrWhiteSpace(unsubscribeUrl)
-                    ? null
-                    : Absolute(unsubscribeUrl),
+                emailReplyToId: NullIfBlank(channel.ReplyToId),
+                oneClickUnsubscribeUrl: string.IsNullOrWhiteSpace(unsubscribeUrl) ? null : Absolute(unsubscribeUrl),
                 // Only the subject. Notify's sanitiser escapes every Markdown character in the named
                 // placeholder and strips URLs from it — right for a subject line, and catastrophic
                 // for ((body)), where it would flatten the administrator's headings and remove the
@@ -152,7 +146,10 @@ public sealed class NotificationMailer : INotificationMailer
 
             WarnIfSanitised(response);
 
-            return new NotifySendOutcome { Succeeded = true, MessageId = response.Id };
+            return new NotifySendOutcome
+            {
+                Succeeded = true, MessageId = response.Id, Mocked = channel.IsMocked, MockReason = channel.MockReason
+            };
         }
         catch (global::Notify.Exceptions.NotifyClientException ex)
         {
@@ -174,42 +171,6 @@ public sealed class NotificationMailer : INotificationMailer
         {
             _logger.LogError(ex, "Failed to send a notification email.");
             return new NotifySendOutcome { Succeeded = false, Error = ex.Message, Retryable = true };
-        }
-    }
-
-    // The single code path every generic-template send goes through, so the list confirmation
-    // (once it has a published CMS template) and page-change notifications cannot drift apart in
-    // how they call Notify.
-    private async Task<bool> SendGenericTemplateAsync(
-        string email, string subject, string body, string? unsubscribeUrl, string? clientReference)
-    {
-        var templateId = _settings.GenericEmailTemplateId;
-        if (!_identity.IsFake && string.IsNullOrWhiteSpace(templateId))
-        {
-            _logger.LogWarning(
-                "No generic GOV.UK Notify template is configured, so no administrator-authored " +
-                "email can be sent. Set Notify:GenericEmailTemplateId.");
-            return false;
-        }
-
-        try
-        {
-            var response = await _client.SendEmailAsync(
-                email,
-                templateId ?? string.Empty,
-                new Dictionary<string, object> { ["subject"] = subject, ["body"] = body },
-                clientReference: clientReference,
-                emailReplyToId: NullIfBlank(_settings.ReplyToId),
-                oneClickUnsubscribeUrl: string.IsNullOrWhiteSpace(unsubscribeUrl) ? null : Absolute(unsubscribeUrl),
-                sanitiseContentFor: ["subject"]);
-
-            WarnIfSanitised(response);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to send a notification email.");
-            return false;
         }
     }
 

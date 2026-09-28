@@ -31,7 +31,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
     private readonly IRecipientHasher _hasher;
     private readonly NotificationAbuseSettings _abuse;
     private readonly NotifySettings _notifySettings;
-    private readonly INotifyIdentity _identity;
+    private readonly INotifyRuntime _runtime;
     private readonly NotificationHostEnvironment _environment;
     private readonly TimeProvider _clock;
     private readonly ILogger<TemplateTestSendService> _logger;
@@ -44,7 +44,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         IRecipientHasher hasher,
         IOptions<NotificationAbuseSettings> abuse,
         IOptions<NotifySettings> notifySettings,
-        INotifyIdentity identity,
+        INotifyRuntime runtime,
         NotificationHostEnvironment environment,
         TimeProvider clock,
         ILogger<TemplateTestSendService> logger)
@@ -56,7 +56,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         _hasher = hasher;
         _abuse = abuse.Value;
         _notifySettings = notifySettings.Value;
-        _identity = identity;
+        _runtime = runtime;
         _environment = environment;
         _clock = clock;
         _logger = logger;
@@ -193,16 +193,20 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
             return limited with { MaskedRecipient = masked };
         }
 
-        var label = _identity.IsFake || _identity.ServiceLabel == NotifyIdentity.UnlabelledRealLabel
-            ? null
-            : _identity.ServiceLabel;
+        var state = await _runtime.GetStateAsync(cancellationToken);
+        var label = state.IsLive ? state.ServiceLabel : null;
         var composed = TestEmailComposer.Compose(rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime, label);
 
         var outcome = await _mailer.SendRenderedAsync(
             normalised, composed.Subject, composed.Body, unsubscribeUrl: null, ClientReference, cancellationToken);
 
         TemplateTestSendStatus status;
-        if (_identity.IsFake && outcome.Succeeded) status = TemplateTestSendStatus.Logged;
+        NotifyMockReason? mockReason = null;
+        if (outcome.Mocked && outcome.Succeeded)
+        {
+            status = TemplateTestSendStatus.Logged;
+            mockReason = outcome.MockReason;
+        }
         else if (outcome.Succeeded) status = TemplateTestSendStatus.Sent;
         else if (outcome.Error is not null &&
                  (outcome.Error.Contains("trial mode", StringComparison.OrdinalIgnoreCase) ||
@@ -214,7 +218,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
 
         await AuditAsync(row, sender, isSelf, hash, masked, status, cancellationToken);
 
-        return new TemplateTestSendResult { Status = status, MaskedRecipient = masked };
+        return new TemplateTestSendResult { Status = status, MaskedRecipient = masked, MockReason = mockReason };
     }
 
     private async Task<TemplateTestSendResult?> CheckLimitsAsync(
@@ -254,13 +258,14 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         EmailTemplateVersion row, TemplateTestSender sender, bool isSelf, string? hash, string masked,
         TemplateTestSendStatus status, CancellationToken cancellationToken)
     {
+        var state = await _runtime.GetStateAsync(cancellationToken);
         var payload = JsonSerializer.Serialize(new
         {
             templateKey = row.EmailTemplate.Key,
             templateId = row.EmailTemplateId,
             versionId = row.VersionId,
             environment = _environment.Name,
-            serviceLabel = _identity.ServiceLabel,
+            serviceLabel = state.ServiceLabel,
             recipientKind = isSelf ? "Self" : "Typed",
             recipientHash = hash,
             recipientMasked = masked,

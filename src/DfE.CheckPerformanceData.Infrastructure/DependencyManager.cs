@@ -498,84 +498,57 @@ public static class DependencyManager
 
     public static IServiceCollection AddNotifyService(this IServiceCollection services, IConfiguration config)
     {
-        var isFake = NotifyServiceRegistration.ShouldUseFake(config);
+        // No [Required], no ValidateDataAnnotations, no ValidateOnStart on this binding any more:
+        // missing or malformed Notify configuration is a banner in the admin area now (see
+        // NotifyModeResolver), never a reason either host refuses to start. The one exception is
+        // the journey path below, which still validates its own configured template id — but only
+        // when the real client is the one that will actually be used.
+        services.AddOptions<NotifySettings>()
+            .Bind(config.GetSection(NotifySettings.SectionName));
 
-        if (isFake)
+        // The runtime resolver's own dependencies. INotifyEmailClient is deliberately NOT
+        // registered here at all: the module's mail (direct sends, the outbox) resolves a channel
+        // per call from INotifyRuntime instead, so anything that still asks for a static
+        // INotifyEmailClient fails ValidateOnBuild rather than quietly getting the wrong client.
+        services.AddSingleton<INotifyClientFactory, DfE.CheckPerformanceData.Infrastructure.Notify.NotifyClientFactory>();
+        services.AddSingleton<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyClientCache>();
+        services.AddSingleton(new DfE.CheckPerformanceData.Infrastructure.Notify.NotifyUseFakeSetting(
+            NotifyServiceRegistration.ShouldUseFake(config)));
+        services.AddScoped<INotifyRuntime, DfE.CheckPerformanceData.Infrastructure.Notify.NotifyRuntime>();
+
+        services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
+
+        AddJourneyNotifyService(services, config);
+
+        return services;
+    }
+
+    // The six journey emails and the DLQ alert (INotifyService) belong to the Notify service this
+    // deployment's own configuration was issued for — an admin-entered key from a possibly
+    // different service must never be used for them, so they keep their own client built straight
+    // from configuration, independent of INotifyRuntime and the admin settings row entirely.
+    private static void AddJourneyNotifyService(IServiceCollection services, IConfiguration config)
+    {
+        var useFakeConfigured = NotifyServiceRegistration.ShouldUseFake(config);
+        var configuredKey = config[$"{NotifySettings.SectionName}:ApiKey"];
+        var journeyIsReal = !useFakeConfigured && NotifyApiKeyFormat.IsValid(configuredKey);
+
+        if (!journeyIsReal)
         {
             services.AddSingleton<INotifyService, DevConsoleNotifyService>();
-            // Bind settings without validation so bulk-email threshold/config resolves in dev/fake
-            // mode, and so a developer with no GOV.UK Notify account at all is never asked for a
-            // template id, a reply-to id or an API key. The fake never talks to Notify, so demanding
-            // any of that here is exactly the friction the fake exists to remove.
-            services.AddOptions<NotifySettings>()
-                .Bind(config.GetSection(NotifySettings.SectionName));
-
-            // Registered together with the client it needs, on both branches, so no host can ever
-            // resolve one without the other.
-            services.AddSingleton<INotifyEmailClient, DevConsoleNotifyEmailClient>();
-            services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
-
-            services.AddSingleton<INotifyIdentity>(sp =>
-                NotifyIdentity.From(sp.GetRequiredService<IOptions<NotifySettings>>().Value, isFake: true));
-
-            // Every environment that ends up here — including a deployed one whose Key Vault
-            // doesn't set UseFake — gets a warning naming the fake instead of silently looking
-            // like a working mail system. Fake-path-only, alongside the client it describes.
-            services.AddHostedService<NotifyFakeStartupWarning>();
-
-            return services;
+            services.AddHostedService(sp => new DfE.CheckPerformanceData.Infrastructure.Notify.NotifyJourneyFallbackWarning(
+                useFakeConfigured, sp.GetRequiredService<ILogger<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyJourneyFallbackWarning>>()));
+            return;
         }
-
-        services.AddOptions<NotifySettings>()
-            .Bind(config.GetSection(NotifySettings.SectionName))
-            .ValidateDataAnnotations()
-            .Validate(
-                // A blank value is already reported once by [Required], above — this only adds
-                // a second failure for a non-blank value that isn't a GUID, so a missing id is
-                // never reported twice.
-                s => string.IsNullOrWhiteSpace(s.GenericEmailTemplateId) || Guid.TryParse(s.GenericEmailTemplateId, out _),
-                "Notify:GenericEmailTemplateId must be the id of the GOV.UK Notify template that carries ((subject)) and ((body)).")
-            .Validate(
-                s => string.IsNullOrWhiteSpace(s.ReplyToId) || Guid.TryParse(s.ReplyToId, out _),
-                "Notify:ReplyToId must be blank or the id of a reply-to address configured on the GOV.UK Notify service.")
-            .Validate(
-                // With no base configured, a link degrades to a root-relative path — dead the
-                // moment it is opened outside the app, which an email always is. Every deployed
-                // environment already sets this, so a real environment missing it is a
-                // configuration gap worth stopping the app for rather than shipping dead links.
-                s => Uri.TryCreate(s.LinkBaseUrl, UriKind.Absolute, out var uri) &&
-                     (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps),
-                "Notify:LinkBaseUrl must be an absolute http or https URL.")
-            .ValidateOnStart();
 
         services.AddOptions<PollySettings>()
             .Bind(config.GetSection("NotifyPollySettings"))
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        services.AddSingleton<NotificationClient>(sp =>
-        {
-            var notifySettings = sp.GetRequiredService<IOptions<NotifySettings>>().Value;
-            return new NotificationClient(notifySettings.ApiKey);
-        });
-
-        // NotificationClient implements the SDK's own IAsyncNotificationClient. Registering it under
-        // that interface keeps the single concrete instance (and its HttpClient) while letting
-        // NotifyEmailClient depend on the abstraction.
-        services.AddSingleton<IAsyncNotificationClient>(
-            sp => sp.GetRequiredService<NotificationClient>());
-
-        // One concrete NotifyEmailClient behind both interfaces, so the delivery-status reader
-        // always polls through the same SDK client the sends went out on.
-        services.AddSingleton<NotifyEmailClient>(sp =>
-            new NotifyEmailClient(sp.GetRequiredService<IAsyncNotificationClient>()));
-        services.AddSingleton<INotifyEmailClient>(sp => sp.GetRequiredService<NotifyEmailClient>());
-        services.AddSingleton<INotifyDeliveryStatusClient>(sp => sp.GetRequiredService<NotifyEmailClient>());
-
-        services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
-
-        services.AddSingleton<INotifyIdentity>(sp =>
-            NotifyIdentity.From(sp.GetRequiredService<IOptions<NotifySettings>>().Value, isFake: false));
+        services.AddSingleton<IAsyncNotificationClient>(_ => new NotificationClient(configuredKey));
+        services.AddSingleton<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyEmailClient>(sp =>
+            new DfE.CheckPerformanceData.Infrastructure.Notify.NotifyEmailClient(sp.GetRequiredService<IAsyncNotificationClient>()));
 
         services.AddSingleton<ResiliencePipeline>(sp =>
         {
@@ -584,8 +557,10 @@ public static class DependencyManager
             return ResiliencePipelineFactory.CreateNotifyRetryPipeline(settings, logger);
         });
 
-        services.AddSingleton<INotifyService, NotifyService>();
-
-        return services;
+        services.AddSingleton<INotifyService>(sp => new NotifyService(
+            sp.GetRequiredService<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyEmailClient>(),
+            sp.GetRequiredService<IOptions<NotifySettings>>(),
+            sp.GetRequiredService<ILogger<NotifyService>>(),
+            sp.GetRequiredService<ResiliencePipeline>()));
     }
 }

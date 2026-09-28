@@ -7,12 +7,16 @@ using NSubstitute;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
-// Constructed directly with a substitute client rather than through DI, so these pin the
+// Constructed directly with a substitute channel rather than through DI, so these pin the
 // mailer's own contract regardless of how AddNotifyService wires it together (that wiring is
-// covered separately, by NotifyServiceCompositionTests).
+// covered separately, by NotifyServiceCompositionTests). Which template id and reply-to id are
+// effective, and whether the channel is mocked, are entirely INotifyRuntime's decision now — the
+// mailer just uses whatever channel it is handed, which is what MockedChannel_ReturnsSucceededAndMocked
+// and LiveChannel_UsesEffectiveTemplateAndReplyTo pin directly.
 public sealed class NotificationMailerTests
 {
     private readonly INotifyEmailClient _client = Substitute.For<INotifyEmailClient>();
+    private readonly INotifyRuntime _runtime = Substitute.For<INotifyRuntime>();
     private readonly ILogger<NotificationMailer> _logger = Substitute.For<ILogger<NotificationMailer>>();
     private readonly IEmailTemplateService _templates = Substitute.For<IEmailTemplateService>();
     private static readonly string ValidTemplateId = Guid.NewGuid().ToString();
@@ -20,22 +24,27 @@ public sealed class NotificationMailerTests
 
     public NotificationMailerTests()
     {
-        // No published CMS template by default, so every pre-existing test below keeps exercising
-        // the interim-template fallback path unchanged.
+        // No published CMS template by default, so every pre-existing list-confirmation test below
+        // keeps exercising the interim-template fallback path unchanged.
         _templates.RenderPublishedAsync(
                 Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
             .Returns((RenderedTemplate?)null);
     }
 
-    private NotificationMailer Sut(NotifySettings settings, bool isFake = false) =>
-        new(_client, Options.Create(settings), new NotifyIdentity(isFake, "Test"), _templates, _logger);
+    private NotificationMailer Sut(
+        NotifySettings settings, string? templateId = null, string? replyToId = null,
+        bool mocked = false, NotifyMockReason? mockReason = null)
+    {
+        var channel = new NotifyChannel(_client, null, mocked, mockReason, templateId ?? ValidTemplateId, replyToId);
+        _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, Arg.Any<CancellationToken>()).Returns(channel);
+        return new NotificationMailer(_runtime, Options.Create(settings), _templates, _logger);
+    }
 
-    private static NotifySettings RealSettings(string? templateId = null, string? replyToId = null) => new()
+    private static NotifySettings RealSettings(string? templateId = null) => new()
     {
         ApiKey = "key",
         GenericEmailTemplateId = templateId ?? ValidTemplateId,
-        ListSignupConfirmTemplateId = templateId ?? ValidTemplateId,
-        ReplyToId = replyToId
+        ListSignupConfirmTemplateId = templateId ?? ValidTemplateId
     };
 
     private void ClientReturns(NotifySendResult result) =>
@@ -49,10 +58,10 @@ public sealed class NotificationMailerTests
     // --- SendRenderedAsync ---
 
     [Fact]
-    public async Task SendRenderedAsync_UsesGenericEmailTemplateId_AndPassesSubjectAndBody()
+    public async Task LiveChannel_UsesEffectiveTemplateAndReplyTo()
     {
         ClientReturns(Result());
-        var sut = Sut(RealSettings(templateId: ValidTemplateId));
+        var sut = Sut(RealSettings(), templateId: ValidTemplateId, replyToId: ValidReplyToId);
 
         await sut.SendRenderedAsync("alice@example.org", "Subject text", "Body text", null, "ref-1");
 
@@ -62,29 +71,16 @@ public sealed class NotificationMailerTests
             Arg.Is<Dictionary<string, object>>(d =>
                 (string)d["subject"] == "Subject text" && (string)d["body"] == "Body text"),
             "ref-1",
-            Arg.Any<string>(),
+            ValidReplyToId,
             Arg.Any<string>(),
             Arg.Any<IReadOnlyList<string>>());
-    }
-
-    [Fact]
-    public async Task SendRenderedAsync_PassesConfiguredReplyToId()
-    {
-        ClientReturns(Result());
-        var sut = Sut(RealSettings(replyToId: ValidReplyToId));
-
-        await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
-
-        await _client.Received(1).SendEmailAsync(
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
-            ValidReplyToId, Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
     }
 
     [Fact]
     public async Task SendRenderedAsync_BlankReplyToId_PassesNullReplyTo()
     {
         ClientReturns(Result());
-        var sut = Sut(RealSettings(replyToId: null));
+        var sut = Sut(RealSettings(), replyToId: null);
 
         await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
 
@@ -124,16 +120,54 @@ public sealed class NotificationMailerTests
     }
 
     [Fact]
-    public async Task SendRenderedAsync_MissingTemplateOnRealService_ReturnsNonRetryableFailure_WithoutCallingClient()
+    public async Task MockedChannel_ReturnsSucceededAndMocked()
     {
-        var sut = Sut(RealSettings(templateId: ""));
+        // A mocked channel is still built from DevConsoleNotifyEmailClient-shaped results — this
+        // test only pins that the mailer trusts the channel's own IsMocked/MockReason rather than
+        // deciding it itself.
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns(new NotifySendResult { Id = "fake-1", IsMocked = true });
+        var sut = Sut(RealSettings(), mocked: true, mockReason: NotifyMockReason.SendingOff);
 
         var outcome = await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
 
-        Assert.False(outcome.Succeeded);
-        Assert.False(outcome.Retryable);
-        await _client.DidNotReceive().SendEmailAsync(
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
+        Assert.True(outcome.Succeeded);
+        Assert.True(outcome.Mocked);
+        Assert.Equal(NotifyMockReason.SendingOff, outcome.MockReason);
+    }
+
+    [Fact]
+    public async Task LiveChannel_ReportsNotMocked()
+    {
+        ClientReturns(Result());
+        var sut = Sut(RealSettings());
+
+        var outcome = await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.False(outcome.Mocked);
+        Assert.Null(outcome.MockReason);
+    }
+
+    [Fact]
+    public async Task LiveChannelWithoutTemplate_IsNeverReached_ResolverRefusesLive()
+    {
+        // A guard, not a mailer behaviour: NotifyModeResolver never resolves Live without an
+        // effective template id (see NotifyModeResolverTests.NoTemplate_...), so a "live but no
+        // template" channel is not a shape the mailer should ever actually be handed. If it were,
+        // it would still call Notify with an empty template id rather than silently doing nothing —
+        // proving the mailer has no template-presence check of its own to fall out of step with
+        // the resolver's.
+        ClientReturns(Result());
+        var sut = Sut(RealSettings(), templateId: null!, mocked: false);
+        _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, Arg.Any<CancellationToken>())
+            .Returns(new NotifyChannel(_client, null, IsMocked: false, MockReason: null, TemplateId: null, ReplyToId: null));
+
+        await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org", string.Empty, Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
     }
 
@@ -180,47 +214,7 @@ public sealed class NotificationMailerTests
         Assert.Equal("message-abc", outcome.MessageId);
     }
 
-    [Fact]
-    public async Task SendRenderedAsync_MissingTemplateOnFake_StillSends()
-    {
-        ClientReturns(Result());
-        var sut = Sut(RealSettings(templateId: ""), isFake: true);
-
-        var outcome = await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
-
-        Assert.True(outcome.Succeeded);
-        await _client.Received(1).SendEmailAsync(
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
-    }
-
     // --- SendListConfirmationAsync ---
-
-    [Fact]
-    public async Task SendListConfirmationAsync_PassesConfiguredReplyToId()
-    {
-        ClientReturns(Result());
-        var sut = Sut(RealSettings(replyToId: ValidReplyToId));
-
-        await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/notifications/confirm/abc");
-
-        await _client.Received(1).SendEmailAsync(
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
-            ValidReplyToId, Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
-    }
-
-    [Fact]
-    public async Task SendListConfirmationAsync_MissingTemplateOnRealService_ReturnsFalse_WithoutCallingClient()
-    {
-        var sut = Sut(RealSettings(templateId: ""));
-
-        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm");
-
-        Assert.False(result);
-        await _client.DidNotReceive().SendEmailAsync(
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
-    }
 
     [Fact]
     public async Task SendListConfirmationAsync_ClientThrows_ReturnsFalse()
@@ -236,15 +230,108 @@ public sealed class NotificationMailerTests
         Assert.False(result);
     }
 
-    [Fact]
-    public async Task SendListConfirmationAsync_MissingTemplateOnFake_StillSends()
-    {
-        ClientReturns(Result());
-        var sut = Sut(RealSettings(templateId: ""), isFake: true);
+    // --- List confirmation from the CMS template (once published) ───────────────────────────
 
-        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm");
+    [Fact]
+    public async Task ListConfirmation_UsesThePublishedTemplate_WhenThereIsOne()
+    {
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.ListSignupConfirmationKey,
+                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "Confirm your list", Body = "Confirm here" });
+        ClientReturns(Result());
+        var sut = Sut(RealSettings(), templateId: ValidTemplateId, replyToId: null);
+
+        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
 
         Assert.True(result);
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org",
+            ValidTemplateId,
+            Arg.Is<Dictionary<string, object>>(d =>
+                (string)d["subject"] == "Confirm your list" && (string)d["body"] == "Confirm here"),
+            "list-signup-confirmation",
+            Arg.Any<string>(),
+            null,
+            Arg.Is<IReadOnlyList<string>>(l => l.SequenceEqual(new[] { "subject" })));
+    }
+
+    // --- List confirmation interim fallback: the configured id, sent through the Delivery channel ---
+
+    [Fact]
+    public async Task ListConfirmationFallback_LiveChannel_UsesTheConfiguredInterimId_AndTheEffectiveReplyTo()
+    {
+        // Default substitute setup already returns null for RenderPublishedAsync — the fallback path.
+        ClientReturns(Result());
+        var settings = RealSettings(templateId: "configured-interim-id");
+        var sut = Sut(settings, templateId: "channel-effective-id", replyToId: ValidReplyToId);
+
+        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        Assert.True(result);
+        // The interim id is always the configured one — never the channel's own effective
+        // template id, which belongs to whatever service an admin key might point at.
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org",
+            "configured-interim-id",
+            Arg.Is<Dictionary<string, object>>(d => (string)d["list name"] == "Weekly digest"),
+            "list-signup-confirmation",
+            ValidReplyToId,
+            null);
+    }
+
+    [Fact]
+    public async Task ListConfirmationFallback_MockedChannel_LogsAndReportsMocked()
+    {
+        var sut = Sut(RealSettings(), mocked: true, mockReason: NotifyMockReason.NoKey);
+
+        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        // The confirmation row and token already exist by the time this runs (OpenSignupService's
+        // job) — a mocked channel still reports success so the public flow completes normally.
+        Assert.True(result);
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org", Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
+            Arg.Any<string>(), Arg.Any<string>());
+    }
+
+    [Fact]
+    public async Task ListConfirmation_WithARejectedLink_DoesNotSend_AndReturnsFalse()
+    {
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.ListSignupConfirmationKey,
+                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate
+            {
+                Subject = "Confirm your list", Body = "Confirm here", RejectedLinks = ["ConfirmUrl"]
+            });
+        var sut = Sut(RealSettings());
+
+        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        Assert.False(result);
+        await _client.DidNotReceive().SendEmailAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
+    }
+
+    [Fact]
+    public async Task ListConfirmation_PassesAnAbsoluteConfirmUrl()
+    {
+        var settings = RealSettings();
+        settings.LinkBaseUrl = "https://example.org";
+        IReadOnlyDictionary<string, string?>? captured = null;
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.ListSignupConfirmationKey,
+                Arg.Do<IReadOnlyDictionary<string, string?>>(v => captured = v), Arg.Any<CancellationToken>())
+            .Returns((RenderedTemplate?)null);
+        ClientReturns(Result());
+        var sut = Sut(settings);
+
+        await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        Assert.NotNull(captured);
+        Assert.Equal("https://example.org/confirm/abc", captured!["ConfirmUrl"]);
     }
 
     // --- What SendRenderedAsync tells Notify to sanitise, and what it logs back ---
@@ -319,111 +406,5 @@ public sealed class NotificationMailerTests
             Arg.Any<object>(),
             Arg.Any<Exception>(),
             Arg.Any<Func<object, Exception?, string>>());
-    }
-
-    // --- List confirmation from the CMS template (once published) ───────────────────────────
-
-    [Fact]
-    public async Task ListConfirmation_UsesThePublishedTemplate_WhenThereIsOne()
-    {
-        _templates.RenderPublishedAsync(
-                EmailTemplateCatalogue.ListSignupConfirmationKey,
-                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
-            .Returns(new RenderedTemplate { Subject = "Confirm your list", Body = "Confirm here" });
-        ClientReturns(Result());
-        var sut = Sut(RealSettings());
-
-        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
-
-        Assert.True(result);
-        await _client.Received(1).SendEmailAsync(
-            "alice@example.org",
-            ValidTemplateId,
-            Arg.Is<Dictionary<string, object>>(d =>
-                (string)d["subject"] == "Confirm your list" && (string)d["body"] == "Confirm here"),
-            "list-signup-confirmation",
-            Arg.Any<string>(),
-            null,
-            Arg.Is<IReadOnlyList<string>>(l => l.SequenceEqual(new[] { "subject" })));
-    }
-
-    [Fact]
-    public async Task ListConfirmation_FallsBackToTheInterimTemplate_WhenNoneIsPublished()
-    {
-        // Default substitute setup already returns null — the fallback path.
-        ClientReturns(Result());
-        var sut = Sut(RealSettings());
-
-        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
-
-        Assert.True(result);
-        await _client.Received(1).SendEmailAsync(
-            "alice@example.org",
-            ValidTemplateId,
-            Arg.Is<Dictionary<string, object>>(d =>
-                (string)d["list name"] == "Weekly digest"),
-            "list-signup-confirmation",
-            Arg.Any<string>(),
-            Arg.Any<string>(),
-            null);
-    }
-
-    [Fact]
-    public async Task ListConfirmation_OnTheFake_UsesThePublishedTemplate_WithNoTemplateIdsConfigured()
-    {
-        _templates.RenderPublishedAsync(
-                EmailTemplateCatalogue.ListSignupConfirmationKey,
-                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
-            .Returns(new RenderedTemplate { Subject = "Confirm your list", Body = "Confirm here" });
-        ClientReturns(Result());
-        var sut = Sut(RealSettings(templateId: ""), isFake: true);
-
-        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
-
-        Assert.True(result);
-        await _client.Received(1).SendEmailAsync(
-            "alice@example.org",
-            string.Empty,
-            Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<IReadOnlyList<string>>());
-    }
-
-    [Fact]
-    public async Task ListConfirmation_WithARejectedLink_DoesNotSend_AndReturnsFalse()
-    {
-        _templates.RenderPublishedAsync(
-                EmailTemplateCatalogue.ListSignupConfirmationKey,
-                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
-            .Returns(new RenderedTemplate
-            {
-                Subject = "Confirm your list", Body = "Confirm here", RejectedLinks = ["ConfirmUrl"]
-            });
-        var sut = Sut(RealSettings());
-
-        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
-
-        Assert.False(result);
-        await _client.DidNotReceive().SendEmailAsync(
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
-    }
-
-    [Fact]
-    public async Task ListConfirmation_PassesAnAbsoluteConfirmUrl()
-    {
-        var settings = RealSettings();
-        settings.LinkBaseUrl = "https://example.org";
-        IReadOnlyDictionary<string, string?>? captured = null;
-        _templates.RenderPublishedAsync(
-                EmailTemplateCatalogue.ListSignupConfirmationKey,
-                Arg.Do<IReadOnlyDictionary<string, string?>>(v => captured = v), Arg.Any<CancellationToken>())
-            .Returns((RenderedTemplate?)null);
-        ClientReturns(Result());
-        var sut = Sut(settings);
-
-        await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
-
-        Assert.NotNull(captured);
-        Assert.Equal("https://example.org/confirm/abc", captured!["ConfirmUrl"]);
     }
 }

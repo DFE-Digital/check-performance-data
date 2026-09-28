@@ -1,12 +1,17 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace DfE.CheckPerformanceData.Application.Notify;
 
+/// <summary>
+/// Notify:* configuration. Nothing on this class is validated or required to start either host
+/// any more — a missing or malformed value here is either the admin area's fallback source
+/// (NotifyModeResolver, when it isn't overridden by an admin-entered value) or, for the journey
+/// path, a reason AddNotifyService falls back to the console fake and logs once. See
+/// NotifyApiKeyFormat and NotifyModeResolver for what "malformed" means for the values that
+/// matter to them.
+/// </summary>
 public class NotifySettings
 {
     public const string SectionName = "Notify";
 
-    [Required]
     public string ApiKey { get; set; } = null!;
 
 
@@ -35,12 +40,9 @@ public class NotifySettings
     /// The one thin Notify template that carries administrator-authored words. It declares exactly
     /// ((subject)) and ((body)); everything an administrator writes travels in those. Needed because
     /// Notify templates cannot be created or edited through its API, so the content has to live
-    /// here and be injected at send time. Required and validated as a GUID on the real path — see
-    /// <c>AddNotifyService</c> — because a missing or mistyped id means no administrator-authored
-    /// email can ever be sent. Never validated on the
-    /// fake path: the fake never talks to Notify, so it never needs a template id at all.
+    /// here and be injected at send time. Not required or validated: a missing or malformed value
+    /// is one of the reasons NotifyModeResolver can refuse Live mode when nothing else overrides it.
     /// </summary>
-    [Required(ErrorMessage = "Notify:GenericEmailTemplateId must be the id of the GOV.UK Notify template that carries ((subject)) and ((body)).")]
     public string GenericEmailTemplateId { get; set; } = null!;
 
     /// <summary>

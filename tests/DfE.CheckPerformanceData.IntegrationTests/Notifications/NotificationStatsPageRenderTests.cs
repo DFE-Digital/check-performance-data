@@ -10,6 +10,7 @@ using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -132,10 +133,21 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
             RulesWithProblems = []
         };
 
-        var identity = new NotifyIdentity(isFake, isFake ? NotifyIdentity.UnlabelledFakeLabel : "Live");
+        var runtime = Substitute.For<INotifyRuntime>();
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: isFake ? NotifyMode.NoKey : NotifyMode.Live,
+            KeySource: isFake ? ValueSource.None : ValueSource.Configuration,
+            KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true,
+            ServiceLabel: isFake ? NotifyRuntimeState.UnlabelledNotSendingLabel : "Live",
+            ConfiguredValueWarnings: [],
+            DirectSends: isFake ? DirectSendBehaviour.Mock : DirectSendBehaviour.Send,
+            Outbox: isFake ? OutboxBehaviour.Simulate : OutboxBehaviour.Send));
 
         return await RazorPartialRenderer.RenderAsync(
-            ViewPath, model, configureServices: services => services.AddSingleton<INotifyIdentity>(identity));
+            ViewPath, model, configureServices: services => services.AddSingleton(runtime));
     }
 
     [Fact]

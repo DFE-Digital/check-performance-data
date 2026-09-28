@@ -1,3 +1,5 @@
+using DfE.CheckPerformanceData.Application.Notify;
+
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>The administrator asking for a test send, as far as this service needs to know them.</summary>
@@ -26,6 +28,10 @@ public sealed record TemplateTestSendResult
     public int? LimitValue { get; init; }
     public DateTime? ResetsAtUtc { get; init; }
     public string? MaskedRecipient { get; init; }
+
+    /// <summary>Set alongside <see cref="TemplateTestSendStatus.Logged"/>: which reason the
+    /// current Notify mode gives for not having sent this for real.</summary>
+    public NotifyMockReason? MockReason { get; init; }
 }
 
 /// <summary>One row for the "recent test sends" table, already shaped for display.</summary>

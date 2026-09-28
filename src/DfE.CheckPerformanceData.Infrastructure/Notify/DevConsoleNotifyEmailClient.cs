@@ -65,7 +65,8 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
             Reference = clientReference,
             RenderedSubject = subjectValue as string,
             RenderedBody = bodyValue as string,
-            SanitisedContent = null
+            SanitisedContent = null,
+            IsMocked = true
         });
     }
 

@@ -33,4 +33,9 @@ public sealed record NotifySendResult
     /// is a signal worth logging even when the send succeeded.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? SanitisedContent { get; init; }
+
+    /// <summary>True when this "send" was logged by the console fake rather than actually handed
+    /// to GOV.UK Notify — carried on the result itself so nothing downstream needs a separate,
+    /// racy lookup to know whether a message it is about to record was real.</summary>
+    public bool IsMocked { get; init; }
 }

@@ -1,3 +1,5 @@
+using DfE.CheckPerformanceData.Application.Notify;
+
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
@@ -52,4 +54,13 @@ public sealed record NotifySendOutcome
     /// so retrying it only delays the moment somebody notices.
     /// </summary>
     public bool Retryable { get; init; }
+
+    /// <summary>True when this send was logged by the console fake rather than sent for real —
+    /// carried alongside <see cref="Succeeded"/> so a mocked send is never mistaken for a live
+    /// delivery by anything reading the outcome.</summary>
+    public bool Mocked { get; init; }
+
+    /// <summary>Set alongside <see cref="Mocked"/>: which reason the current mode gives for not
+    /// sending for real.</summary>
+    public NotifyMockReason? MockReason { get; init; }
 }

@@ -31,6 +31,15 @@ public sealed class AutoAuditAnnotationTests
     }
 
     [Fact]
+    public void NotifyServiceSettingsRow_IsExcluded()
+    {
+        using var ctx = BuildContext();
+        var entityType = ctx.Model.FindEntityType(typeof(DfE.CheckPerformanceData.Persistence.Entities.NotifyServiceSettingsRow))!;
+
+        Assert.True(entityType.IsExcludedFromAutoAudit());
+    }
+
+    [Fact]
     public void NoOtherEntityIsExcluded()
     {
         using var ctx = BuildContext();
@@ -41,6 +50,6 @@ public sealed class AutoAuditAnnotationTests
             .OrderBy(n => n)
             .ToList();
 
-        Assert.Equal(["ProtectedKey"], excluded);
+        Assert.Equal(["NotifyServiceSettingsRow", "ProtectedKey"], excluded);
     }
 }

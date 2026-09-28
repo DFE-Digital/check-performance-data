@@ -92,6 +92,7 @@ public static class WorkerHostServiceCollectionExtensions
         // notifications module (see RecipientHashingRegistration) so a later worker caller can
         // never hit a missing-registration crash.
         services.AddNotificationRecipientHashing();
+        services.AddNotifyServiceSettingsStore();
         services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddScoped<INotificationOutbox, NotificationOutbox>();

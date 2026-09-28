@@ -36,6 +36,7 @@ public static class NotificationExtensions
         // the worker (see WorkerHostServiceCollectionExtensions), because both hosts share the one
         // Data Protection key ring the store's key is encrypted with.
         services.AddNotificationRecipientHashing();
+        services.AddNotifyServiceSettingsStore();
 
         services.AddScoped<ITemplateTestSendService, DfE.CheckPerformanceData.Persistence.Notifications.TemplateTestSendService>();
 

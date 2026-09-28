@@ -1904,6 +1904,84 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.ToTable("notification_send_recipients", (string)null);
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotifyServiceSettingsRow", b =>
+                {
+                    b.Property<short>("Id")
+                        .HasColumnType("smallint")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ApiKeyLast4")
+                        .HasMaxLength(4)
+                        .HasColumnType("character(4)")
+                        .HasColumnName("api_key_last4")
+                        .IsFixedLength();
+
+                    b.Property<string>("ApiKeyName")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("api_key_name");
+
+                    b.Property<string>("ApiKeyProtected")
+                        .HasColumnType("text")
+                        .HasColumnName("api_key_protected");
+
+                    b.Property<DateTime?>("ApiKeySetAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("api_key_set_at_utc");
+
+                    b.Property<string>("ApiKeySetBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("api_key_set_by");
+
+                    b.Property<Guid?>("GenericEmailTemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("generic_email_template_id");
+
+                    b.Property<Guid?>("ReplyToId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reply_to_id");
+
+                    b.Property<bool>("SendingEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("sending_enabled");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("notify_service_settings", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_notify_service_settings_single_row", "id = 1");
+                        });
+
+                    b.HasAnnotation("Cpd:ExcludedFromAutoAudit", true);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = (short)1,
+                            SendingEnabled = false,
+                            Version = 0
+                        });
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.OrganisationLogin", b =>
                 {
                     b.Property<Guid>("Id")

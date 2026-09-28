@@ -75,6 +75,15 @@ public static class AdminNavKeys
     public const string EgressGroup = "egress-group";
     public const string Egress = "egress";
 
+    // Runs history tile + the EgressRunsController gate (AB#294590). Its own key because the
+    // sidebar filters each tile by the tile's own key; also in DefaultAdminAccessSeeder.AllSections.
+    public const string EgressRuns = "egress-runs";
+
+    // Audit log (AB#294592): a root tile with a URL and no children (like Dashboard) and the
+    // AuditLogController gate. Its own key because the sidebar filters each tile by the tile's own
+    // key; also in DefaultAdminAccessSeeder.AllSections.
+    public const string AuditLog = "audit-log";
+
     // ── Notifications & mailing lists ────────────────────────────────────────
     //
     // Nine grantable keys plus one container. The matrix is role x section with membership

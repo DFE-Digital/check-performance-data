@@ -29,7 +29,7 @@ namespace DfE.CheckPerformanceData.UnitTests.Web;
 // faked out of the chain: ConnectionStrings:AzureStorage is left unset so
 // AddCpdDataProtection's blob key-ring setup takes its documented in-memory fallback
 // instead of calling Azure while the graph is being built (Azurite-backed coverage of that
-// path belongs to the blob-storage integration tests), and Zendesk:UseFake is true so
+// path belongs to the blob-storage integration tests), and Egress:UseDevOutbox is true so
 // AddCpdEgress takes the dev-outbox branch instead of requiring a live ZendeskSettings
 // host. Nothing else here is faked.
 public sealed class WebHostCompositionTests
@@ -143,6 +143,7 @@ public sealed class WebHostCompositionTests
         ["DfeSignIn:Audience"] = "signin.education.gov.uk",
         ["DfeSignIn:MetadataAddress"] = "https://example.invalid/.well-known/openid-configuration",
         ["Zendesk:UseFake"] = "true",
+        ["Egress:UseDevOutbox"] = "true",
         ["Notify:UseFake"] = "true"
     };
 }

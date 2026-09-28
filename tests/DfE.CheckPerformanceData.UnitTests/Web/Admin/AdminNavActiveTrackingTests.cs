@@ -169,4 +169,38 @@ public sealed class AdminNavActiveTrackingTests
             new SystemSettingsNavEntry(),
         };
     }
+
+    // --- The runs history is a sibling of the Pull page, and a prefix of every run's own pages ---
+
+    // AB#294590 (deliberate): /admin/egress/runs is the longest matching prefix for the history AND
+    // for /admin/egress/runs/{id}/... run pages, so a run's screens light "Egress runs"; the Pull
+    // page alone lights "Start a new egress".
+    [Theory]
+    [InlineData("/admin/egress", AdminNavKeys.Egress)]
+    [InlineData("/admin/egress/runs", AdminNavKeys.EgressRuns)]
+    [InlineData("/admin/egress/runs?windowId=&status=Failed&page=2", AdminNavKeys.EgressRuns)]
+    [InlineData("/admin/egress/runs/33333333-3333-3333-3333-333333333333/summary", AdminNavKeys.EgressRuns)]
+    public void ResolveActiveKey_EgressPages_LightThePullTileOrTheRunsTile(string path, string expectedKey)
+    {
+        var entries = new List<IAdminNavEntry> { new EgressGroupNavEntry(), new StartEgressNavEntry(), new EgressRunsNavEntry() };
+
+        var key = AdminNavActive.ResolveActiveKey(path, entries);
+
+        Assert.Equal(expectedKey, key);
+    }
+
+    // AB#294592: the audit log is a root tile; its export URL hangs beneath it and lights the same
+    // tile. It shares no prefix with /admin/egress, so the egress entries are in the list to prove it.
+    [Theory]
+    [InlineData("/admin/audit-log", AdminNavKeys.AuditLog)]
+    [InlineData("/admin/audit-log?activity=EgressRun&status=Failed&page=2", AdminNavKeys.AuditLog)]
+    [InlineData("/admin/audit-log/export?activity=EgressRun", AdminNavKeys.AuditLog)]
+    public void ResolveActiveKey_AuditLogPages_LightTheAuditLogTile(string path, string expectedKey)
+    {
+        var entries = new List<IAdminNavEntry> { new EgressGroupNavEntry(), new StartEgressNavEntry(), new EgressRunsNavEntry(), new AuditLogNavEntry() };
+
+        var key = AdminNavActive.ResolveActiveKey(path, entries);
+
+        Assert.Equal(expectedKey, key);
+    }
 }

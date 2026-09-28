@@ -172,6 +172,41 @@ public sealed class IncorrectGradeEnquiryTests(PlaywrightFixture fixture) : Seed
     }
 
     [RetryFact(3)]
+    public async Task ContinuingWithoutChoosingACohortStudent_ShowsTheCohortWordedError()
+    {
+        // #460: the cohort page asks for "one of the students", and its error must say the same.
+        await StartEnquiryAsync();
+        await ContinueAsync();
+        await ChooseCohortScopeAsync("yes");
+        await FillCohortCountAsync("2");
+        await Page.WaitForURLAsync($"**/Journey/{WindowId}/pupil-search/select-student-cohort");
+
+        await ContinueAsync();
+
+        await AssertErrorAsync("Enter the name of one of the students from the affected cohort");
+    }
+
+    [RetryFact(3)]
+    public async Task TheSearchHintReadToScreenReaders_HasNoDoubleFullStop()
+    {
+        // This page's hint already ends in a full stop, so the text the autocomplete announces must
+        // not add a second one ("who have results.. When autocomplete…").
+        await StartEnquiryAsync();
+        await ContinueAsync();
+        await ChooseCohortScopeAsync("no");
+        await Page.WaitForURLAsync($"**/Journey/{WindowId}/pupil-search/select-student-single");
+
+        await ContinueAsync();
+        await Expect(Page.Locator(".govuk-error-summary")).ToBeVisibleAsync();
+
+        var assistiveHint = await Page.Locator("#pupil-search__assistiveHint").TextContentAsync();
+        Assert.Contains(
+            "Error: Enter the name of the student with an incorrect grade. Start typing", assistiveHint);
+        Assert.Contains("students who have results. When autocomplete results", assistiveHint);
+        Assert.DoesNotContain("..", assistiveHint);
+    }
+
+    [RetryFact(3)]
     public async Task ContinuingWithoutChoosingAResult_ShowsTheTemplatedError()
     {
         await StartEnquiryAsync();

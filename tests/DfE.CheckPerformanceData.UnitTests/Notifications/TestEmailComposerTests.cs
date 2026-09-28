@@ -96,4 +96,53 @@ public sealed class TestEmailComposerTests
 
         Assert.Contains("by an administrator at", composed.Body, StringComparison.Ordinal);
     }
+
+    // ── ComposePlain (the admin test-email form) ──────────────────────────
+
+    [Fact]
+    public void ComposePlain_StartsWithTheBannerLine_NamingSenderAndLondonTime()
+    {
+        var composed = TestEmailComposer.ComposePlain(
+            "Jane Admin", new DateTime(2026, 9, 23, 13, 5, 0, DateTimeKind.Utc), "Hello there.");
+
+        Assert.StartsWith(
+            "This is a test email sent from the Check Performance Data admin area by Jane Admin " +
+            "at 2:05pm on 23 September 2026.",
+            composed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ComposePlain_BlankSender_SaysAnAdministrator()
+    {
+        var composed = TestEmailComposer.ComposePlain("  ", DateTime.UtcNow, "Hello there.");
+
+        Assert.Contains("by an administrator at", composed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ComposePlain_KeepsTheTypedBodyAfterTheBanner()
+    {
+        var composed = TestEmailComposer.ComposePlain("Jane Admin", DateTime.UtcNow, "Exactly what I typed");
+
+        Assert.EndsWith("\n\nExactly what I typed", composed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ComposePlain_EscapesTheTypedBody_SoItArrivesAsPlainText()
+    {
+        // An admin typing "[link](https://evil.example)" into a free-text box must not have it
+        // rendered as a live Notify Markdown link — unlike a template body, which is written by
+        // someone who knows Notify's Markdown and means it.
+        var composed = TestEmailComposer.ComposePlain("Jane Admin", DateTime.UtcNow, "[link](https://evil.example)");
+
+        Assert.DoesNotContain("[link](https://evil.example)", composed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ComposePlain_EscapesTheSenderName()
+    {
+        var composed = TestEmailComposer.ComposePlain("[x](https://evil.example)", DateTime.UtcNow, "Body");
+
+        Assert.DoesNotContain("[x](https://evil.example)", composed, StringComparison.Ordinal);
+    }
 }

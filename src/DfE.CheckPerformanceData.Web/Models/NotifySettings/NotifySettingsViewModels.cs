@@ -22,6 +22,11 @@ public sealed class NotifySettingsIndexViewModel
 
     public required IReadOnlyList<string> ConfiguredValueWarnings { get; init; }
 
+    /// <summary>Whether the current user holds notification-test-email, gating the "Send a test
+    /// email" link — a more capable relay than a template test, so it can be withheld without a
+    /// deployment even from a notification-settings holder.</summary>
+    public required bool CanSendTestEmail { get; init; }
+
     public string? BannerHeading { get; init; }
     public string? BannerBody { get; init; }
     public bool BannerIsSuccess { get; init; }

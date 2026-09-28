@@ -49,6 +49,11 @@ public static class NotificationExtensions
 
         services.AddScoped<ITemplateTestSendService, DfE.CheckPerformanceData.Persistence.Notifications.TemplateTestSendService>();
 
+        // The admin test-email form: a plain email to an address the caller chose, gated by the
+        // same TestSendRateLimits above so it shares one allowance with template test sends.
+        services.AddScoped<ITestEmailService, DfE.CheckPerformanceData.Persistence.Notifications.TestEmailService>();
+        services.AddScoped<DfE.CheckPerformanceData.Persistence.Notifications.TestSendBatchRunner>();
+
         // The email-template admin area's preview pane. Web only — the worker never previews
         // anything, it only sends. AddMemoryCache is already registered by Persistence.
         services.AddScoped<IEmailTemplatePreviewService, DfE.CheckPerformanceData.Infrastructure.Notify.NotifyTemplatePreviewService>();

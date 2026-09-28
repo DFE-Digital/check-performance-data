@@ -41,4 +41,26 @@ public static class TestEmailComposer
             Body = body
         };
     }
+
+    /// <summary>
+    /// The admin test-email form's body: the same identifying banner line as <see cref="Compose"/>,
+    /// followed by the administrator's own typed text — escaped, so it arrives as plain text
+    /// exactly as typed rather than being interpreted as GOV.UK Notify Markdown. Unlike
+    /// <see cref="Compose"/> this has no rendered template underneath it, so there is no "It was
+    /// not sent to any subscriber" line and no service-label clause to add.
+    /// </summary>
+    public static string ComposePlain(string senderName, DateTime sentAtUtc, string body)
+    {
+        var name = string.IsNullOrWhiteSpace(senderName)
+            ? "an administrator"
+            : NotifyMarkdownEscaper.Escape(senderName);
+
+        var london = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(sentAtUtc, DateTimeKind.Utc), London);
+        var time = london.ToString("h:mmtt", CultureInfo.InvariantCulture).ToLowerInvariant();
+        var date = london.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
+
+        var banner = $"This is a test email sent from the Check Performance Data admin area by {name} at {time} on {date}.";
+
+        return $"{banner}\n\n{NotifyMarkdownEscaper.Escape(body)}";
+    }
 }

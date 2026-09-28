@@ -19,15 +19,20 @@ public sealed class NotifySettingsControllerTests
     private readonly INotifyServiceSettingsStore _store = Substitute.For<INotifyServiceSettingsStore>();
     private readonly INotifyRuntime _runtime = Substitute.For<INotifyRuntime>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy _adminAccess =
+        Substitute.For<DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy>();
 
     private NotifySettingsController Sut(
         NotifySettings? configured = null, bool useFake = true)
     {
         _currentUser.UserId.Returns("admin-1");
-        var httpContext = new DefaultHttpContext();
+        var httpContext = new DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity())
+        };
         var controller = new NotifySettingsController(
             _store, _runtime, _currentUser,
-            Options.Create(configured ?? new NotifySettings()), new NotifyUseFakeSetting(useFake))
+            Options.Create(configured ?? new NotifySettings()), new NotifyUseFakeSetting(useFake), _adminAccess)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -94,6 +99,32 @@ public sealed class NotifySettingsControllerTests
         Assert.Equal(ValueSource.Admin, model.ApiKeySource);
         Assert.Equal(3, model.Version);
         Assert.True(model.IsLive);
+    }
+
+    [Fact]
+    public async Task Index_CanSendTestEmail_ReflectsTheGrant()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot());
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State(NotifyMode.Live, ValueSource.Admin));
+        _adminAccess.CanAccessAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), AdminNavKeys.NotificationTestEmail)
+            .Returns(true);
+
+        var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(await Sut().Index()).Model);
+
+        Assert.True(model.CanSendTestEmail);
+    }
+
+    [Fact]
+    public async Task Index_CannotSendTestEmail_WhenNotGranted()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot());
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State(NotifyMode.Live, ValueSource.Admin));
+        _adminAccess.CanAccessAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), AdminNavKeys.NotificationTestEmail)
+            .Returns(false);
+
+        var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(await Sut().Index()).Model);
+
+        Assert.False(model.CanSendTestEmail);
     }
 
     // ── API key ────────────────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
@@ -18,7 +19,8 @@ public sealed class NotifySettingsController(
     INotifyRuntime notifyRuntime,
     ICurrentUserService currentUser,
     IOptions<NotifySettings> configuredSettings,
-    NotifyUseFakeSetting useFake) : Controller
+    NotifyUseFakeSetting useFake,
+    IAdminAccessPolicy adminAccess) : Controller
 {
     private const string BannerHeadingKey = "NotifySettingsBannerHeading";
     private const string BannerBodyKey = "NotifySettingsBannerBody";
@@ -31,6 +33,7 @@ public sealed class NotifySettingsController(
     {
         var snapshot = await settingsStore.GetAsync();
         var state = await notifyRuntime.GetStateAsync();
+        var canSendTestEmail = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTestEmail);
 
         return View(new NotifySettingsIndexViewModel
         {
@@ -47,6 +50,7 @@ public sealed class NotifySettingsController(
             ReplyToId = state.ReplyToId,
             ReplyToIdSource = state.ReplyToIdSource,
             ConfiguredValueWarnings = state.ConfiguredValueWarnings,
+            CanSendTestEmail = canSendTestEmail,
             BannerHeading = TempData[BannerHeadingKey] as string,
             BannerBody = TempData[BannerBodyKey] as string,
             BannerIsSuccess = TempData[BannerIsSuccessKey] is true

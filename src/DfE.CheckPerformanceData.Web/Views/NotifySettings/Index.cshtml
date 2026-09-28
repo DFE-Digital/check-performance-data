@@ -151,3 +151,10 @@
     Email sending here covers sign-up confirmations, page-change emails and test emails.
     Submission confirmation emails are set up separately and are not affected.
 </div>
+
+@if (Model.CanSendTestEmail)
+{
+    <p class="govuk-body">
+        <a class="govuk-link" href="/admin/notifications/settings/test-email">Send a test email</a>
+    </p>
+}

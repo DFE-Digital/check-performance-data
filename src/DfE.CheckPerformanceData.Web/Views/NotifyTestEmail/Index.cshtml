@@ -1,0 +1,121 @@
+@using DfE.CheckPerformanceData.Web.Models.NotifyTestEmail
+@model NotifyTestEmailViewModel
+@{
+    ViewData["Title"] = "Send a test email";
+    ViewData["HasError"] = Model.HasErrors;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+}
+
+@if (Model.HasErrors)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @if (Model.ToError is not null)
+                    {
+                        <li><a href="#To">@Model.ToError</a></li>
+                    }
+                    @if (Model.SubjectError is not null)
+                    {
+                        <li><a href="#Subject">@Model.SubjectError</a></li>
+                    }
+                    @if (Model.BodyError is not null)
+                    {
+                        <li><a href="#Body">@Model.BodyError</a></li>
+                    }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+@if (Model.BannerHeading is not null)
+{
+    <div class="govuk-notification-banner @(Model.BannerIsSuccess ? "govuk-notification-banner--success" : "")" role="@(Model.BannerIsSuccess ? "alert" : "region")"
+         aria-labelledby="test-email-banner-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="test-email-banner-title">
+                @(Model.BannerIsSuccess ? "Success" : "Important")
+            </h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@Model.BannerHeading</p>
+            @if (Model.BannerBody is not null)
+            {
+                <p class="govuk-body">@Model.BannerBody</p>
+            }
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">Notifications</span>
+<h1 class="govuk-heading-l">Send a test email</h1>
+
+<p class="govuk-body">Send a plain email to check that email works from this service.</p>
+
+<form method="post" action="/admin/notifications/settings/test-email">
+    @Html.AntiForgeryToken()
+
+    <div class="govuk-form-group @(Model.ToError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="To">To</label>
+        <div id="To-hint" class="govuk-hint">Enter up to @Model.MaxRecipients email addresses, separated by commas.</div>
+        @if (Model.ToError is not null)
+        {
+            <p class="govuk-error-message" id="To-error"><span class="govuk-visually-hidden">Error:</span> @Model.ToError</p>
+        }
+        <textarea class="govuk-textarea @(Model.ToError is not null ? "govuk-textarea--error" : "")" id="To" name="to" rows="2"
+                  aria-describedby="To-hint@(Model.ToError is not null ? " To-error" : "")">@Model.To</textarea>
+    </div>
+
+    <div class="govuk-form-group @(Model.SubjectError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Subject">Subject</label>
+        @if (Model.SubjectError is not null)
+        {
+            <p class="govuk-error-message" id="Subject-error"><span class="govuk-visually-hidden">Error:</span> @Model.SubjectError</p>
+        }
+        <input class="govuk-input @(Model.SubjectError is not null ? "govuk-input--error" : "")" id="Subject" name="subject"
+               value="@Model.Subject" aria-describedby="@(Model.SubjectError is not null ? "Subject-error" : null)" />
+    </div>
+
+    <div class="govuk-form-group @(Model.BodyError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Body">Body</label>
+        <div id="Body-hint" class="govuk-hint">Plain text. Formatting is not applied.</div>
+        @if (Model.BodyError is not null)
+        {
+            <p class="govuk-error-message" id="Body-error"><span class="govuk-visually-hidden">Error:</span> @Model.BodyError</p>
+        }
+        <textarea class="govuk-textarea @(Model.BodyError is not null ? "govuk-textarea--error" : "")" id="Body" name="body" rows="10"
+                  aria-describedby="Body-hint@(Model.BodyError is not null ? " Body-error" : "")">@Model.Body</textarea>
+    </div>
+
+    <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true">
+        Send test email
+    </button>
+</form>
+
+@if (Model.Results.Count > 0)
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-table__caption--m">What happened</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Email address</th>
+                <th scope="col" class="govuk-table__header">Result</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var row in Model.Results)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">@row.MaskedAddress</td>
+                    <td class="govuk-table__cell">@row.Result</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}

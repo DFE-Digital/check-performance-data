@@ -1,0 +1,257 @@
+using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The properties worth pinning: a real send goes through INotificationMailer with the plain-text
+/// composed body, a mocked channel is reported as "logged, not sent" with the reason, an invalid
+/// address or a missing identity is refused before anything is sent, and every attempt that reaches
+/// the mailer is audited by a keyed hash of the recipient rather than the address itself.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class TestEmailServiceTests : IAsyncLifetime
+{
+    private readonly PostgresFixture _fixture;
+    private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
+
+    public TestEmailServiceTests(PostgresFixture fixture) => _fixture = fixture;
+
+    public Task InitializeAsync()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = true, MessageId = "n-1" });
+        return Task.CompletedTask;
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    // One real, database-backed hasher shared by every test in this class — see
+    // TemplateTestSendServiceTests for why: the key it reads is generated on first use and cached
+    // for the life of the store, exactly as it would be in either host.
+    private HmacRecipientHasher HasherFor(PortalDbContext ctx)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ICurrentUserService>(new FakeCurrentUserService());
+        services.AddDbContext<PortalDbContext>(o =>
+            o.UseNpgsql(_fixture.ConnectionString, npgsql => npgsql.EnableRetryOnFailure()));
+        services.AddScoped<IPortalDbContext>(sp => sp.GetRequiredService<PortalDbContext>());
+        services.AddDataProtection();
+        var provider = services.BuildServiceProvider();
+
+        var store = new RecipientHashKeyStore(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            provider.GetRequiredService<IDataProtectionProvider>(),
+            TimeProvider.System,
+            NullLogger<RecipientHashKeyStore>.Instance);
+
+        return new HmacRecipientHasher(store);
+    }
+
+    private static INotifyRuntime BuildRuntime(bool isLive = true, NotifyMockReason mockReason = NotifyMockReason.NoKey)
+    {
+        var runtime = Substitute.For<INotifyRuntime>();
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: isLive ? NotifyMode.Live : NotifyMode.NoKey,
+            KeySource: isLive ? ValueSource.Configuration : ValueSource.None,
+            KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true,
+            ServiceLabel: isLive ? "Test service" : NotifyRuntimeState.UnlabelledNotSendingLabel,
+            ConfiguredValueWarnings: [],
+            DirectSends: isLive ? DirectSendBehaviour.Send : DirectSendBehaviour.Mock,
+            Outbox: isLive ? OutboxBehaviour.Send : OutboxBehaviour.Simulate));
+        return runtime;
+    }
+
+    private TestEmailService Sut(PortalDbContext ctx, INotifyRuntime? runtime = null, string? environmentName = null) =>
+        new(
+            ctx, _mailer, HasherFor(ctx), runtime ?? BuildRuntime(),
+            new NotificationHostEnvironment(environmentName ?? $"env-{Guid.NewGuid():N}", false),
+            TimeProvider.System, NullLogger<TestEmailService>.Instance);
+
+    private static TemplateTestSender Sender(string? userId = null) =>
+        new(userId ?? $"user-{Guid.NewGuid():N}", "Jane Admin", "jane.admin@education.gov.uk");
+
+    [Fact]
+    public async Task SendAsync_Live_SendsTheComposedPlainBody_AndReturnsSent()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var result = await sut.SendAsync(
+            new TestEmailRequest("recipient@example.com", "My subject", "My typed body"), Sender());
+
+        Assert.Equal(TestEmailStatus.Sent, result.Status);
+        await _mailer.Received(1).SendRenderedAsync(
+            "recipient@example.com",
+            "[TEST] My subject",
+            Arg.Is<string>(body => body.Contains("This is a test email sent from the Check Performance Data admin area")
+                && body.Contains("My typed body")),
+            Arg.Is<string?>(u => u == null), "admin-test-email", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendAsync_Mocked_ReturnsLogged_WithTheReason()
+    {
+        await using var ctx = _fixture.CreateContext();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = true, Mocked = true, MockReason = NotifyMockReason.SendingOff });
+        var sut = Sut(ctx, BuildRuntime(isLive: false));
+
+        var result = await sut.SendAsync(
+            new TestEmailRequest("recipient@example.com", "Subject", "Body"), Sender());
+
+        Assert.Equal(TestEmailStatus.Logged, result.Status);
+        Assert.Equal(NotifyMockReason.SendingOff, result.MockReason);
+    }
+
+    [Theory]
+    [InlineData("Can't send to this recipient using a team-only API key")]
+    [InlineData("This service is in trial mode")]
+    public async Task SendAsync_GuestListRejection_ReturnsNotOnGuestList(string error)
+    {
+        await using var ctx = _fixture.CreateContext();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = error });
+        var sut = Sut(ctx);
+
+        var result = await sut.SendAsync(
+            new TestEmailRequest("recipient@example.com", "Subject", "Body"), Sender());
+
+        Assert.Equal(TestEmailStatus.NotOnGuestList, result.Status);
+    }
+
+    [Fact]
+    public async Task SendAsync_MailerFails_ReturnsSendFailed()
+    {
+        await using var ctx = _fixture.CreateContext();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = "boom" });
+        var sut = Sut(ctx);
+
+        var result = await sut.SendAsync(
+            new TestEmailRequest("recipient@example.com", "Subject", "Body"), Sender());
+
+        Assert.Equal(TestEmailStatus.SendFailed, result.Status);
+    }
+
+    [Fact]
+    public async Task SendAsync_InvalidAddress_ReturnsInvalidAddress_SendsNothing()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var result = await sut.SendAsync(
+            new TestEmailRequest("not-an-address", "Subject", "Body"), Sender());
+
+        Assert.Equal(TestEmailStatus.InvalidAddress, result.Status);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task SendAsync_NoIdentity_ReturnsNoIdentity_SendsNothing()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var result = await sut.SendAsync(
+            new TestEmailRequest("recipient@example.com", "Subject", "Body"),
+            new TemplateTestSender("", "Jane Admin", "jane@example.com"));
+
+        Assert.Equal(TestEmailStatus.NoIdentity, result.Status);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task SendAsync_MasksTheRecipientInTheResult_NeverTheAddress()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var result = await sut.SendAsync(
+            new TestEmailRequest("jane.smith@gmail.com", "Subject", "Body"), Sender());
+
+        Assert.NotNull(result.MaskedRecipient);
+        Assert.DoesNotContain("jane.smith", result.MaskedRecipient, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith("j•••@g•••", result.MaskedRecipient);
+    }
+
+    [Fact]
+    public async Task SendAsync_WritesAnAuditRow_WithTheHashNeverTheAddress()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sender = Sender();
+        var sut = Sut(ctx, environmentName: "review-99");
+
+        await sut.SendAsync(new TestEmailRequest("audited@example.com", "My subject", "My body text"), sender);
+
+        var row = await ctx.AuditEntries
+            .Where(a => a.EntityType == "NotifyTestEmail" && a.UserId == sender.UserId)
+            .OrderByDescending(a => a.Timestamp)
+            .FirstAsync();
+
+        Assert.Equal("SendTest", row.Action);
+        Assert.DoesNotContain("audited@example.com", row.NewValues);
+        Assert.DoesNotContain("My body text", row.NewValues);
+
+        using var doc = JsonDocument.Parse(row.NewValues!);
+        var root = doc.RootElement;
+        Assert.False(string.IsNullOrEmpty(root.GetProperty("recipientHash").GetString()));
+        Assert.Equal("My subject", root.GetProperty("subject").GetString());
+        Assert.Equal("My body text".Length, root.GetProperty("bodyLength").GetInt32());
+        Assert.Equal("review-99", root.GetProperty("environment").GetString());
+        Assert.Equal("Sent", root.GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task SendAsync_LongSubject_IsTruncatedTo200CharactersInTheAudit()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sender = Sender();
+        var sut = Sut(ctx);
+        var longSubject = new string('a', 250);
+
+        await sut.SendAsync(new TestEmailRequest("recipient@example.com", longSubject, "Body"), sender);
+
+        var row = await ctx.AuditEntries
+            .Where(a => a.EntityType == "NotifyTestEmail" && a.UserId == sender.UserId)
+            .OrderByDescending(a => a.Timestamp)
+            .FirstAsync();
+        using var doc = JsonDocument.Parse(row.NewValues!);
+        Assert.Equal(200, doc.RootElement.GetProperty("subject").GetString()!.Length);
+    }
+
+    [Fact]
+    public async Task SendAsync_InvalidAddress_WritesNoAudit()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sender = Sender();
+        var sut = Sut(ctx);
+
+        await sut.SendAsync(new TestEmailRequest("not-an-address", "Subject", "Body"), sender);
+
+        var count = await ctx.AuditEntries.CountAsync(a => a.EntityType == "NotifyTestEmail" && a.UserId == sender.UserId);
+        Assert.Equal(0, count);
+    }
+}

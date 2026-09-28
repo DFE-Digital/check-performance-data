@@ -1,92 +1,68 @@
 using System.Security.Cryptography;
 using System.Text;
-using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Notifications;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
 public sealed class HmacRecipientHasherTests
 {
-    private static HmacRecipientHasher Sut(string? key, NotificationHostEnvironment env) =>
-        new(
-            Options.Create(new NotificationAbuseSettings { RecipientHashKey = key }),
-            env,
-            NullLogger<HmacRecipientHasher>.Instance);
+    private static HmacRecipientHasher Sut(byte[] key)
+    {
+        var store = Substitute.For<IRecipientHashKeyStore>();
+        store.GetAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(key));
+        return new HmacRecipientHasher(store);
+    }
+
+    private static byte[] Key(string seed) => Encoding.UTF8.GetBytes(seed);
 
     [Fact]
-    public void Hash_IsDeterministic_ForSameKeyAndAddress()
+    public async Task SameAddress_SameHash()
     {
-        var sut = Sut("test-key", new NotificationHostEnvironment("QA", false));
+        var sut = Sut(Key("test-key"));
 
-        Assert.Equal(sut.Hash("jane@example.com"), sut.Hash("jane@example.com"));
+        var first = await sut.HashAsync("jane@example.com");
+        var second = await sut.HashAsync("jane@example.com");
+
+        Assert.Equal(first, second);
     }
 
     [Fact]
-    public void Hash_DiffersAcrossKeys()
+    public async Task DifferentKey_DifferentHash()
     {
-        var a = Sut("key-a", new NotificationHostEnvironment("QA", false));
-        var b = Sut("key-b", new NotificationHostEnvironment("QA", false));
+        var a = Sut(Key("key-a"));
+        var b = Sut(Key("key-b"));
 
-        Assert.NotEqual(a.Hash("jane@example.com"), b.Hash("jane@example.com"));
+        Assert.NotEqual(await a.HashAsync("jane@example.com"), await b.HashAsync("jane@example.com"));
     }
 
     [Fact]
-    public void Hash_IsNotPlainSha256OfTheAddress()
+    public async Task NotAPlainSha256()
     {
-        var sut = Sut("test-key", new NotificationHostEnvironment("QA", false));
+        var sut = Sut(Key("test-key"));
         var plainSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("jane@example.com")));
 
-        Assert.NotEqual(plainSha256, sut.Hash("jane@example.com"));
+        Assert.NotEqual(plainSha256, await sut.HashAsync("jane@example.com"));
     }
 
     [Fact]
-    public void Hash_NeverContainsTheAddress()
+    public async Task NeverContainsTheAddress()
     {
-        var sut = Sut("test-key", new NotificationHostEnvironment("QA", false));
+        var sut = Sut(Key("test-key"));
 
-        Assert.DoesNotContain("jane", sut.Hash("jane@example.com")!, StringComparison.OrdinalIgnoreCase);
+        var hash = await sut.HashAsync("jane@example.com");
+
+        Assert.DoesNotContain("jane", hash, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public void Unset_InDevelopment_IsAvailable_UsingFallback()
+    public async Task UsesTheStoredKey_NotAConstant()
     {
-        var sut = Sut(null, new NotificationHostEnvironment("Development", true, true));
+        // Two different store keys give different hashes for the same address — proves the key
+        // actually comes from the store rather than a hard-coded value inside the hasher.
+        var first = Sut(Key("store-key-one"));
+        var second = Sut(Key("store-key-two"));
 
-        Assert.True(sut.IsAvailable);
-        Assert.NotNull(sut.Hash("jane@example.com"));
-    }
-
-    [Fact]
-    public void Unset_InDevelopmentWithoutLocalDevTools_IsUnavailable()
-    {
-        // Deployed DEV runs ASPNETCORE_ENVIRONMENT=Development but does not set Dev:ToolsEnabled, so
-        // the fallback key — committed to a public repo — must not be live there.
-        var sut = Sut(null, new NotificationHostEnvironment("Development", true, false));
-
-        Assert.False(sut.IsAvailable);
-        Assert.Null(sut.Hash("jane@example.com"));
-    }
-
-    [Fact]
-    public void Unset_OutsideDevelopment_IsUnavailable_AndHashReturnsNull()
-    {
-        var production = Sut(null, new NotificationHostEnvironment("Production", false));
-        var qa = Sut(null, new NotificationHostEnvironment("QA", false));
-
-        Assert.False(production.IsAvailable);
-        Assert.Null(production.Hash("jane@example.com"));
-        Assert.False(qa.IsAvailable);
-        Assert.Null(qa.Hash("jane@example.com"));
-    }
-
-    [Fact]
-    public void Set_OutsideDevelopment_IsAvailable()
-    {
-        var sut = Sut("real-key", new NotificationHostEnvironment("Production", false));
-
-        Assert.True(sut.IsAvailable);
-        Assert.NotNull(sut.Hash("jane@example.com"));
+        Assert.NotEqual(await first.HashAsync("jane@example.com"), await second.HashAsync("jane@example.com"));
     }
 }

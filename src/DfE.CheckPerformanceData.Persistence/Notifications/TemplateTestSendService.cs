@@ -78,8 +78,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
             VersionNumber: row.VersionId,
             IsPublished: row.IsPublished,
             PreviewSubject: TestEmailComposer.SubjectPrefix + (rendered?.Subject ?? row.Subject),
-            MarkdownWarnings: NotifyMarkdownConformance.FindUnsupported(row.Body),
-            TypedAddressAvailable: _hasher.IsAvailable);
+            MarkdownWarnings: NotifyMarkdownConformance.FindUnsupported(row.Body));
     }
 
     public Task<TemplateTestSendResult> SendToSelfAsync(
@@ -165,10 +164,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
             if (!EmailAddressNormaliser.TryNormalise(address, out normalised))
                 return new TemplateTestSendResult { Status = TemplateTestSendStatus.InvalidAddress };
 
-            if (!_hasher.IsAvailable)
-                return new TemplateTestSendResult { Status = TemplateTestSendStatus.HashingUnavailable };
-
-            hash = _hasher.Hash(normalised);
+            hash = await _hasher.HashAsync(normalised, cancellationToken);
             masked = RecipientMask.Mask(normalised);
         }
 

@@ -2121,6 +2121,29 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.ToTable("page_subscriptions", (string)null);
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.ProtectedKey", b =>
+                {
+                    b.Property<string>("Purpose")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("purpose");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("ProtectedValue")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("protected_value");
+
+                    b.HasKey("Purpose");
+
+                    b.ToTable("protected_keys", (string)null);
+
+                    b.HasAnnotation("Cpd:ExcludedFromAutoAudit", true);
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.QueueMessageEntity", b =>
                 {
                     b.Property<Guid>("Id")

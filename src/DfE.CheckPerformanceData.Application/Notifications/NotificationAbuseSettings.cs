@@ -56,15 +56,6 @@ public sealed class NotificationAbuseSettings
     /// first send in each and resets once it has elapsed, rather than continuously sliding.</summary>
     public TimeSpan TestSendDayWindow { get; set; } = TimeSpan.FromHours(24);
 
-    /// <summary>
-    /// Keys the hash that stands in for a test-send recipient's address in the audit trail and in
-    /// rate-limit keys. A secret: supplied through Key Vault in every deployed environment,
-    /// including DEV — DEV runs with ASPNETCORE_ENVIRONMENT=Development, but the fallback key below
-    /// only applies to a local development host that also sets Dev:ToolsEnabled (see
-    /// NotificationHostEnvironment.AllowsDevelopmentHashKey), so DEV needs a real one like every
-    /// other environment. When unset and no such local host is asking, sending a test to a typed
-    /// address is refused rather than falling back to an unkeyed hash a dictionary of addresses
-    /// could reverse.
-    /// </summary>
-    public string? RecipientHashKey { get; set; }
+    /// <summary>How many recipients an admin test email or a template test send may address at once.</summary>
+    public int TestSendMaxRecipients { get; set; } = 10;
 }

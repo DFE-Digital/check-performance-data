@@ -1,10 +1,14 @@
 using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -71,18 +75,38 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
     private static readonly IOptions<NotifySettings> NotifySettingsOptions =
         Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() });
 
+    // One real, database-backed hasher shared by every test in this class: the key it reads is
+    // generated on first use and cached for the life of the store, exactly as it would be in
+    // either host, so there is no "unavailable" shape left to construct around.
+    private HmacRecipientHasher HasherFor(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ICurrentUserService>(new FakeCurrentUserService());
+        services.AddDbContext<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(o =>
+            o.UseNpgsql(_fixture.ConnectionString, npgsql => npgsql.EnableRetryOnFailure()));
+        services.AddScoped<IPortalDbContext>(sp =>
+            sp.GetRequiredService<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>());
+        services.AddDataProtection();
+        var provider = services.BuildServiceProvider();
+
+        var store = new RecipientHashKeyStore(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            provider.GetRequiredService<IDataProtectionProvider>(),
+            TimeProvider.System,
+            NullLogger<RecipientHashKeyStore>.Instance);
+
+        return new HmacRecipientHasher(store);
+    }
+
     private TemplateTestSendService Sut(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
         NotificationAbuseSettings? abuse = null,
-        string? hashKey = "test-key",
         NotificationHostEnvironment? environment = null,
         INotifyIdentity? identity = null)
     {
         environment ??= new NotificationHostEnvironment($"env-{Guid.NewGuid():N}", false);
         var abuseOptions = Options.Create(abuse ?? new NotificationAbuseSettings());
-        var hasher = new HmacRecipientHasher(
-            Options.Create(new NotificationAbuseSettings { RecipientHashKey = hashKey }),
-            environment, NullLogger<HmacRecipientHasher>.Instance);
+        var hasher = HasherFor(ctx);
 
         return new TemplateTestSendService(
             ctx,
@@ -236,21 +260,6 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default);
     }
 
-    [Fact]
-    public async Task SendToAddress_WhenHashingUnavailable_IsRefused_ButSendToSelfStillWorks()
-    {
-        await using var ctx = _fixture.CreateContext();
-        var environment = new NotificationHostEnvironment("Production", false);
-        var sut = Sut(ctx, hashKey: null, environment: environment);
-        var sender = Sender();
-
-        var typed = await sut.SendToAddressAsync(_templateId, 2, sender, "target@example.com");
-        Assert.Equal(TemplateTestSendStatus.HashingUnavailable, typed.Status);
-
-        var self = await sut.SendToSelfAsync(_templateId, 2, sender);
-        Assert.Equal(TemplateTestSendStatus.Sent, self.Status);
-    }
-
     // ── Link guard runs before the limits ───────────────────────────────
 
     [Fact]
@@ -265,9 +274,7 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         rejectingTemplates
             .RenderVersionAsync(_templateId, 2, Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
             .Returns(new RenderedTemplate { Subject = "Subject", Body = "Body", RejectedLinks = ["PageUrl"] });
-        var hasher = new HmacRecipientHasher(
-            Options.Create(new NotificationAbuseSettings { RecipientHashKey = "test-key" }),
-            environment, NullLogger<HmacRecipientHasher>.Instance);
+        var hasher = HasherFor(ctx);
         var rejectingSut = new TemplateTestSendService(
             ctx, rejectingTemplates, _mailer, new PostgresRateLimiter(ctx), hasher,
             Options.Create(abuse), NotifySettingsOptions,
@@ -445,12 +452,11 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         Assert.Equal("SendTest", row.Action);
         Assert.Equal(sender.UserId, row.UserId);
 
-        var hasher = new HmacRecipientHasher(
-            Options.Create(new NotificationAbuseSettings { RecipientHashKey = "test-key" }),
-            new NotificationHostEnvironment("QA", false), NullLogger<HmacRecipientHasher>.Instance);
-        var expectedHash = hasher.Hash("target.person@example.com");
+        // A second hasher, built fresh: it reads the same persisted key back from the database,
+        // so it reproduces the same hash for the same address without sharing an instance with sut.
+        var expectedHash = await HasherFor(ctx).HashAsync("target.person@example.com");
 
-        Assert.Contains(expectedHash!, row.NewValues);
+        Assert.Contains(expectedHash, row.NewValues);
         // Read back through the same deserialisation RecentAsync uses, rather than a raw substring
         // match — System.Text.Json escapes the bullet character in the masked form, so it never
         // appears literally in the stored text.
@@ -584,16 +590,4 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         Assert.Contains(context.MarkdownWarnings, w => w.Contains("bold", StringComparison.OrdinalIgnoreCase));
     }
 
-    [Fact]
-    public async Task GetContext_ReportsWhetherATypedAddressCanBeSent()
-    {
-        await using var ctx = _fixture.CreateContext();
-
-        var available = await Sut(ctx).GetContextAsync(_templateId, 2);
-        Assert.True(available!.TypedAddressAvailable);
-
-        var unavailable = await Sut(ctx, hashKey: null, environment: new NotificationHostEnvironment("Production", false))
-            .GetContextAsync(_templateId, 2);
-        Assert.False(unavailable!.TypedAddressAvailable);
-    }
 }

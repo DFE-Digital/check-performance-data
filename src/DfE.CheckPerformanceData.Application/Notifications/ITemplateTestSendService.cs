@@ -11,7 +11,6 @@ public enum TemplateTestSendStatus
     NoIdentity,
     NoOwnAddress,
     InvalidAddress,
-    HashingUnavailable,
     LinkRejected,
     RateLimited,
     SendFailed,
@@ -37,7 +36,7 @@ public sealed record TemplateTestSendRecord(
 /// <summary>What the test-send page needs to render its GET.</summary>
 public sealed record TemplateTestSendContext(
     Guid TemplateId, string TemplateKey, string TemplateName, int VersionNumber, bool IsPublished,
-    string PreviewSubject, IReadOnlyList<string> MarkdownWarnings, bool TypedAddressAvailable);
+    string PreviewSubject, IReadOnlyList<string> MarkdownWarnings);
 
 /// <summary>
 /// Sends a test of one email template version to an administrator or to an address they type,

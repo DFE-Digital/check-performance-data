@@ -53,6 +53,7 @@ public sealed class PortalDbContext(
     public DbSet<NotificationSendRecipient> NotificationSendRecipients => Set<NotificationSendRecipient>();
     public DbSet<NotificationRule> NotificationRules => Set<NotificationRule>();
     public DbSet<SubscriptionEvent> SubscriptionEvents => Set<SubscriptionEvent>();
+    public DbSet<ProtectedKey> ProtectedKeys => Set<ProtectedKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -96,6 +97,7 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new NotificationSendRecipientConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationRuleConfiguration());
         modelBuilder.ApplyConfiguration(new SubscriptionEventConfiguration());
+        modelBuilder.ApplyConfiguration(new ProtectedKeyConfiguration());
     }
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -193,6 +195,10 @@ public sealed class PortalDbContext(
             // same high-volume shape excluded above, in a table with no retention purge.
             if (entry.Entity is NotificationSend) continue;
             if (entry.Entity is NotificationSendRecipient) continue;
+            // New entities opt out of automatic auditing through a model annotation instead of a
+            // type check here — see AutoAuditAnnotations. Currently used by entities that hold a
+            // protected secret, which write their own explicit AuditEntry alongside the change.
+            if (entry.Metadata.IsExcludedFromAutoAudit()) continue;
             if (entry.State is EntityState.Detached or EntityState.Unchanged) continue;
 
             var audit = new AuditEntry

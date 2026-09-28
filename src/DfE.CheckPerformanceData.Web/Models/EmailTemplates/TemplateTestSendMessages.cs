@@ -14,8 +14,6 @@ public static class TemplateTestSendMessages
         result.Status switch
         {
             TemplateTestSendStatus.RateLimited => new TemplateValidationError(field, RateLimited(result)),
-            TemplateTestSendStatus.HashingUnavailable => new TemplateValidationError(
-                field, "Sending a test to another address is not available in this environment. You can still send a test to yourself."),
             TemplateTestSendStatus.NotOnGuestList => new TemplateValidationError(
                 field, "This environment's GOV.UK Notify service is in trial mode, so it can only send to its team members and guest list. Ask for this address to be added to the guest list, or send the test to yourself."),
             TemplateTestSendStatus.SendFailed => new TemplateValidationError(

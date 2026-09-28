@@ -115,15 +115,7 @@
     }
 </form>
 
-@if (Model.CanSendToAddress && !Model.TypedAddressAvailable)
-{
-    <h2 class="govuk-heading-m">Send to another address</h2>
-    <div class="govuk-inset-text">
-        Sending a test to another address is not available in this environment. You can still send
-        a test to yourself.
-    </div>
-}
-else if (Model.CanSendToAddress && Model.TypedAddressAvailable)
+@if (Model.CanSendToAddress)
 {
     <h2 class="govuk-heading-m">Send to another address</h2>
     <form method="post" action="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/test/address">

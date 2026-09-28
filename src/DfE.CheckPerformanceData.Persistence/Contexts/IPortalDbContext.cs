@@ -52,6 +52,7 @@ public interface IPortalDbContext
     DbSet<NotificationSendRecipient> NotificationSendRecipients { get; }
     DbSet<NotificationRule> NotificationRules { get; }
     DbSet<SubscriptionEvent> SubscriptionEvents { get; }
+    DbSet<ProtectedKey> ProtectedKeys { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken cancellationToken = default);

@@ -1,6 +1,6 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
-using DfE.CheckPerformanceData.Application.Settings;
+using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -24,22 +24,19 @@ public static class NotificationExtensions
         // Web-only: neither Application nor Persistence references Hosting.Abstractions, so the
         // hosting environment is captured here once and handed down as a plain record. Sending a
         // test email is itself a Web-only feature (there is no worker surface for it), which is why
-        // this registration — and the hasher and service below — live here rather than in
-        // AddPersistenceDependencies alongside the rest of the notifications module.
+        // the service below lives here rather than in AddPersistenceDependencies alongside the rest
+        // of the notifications module.
         services.AddSingleton(sp =>
         {
             var environment = sp.GetRequiredService<IHostEnvironment>();
-
-            // Deployed DEV runs ASPNETCORE_ENVIRONMENT=Development but does not set
-            // Dev:ToolsEnabled, so the committed fallback hash key (see HmacRecipientHasher) must
-            // only be live for a local development host, not everywhere IsDevelopment is true.
-            var allowsDevelopmentHashKey =
-                environment.IsDevelopment() && configuration.GetValue<bool>(SettingKeys.DevToolsEnabled);
-
-            return new NotificationHostEnvironment(
-                environment.EnvironmentName, environment.IsDevelopment(), allowsDevelopmentHashKey);
+            return new NotificationHostEnvironment(environment.EnvironmentName, environment.IsDevelopment());
         });
-        services.AddScoped<IRecipientHasher, DfE.CheckPerformanceData.Persistence.Notifications.HmacRecipientHasher>();
+
+        // The recipient-hash key store and the hasher built on it are registered here and again in
+        // the worker (see WorkerHostServiceCollectionExtensions), because both hosts share the one
+        // Data Protection key ring the store's key is encrypted with.
+        services.AddNotificationRecipientHashing();
+
         services.AddScoped<ITemplateTestSendService, DfE.CheckPerformanceData.Persistence.Notifications.TemplateTestSendService>();
 
         // The email-template admin area's preview pane. Web only — the worker never previews

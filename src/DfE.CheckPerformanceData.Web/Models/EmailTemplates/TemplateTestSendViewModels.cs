@@ -15,10 +15,6 @@ public sealed class TemplateTestSendViewModel
 
     public required bool CanSendToAddress { get; init; }
 
-    /// <summary>False when the recipient hasher has no key, so a typed-address send can never
-    /// succeed. Distinct from <see cref="CanSendToAddress"/>, which is a permission check.</summary>
-    public required bool TypedAddressAvailable { get; init; }
-
     public required bool IsFakeNotify { get; init; }
     public IReadOnlyList<string> MarkdownWarnings { get; init; } = [];
     public IReadOnlyList<TemplateTestSendRecord> Recent { get; init; } = [];

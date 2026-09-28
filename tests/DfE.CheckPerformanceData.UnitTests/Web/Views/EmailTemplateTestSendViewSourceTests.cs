@@ -31,12 +31,10 @@ public sealed class EmailTemplateTestSendViewSourceTests
     }
 
     [Fact]
-    public void TheTypedAddressSectionOffersAnInsetTextInsteadOfTheFormWhenHashingIsUnavailable()
+    public void TheTypedAddressSectionRendersWhenTheUserCanSendToAnAddress()
     {
         var view = ReadView("Index.cshtml");
 
-        Assert.Contains("Model.CanSendToAddress && Model.TypedAddressAvailable", view);
-        Assert.Contains("Model.CanSendToAddress && !Model.TypedAddressAvailable", view);
-        Assert.Contains("govuk-inset-text", view);
+        Assert.Contains("@if (Model.CanSendToAddress)", view);
     }
 }

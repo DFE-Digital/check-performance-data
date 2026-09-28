@@ -88,6 +88,10 @@ public static class WorkerHostServiceCollectionExtensions
         // The notification module's own services. Registered explicitly for the same reason as the
         // analytics sinks above — the worker opts out of the shared persistence bundle, so anything
         // it needs from that layer is named here rather than arriving by accident.
+        // Nothing in the worker hashes a recipient today, but the registration sits with the
+        // notifications module (see RecipientHashingRegistration) so a later worker caller can
+        // never hit a missing-registration crash.
+        services.AddNotificationRecipientHashing();
         services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddScoped<INotificationOutbox, NotificationOutbox>();

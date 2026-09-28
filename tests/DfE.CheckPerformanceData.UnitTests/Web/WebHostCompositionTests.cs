@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
+using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Web.Analytics;
 using DfE.CheckPerformanceData.Web.Logging;
 using DfE.CheckPerformanceData.Web.Notify;
@@ -46,45 +47,16 @@ public sealed class WebHostCompositionTests
     }
 
     [Fact]
-    public void AddCpdWebHostServices_DevelopmentWithoutDevToolsEnabled_TheHashKeyFallbackIsUnavailable()
+    public void AddCpdWebHostServices_ResolvesTheRecipientHasherAndItsKeyStore()
     {
-        // This host builds with EnvironmentName = Development (see BuildWebHost) and the synthetic
-        // config below sets no Dev:ToolsEnabled — the same shape as deployed DEV, which runs
-        // Development but does not set that flag. The committed fallback hash key must not be live
-        // there.
+        // The recipient-hash key is now generated and stored encrypted (RecipientHashKeyStore)
+        // rather than configured, so there is no "unavailable" host shape left to distinguish —
+        // this just guards that both pieces resolve.
         using var app = BuildWebHost();
 
         using var scope = app.Services.CreateScope();
-        var environment = scope.ServiceProvider.GetRequiredService<NotificationHostEnvironment>();
-
-        Assert.True(environment.IsDevelopment);
-        Assert.False(environment.AllowsDevelopmentHashKey);
-    }
-
-    [Fact]
-    public void AddCpdWebHostServices_DevelopmentWithDevToolsEnabled_AllowsTheHashKeyFallback()
-    {
-        using var app = BuildWebHost(devToolsEnabled: true);
-
-        using var scope = app.Services.CreateScope();
-        var environment = scope.ServiceProvider.GetRequiredService<NotificationHostEnvironment>();
-
-        Assert.True(environment.AllowsDevelopmentHashKey);
-    }
-
-    [Fact]
-    public void AddCpdWebHostServices_ReviewWithDevToolsEnabled_DoesNotAllowTheHashKeyFallback()
-    {
-        // Review apps run ASPNETCORE_ENVIRONMENT=Review, so IsDevelopment() is false there even
-        // though review.yml does set Dev:ToolsEnabled=true — the committed fallback key must stay
-        // off regardless of that flag on a host that is not Development.
-        using var app = BuildWebHost(environmentName: "Review", devToolsEnabled: true);
-
-        using var scope = app.Services.CreateScope();
-        var environment = scope.ServiceProvider.GetRequiredService<NotificationHostEnvironment>();
-
-        Assert.False(environment.IsDevelopment);
-        Assert.False(environment.AllowsDevelopmentHashKey);
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IRecipientHasher>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecipientHashKeyStore>());
     }
 
     [Fact]

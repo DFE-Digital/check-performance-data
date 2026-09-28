@@ -35,7 +35,7 @@ public sealed class EmailTemplateTestSendControllerTests
         _identity.IsFake.Returns(true);
         _testSends.GetContextAsync(_templateId, Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new TemplateTestSendContext(
-                _templateId, "test-key", "Test template", 2, false, "Draft PageTitle", [], TypedAddressAvailable: true));
+                _templateId, "test-key", "Test template", 2, false, "Draft PageTitle", []));
         _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplateTestSend).Returns(true);
     }
 
@@ -138,18 +138,6 @@ public sealed class EmailTemplateTestSendControllerTests
         Assert.False(model.CanSendToAddress);
     }
 
-    [Fact]
-    public async Task Index_SetsTypedAddressAvailable_FromTheContext()
-    {
-        _testSends.GetContextAsync(_templateId, 2, Arg.Any<CancellationToken>())
-            .Returns(new TemplateTestSendContext(
-                _templateId, "test-key", "Test template", 2, false, "Draft PageTitle", [], TypedAddressAvailable: false));
-
-        var result = await Sut().Index(_templateId, 2, CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.False(model.TypedAddressAvailable);
-    }
 
     [Fact]
     public async Task Index_InFakeMode_SetsIsFakeNotify()
@@ -263,17 +251,6 @@ public sealed class EmailTemplateTestSendControllerTests
         Assert.Equal("uat-target@example.com", model.Address);
     }
 
-    [Fact]
-    public async Task SendToAddress_HashingUnavailable_Message()
-    {
-        _testSends.SendToAddressAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "target@example.com", Arg.Any<CancellationToken>())
-            .Returns(new TemplateTestSendResult { Status = TemplateTestSendStatus.HashingUnavailable });
-
-        var result = await Sut().SendToAddress(_templateId, 2, "target@example.com", CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Contains("not available in this environment", model.AddressError);
-    }
 
     [Fact]
     public async Task SendToAddress_NotOnGuestList_Message()

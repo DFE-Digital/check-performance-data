@@ -72,16 +72,6 @@ public sealed class TemplateTestSendMessagesTests
     }
 
     [Fact]
-    public void For_HashingUnavailable_SaysSendToSelfStillWorks()
-    {
-        var result = new TemplateTestSendResult { Status = TemplateTestSendStatus.HashingUnavailable };
-
-        var message = TemplateTestSendMessages.For(result, "field");
-
-        Assert.Contains("send a test to yourself", message!.Message, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
     public void For_NotOnGuestList_MentionsTrialMode()
     {
         var result = new TemplateTestSendResult { Status = TemplateTestSendStatus.NotOnGuestList };

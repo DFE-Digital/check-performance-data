@@ -1,0 +1,67 @@
+@using DfE.CheckPerformanceData.Web.Models.NotifySettings
+@model NotifyIdsFormModel
+@{
+    ViewData["Title"] = "GOV.UK Notify IDs";
+    var hasErrors = Model.GenericEmailTemplateIdError is not null || Model.ReplyToIdError is not null;
+}
+
+<a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+
+@if (hasErrors)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @if (Model.GenericEmailTemplateIdError is not null) { <li><a href="#GenericEmailTemplateId">@Model.GenericEmailTemplateIdError</a></li> }
+                    @if (Model.ReplyToIdError is not null) { <li><a href="#ReplyToId">@Model.ReplyToIdError</a></li> }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<h1 class="govuk-heading-l">@ViewData["Title"]</h1>
+
+<form method="post" action="/admin/notifications/settings/ids">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="version" value="@Model.Version" />
+
+    <div class="govuk-form-group @(Model.GenericEmailTemplateIdError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="GenericEmailTemplateId">Email template ID</label>
+        <div id="GenericEmailTemplateId-hint" class="govuk-hint">
+            The ID of the GOV.UK Notify template whose subject is ((subject)) and whose body is
+            ((body)). Leave blank to use this environment's configuration.
+        </div>
+        @if (Model.GenericEmailTemplateIdError is not null)
+        {
+            <p class="govuk-error-message" id="GenericEmailTemplateId-error"><span class="govuk-visually-hidden">Error:</span> @Model.GenericEmailTemplateIdError</p>
+        }
+        <input class="govuk-input @(Model.GenericEmailTemplateIdError is not null ? "govuk-input--error" : "")"
+               id="GenericEmailTemplateId" name="genericEmailTemplateId" value="@Model.GenericEmailTemplateId"
+               aria-describedby="GenericEmailTemplateId-hint@(Model.GenericEmailTemplateIdError is not null ? " GenericEmailTemplateId-error" : "")" />
+    </div>
+
+    <div class="govuk-form-group @(Model.ReplyToIdError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="ReplyToId">Reply-to email ID (optional)</label>
+        <div id="ReplyToId-hint" class="govuk-hint">
+            The ID of a reply-to email address set up in GOV.UK Notify. Leave blank to use GOV.UK
+            Notify's default reply-to address.
+        </div>
+        @if (Model.ReplyToIdError is not null)
+        {
+            <p class="govuk-error-message" id="ReplyToId-error"><span class="govuk-visually-hidden">Error:</span> @Model.ReplyToIdError</p>
+        }
+        <input class="govuk-input @(Model.ReplyToIdError is not null ? "govuk-input--error" : "")"
+               id="ReplyToId" name="replyToId" value="@Model.ReplyToId"
+               aria-describedby="ReplyToId-hint@(Model.ReplyToIdError is not null ? " ReplyToId-error" : "")" />
+    </div>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true">
+            Save IDs
+        </button>
+        <a class="govuk-link" href="/admin/notifications/settings">Cancel</a>
+    </div>
+</form>

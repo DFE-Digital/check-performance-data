@@ -131,4 +131,13 @@ public static class AdminNavKeys
 
     /// <summary>Class gate on the notification statistics dashboard.</summary>
     public const string NotificationStats = "notification-stats";
+
+    /// <summary>Class gate on the whole Email settings area: the GOV.UK Notify key, the two ids
+    /// and the sending switch.</summary>
+    public const string NotificationSettings = "notification-settings";
+
+    /// <summary>ANDed with NotificationSettings. Gates the admin test-email form, which can send
+    /// arbitrary text to arbitrary addresses — a more capable relay than a template test, so it
+    /// can be withheld without a deployment.</summary>
+    public const string NotificationTestEmail = "notification-test-email";
 }

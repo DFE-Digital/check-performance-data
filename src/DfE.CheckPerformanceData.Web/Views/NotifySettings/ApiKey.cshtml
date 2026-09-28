@@ -1,0 +1,55 @@
+@using DfE.CheckPerformanceData.Web.Models.NotifySettings
+@model NotifyApiKeyFormModel
+@{
+    ViewData["Title"] = Model.HasExistingKey ? "Replace the GOV.UK Notify API key" : "Add a GOV.UK Notify API key";
+}
+
+<a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+
+@if (Model.ApiKeyError is not null)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    <li><a href="#ApiKey">@Model.ApiKeyError</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<h1 class="govuk-heading-l">@ViewData["Title"]</h1>
+
+<p class="govuk-body">
+    Create a key in GOV.UK Notify under API integration, then API keys. A live key can email
+    anyone. A team and guest list key can only email your team and guest list.
+</p>
+
+<form method="post" action="/admin/notifications/settings/api-key">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="version" value="@Model.Version" />
+
+    <div class="govuk-form-group @(Model.ApiKeyError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="ApiKey">API key</label>
+        <div id="ApiKey-hint" class="govuk-hint">
+            The key is stored encrypted. It cannot be shown again after you save it.
+        </div>
+        @if (Model.ApiKeyError is not null)
+        {
+            <p class="govuk-error-message" id="ApiKey-error"><span class="govuk-visually-hidden">Error:</span> @Model.ApiKeyError</p>
+        }
+        @* Never re-rendered on error — no value attribute, ever. *@
+        <input class="govuk-input @(Model.ApiKeyError is not null ? "govuk-input--error" : "")"
+               id="ApiKey" name="apiKey" type="password" autocomplete="off" spellcheck="false"
+               aria-describedby="ApiKey-hint@(Model.ApiKeyError is not null ? " ApiKey-error" : "")" />
+    </div>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true">
+            Save API key
+        </button>
+        <a class="govuk-link" href="/admin/notifications/settings">Cancel</a>
+    </div>
+</form>

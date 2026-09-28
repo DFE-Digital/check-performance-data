@@ -1,0 +1,64 @@
+@using DfE.CheckPerformanceData.Web.Models.NotifySettings
+@model NotifySendingFormModel
+@{
+    ViewData["Title"] = "Email sending";
+}
+
+<a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+
+@if (Model.Error is not null)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    <li><a href="#sending-yes">@Model.Error</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<form method="post" action="/admin/notifications/settings/sending">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="version" value="@Model.Version" />
+
+    <div class="govuk-form-group @(Model.Error is not null ? "govuk-form-group--error" : "")">
+        <fieldset class="govuk-fieldset">
+            <legend class="govuk-fieldset__legend govuk-fieldset__legend--l">
+                <h1 class="govuk-fieldset__heading">Should the system send emails?</h1>
+            </legend>
+            @if (Model.Error is not null)
+            {
+                <p class="govuk-error-message" id="sending-error"><span class="govuk-visually-hidden">Error:</span> @Model.Error</p>
+            }
+            <div class="govuk-radios" data-module="govuk-radios">
+                <div class="govuk-radios__item">
+                    <input class="govuk-radios__input" id="sending-yes" name="sendingEnabled" type="radio"
+                           value="true" @(Model.SendingEnabled == true ? "checked" : null) />
+                    <label class="govuk-label govuk-radios__label" for="sending-yes">Yes, send emails</label>
+                    <div id="sending-yes-hint" class="govuk-hint govuk-radios__hint">
+                        Emails are sent through GOV.UK Notify when an API key and template ID are set.
+                    </div>
+                </div>
+                <div class="govuk-radios__item">
+                    <input class="govuk-radios__input" id="sending-no" name="sendingEnabled" type="radio"
+                           value="false" @(Model.SendingEnabled == false ? "checked" : null) />
+                    <label class="govuk-label govuk-radios__label" for="sending-no">No, do not send emails</label>
+                    <div id="sending-no-hint" class="govuk-hint govuk-radios__hint">
+                        Sign-up confirmations and test emails are written to the application log.
+                        Page-change emails wait in the queue until sending is turned back on.
+                    </div>
+                </div>
+            </div>
+        </fieldset>
+    </div>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true">
+            Save
+        </button>
+        <a class="govuk-link" href="/admin/notifications/settings">Cancel</a>
+    </div>
+</form>

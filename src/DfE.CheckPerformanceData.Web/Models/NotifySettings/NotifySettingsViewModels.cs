@@ -1,0 +1,59 @@
+using DfE.CheckPerformanceData.Application.Notify;
+
+namespace DfE.CheckPerformanceData.Web.Models.NotifySettings;
+
+public sealed class NotifySettingsIndexViewModel
+{
+    public required string ServiceLabel { get; init; }
+    public required bool IsLive { get; init; }
+    public required bool SendingEnabled { get; init; }
+    public required int Version { get; init; }
+
+    public required bool HasApiKey { get; init; }
+    public string? ApiKeyName { get; init; }
+    public string? ApiKeyLast4 { get; init; }
+    public required ValueSource ApiKeySource { get; init; }
+
+    public string? TemplateId { get; init; }
+    public required ValueSource TemplateIdSource { get; init; }
+
+    public string? ReplyToId { get; init; }
+    public required ValueSource ReplyToIdSource { get; init; }
+
+    public required IReadOnlyList<string> ConfiguredValueWarnings { get; init; }
+
+    public string? BannerHeading { get; init; }
+    public string? BannerBody { get; init; }
+    public bool BannerIsSuccess { get; init; }
+}
+
+public sealed class NotifyApiKeyFormModel
+{
+    public required int Version { get; init; }
+    public string? ApiKey { get; init; }
+    public string? ApiKeyError { get; init; }
+    public bool HasExistingKey { get; init; }
+}
+
+public sealed class NotifyRemoveApiKeyViewModel
+{
+    public required int Version { get; init; }
+    public required string Last4 { get; init; }
+    public required bool WillFallBackToConfiguration { get; init; }
+}
+
+public sealed class NotifyIdsFormModel
+{
+    public required int Version { get; init; }
+    public string? GenericEmailTemplateId { get; init; }
+    public string? GenericEmailTemplateIdError { get; init; }
+    public string? ReplyToId { get; init; }
+    public string? ReplyToIdError { get; init; }
+}
+
+public sealed class NotifySendingFormModel
+{
+    public required int Version { get; init; }
+    public bool? SendingEnabled { get; init; }
+    public string? Error { get; init; }
+}

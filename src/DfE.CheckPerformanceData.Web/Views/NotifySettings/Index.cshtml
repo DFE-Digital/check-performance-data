@@ -1,0 +1,149 @@
+@using DfE.CheckPerformanceData.Application.Notify
+@using DfE.CheckPerformanceData.Web.Models.NotifySettings
+@model NotifySettingsIndexViewModel
+@{
+    ViewData["Title"] = "Email settings";
+
+    string SourceHint(ValueSource source) => source switch
+    {
+        ValueSource.Admin => "Entered here",
+        ValueSource.Configuration => "From this environment's configuration",
+        _ => "Not set"
+    };
+}
+
+<a href="/admin" class="govuk-back-link">Back to administration</a>
+
+@if (!string.IsNullOrEmpty(Model.BannerHeading) && Model.BannerIsSuccess)
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="notify-settings-result-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="notify-settings-result-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@Model.BannerHeading</p>
+            @if (!string.IsNullOrEmpty(Model.BannerBody))
+            {
+                <p class="govuk-body">@Model.BannerBody</p>
+            }
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">Notifications</span>
+<h1 class="govuk-heading-l">Email settings</h1>
+
+@if (Model.ConfiguredValueWarnings.Count > 0)
+{
+    foreach (var warning in Model.ConfiguredValueWarnings)
+    {
+        <div class="govuk-warning-text">
+            <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+            <strong class="govuk-warning-text__text">
+                <span class="govuk-visually-hidden">Warning</span>
+                This environment's configuration has a value for @warning, but it is not in the
+                correct format, so it is being ignored.
+            </strong>
+        </div>
+    }
+}
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">GOV.UK Notify service</dt>
+        <dd class="govuk-summary-list__value">@Model.ServiceLabel</dd>
+        <dd class="govuk-summary-list__actions"></dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Email sending</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.SendingEnabled)
+            {
+                <strong class="govuk-tag govuk-tag--green">On</strong>
+            }
+            else
+            {
+                <strong class="govuk-tag govuk-tag--grey">Off</strong>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions">
+            <a class="govuk-link" href="/admin/notifications/settings/sending">Change<span class="govuk-visually-hidden"> email sending</span></a>
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">API key</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.HasApiKey)
+            {
+                <text>@Model.ApiKeyName, ending @Model.ApiKeyLast4</text>
+                <br />
+                <span class="govuk-hint">@SourceHint(Model.ApiKeySource)</span>
+            }
+            else
+            {
+                <text>Not set</text>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions">
+            <a class="govuk-link" href="/admin/notifications/settings/api-key">
+                @(Model.HasApiKey ? "Change" : "Add")<span class="govuk-visually-hidden"> API key</span>
+            </a>
+            @if (Model.ApiKeySource == ValueSource.Admin)
+            {
+                <br />
+                <a class="govuk-link" href="/admin/notifications/settings/api-key/remove">Remove<span class="govuk-visually-hidden"> API key</span></a>
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Email template ID</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.TemplateId is not null)
+            {
+                <text>@Model.TemplateId</text>
+                <br />
+                <span class="govuk-hint">@SourceHint(Model.TemplateIdSource)</span>
+            }
+            else
+            {
+                <text>Not set</text>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions">
+            <a class="govuk-link" href="/admin/notifications/settings/ids">Change<span class="govuk-visually-hidden"> email template ID</span></a>
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Reply-to email ID</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.ReplyToId is not null)
+            {
+                <text>@Model.ReplyToId</text>
+                <br />
+                <span class="govuk-hint">@SourceHint(Model.ReplyToIdSource)</span>
+            }
+            else
+            {
+                <text>GOV.UK Notify's default reply-to address</text>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions">
+            <a class="govuk-link" href="/admin/notifications/settings/ids">Change<span class="govuk-visually-hidden"> reply-to email ID</span></a>
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">What happens now</dt>
+        <dd class="govuk-summary-list__value">
+            @(Model.IsLive
+                ? "Emails are sent through GOV.UK Notify."
+                : "Emails are written to the application log instead of being sent.")
+        </dd>
+        <dd class="govuk-summary-list__actions"></dd>
+    </div>
+</dl>
+
+<div class="govuk-inset-text">
+    Email sending here covers sign-up confirmations, page-change emails and test emails.
+    Submission confirmation emails are set up separately and are not affected.
+</div>

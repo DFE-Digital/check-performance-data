@@ -24,8 +24,9 @@ public sealed class AdminNavRegistryTests
 		// (includeResetSeedData defaults to false) — plus the Data egress group and its
 		// Start a new egress tile (AB#294553) and its Egress runs tile (AB#294590) — plus the
 		// Audit log root tile (AB#294592); plus the Notifications group, its Email templates tile,
-		// its Mailing lists tile, its Email rules tile, its Statistics tile and its Send history tile.
-		Assert.Equal(40, entries.Count);
+		// its Mailing lists tile, its Email rules tile, its Statistics tile, its Send history tile
+		// and its Email settings tile.
+		Assert.Equal(41, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -117,7 +118,8 @@ public sealed class AdminNavRegistryTests
 			.ToList();
 
 		Assert.Equal(
-			["Statistics", "Email templates", "Mailing lists", "Email rules", "Send history"], children);
+			["Statistics", "Email templates", "Mailing lists", "Email rules", "Send history", "Email settings"],
+			children);
 	}
 
 	// --- NotificationsGroup_IsATopLevelContainer ---
@@ -246,14 +248,14 @@ public sealed class AdminNavRegistryTests
 			.ToArray();
 		Assert.Equal(new[] { 10, 20 }, messagesOrders);
 
-		// Notifications group has five children: Statistics (10), Email templates (20),
-		// Mailing lists (30), Email rules (40) and Send history (50).
+		// Notifications group has six children: Statistics (10), Email templates (20),
+		// Mailing lists (30), Email rules (40), Send history (50) and Email settings (60).
 		var notificationsOrders = entries
 			.Where(e => e.ParentKey == AdminNavKeys.NotificationsGroup)
 			.Select(e => e.Order)
 			.OrderBy(o => o)
 			.ToArray();
-		Assert.Equal(new[] { 10, 20, 30, 40, 50 }, notificationsOrders);
+		Assert.Equal(new[] { 10, 20, 30, 40, 50, 60 }, notificationsOrders);
 	}
 
 	// --- DeletedPages_Tile_Links_To_Admin_Route ---

@@ -1,0 +1,33 @@
+@using DfE.CheckPerformanceData.Web.Models.NotifySettings
+@model NotifyRemoveApiKeyViewModel
+@{
+    ViewData["Title"] = "Are you sure you want to remove the API key?";
+}
+
+<a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+
+<h1 class="govuk-heading-l">@ViewData["Title"]</h1>
+
+<p class="govuk-body">The key ending @Model.Last4 will be deleted from this service.</p>
+
+@if (Model.WillFallBackToConfiguration)
+{
+    <p class="govuk-body">The key from this environment's configuration will be used instead.</p>
+}
+else
+{
+    <p class="govuk-body">No emails will be sent until you add another key.</p>
+}
+
+<form method="post" action="/admin/notifications/settings/api-key/remove">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="version" value="@Model.Version" />
+
+    <div class="govuk-button-group">
+        <button class="govuk-button govuk-button--warning" data-module="govuk-button" type="submit"
+                data-prevent-double-click="true">
+            Remove API key
+        </button>
+        <a class="govuk-link" href="/admin/notifications/settings">Cancel</a>
+    </div>
+</form>

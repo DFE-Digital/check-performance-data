@@ -1,0 +1,225 @@
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Infrastructure.Notify;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Models.NotifySettings;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+
+namespace DfE.CheckPerformanceData.Web.Controllers;
+
+// The admin area for GOV.UK Notify configuration: the API key, the two Notify ids, and whether
+// the system sends email at all. Every POST here carries the row's version and reports a
+// concurrency conflict rather than silently overwriting another admin's more recent save.
+[RequireAdminSection(AdminNavKeys.NotificationSettings)]
+public sealed class NotifySettingsController(
+    INotifyServiceSettingsStore settingsStore,
+    INotifyRuntime notifyRuntime,
+    ICurrentUserService currentUser,
+    IOptions<NotifySettings> configuredSettings,
+    NotifyUseFakeSetting useFake) : Controller
+{
+    private const string BannerHeadingKey = "NotifySettingsBannerHeading";
+    private const string BannerBodyKey = "NotifySettingsBannerBody";
+    private const string BannerIsSuccessKey = "NotifySettingsBannerIsSuccess";
+    private const string ConcurrencyMessage =
+        "Somebody else changed these settings while you were editing. Check the values and try again.";
+
+    [HttpGet("/admin/notifications/settings")]
+    public async Task<IActionResult> Index()
+    {
+        var snapshot = await settingsStore.GetAsync();
+        var state = await notifyRuntime.GetStateAsync();
+
+        return View(new NotifySettingsIndexViewModel
+        {
+            ServiceLabel = state.ServiceLabel,
+            IsLive = state.IsLive,
+            SendingEnabled = snapshot.SendingEnabled,
+            Version = snapshot.Version,
+            HasApiKey = snapshot.HasApiKey,
+            ApiKeyName = state.KeyName,
+            ApiKeyLast4 = state.KeyLast4,
+            ApiKeySource = state.KeySource,
+            TemplateId = state.TemplateId,
+            TemplateIdSource = state.TemplateIdSource,
+            ReplyToId = state.ReplyToId,
+            ReplyToIdSource = state.ReplyToIdSource,
+            ConfiguredValueWarnings = state.ConfiguredValueWarnings,
+            BannerHeading = TempData[BannerHeadingKey] as string,
+            BannerBody = TempData[BannerBodyKey] as string,
+            BannerIsSuccess = TempData[BannerIsSuccessKey] is true
+        });
+    }
+
+    [HttpGet("/admin/notifications/settings/api-key")]
+    public async Task<IActionResult> ApiKey()
+    {
+        var snapshot = await settingsStore.GetAsync();
+        return View(new NotifyApiKeyFormModel { Version = snapshot.Version, HasExistingKey = snapshot.HasApiKey });
+    }
+
+    [HttpPost("/admin/notifications/settings/api-key")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ApiKey(int version, string? apiKey)
+    {
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            // The submitted value is never re-rendered, even on error — see the form model, which
+            // has no value carried back from this POST.
+            return View(new NotifyApiKeyFormModel { Version = version, ApiKeyError = "Enter an API key" });
+        }
+
+        if (!NotifyApiKeyFormat.IsValid(apiKey))
+        {
+            return View(new NotifyApiKeyFormModel
+            {
+                Version = version,
+                ApiKeyError = "Enter the API key in the correct format. Copy the whole key that " +
+                    "GOV.UK Notify showed you when you created it."
+            });
+        }
+
+        var result = await settingsStore.SetApiKeyAsync(apiKey, version, currentUser.UserId ?? "unknown");
+        if (result.ConcurrencyConflict)
+        {
+            return View(new NotifyApiKeyFormModel { Version = result.NewVersion, ApiKeyError = ConcurrencyMessage });
+        }
+
+        var last4 = apiKey.Trim()[^4..];
+        TempData[BannerHeadingKey] = "API key saved";
+        TempData[BannerBodyKey] = $"Emails will use the key ending {last4}.";
+        TempData[BannerIsSuccessKey] = true;
+        return Redirect("/admin/notifications/settings");
+    }
+
+    [HttpGet("/admin/notifications/settings/api-key/remove")]
+    public async Task<IActionResult> RemoveApiKey()
+    {
+        var state = await notifyRuntime.GetStateAsync();
+        if (state.KeySource != ValueSource.Admin || state.KeyLast4 is null) return NotFound();
+
+        var snapshot = await settingsStore.GetAsync();
+        var fallsBack = !useFake.Value && NotifyApiKeyFormat.IsValid(configuredSettings.Value.ApiKey);
+        return View(new NotifyRemoveApiKeyViewModel
+        {
+            Version = snapshot.Version,
+            Last4 = state.KeyLast4,
+            WillFallBackToConfiguration = fallsBack
+        });
+    }
+
+    [HttpPost("/admin/notifications/settings/api-key/remove")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> RemoveApiKey(int version)
+    {
+        var result = await settingsStore.RemoveApiKeyAsync(version, currentUser.UserId ?? "unknown");
+        if (result.ConcurrencyConflict)
+        {
+            TempData[BannerHeadingKey] = null;
+            return Redirect("/admin/notifications/settings");
+        }
+
+        TempData[BannerHeadingKey] = "API key removed";
+        TempData[BannerIsSuccessKey] = true;
+        return Redirect("/admin/notifications/settings");
+    }
+
+    [HttpGet("/admin/notifications/settings/ids")]
+    public async Task<IActionResult> Ids()
+    {
+        var snapshot = await settingsStore.GetAsync();
+        return View(new NotifyIdsFormModel
+        {
+            Version = snapshot.Version,
+            GenericEmailTemplateId = snapshot.GenericEmailTemplateId,
+            ReplyToId = snapshot.ReplyToId
+        });
+    }
+
+    [HttpPost("/admin/notifications/settings/ids")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Ids(int version, string? genericEmailTemplateId, string? replyToId)
+    {
+        string? templateError = null;
+        string? replyToError = null;
+
+        if (!string.IsNullOrWhiteSpace(genericEmailTemplateId) && !Guid.TryParse(genericEmailTemplateId, out _))
+        {
+            templateError = "Enter the email template ID in the correct format, like " +
+                "3fa85f64-5717-4562-b3fc-2c963f66afa6";
+        }
+
+        if (!string.IsNullOrWhiteSpace(replyToId) && !Guid.TryParse(replyToId, out _))
+        {
+            replyToError = "Enter the reply-to email ID in the correct format, like " +
+                "3fa85f64-5717-4562-b3fc-2c963f66afa6";
+        }
+
+        if (templateError is not null || replyToError is not null)
+        {
+            return View(new NotifyIdsFormModel
+            {
+                Version = version,
+                GenericEmailTemplateId = genericEmailTemplateId,
+                GenericEmailTemplateIdError = templateError,
+                ReplyToId = replyToId,
+                ReplyToIdError = replyToError
+            });
+        }
+
+        var result = await settingsStore.SetIdsAsync(
+            genericEmailTemplateId, replyToId, version, currentUser.UserId ?? "unknown");
+        if (result.ConcurrencyConflict)
+        {
+            return View(new NotifyIdsFormModel
+            {
+                Version = result.NewVersion,
+                GenericEmailTemplateId = genericEmailTemplateId,
+                ReplyToId = replyToId,
+                GenericEmailTemplateIdError = ConcurrencyMessage
+            });
+        }
+
+        TempData[BannerHeadingKey] = "IDs saved";
+        TempData[BannerIsSuccessKey] = true;
+        return Redirect("/admin/notifications/settings");
+    }
+
+    [HttpGet("/admin/notifications/settings/sending")]
+    public async Task<IActionResult> Sending()
+    {
+        var snapshot = await settingsStore.GetAsync();
+        return View(new NotifySendingFormModel { Version = snapshot.Version, SendingEnabled = snapshot.SendingEnabled });
+    }
+
+    [HttpPost("/admin/notifications/settings/sending")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Sending(int version, bool? sendingEnabled)
+    {
+        if (sendingEnabled is null)
+        {
+            return View(new NotifySendingFormModel
+            {
+                Version = version, Error = "Select whether the system should send emails"
+            });
+        }
+
+        var result = await settingsStore.SetSendingAsync(sendingEnabled.Value, version, currentUser.UserId ?? "unknown");
+        if (result.ConcurrencyConflict)
+        {
+            return View(new NotifySendingFormModel
+            {
+                Version = result.NewVersion, SendingEnabled = sendingEnabled, Error = ConcurrencyMessage
+            });
+        }
+
+        TempData[BannerHeadingKey] = sendingEnabled.Value ? "Email sending turned on" : "Email sending turned off";
+        TempData[BannerBodyKey] = sendingEnabled.Value
+            ? "Page-change emails that were waiting will now be sent. Stop any you no longer want from the send history."
+            : "Emails already being handed to GOV.UK Notify may still go out over the next minute.";
+        TempData[BannerIsSuccessKey] = true;
+        return Redirect("/admin/notifications/settings");
+    }
+}

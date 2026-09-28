@@ -28,10 +28,12 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
     private readonly IEmailTemplateService _templates;
     private readonly INotificationMailer _mailer;
     private readonly IRecipientHasher _hasher;
+    private readonly NotificationAbuseSettings _abuse;
     private readonly NotifySettings _notifySettings;
     private readonly INotifyRuntime _runtime;
     private readonly NotificationHostEnvironment _environment;
     private readonly TestSendRateLimits _rateLimits;
+    private readonly TestSendBatchRunner _batchRunner;
     private readonly TimeProvider _clock;
     private readonly ILogger<TemplateTestSendService> _logger;
 
@@ -52,10 +54,12 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         _templates = templates;
         _mailer = mailer;
         _hasher = hasher;
+        _abuse = abuse.Value;
         _notifySettings = notifySettings.Value;
         _runtime = runtime;
         _environment = environment;
-        _rateLimits = new TestSendRateLimits(rateLimiter, abuse.Value, environment);
+        _rateLimits = new TestSendRateLimits(rateLimiter, _abuse, environment);
+        _batchRunner = new TestSendBatchRunner(_rateLimits, hasher);
         _clock = clock;
         _logger = logger;
     }
@@ -83,10 +87,124 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         Guid templateId, int versionId, TemplateTestSender sender, CancellationToken cancellationToken = default) =>
         SendAsync(templateId, versionId, sender, address: null, cancellationToken);
 
-    public Task<TemplateTestSendResult> SendToAddressAsync(
-        Guid templateId, int versionId, TemplateTestSender sender, string? address,
-        CancellationToken cancellationToken = default) =>
-        SendAsync(templateId, versionId, sender, address, cancellationToken);
+    public async Task<TemplateTestSendBatchResult> SendToAddressesAsync(
+        Guid templateId, int versionId, TemplateTestSender sender, string? raw,
+        CancellationToken cancellationToken = default)
+    {
+        var row = await LoadAsync(templateId, versionId, cancellationToken);
+        if (row is null) return new TemplateTestSendBatchResult { Status = TemplateTestSendStatus.NoSuchVersion };
+
+        if (string.IsNullOrWhiteSpace(sender.UserId))
+        {
+            return new TemplateTestSendBatchResult { Status = TemplateTestSendStatus.NoIdentity };
+        }
+
+        var recipients = RecipientList.Parse(raw, _abuse.TestSendMaxRecipients);
+        if (recipients.IsEmpty)
+        {
+            return new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.InvalidAddress,
+                AddressListError = "Enter at least one email address"
+            };
+        }
+
+        if (recipients.TooMany)
+        {
+            return new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.InvalidAddress,
+                AddressListError = $"Enter no more than {_abuse.TestSendMaxRecipients} email addresses"
+            };
+        }
+
+        if (recipients.Invalid.Count > 0)
+        {
+            return new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.InvalidAddress,
+                AddressListError = "Enter email addresses in the correct format, like name@example.com. Check: " +
+                    string.Join(", ", recipients.Invalid)
+            };
+        }
+
+        // Rendered — and its link guard checked — before the limits are touched: a misconfigured
+        // link address would otherwise reject every attempt while still spending the caller's
+        // hourly, daily, destination and environment slots on sends that were never going to happen.
+        var sampleValues = EmailTemplateCatalogue.SampleValues(row.EmailTemplate.Trigger, _notifySettings.LinkBaseUrl);
+        var rendered = await _templates.RenderVersionAsync(templateId, versionId, sampleValues, cancellationToken);
+        if (rendered is null) return new TemplateTestSendBatchResult { Status = TemplateTestSendStatus.NoSuchVersion };
+
+        if (!rendered.IsSendable)
+        {
+            _logger.LogWarning(
+                "Test send for template {TemplateKey} rejected: the rendered version referred to a " +
+                "link outside the configured service address ({Placeholders}).",
+                row.EmailTemplate.Key, string.Join(", ", rendered.RejectedLinks));
+            return new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.LinkRejected,
+                AddressListError = "This email's links do not point at this service, so a test cannot be sent. " +
+                    "Check the service's link address setting."
+            };
+        }
+
+        var outcomes = await _batchRunner.RunAsync(
+            recipients.Addresses, sender.UserId,
+            (address, ct) => SendOneAsync(row, rendered, sender, address, ct), cancellationToken);
+
+        var results = outcomes
+            .Select(o => o.WasAttempted
+                ? o.Result!
+                : new TemplateTestRecipientResult(
+                    RecipientMask.Mask(o.Address), TemplateTestSendStatus.RateLimited,
+                    o.Refusal!.Limit, o.Refusal.LimitValue, null))
+            .ToList();
+
+        return new TemplateTestSendBatchResult { Status = TemplateTestSendStatus.Sent, Results = results };
+    }
+
+    private async Task<TemplateTestRecipientResult> SendOneAsync(
+        EmailTemplateVersion row, RenderedTemplate rendered, TemplateTestSender sender, string normalisedAddress,
+        CancellationToken cancellationToken)
+    {
+        var masked = RecipientMask.Mask(normalisedAddress);
+        var hash = await _hasher.HashAsync(normalisedAddress, cancellationToken);
+
+        var state = await _runtime.GetStateAsync(cancellationToken);
+        var label = state.IsLive ? state.ServiceLabel : null;
+        var composed = TestEmailComposer.Compose(
+            rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime, label);
+
+        var outcome = await _mailer.SendRenderedAsync(
+            normalisedAddress, composed.Subject, composed.Body, unsubscribeUrl: null, ClientReference, cancellationToken);
+
+        TemplateTestSendStatus status;
+        NotifyMockReason? mockReason = null;
+        if (outcome.Mocked && outcome.Succeeded)
+        {
+            status = TemplateTestSendStatus.Logged;
+            mockReason = outcome.MockReason;
+        }
+        else if (outcome.Succeeded)
+        {
+            status = TemplateTestSendStatus.Sent;
+        }
+        else if (outcome.Error is not null &&
+                 (outcome.Error.Contains("trial mode", StringComparison.OrdinalIgnoreCase) ||
+                  outcome.Error.Contains("team-only", StringComparison.OrdinalIgnoreCase)))
+        {
+            status = TemplateTestSendStatus.NotOnGuestList;
+        }
+        else
+        {
+            status = TemplateTestSendStatus.SendFailed;
+        }
+
+        await AuditAsync(row, sender, isSelf: false, hash, masked, status, cancellationToken);
+
+        return new TemplateTestRecipientResult(masked, status, null, null, mockReason);
+    }
 
     public async Task<IReadOnlyList<TemplateTestSendRecord>> RecentAsync(
         Guid templateId, int take = 50, CancellationToken cancellationToken = default)

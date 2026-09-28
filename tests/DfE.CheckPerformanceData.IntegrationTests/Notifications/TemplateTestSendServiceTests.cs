@@ -266,15 +266,126 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
     // ── Typed address ───────────────────────────────────────────────────────
 
     [Fact]
-    public async Task SendToAddress_InvalidAddress_ReturnsInvalidAddress_SendsNothing_ConsumesNoSlot()
+    public async Task SendToAddresses_InvalidAddress_ReturnsInvalidAddress_SendsNothing_ConsumesNoSlot()
     {
         await using var ctx = _fixture.CreateContext();
         var sut = Sut(ctx);
 
-        var result = await sut.SendToAddressAsync(_templateId, 2, Sender(), "not-an-address");
+        var result = await sut.SendToAddressesAsync(_templateId, 2, Sender(), "not-an-address");
 
         Assert.Equal(TemplateTestSendStatus.InvalidAddress, result.Status);
         await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_Blank_ReturnsInvalidAddress_WithEnterAtLeastOneAddress()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var result = await Sut(ctx).SendToAddressesAsync(_templateId, 2, Sender(), "   ");
+
+        Assert.Equal(TemplateTestSendStatus.InvalidAddress, result.Status);
+        Assert.Equal("Enter at least one email address", result.AddressListError);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_TooMany_ReturnsInvalidAddress_UsingTheConfiguredCap()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var abuse = new NotificationAbuseSettings { TestSendMaxRecipients = 2 };
+        var raw = "a@example.com,b@example.com,c@example.com";
+
+        var result = await Sut(ctx, abuse: abuse).SendToAddressesAsync(_templateId, 2, Sender(), raw);
+
+        Assert.Equal(TemplateTestSendStatus.InvalidAddress, result.Status);
+        Assert.Equal("Enter no more than 2 email addresses", result.AddressListError);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_MultipleAddresses_SendsEachOne_AndReturnsOneRowPerAddress()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var result = await sut.SendToAddressesAsync(_templateId, 2, Sender(), "one@example.com,two@example.com,three@example.com");
+
+        Assert.Equal(TemplateTestSendStatus.Sent, result.Status);
+        Assert.Equal(3, result.Results.Count);
+        Assert.All(result.Results, r => Assert.Equal(TemplateTestSendStatus.Sent, r.Status));
+        await _mailer.Received(3).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendToAddresses_DuplicateAddress_IsSentOnlyOnce()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var result = await sut.SendToAddressesAsync(_templateId, 2, Sender(), "Same@Example.com, same@example.com");
+
+        Assert.Single(result.Results);
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendToAddresses_AddressLimitRefusesOnlyThatAddress_TheRestStillSend()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var abuse = new NotificationAbuseSettings
+        {
+            TestSendsPerUserPerWindow = 1000, TestSendsPerUserPerDay = 1000, TestSendsPerAddressPerDay = 1
+        };
+        var sut = Sut(ctx, abuse: abuse);
+        var sender = Sender();
+
+        // Exhaust the per-address limit for "blocked@example.com" first.
+        await sut.SendToAddressesAsync(_templateId, 2, sender, "blocked@example.com");
+
+        var result = await sut.SendToAddressesAsync(
+            _templateId, 2, sender, "blocked@example.com,fine@example.com");
+
+        Assert.Equal(2, result.Results.Count);
+        Assert.Equal(TemplateTestSendStatus.RateLimited, result.Results[0].Status);
+        Assert.Equal(TemplateTestLimit.Address, result.Results[0].Limit);
+        Assert.Equal(TemplateTestSendStatus.Sent, result.Results[1].Status);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_UserHourLimitRefusesEveryRemainingAddress_WithoutSendingThem()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var abuse = new NotificationAbuseSettings
+        {
+            TestSendsPerUserPerWindow = 2, TestSendsPerUserPerDay = 1000, TestSendsPerAddressPerDay = 1000
+        };
+        var sut = Sut(ctx, abuse: abuse);
+
+        var result = await sut.SendToAddressesAsync(
+            _templateId, 2, Sender(), "a@example.com,b@example.com,c@example.com");
+
+        Assert.Equal(3, result.Results.Count);
+        Assert.Equal(TemplateTestSendStatus.Sent, result.Results[0].Status);
+        Assert.Equal(TemplateTestSendStatus.Sent, result.Results[1].Status);
+        Assert.Equal(TemplateTestSendStatus.RateLimited, result.Results[2].Status);
+        Assert.Equal(TemplateTestLimit.UserHour, result.Results[2].Limit);
+        await _mailer.Received(2).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendToAddresses_EachAcceptedAddress_WritesItsOwnAuditRow()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sender = Sender();
+        var sut = Sut(ctx);
+
+        await sut.SendToAddressesAsync(_templateId, 2, sender, "row-one@example.com,row-two@example.com");
+
+        await using var readCtx = _fixture.CreateContext();
+        var count = await readCtx.AuditEntries.CountAsync(a =>
+            a.EntityType == "EmailTemplateTest" && a.EntityId == _draftVersionRowId.ToString() && a.UserId == sender.UserId);
+        Assert.Equal(2, count);
     }
 
     // ── Link guard runs before the limits ───────────────────────────────
@@ -366,14 +477,14 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         var senderB = Sender();
 
         for (var i = 0; i < 3; i++)
-            Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToAddressAsync(_templateId, 2, senderA, "Target@Example.com")).Status);
-        Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToAddressAsync(_templateId, 2, senderB, "target@example.com")).Status);
-        Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToAddressAsync(_templateId, 2, senderB, "target@example.com")).Status);
+            Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToAddressesAsync(_templateId, 2, senderA, "Target@Example.com")).Results[0].Status);
+        Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToAddressesAsync(_templateId, 2, senderB, "target@example.com")).Results[0].Status);
+        Assert.Equal(TemplateTestSendStatus.Sent, (await sut.SendToAddressesAsync(_templateId, 2, senderB, "target@example.com")).Results[0].Status);
 
-        var sixth = await sut.SendToAddressAsync(_templateId, 2, senderB, "target@example.com");
-        Assert.Equal(TemplateTestSendStatus.RateLimited, sixth.Status);
-        Assert.Equal(TemplateTestLimit.Address, sixth.Limit);
-        Assert.Equal(5, sixth.LimitValue);
+        var sixth = await sut.SendToAddressesAsync(_templateId, 2, senderB, "target@example.com");
+        Assert.Equal(TemplateTestSendStatus.RateLimited, sixth.Results[0].Status);
+        Assert.Equal(TemplateTestLimit.Address, sixth.Results[0].Limit);
+        Assert.Equal(5, sixth.Results[0].LimitValue);
     }
 
     [Fact]
@@ -460,7 +571,7 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         var sut = Sut(ctx);
         var sender = Sender();
 
-        await sut.SendToAddressAsync(_templateId, 2, sender, "Target.Person@Example.com");
+        await sut.SendToAddressesAsync(_templateId, 2, sender, "Target.Person@Example.com");
 
         await using var readCtx = _fixture.CreateContext();
         var row = await readCtx.AuditEntries.SingleAsync(a =>
@@ -558,7 +669,7 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
     public async Task RateLimitKeys_NeverContainTheAddress()
     {
         await using var ctx = _fixture.CreateContext();
-        await Sut(ctx).SendToAddressAsync(_templateId, 2, Sender(), "target@example.com");
+        await Sut(ctx).SendToAddressesAsync(_templateId, 2, Sender(), "target@example.com");
 
         await using var readCtx = _fixture.CreateContext();
         var plainSha256Key = Convert.ToHexString(

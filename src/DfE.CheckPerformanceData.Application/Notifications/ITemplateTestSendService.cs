@@ -39,6 +39,25 @@ public sealed record TemplateTestSendRecord(
     DateTime SentAtUtc, string SentBy, int VersionNumber, string RecipientKind,
     string MaskedRecipient, string Fingerprint, string Outcome);
 
+/// <summary>One address's outcome from a multi-address template test send — either attempted
+/// (Status carries what happened) or refused by a rate limit (Limit/LimitValue say which).</summary>
+public sealed record TemplateTestRecipientResult(
+    string MaskedRecipient, TemplateTestSendStatus Status, TemplateTestLimit? Limit, int? LimitValue,
+    NotifyMockReason? MockReason);
+
+/// <summary>
+/// The result of SendToAddressesAsync. Status carries a whole-batch failure (no such version, no
+/// identity, or the address list itself was invalid/empty/too long, in which case
+/// AddressListError has the message) — TemplateTestSendStatus.Sent means the batch ran and
+/// Results holds one entry per address.
+/// </summary>
+public sealed record TemplateTestSendBatchResult
+{
+    public required TemplateTestSendStatus Status { get; init; }
+    public string? AddressListError { get; init; }
+    public IReadOnlyList<TemplateTestRecipientResult> Results { get; init; } = [];
+}
+
 /// <summary>What the test-send page needs to render its GET.</summary>
 public sealed record TemplateTestSendContext(
     Guid TemplateId, string TemplateKey, string TemplateName, int VersionNumber, bool IsPublished,
@@ -58,8 +77,8 @@ public interface ITemplateTestSendService
     Task<TemplateTestSendResult> SendToSelfAsync(
         Guid templateId, int versionId, TemplateTestSender sender, CancellationToken cancellationToken = default);
 
-    Task<TemplateTestSendResult> SendToAddressAsync(
-        Guid templateId, int versionId, TemplateTestSender sender, string? address,
+    Task<TemplateTestSendBatchResult> SendToAddressesAsync(
+        Guid templateId, int versionId, TemplateTestSender sender, string? raw,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<TemplateTestSendRecord>> RecentAsync(

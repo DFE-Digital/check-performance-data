@@ -143,17 +143,7 @@ public sealed class NotifyTestEmailController(
                 TestEmailStatus.NotOnGuestList => "Not sent: this address is not on the team or guest list",
                 _ => "Not sent: GOV.UK Notify rejected it"
             }
-            : outcome.Refusal!.Limit switch
-            {
-                TemplateTestLimit.Address =>
-                    $"Not sent: this address has had {outcome.Refusal.LimitValue} test emails in 24 hours",
-                TemplateTestLimit.UserHour =>
-                    $"Not sent: you have sent {outcome.Refusal.LimitValue} test emails in the last hour",
-                TemplateTestLimit.UserDay =>
-                    $"Not sent: you have sent {outcome.Refusal.LimitValue} test emails in 24 hours",
-                _ =>
-                    $"Not sent: this environment has sent {outcome.Refusal.LimitValue} test emails in 24 hours"
-            };
+            : TestSendRateLimitSentence.For(outcome.Refusal!);
 
         return new NotifyTestEmailRow { MaskedAddress = masked, Result = result };
     }

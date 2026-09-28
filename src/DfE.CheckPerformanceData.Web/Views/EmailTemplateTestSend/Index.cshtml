@@ -2,7 +2,7 @@
 @using DfE.CheckPerformanceData.Web.ViewComponents
 @model TemplateTestSendViewModel
 @{
-    ViewData["Title"] = Model.AddressError is not null || Model.SelfError is not null
+    ViewData["Title"] = Model.AddressesError is not null || Model.SelfError is not null
         ? "Error: Send a test email"
         : "Send a test email";
 }
@@ -32,7 +32,7 @@
     }
 }
 
-@if (Model.AddressError is not null || Model.SelfError is not null)
+@if (Model.AddressesError is not null || Model.SelfError is not null)
 {
     <div class="govuk-error-summary" data-module="govuk-error-summary">
         <div role="alert">
@@ -43,12 +43,31 @@
                     {
                         <li><a href="#send-to-me">@Model.SelfError</a></li>
                     }
-                    @if (Model.AddressError is not null)
+                    @if (Model.AddressesError is not null)
                     {
-                        <li><a href="#test-address">@Model.AddressError</a></li>
+                        <li><a href="#test-addresses">@Model.AddressesError</a></li>
                     }
                 </ul>
             </div>
+        </div>
+    </div>
+}
+
+@if (Model.AddressesBannerHeading is not null)
+{
+    <div class="govuk-notification-banner @(Model.AddressesBannerIsSuccess ? "govuk-notification-banner--success" : "")" role="@(Model.AddressesBannerIsSuccess ? "alert" : "region")"
+         aria-labelledby="test-addresses-banner-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="test-addresses-banner-title">
+                @(Model.AddressesBannerIsSuccess ? "Success" : "Important")
+            </h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@Model.AddressesBannerHeading</p>
+            @if (Model.AddressesBannerBody is not null)
+            {
+                <p class="govuk-body">@Model.AddressesBannerBody</p>
+            }
         </div>
     </div>
 }
@@ -122,29 +141,49 @@
 
 @if (Model.CanSendToAddress)
 {
-    <h2 class="govuk-heading-m">Send to another address</h2>
-    <form method="post" action="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/test/address">
+    <h2 class="govuk-heading-m">Send to email addresses</h2>
+    <form method="post" action="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/test/addresses">
         @Html.AntiForgeryToken()
-        <div class="govuk-form-group @(Model.AddressError is not null ? "govuk-form-group--error" : "")">
-            <label class="govuk-label" for="test-address">Email address</label>
-            <div id="test-address-hint" class="govuk-hint">
-                Use this to check how the email looks in other inboxes, such as Outlook, Gmail or Hotmail.
+        <div class="govuk-form-group @(Model.AddressesError is not null ? "govuk-form-group--error" : "")">
+            <label class="govuk-label" for="test-addresses">Email addresses</label>
+            <div id="test-addresses-hint" class="govuk-hint">
+                Enter up to 10 email addresses, separated by commas.
             </div>
-            @if (Model.AddressError is not null)
+            @if (Model.AddressesError is not null)
             {
-                <p id="test-address-error" class="govuk-error-message">
-                    <span class="govuk-visually-hidden">Error:</span> @Model.AddressError
+                <p id="test-addresses-error" class="govuk-error-message">
+                    <span class="govuk-visually-hidden">Error:</span> @Model.AddressesError
                 </p>
             }
-            <input class="govuk-input govuk-!-width-two-thirds" id="test-address" name="address" type="email"
-                   spellcheck="false" autocomplete="off"
-                   aria-describedby="test-address-hint@(Model.AddressError is not null ? " test-address-error" : "")"
-                   value="@Model.Address" />
+            <textarea class="govuk-textarea @(Model.AddressesError is not null ? "govuk-textarea--error" : "")" id="test-addresses" name="addresses" rows="2"
+                      aria-describedby="test-addresses-hint@(Model.AddressesError is not null ? " test-addresses-error" : "")">@Model.Addresses</textarea>
         </div>
         <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button" data-prevent-double-click="true">
-            Send a test to this address
+            Send a test to these addresses
         </button>
     </form>
+
+    @if (Model.AddressesResults.Count > 0)
+    {
+        <table class="govuk-table">
+            <caption class="govuk-table__caption govuk-table__caption--s">What happened</caption>
+            <thead class="govuk-table__head">
+                <tr class="govuk-table__row">
+                    <th scope="col" class="govuk-table__header">Email address</th>
+                    <th scope="col" class="govuk-table__header">Result</th>
+                </tr>
+            </thead>
+            <tbody class="govuk-table__body">
+                @foreach (var row in Model.AddressesResults)
+                {
+                    <tr class="govuk-table__row">
+                        <td class="govuk-table__cell">@row.MaskedAddress</td>
+                        <td class="govuk-table__cell">@row.Result</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
 }
 
 <h2 class="govuk-heading-m">Recent test sends</h2>

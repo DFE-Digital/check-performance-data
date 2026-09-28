@@ -2,9 +2,11 @@ using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Models.EmailTemplates;
+using DfE.CheckPerformanceData.Web.Models.NotifyTestEmail;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
@@ -40,22 +42,32 @@ public sealed class EmailTemplateTestSendController(
         return await AfterSendAsync(id, version, result, address: null, cancellationToken);
     }
 
-    [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/test/address")]
+    [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/test/addresses")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplateTestSend)]
-    public async Task<IActionResult> SendToAddress(Guid id, int version, string? address, CancellationToken cancellationToken)
+    public async Task<IActionResult> SendToAddresses(Guid id, int version, string? addresses, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(address))
+        var batch = await testSends.SendToAddressesAsync(id, version, CurrentSender(), addresses, cancellationToken);
+
+        if (batch.Status == TemplateTestSendStatus.NoSuchVersion) return NotFound();
+
+        if (batch.Status == TemplateTestSendStatus.InvalidAddress || batch.Status == TemplateTestSendStatus.LinkRejected)
         {
             var context = await testSends.GetContextAsync(id, version, cancellationToken);
             if (context is null) return NotFound();
 
-            var blank = TemplateTestSendMessages.EnterAnAddress("test-address");
-            return View("Index", await BuildViewModelAsync(context, cancellationToken, address, blank.Message));
+            return View("Index", await BuildViewModelAsync(
+                context, cancellationToken, addresses, batch.AddressListError));
         }
 
-        var result = await testSends.SendToAddressAsync(id, version, CurrentSender(), address, cancellationToken);
-        return await AfterSendAsync(id, version, result, address, cancellationToken);
+        // batch.Status == Sent: the batch ran — Results holds one row per address. Rendered inline
+        // rather than via TempData + redirect, because a results table is too much to carry across
+        // a redirect and the admin test-email form uses the same non-redirecting convention.
+        var sentContext = await testSends.GetContextAsync(id, version, cancellationToken);
+        if (sentContext is null) return NotFound();
+
+        return View("Index", await BuildViewModelAsync(
+            sentContext, cancellationToken, addressesResults: batch.Results));
     }
 
     // ── Internals ───────────────────────────────────────────────────────────
@@ -104,11 +116,45 @@ public sealed class EmailTemplateTestSendController(
 
     private async Task<TemplateTestSendViewModel> BuildViewModelAsync(
         TemplateTestSendContext context, CancellationToken cancellationToken,
-        string? address = null, string? addressError = null, string? selfError = null)
+        string? addresses = null, string? addressesError = null, string? selfError = null,
+        IReadOnlyList<TemplateTestRecipientResult>? addressesResults = null)
     {
         var canSendToAddress = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTemplateTestSend);
         var recent = await testSends.RecentAsync(context.TemplateId, cancellationToken: cancellationToken);
         var notifyState = await notifyRuntime.GetStateAsync(cancellationToken);
+
+        var rows = addressesResults?.Select(r => new NotifyTestEmailRow
+        {
+            MaskedAddress = r.MaskedRecipient,
+            Result = ResultText(r)
+        }).ToList() ?? [];
+
+        string? addressesBannerHeading = null;
+        string? addressesBannerBody = null;
+        var addressesBannerIsSuccess = false;
+        if (addressesResults is { Count: > 0 })
+        {
+            var total = addressesResults.Count;
+            var sentCount = addressesResults.Count(r => r.Status == TemplateTestSendStatus.Sent);
+            var loggedCount = addressesResults.Count(r => r.Status == TemplateTestSendStatus.Logged);
+
+            if (sentCount == total)
+            {
+                addressesBannerHeading = "Test email sent";
+                addressesBannerBody = $"Sent to {total} address{(total == 1 ? "" : "es")}.";
+                addressesBannerIsSuccess = true;
+            }
+            else if (loggedCount == total)
+            {
+                var reason = addressesResults[0].MockReason ?? NotifyMockReason.NoKey;
+                addressesBannerHeading = "Test email logged, not sent";
+                addressesBannerBody = $"{NotifyMockReasonSentence.For(reason)} The email was written to the application log instead.";
+            }
+            else
+            {
+                addressesBannerHeading = $"Test email sent to {sentCount} of {total} addresses";
+            }
+        }
 
         return new TemplateTestSendViewModel
         {
@@ -122,12 +168,26 @@ public sealed class EmailTemplateTestSendController(
             IsFakeNotify = !notifyState.IsLive,
             MarkdownWarnings = context.MarkdownWarnings,
             Recent = recent,
-            Address = address,
-            AddressError = addressError,
+            Addresses = addresses,
+            AddressesError = addressesError,
             SelfError = selfError,
+            AddressesResults = rows,
+            AddressesBannerHeading = addressesBannerHeading,
+            AddressesBannerBody = addressesBannerBody,
+            AddressesBannerIsSuccess = addressesBannerIsSuccess,
             BannerHeading = TempData[BannerHeadingKey] as string,
             BannerBody = TempData[BannerBodyKey] as string,
             BannerIsSuccess = TempData[BannerIsSuccessKey] is true
         };
     }
+
+    private static string ResultText(TemplateTestRecipientResult result) =>
+        result.Status switch
+        {
+            TemplateTestSendStatus.Sent => "Sent",
+            TemplateTestSendStatus.Logged => "Logged, not sent",
+            TemplateTestSendStatus.NotOnGuestList => "Not sent: this address is not on the team or guest list",
+            TemplateTestSendStatus.RateLimited => TestSendRateLimitSentence.For(result.Limit!.Value, result.LimitValue!.Value),
+            _ => "Not sent: GOV.UK Notify rejected it"
+        };
 }

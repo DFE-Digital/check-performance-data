@@ -18,7 +18,7 @@ public sealed class EmailTemplateTestSendViewSourceTests
     {
         var view = ReadView("Index.cshtml");
 
-        Assert.Contains("Model.AddressError is not null || Model.SelfError is not null", view);
+        Assert.Contains("Model.AddressesError is not null || Model.SelfError is not null", view);
     }
 
     [Fact]

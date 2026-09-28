@@ -75,9 +75,9 @@ public sealed class EmailTemplateTestSendControllerTests
     }
 
     [Fact]
-    public void SendToAddress_IsAlsoGatedByTestSendKey()
+    public void SendToAddresses_IsAlsoGatedByTestSendKey()
     {
-        var method = typeof(EmailTemplateTestSendController).GetMethod(nameof(EmailTemplateTestSendController.SendToAddress));
+        var method = typeof(EmailTemplateTestSendController).GetMethod(nameof(EmailTemplateTestSendController.SendToAddresses));
         var gate = method!.GetCustomAttribute<RequireAdminSectionAttribute>();
         Assert.NotNull(gate);
         Assert.Equal(AdminNavKeys.NotificationTemplateTestSend, gate!.SectionKey);
@@ -121,7 +121,7 @@ public sealed class EmailTemplateTestSendControllerTests
         Assert.Null(classContext.Result);
 
         var addressGate = typeof(EmailTemplateTestSendController)
-            .GetMethod(nameof(EmailTemplateTestSendController.SendToAddress))!.GetCustomAttribute<RequireAdminSectionAttribute>()!;
+            .GetMethod(nameof(EmailTemplateTestSendController.SendToAddresses))!.GetCustomAttribute<RequireAdminSectionAttribute>()!;
         var addressContext = new AuthorizationFilterContext(actionContext, []);
         await addressGate.OnAuthorizationAsync(addressContext);
         Assert.IsType<NotFoundResult>(addressContext.Result);
@@ -222,81 +222,157 @@ public sealed class EmailTemplateTestSendControllerTests
         Assert.IsType<NotFoundResult>(result);
     }
 
-    // ── Send to address ─────────────────────────────────────────────────────
+    // ── Send to addresses ────────────────────────────────────────────────────
 
     [Fact]
-    public async Task SendToAddress_Invalid_ReRendersWithFieldError_AndKeepsTheAddress()
+    public async Task SendToAddresses_InvalidList_ReRendersWithFieldError_AndKeepsTheTypedList()
     {
-        _testSends.SendToAddressAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "not-an-address", Arg.Any<CancellationToken>())
-            .Returns(new TemplateTestSendResult { Status = TemplateTestSendStatus.InvalidAddress });
-
-        var result = await Sut().SendToAddress(_templateId, 2, "not-an-address", CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Equal("not-an-address", model.Address);
-        Assert.Contains("name@example.com", model.AddressError);
-    }
-
-    [Fact]
-    public async Task SendToAddress_Blank_ReRendersWithEnterAnEmailAddress()
-    {
-        var result = await Sut().SendToAddress(_templateId, 2, "   ", CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Equal("Enter an email address", model.AddressError);
-        await _testSends.DidNotReceiveWithAnyArgs().SendToAddressAsync(default, default, default!, default, default);
-    }
-
-    [Fact]
-    public async Task SendToAddress_RateLimited_ReRendersWithLimitAndResetTime()
-    {
-        _testSends.SendToAddressAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "uat-target@example.com", Arg.Any<CancellationToken>())
-            .Returns(new TemplateTestSendResult
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "not-an-address", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
             {
-                Status = TemplateTestSendStatus.RateLimited, Limit = TemplateTestLimit.Address, LimitValue = 5,
-                ResetsAtUtc = DateTime.UtcNow.AddHours(20)
+                Status = TemplateTestSendStatus.InvalidAddress,
+                AddressListError = "Enter email addresses in the correct format, like name@example.com. Check: not-an-address"
             });
 
-        var result = await Sut().SendToAddress(_templateId, 2, "uat-target@example.com", CancellationToken.None);
+        var result = await Sut().SendToAddresses(_templateId, 2, "not-an-address", CancellationToken.None);
 
         var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Contains("5 test emails", model.AddressError);
-        Assert.Equal("uat-target@example.com", model.Address);
-    }
-
-
-    [Fact]
-    public async Task SendToAddress_NotOnGuestList_Message()
-    {
-        _testSends.SendToAddressAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "target@example.com", Arg.Any<CancellationToken>())
-            .Returns(new TemplateTestSendResult { Status = TemplateTestSendStatus.NotOnGuestList });
-
-        var result = await Sut().SendToAddress(_templateId, 2, "target@example.com", CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Contains("trial mode", model.AddressError, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("not-an-address", model.Addresses);
+        Assert.Contains("name@example.com", model.AddressesError);
     }
 
     [Fact]
-    public async Task SendToAddress_SendFailed_Message()
+    public async Task SendToAddresses_Blank_ReRendersWithEnterAtLeastOneAddress()
     {
-        _testSends.SendToAddressAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "target@example.com", Arg.Any<CancellationToken>())
-            .Returns(new TemplateTestSendResult { Status = TemplateTestSendStatus.SendFailed });
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "   ", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.InvalidAddress,
+                AddressListError = "Enter at least one email address"
+            });
 
-        var result = await Sut().SendToAddress(_templateId, 2, "target@example.com", CancellationToken.None);
+        var result = await Sut().SendToAddresses(_templateId, 2, "   ", CancellationToken.None);
 
         var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Contains("try again later", model.AddressError, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Enter at least one email address", model.AddressesError);
     }
 
     [Fact]
-    public async Task SendToAddress_Sent_TempDataNeverHoldsTheTypedAddress()
+    public async Task SendToAddresses_UnknownVersion_Returns404()
     {
-        _testSends.SendToAddressAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "someone@example.com", Arg.Any<CancellationToken>())
-            .Returns(new TemplateTestSendResult { Status = TemplateTestSendStatus.Sent, MaskedRecipient = "s•••@e•••.com" });
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "a@example.com", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult { Status = TemplateTestSendStatus.NoSuchVersion });
+
+        var result = await Sut().SendToAddresses(_templateId, 2, "a@example.com", CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_LinkRejected_ReRendersWithFieldError()
+    {
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "a@example.com", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.LinkRejected,
+                AddressListError = "This email's links do not point at this service, so a test cannot be sent."
+            });
+
+        var result = await Sut().SendToAddresses(_templateId, 2, "a@example.com", CancellationToken.None);
+
+        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Contains("links do not point at this service", model.AddressesError);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_AllSent_ResultsTableAndSuccessBanner()
+    {
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "a@example.com,b@example.com", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.Sent,
+                Results =
+                [
+                    new TemplateTestRecipientResult("a•••@e•••.com", TemplateTestSendStatus.Sent, null, null, null),
+                    new TemplateTestRecipientResult("b•••@e•••.com", TemplateTestSendStatus.Sent, null, null, null)
+                ]
+            });
+
+        var result = await Sut().SendToAddresses(_templateId, 2, "a@example.com,b@example.com", CancellationToken.None);
+
+        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("Test email sent", model.AddressesBannerHeading);
+        Assert.Equal("Sent to 2 addresses.", model.AddressesBannerBody);
+        Assert.True(model.AddressesBannerIsSuccess);
+        Assert.Equal(2, model.AddressesResults.Count);
+        Assert.All(model.AddressesResults, r => Assert.Equal("Sent", r.Result));
+    }
+
+    [Fact]
+    public async Task SendToAddresses_RateLimitedRow_ShowsTheLimitSentence()
+    {
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "a@example.com", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.Sent,
+                Results = [new TemplateTestRecipientResult("a•••@e•••.com", TemplateTestSendStatus.RateLimited, TemplateTestLimit.Address, 5, null)]
+            });
+
+        var result = await Sut().SendToAddresses(_templateId, 2, "a@example.com", CancellationToken.None);
+
+        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("Not sent: this address has had 5 test emails in 24 hours", model.AddressesResults[0].Result);
+        Assert.Equal("Test email sent to 0 of 1 addresses", model.AddressesBannerHeading);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_NotOnGuestList_ResultRow()
+    {
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "target@example.com", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.Sent,
+                Results = [new TemplateTestRecipientResult("t•••@e•••.com", TemplateTestSendStatus.NotOnGuestList, null, null, null)]
+            });
+
+        var result = await Sut().SendToAddresses(_templateId, 2, "target@example.com", CancellationToken.None);
+
+        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("Not sent: this address is not on the team or guest list", model.AddressesResults[0].Result);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_Logged_MockedBannerNamesTheReason()
+    {
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "target@example.com", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.Sent,
+                Results = [new TemplateTestRecipientResult("t•••@e•••.com", TemplateTestSendStatus.Logged, null, null, NotifyMockReason.SendingOff)]
+            });
+
+        var result = await Sut().SendToAddresses(_templateId, 2, "target@example.com", CancellationToken.None);
+
+        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("Test email logged, not sent", model.AddressesBannerHeading);
+        Assert.Equal(
+            "Email sending is turned off. The email was written to the application log instead.",
+            model.AddressesBannerBody);
+        Assert.Equal("Logged, not sent", model.AddressesResults[0].Result);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_Sent_TempDataNeverHoldsTheTypedAddress()
+    {
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "someone@example.com", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.Sent,
+                Results = [new TemplateTestRecipientResult("s•••@e•••.com", TemplateTestSendStatus.Sent, null, null, null)]
+            });
 
         var sut = Sut();
-        await sut.SendToAddress(_templateId, 2, "someone@example.com", CancellationToken.None);
+        await sut.SendToAddresses(_templateId, 2, "someone@example.com", CancellationToken.None);
 
         foreach (var value in sut.TempData.Values)
         {

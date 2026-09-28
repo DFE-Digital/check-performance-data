@@ -73,8 +73,12 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     }
 
     // A minimal container holding exactly what the job resolves, so the drain is exercised through
-    // its real entry point rather than by calling its internals.
-    private ServiceProvider BuildServices(string? linkBaseUrl = null, int? sendsPerMinute = null)
+    // its real entry point rather than by calling its internals. The migration seeds sending off
+    // and the integration database is shared, so INotifyRuntime is substituted defaulting to Live
+    // — every existing drain test keeps draining without touching the shared settings row; only
+    // the sending-off tests below override it.
+    private ServiceProvider BuildServices(
+        string? linkBaseUrl = null, int? sendsPerMinute = null, NotifyMode mode = NotifyMode.Live)
     {
         var services = new ServiceCollection();
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
@@ -95,6 +99,26 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         services.AddSingleton<ISettingService>(
             new StubSettingService(SettingKeys.NotificationsSendsPerMinute, sendsPerMinute ?? 600));
         services.AddSingleton<ILogger<NotificationOutboxJob>>(_ => NullLogger<NotificationOutboxJob>.Instance);
+
+        var runtime = Substitute.For<INotifyRuntime>();
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: mode,
+            KeySource: mode == NotifyMode.Live ? ValueSource.Configuration : ValueSource.None,
+            KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: mode != NotifyMode.SendingOff,
+            ServiceLabel: mode == NotifyMode.Live ? "Test service" : NotifyRuntimeState.UnlabelledNotSendingLabel,
+            ConfiguredValueWarnings: [],
+            DirectSends: mode == NotifyMode.Live ? DirectSendBehaviour.Send : DirectSendBehaviour.Mock,
+            Outbox: mode switch
+            {
+                NotifyMode.Live => OutboxBehaviour.Send,
+                NotifyMode.NoKey => OutboxBehaviour.Simulate,
+                _ => OutboxBehaviour.Hold
+            }));
+        services.AddSingleton(runtime);
+
         return services.BuildServiceProvider();
     }
 
@@ -151,6 +175,151 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.Equal(2, await verify.NotificationSendRecipients
             .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent"));
         Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task Live_MarksRowsNotMocked()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices(mode: NotifyMode.Live);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.False(row.Mocked);
+    }
+
+    [Fact]
+    public async Task NoKeyOnUseFakeHost_SimulatesAndMarksRowsMocked()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        // The mailer is a substitute standing in for INotificationMailer, not the real one — it
+        // has no INotifyRuntime of its own to consult, so the mocked-ness it reports has to be
+        // stubbed explicitly here, matching what the real mailer would report on a NoKey channel.
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome
+            {
+                Succeeded = true, MessageId = "notify-fake-1", Mocked = true, MockReason = NotifyMockReason.NoKey
+            });
+        await using var services = BuildServices(mode: NotifyMode.NoKey);
+
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(1, processed);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.True(row.Mocked);
+    }
+
+    [Fact]
+    public async Task NoKeyOnRealHost_Holds()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        // KeyUnreadable is one of the Hold-outbox modes on any host, UseFake or not — same as
+        // NoKey on a real (non-UseFake) host, which BuildServices has no separate mode value for
+        // since the outbox behaviour is identical: held.
+        await using var services = BuildServices(mode: NotifyMode.KeyUnreadable);
+
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(0, processed);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Pending", row.Status);
+    }
+
+    [Fact]
+    public async Task SendingOff_ClaimsNothing_RowsStayPending()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+        await using var services = BuildServices(mode: NotifyMode.SendingOff);
+
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(0, processed);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(2, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Pending"));
+    }
+
+    [Fact]
+    public async Task SendingOff_StillSettlesStoppedSends()
+    {
+        // A row stranded Pending on an already-cancelled send (the race SettleAsync's own comment
+        // describes: a re-queue landing just before the stop's lock) must still be caught even
+        // while sending is off — otherwise it would say "waiting" forever, since the claim
+        // excludes cancelled sends outright and the outbox is held besides.
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using (var cancelCtx = fixture.CreateContext())
+        {
+            await new NotificationOutbox(cancelCtx).CancelAsync(sendId, "admin", CancellationToken.None);
+        }
+        await using (var strandCtx = fixture.CreateContext())
+        {
+            await strandCtx.NotificationSendRecipients
+                .Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, "Pending"));
+        }
+
+        await using var services = BuildServices(mode: NotifyMode.SendingOff);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("SendCancelled", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task SendingTurnedOn_HeldRowsDrain()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+
+        await using (var held = BuildServices(mode: NotifyMode.SendingOff))
+        {
+            Assert.Equal(0, await NotificationOutboxJob.RunOnceAsync(held, CancellationToken.None));
+        }
+
+        await using var resumed = BuildServices(mode: NotifyMode.Live);
+        var processed = await NotificationOutboxJob.RunOnceAsync(resumed, CancellationToken.None);
+
+        Assert.Equal(2, processed);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(2, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent"));
+    }
+
+    [Fact]
+    public async Task SendingTurnedOffBetweenPasses_NextPassClaimsNothing()
+    {
+        await SeedSendAsync(watchers: 2);
+
+        await using (var live = BuildServices(mode: NotifyMode.Live))
+        {
+            // Drains fully — nothing left for the next pass to claim regardless of mode, so this
+            // proves the held-count assertion below is really about the switch, not leftovers.
+            await NotificationOutboxJob.RunOnceAsync(live, CancellationToken.None);
+        }
+
+        // watchers: 0 — the page's two watchers from above are still subscribed (PageSubscriptions
+        // accumulate; nothing here removes them), so a second page-change re-notifies exactly
+        // those two rather than a new, larger audience.
+        var secondSendId = await SeedSendAsync(watchers: 0);
+        await using var offAfter = BuildServices(mode: NotifyMode.SendingOff);
+        var processed = await NotificationOutboxJob.RunOnceAsync(offAfter, CancellationToken.None);
+
+        Assert.Equal(0, processed);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(2, await verify.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSendId == secondSendId && r.Status == "Pending"));
     }
 
     [Fact]
@@ -350,6 +519,15 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             services.AddSingleton<ISettingService>(
                 new StubSettingService(SettingKeys.NotificationsSendsPerMinute, 100_000));
             services.AddSingleton<ILogger<NotificationOutboxJob>>(_ => NullLogger<NotificationOutboxJob>.Instance);
+
+            var runtime = Substitute.For<INotifyRuntime>();
+            runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+                Mode: NotifyMode.Live, KeySource: ValueSource.Configuration, KeyName: null, KeyLast4: null,
+                TemplateId: null, TemplateIdSource: ValueSource.None, ReplyToId: null, ReplyToIdSource: ValueSource.None,
+                SendingEnabled: true, ServiceLabel: "Test service", ConfiguredValueWarnings: [],
+                DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
+            services.AddSingleton(runtime);
+
             return services.BuildServiceProvider();
         }
 

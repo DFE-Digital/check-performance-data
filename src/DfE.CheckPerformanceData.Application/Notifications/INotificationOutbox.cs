@@ -52,8 +52,10 @@ public interface INotificationOutbox
     Task<OutboxClaim> ClaimAsync(
         int batchSize, int sendsPerMinute, CancellationToken cancellationToken = default);
 
+    /// <param name="mocked">True when this send was logged by the console fake rather than
+    /// handed to GOV.UK Notify — a NoKey mode on a UseFake host simulating the outbox.</param>
     Task MarkSentAsync(
-        Guid recipientId, string notifyMessageId, CancellationToken cancellationToken = default);
+        Guid recipientId, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Records a failure. <paramref name="retryable"/> false parks the row as Failed rather than

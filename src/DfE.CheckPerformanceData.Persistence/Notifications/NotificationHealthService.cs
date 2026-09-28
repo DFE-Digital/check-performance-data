@@ -2,6 +2,7 @@ using System.Text.Json;
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -18,15 +19,18 @@ public sealed class NotificationHealthService : INotificationHealthService
     private readonly IPortalDbContext _dbContext;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<NotificationHealthService> _logger;
+    private readonly INotifyRuntime? _notifyRuntime;
 
     public NotificationHealthService(
         IPortalDbContext dbContext,
         TimeProvider? timeProvider = null,
-        ILogger<NotificationHealthService>? logger = null)
+        ILogger<NotificationHealthService>? logger = null,
+        INotifyRuntime? notifyRuntime = null)
     {
         _dbContext = dbContext;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger<NotificationHealthService>.Instance;
+        _notifyRuntime = notifyRuntime;
     }
 
     public async Task<NotificationHealthReport> GetReportAsync(CancellationToken ct = default)
@@ -39,10 +43,12 @@ public sealed class NotificationHealthService : INotificationHealthService
         var (sharedCount, sharedMasked) = await FindSharedAddressesAsync(ct);
         var (unconfirmedCount, oldestUnconfirmed) = await FindUnconfirmedSignupsAsync(now, ct);
         var stuckSends = await FindStuckSendsAsync(now, ct);
+        var sendingHeld = _notifyRuntime is not null
+            && (await _notifyRuntime.GetStateAsync(ct)).Outbox == OutboxBehaviour.Hold;
 
         return new NotificationHealthReport(
             widgets, templateDrafts, suppressed, sharedCount, sharedMasked,
-            unconfirmedCount, oldestUnconfirmed, stuckSends);
+            unconfirmedCount, oldestUnconfirmed, stuckSends, sendingHeld);
     }
 
     // Sign-up widgets pointing at a missing, blank or closed list.

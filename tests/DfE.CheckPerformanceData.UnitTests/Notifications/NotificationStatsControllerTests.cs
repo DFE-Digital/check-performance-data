@@ -70,7 +70,7 @@ public sealed class NotificationStatsControllerTests
         _stats.GetStaleWatchedPagesAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns((IReadOnlyList<StaleWatchedPageRow>)[]);
         _health.GetReportAsync(Arg.Any<CancellationToken>()).Returns(
-            new NotificationHealthReport([], [], 0, 0, [], 0, null, []));
+            new NotificationHealthReport([], [], 0, 0, [], 0, null, [], false));
         _rules.GetAllAsync(Arg.Any<CancellationToken>()).Returns((IReadOnlyList<NotificationRuleView>)[]);
     }
 

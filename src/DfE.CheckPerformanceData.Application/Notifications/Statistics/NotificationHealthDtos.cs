@@ -29,7 +29,10 @@ public sealed record NotificationHealthReport(
     IReadOnlyList<string> SharedAddressesMasked,
     int UnconfirmedSignups,
     DateTime? OldestUnconfirmedSignupUtc,
-    IReadOnlyList<StuckSendRow> StuckSends);
+    IReadOnlyList<StuckSendRow> StuckSends,
+    /// <summary>True while sending is off, or on with no usable key on a host that does not
+    /// simulate — the outbox is holding rows rather than draining them.</summary>
+    bool SendingHeld);
 
 public interface INotificationHealthService
 {

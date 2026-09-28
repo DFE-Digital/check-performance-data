@@ -75,6 +75,7 @@ internal sealed class NotificationSendRecipientConfiguration
             .HasColumnName("sent_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.ClaimedAtUtc)
             .HasColumnName("claimed_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.Mocked).HasColumnName("mocked").HasDefaultValue(false);
 
         builder.HasIndex(x => x.ClaimedAtUtc)
             .HasDatabaseName("ix_notification_send_recipients_claimed_at_utc");

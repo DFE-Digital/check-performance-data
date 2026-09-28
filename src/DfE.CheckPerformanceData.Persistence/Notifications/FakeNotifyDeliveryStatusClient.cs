@@ -37,8 +37,12 @@ public sealed class FakeNotifyDeliveryStatusClient : INotifyDeliveryStatusClient
         // confirmation or preview reference, or simply garbage) has nothing to page through.
         if (!Guid.TryParse(reference, out var sendId)) return new NotifyStatusPage([], false);
 
+        // Mocked rows only: a send whose rows are genuinely real never belongs in this simulator,
+        // and a mixed send (only possible if a key was added or removed on a UseFake host
+        // partway through it) must not have its real rows reported as delivered by a fake that
+        // never actually sent them — see RoutingNotifyDeliveryStatusClient.
         var rows = await _dbContext.NotificationSendRecipients
-            .Where(r => r.NotificationSendId == sendId && r.NotifyMessageId != null)
+            .Where(r => r.NotificationSendId == sendId && r.NotifyMessageId != null && r.Mocked)
             .Select(r => new { r.NotifyMessageId, r.SentAtUtc, Email = r.Subscriber.EmailNormalised })
             .ToListAsync(cancellationToken);
 

@@ -6,6 +6,7 @@ using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -26,8 +27,57 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
     public Task DisposeAsync() => Task.CompletedTask;
 
     private static NotificationHealthService Sut(
-        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now) =>
-        new(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now,
+        DfE.CheckPerformanceData.Application.Notify.INotifyRuntime? runtime = null) =>
+        new(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)), notifyRuntime: runtime);
+
+    [Fact]
+    public async Task SendingOff_FlagsHeld()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+
+        var runtime = NSubstitute.Substitute.For<DfE.CheckPerformanceData.Application.Notify.INotifyRuntime>();
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new DfE.CheckPerformanceData.Application.Notify.NotifyRuntimeState(
+            Mode: DfE.CheckPerformanceData.Application.Notify.NotifyMode.SendingOff,
+            KeySource: DfE.CheckPerformanceData.Application.Notify.ValueSource.None,
+            KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: DfE.CheckPerformanceData.Application.Notify.ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: DfE.CheckPerformanceData.Application.Notify.ValueSource.None,
+            SendingEnabled: false,
+            ServiceLabel: DfE.CheckPerformanceData.Application.Notify.NotifyRuntimeState.UnlabelledNotSendingLabel,
+            ConfiguredValueWarnings: [],
+            DirectSends: DfE.CheckPerformanceData.Application.Notify.DirectSendBehaviour.Mock,
+            Outbox: DfE.CheckPerformanceData.Application.Notify.OutboxBehaviour.Hold));
+
+        var report = await Sut(ctx, now, runtime).GetReportAsync();
+
+        Assert.True(report.SendingHeld);
+    }
+
+    [Fact]
+    public async Task Live_DoesNotFlagHeld()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+
+        var runtime = NSubstitute.Substitute.For<DfE.CheckPerformanceData.Application.Notify.INotifyRuntime>();
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new DfE.CheckPerformanceData.Application.Notify.NotifyRuntimeState(
+            Mode: DfE.CheckPerformanceData.Application.Notify.NotifyMode.Live,
+            KeySource: DfE.CheckPerformanceData.Application.Notify.ValueSource.Configuration,
+            KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: DfE.CheckPerformanceData.Application.Notify.ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: DfE.CheckPerformanceData.Application.Notify.ValueSource.None,
+            SendingEnabled: true,
+            ServiceLabel: "Test service",
+            ConfiguredValueWarnings: [],
+            DirectSends: DfE.CheckPerformanceData.Application.Notify.DirectSendBehaviour.Send,
+            Outbox: DfE.CheckPerformanceData.Application.Notify.OutboxBehaviour.Send));
+
+        var report = await Sut(ctx, now, runtime).GetReportAsync();
+
+        Assert.False(report.SendingHeld);
+    }
 
     [Fact]
     public async Task AWidgetPointingAtAMissingList_IsReportedWithItsPage()

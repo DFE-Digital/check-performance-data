@@ -80,10 +80,10 @@ public static class WorkerHostServiceCollectionExtensions
         // The delivery-status reader is worker-only (the web host never polls Notify), so it is
         // added here rather than by AddNotifyService. FakeNotifyDeliveryStatusClient is always
         // registered as a concrete type, database-backed and stateless, so
-        // ResolvedNotifyDeliveryStatusClient can fall back to it whenever no real key is
-        // currently effective — not only when this environment defaults to the fake.
+        // RoutingNotifyDeliveryStatusClient can route a send's mocked rows to it regardless of
+        // whether this environment defaults to the fake.
         services.AddScoped<FakeNotifyDeliveryStatusClient>();
-        services.AddScoped<INotifyDeliveryStatusClient, ResolvedNotifyDeliveryStatusClient>();
+        services.AddScoped<INotifyDeliveryStatusClient, RoutingNotifyDeliveryStatusClient>();
 
         // The notification module's own services. Registered explicitly for the same reason as the
         // analytics sinks above — the worker opts out of the shared persistence bundle, so anything

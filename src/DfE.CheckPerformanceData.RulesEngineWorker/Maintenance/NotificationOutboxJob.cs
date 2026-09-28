@@ -119,13 +119,24 @@ public sealed class NotificationOutboxJob : BackgroundService
         var pages = services.GetRequiredService<Application.PageTree.IPageNodeService>();
         var notifySettings = services.GetRequiredService<IOptions<NotifySettings>>();
         var settings = services.GetRequiredService<ISettingService>();
+        var notifyRuntime = services.GetRequiredService<INotifyRuntime>();
         var logger = services.GetRequiredService<ILogger<NotificationOutboxJob>>();
 
         // A stopped send must not be left with rows that still say "waiting", however they got
         // there — a dead worker's abandoned row, or a re-queue that landed on a send stopped in the
         // same moment. Settling first also fails a row that has crash-looped every worker too many
-        // times before it can be offered again.
+        // times before it can be offered again. Settling happens whether or not the outbox is
+        // currently held, so a stop still takes effect on held rows.
         await outbox.SettleAsync(cancellationToken);
+
+        // Held: sending is off, or on with no usable key on a host that does not simulate. Rows
+        // stay Pending — nothing is claimed, so the enqueue-time audience, dedupe and ceiling are
+        // preserved intact for whenever sending resumes.
+        var notifyState = await notifyRuntime.GetStateAsync(cancellationToken);
+        if (notifyState.Outbox == OutboxBehaviour.Hold)
+        {
+            return new OutboxClaim([], false);
+        }
 
         // Read fresh every pass, so raising or lowering the rate from the settings page takes
         // effect on the next tick rather than needing a restart. Floored at one: a limit of zero
@@ -244,7 +255,8 @@ public sealed class NotificationOutboxJob : BackgroundService
 
         if (outcome.Succeeded)
         {
-            await outbox.MarkSentAsync(recipient.RecipientId, outcome.MessageId ?? string.Empty, cancellationToken);
+            await outbox.MarkSentAsync(
+                recipient.RecipientId, outcome.MessageId ?? string.Empty, outcome.Mocked, cancellationToken);
             return;
         }
 

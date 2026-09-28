@@ -51,4 +51,9 @@ public sealed class NotificationSendRecipient
 
     public DateTime CreatedAtUtc { get; set; }
     public DateTime? SentAtUtc { get; set; }
+
+    /// <summary>True when this row's Sent state came from the console fake rather than a real
+    /// GOV.UK Notify send — set on sending it, never inferred afterwards, so delivery-status
+    /// routing and the statistics dashboard can tell a real delivery from a logged one.</summary>
+    public bool Mocked { get; set; }
 }

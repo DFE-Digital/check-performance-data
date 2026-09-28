@@ -258,7 +258,7 @@ public sealed class NotificationOutbox : INotificationOutbox
     }
 
     public async Task MarkSentAsync(
-        Guid recipientId, string notifyMessageId, CancellationToken cancellationToken = default)
+        Guid recipientId, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default)
     {
         await _dbContext.NotificationSendRecipients
             .Where(r => r.Id == recipientId)
@@ -266,7 +266,8 @@ public sealed class NotificationOutbox : INotificationOutbox
                 .SetProperty(r => r.Status, "Sent")
                 .SetProperty(r => r.NotifyMessageId, notifyMessageId)
                 .SetProperty(r => r.SentAtUtc, _clock.GetUtcNow().UtcDateTime)
-                .SetProperty(r => r.LastError, (string?)null),
+                .SetProperty(r => r.LastError, (string?)null)
+                .SetProperty(r => r.Mocked, mocked),
                 cancellationToken);
 
         await CompleteIfDrainedAsync(recipientId, cancellationToken);

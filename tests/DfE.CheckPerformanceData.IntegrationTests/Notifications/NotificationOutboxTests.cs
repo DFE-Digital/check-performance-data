@@ -642,7 +642,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             var sut = Sut(ctx, clock);
             var claim = await sut.ClaimAsync(batchSize, limit);
             foreach (var _ in claim.Recipients) claimTimes.Add(clock.GetUtcNow().UtcDateTime);
-            foreach (var r in claim.Recipients) await sut.MarkSentAsync(r.RecipientId, "notify-x");
+            foreach (var r in claim.Recipients) await sut.MarkSentAsync(r.RecipientId, "notify-x", mocked: false);
             totalClaimed += claim.Recipients.Count;
             clock.Advance(TimeSpan.FromSeconds(1));
         }
@@ -732,7 +732,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await ClaimAsync(sut, 10);
 
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-message-1");
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-message-1", mocked: false);
 
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
@@ -740,6 +740,22 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal("notify-message-1", row.NotifyMessageId);
         var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
         Assert.NotNull(send.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task MarkSent_RecordsMocked()
+    {
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var claimed = await ClaimAsync(sut, 10);
+
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-message-1", mocked: true);
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
+        Assert.True(row.Mocked);
     }
 
     [Fact]
@@ -817,7 +833,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sut = Sut(ctx);
         var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await ClaimAsync(sut, 1);
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1", mocked: false);
 
         var outcome = await sut.CancelAsync(sendId!.Value, "admin");
 
@@ -846,7 +862,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         var claimed = await ClaimAsync(sut, 3);
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1", mocked: false);
         await sut.MarkFailedAsync(claimed[1].RecipientId, "Bad personalisation", retryable: false);
         // claimed[2] is left Sending: the row already handed to a worker.
 
@@ -891,7 +907,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         var claimed = await ClaimAsync(sut, 1);
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1", mocked: false);
         Assert.NotNull((await ctx.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
 
         var outcome = await sut.CancelAsync(sendId, "admin");
@@ -928,7 +944,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
         Assert.Null((await ctx.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
 
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1");
+        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1", mocked: false);
 
         await using var verify = Fresh();
         Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);

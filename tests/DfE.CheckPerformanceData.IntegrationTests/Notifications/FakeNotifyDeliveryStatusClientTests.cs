@@ -65,7 +65,10 @@ public sealed class FakeNotifyDeliveryStatusClientTests(PostgresFixture fixture)
             {
                 Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
                 Status = "Sent", CreatedAtUtc = DateTime.UtcNow, SentAtUtc = sentAtUtc,
-                NotifyMessageId = hasMessageId ? Guid.NewGuid().ToString() : null
+                NotifyMessageId = hasMessageId ? Guid.NewGuid().ToString() : null,
+                // This client now only reports mocked rows (see RoutingNotifyDeliveryStatusClient,
+                // which is what actually decides real vs. fake for a genuinely mixed send).
+                Mocked = true
             });
         }
 
@@ -131,6 +134,21 @@ public sealed class FakeNotifyDeliveryStatusClientTests(PostgresFixture fixture)
 
         Assert.Empty(page.Messages);
         Assert.False(page.HasMore);
+    }
+
+    [Fact]
+    public async Task IgnoresRowsThatWerentMocked()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var sendId = await SeedSendAsync(ctx, [("head@school.test", now, true)]);
+        await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Mocked, false));
+
+        var page = await Sut(ctx).GetEmailStatusesByReferenceAsync(sendId.ToString(), null);
+
+        Assert.Empty(page.Messages);
     }
 
     [Fact]

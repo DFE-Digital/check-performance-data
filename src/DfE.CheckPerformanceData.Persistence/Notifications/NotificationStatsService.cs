@@ -1,5 +1,6 @@
 using System.Data;
 using DfE.CheckPerformanceData.Application.Analytics;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
@@ -40,7 +41,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                count(*) FILTER (WHERE r.status = 'Sent' AND EXISTS (
                    SELECT 1 FROM subscription_events e
                    WHERE e.subscriber_id = r.subscriber_id
-                     AND e.kind = 'Removed' AND e.source <> 'merge'
+                     AND e.kind = 'Removed' AND e.source NOT IN ('merge', 'erasure')
                      AND e.target = 'Page' AND e.page_node_id = s.page_node_id
                      AND e.occurred_at_utc >= r.sent_at_utc
                      AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed,
@@ -73,7 +74,7 @@ public sealed class NotificationStatsService : INotificationStatsService
         var emailsSentLast30 = 0;
         var unsubscribesLast30 = 0;
 
-        const string tilesSql = """
+        var tilesSql = $"""
             SELECT
                 (SELECT count(*) FROM (
                     SELECT subscriber_id FROM page_subscriptions
@@ -88,7 +89,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                 (SELECT count(*) FROM notification_send_recipients
                     WHERE status = 'Sent' AND sent_at_utc >= @from AND sent_at_utc < @to)::int AS emails_sent_last_30,
                 (SELECT count(*) FROM subscription_events
-                    WHERE kind = 'Removed' AND source <> 'merge'
+                    WHERE kind = 'Removed' AND {SubscriptionEventSources.ExcludedFromLeavesSql}
                       AND occurred_at_utc >= @from AND occurred_at_utc < @to)::int AS unsubscribes_last_30
             """;
 
@@ -203,7 +204,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                        count(*) FILTER (WHERE kind = 'Added') AS joins,
                        count(*) FILTER (WHERE kind = 'Removed') AS leaves
                 FROM subscription_events
-                WHERE occurred_at_utc >= @from AND occurred_at_utc < @to AND source <> 'merge'
+                WHERE occurred_at_utc >= @from AND occurred_at_utc < @to AND {SubscriptionEventSources.ExcludedFromLeavesSql}
                 GROUP BY 1
             ) e ON e.bucket = b.bucket
             WHERE b.bucket < (@to AT TIME ZONE 'UTC')

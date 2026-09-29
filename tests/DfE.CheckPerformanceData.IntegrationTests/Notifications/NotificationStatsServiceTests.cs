@@ -201,6 +201,39 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task ErasureRemovals_AreNotUnsubscribes_OnTheTile()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "user", now.AddDays(-3));
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "erasure", now.AddDays(-3));
+
+        var tiles = await Sut(ctx, now).GetTilesAsync();
+
+        Assert.Equal(1, tiles.UnsubscribesLast30Days);
+    }
+
+    [Fact]
+    public async Task ErasureRemovals_AreNotLeaves_OnTheJoinsAndLeavesChart()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+
+        await RawEventAsync(ctx, "Added", "Page", sub, null, "user", now.AddDays(-10));
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "user", now.AddDays(-10));
+        await RawEventAsync(ctx, "Removed", "Page", sub, null, "erasure", now.AddDays(-10));
+
+        var points = await Sut(ctx, now).GetJoinsAndLeavesAsync(window);
+
+        Assert.Equal(1, points.Sum(p => p.Joins));
+        Assert.Equal(1, points.Sum(p => p.Leaves));
+    }
+
+    [Fact]
     public async Task JoinsAndLeaves_ExcludeMerges()
     {
         var now = DateTime.UtcNow;
@@ -432,6 +465,31 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
         Assert.Equal(4, row.Recipients);
         Assert.Equal(1, row.Unsubscribed);
         Assert.True(Math.Abs(row.RatePercent - 25d) < 0.01);
+    }
+
+    [Fact]
+    public async Task ErasureRemovals_DoNotCountAgainstASendsUnsubscribeRate()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddDays(-10));
+        var sentAt = now.AddDays(-10);
+
+        var a = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, a, "Sent", "delivered", sentAt);
+        await RawEventAsync(ctx, "Removed", "Page", a, page, "user", sentAt.AddHours(2)); // counts
+
+        var b = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, b, "Sent", "delivered", sentAt);
+        await RawEventAsync(ctx, "Removed", "Page", b, page, "erasure", sentAt.AddHours(1)); // erasure
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rates = await Sut(ctx, now).GetUnsubscribeRatesAsync(window, 50);
+
+        var row = Assert.Single(rates);
+        Assert.Equal(2, row.Recipients);
+        Assert.Equal(1, row.Unsubscribed);
     }
 
     [Fact]

@@ -206,4 +206,61 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
 
         Assert.Null(await Sut(ctx).GetPersonAsync(Guid.NewGuid()));
     }
+
+    // ── Paging ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Search_SplitsMatchesAcrossPages_WithTheSameTotalOnEach()
+    {
+        var marker = Guid.NewGuid().ToString("N");
+        var emails = new List<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            var email = $"page-{marker}-{i}@example.test";
+            emails.Add(email);
+            await SeedSubscriberAsync(email);
+        }
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var firstPage = await sut.SearchAsync(marker, 1, 2);
+        var secondPage = await sut.SearchAsync(marker, 2, 2);
+        var thirdPage = await sut.SearchAsync(marker, 3, 2);
+
+        Assert.Equal(5, firstPage.Total);
+        Assert.Equal(5, secondPage.Total);
+        Assert.Equal(5, thirdPage.Total);
+        Assert.Equal(2, firstPage.Rows.Count);
+        Assert.Equal(2, secondPage.Rows.Count);
+        Assert.Single(thirdPage.Rows);
+
+        // No row appears on two pages, and every seeded address appears exactly once overall.
+        var seen = firstPage.Rows.Concat(secondPage.Rows).Concat(thirdPage.Rows).Select(r => r.Email).ToList();
+        Assert.Equal(emails.Count, seen.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(emails.OrderBy(e => e, StringComparer.Ordinal), seen);
+    }
+
+    [Fact]
+    public async Task Search_PageBeyondTheLastMatch_ReturnsNoRows_ButStillReportsTheTotal()
+    {
+        var marker = Guid.NewGuid().ToString("N");
+        await SeedSubscriberAsync($"beyond-{marker}@example.test");
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync(marker, 5, 20);
+
+        Assert.Empty(page.Rows);
+        Assert.Equal(1, page.Total);
+    }
+
+    [Fact]
+    public async Task Search_NoMatches_ReturnsZeroTotal()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync(Guid.NewGuid().ToString("N"), 1, 20);
+
+        Assert.Empty(page.Rows);
+        Assert.Equal(0, page.Total);
+    }
 }

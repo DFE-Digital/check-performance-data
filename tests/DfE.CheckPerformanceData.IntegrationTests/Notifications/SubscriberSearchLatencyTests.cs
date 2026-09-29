@@ -8,10 +8,10 @@ using Xunit.Abstractions;
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
 // Read-side p95 latency budget-guard for subscriber search, on a corpus of 100,000 subscribers and
-// 60,000 mailing-list memberships carrying names — D11's design bet that a plain, escaped
-// lower()/LIKE scan is fast enough at this scale without a trigram extension. Modelled on
-// NotificationStatsLatencyTests: seed once with server-side SQL, sample 25 mixed queries, log p95
-// for every one and only enforce the 300ms budget when CPD_STRICT_PERF=1.
+// 60,000 mailing-list memberships carrying names — the bet that a plain, escaped lower()/LIKE scan
+// is fast enough at this scale without a trigram extension. Modelled on NotificationStatsLatencyTests:
+// seed once with server-side SQL, sample a mix of narrow and broad queries, log p95 for every one
+// and only enforce the 300ms budget when CPD_STRICT_PERF=1.
 [Collection(nameof(SubscriberSearchCollection))]
 [Trait("Category", "Slow")]
 public sealed class SubscriberSearchLatencyTests
@@ -33,12 +33,17 @@ public sealed class SubscriberSearchLatencyTests
         await SeedAsync();
 
         // A mix of exact address, partial address and name terms, matching the shape of query an
-        // admin actually types.
+        // admin actually types — plus a handful of broad terms (a whole domain, a common prefix, a
+        // two-character fragment) that match most or all of the corpus, which is the shape that
+        // stresses the scan rather than the index-backed exact path.
         var terms = new List<string>();
         for (var i = 0; i < 5; i++) terms.Add($"perf-sub-{i * 20000}@school.test"); // exact
         for (var i = 0; i < 10; i++) terms.Add($"perf-sub-{i * 9000}"); // partial address
         for (var i = 0; i < 10; i++) terms.Add($"PerfFirst{i * 6000}"); // partial name, mixed case
-        Assert.Equal(25, terms.Count);
+        terms.Add("school.test"); // matches every subscriber's address
+        terms.Add("perf-sub"); // matches every subscriber's address
+        terms.Add("fi"); // two-character fragment, matches every list-membership first name
+        Assert.Equal(28, terms.Count);
 
         // Warm once.
         await using (var warmCtx = _fixture.CreateContext())

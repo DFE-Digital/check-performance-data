@@ -1,7 +1,10 @@
+using System.Data;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
@@ -33,49 +36,36 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             return new SubscriberSearchPage([], 0);
         }
 
-        // A term that normalises to a full address is tried first as an indexed exact match — the
-        // common case (someone pastes an address they were given) never needs the sequential scan
-        // below at all.
-        List<string> matched;
-        if (EmailAddressNormaliser.TryNormalise(trimmed, out var exact))
-        {
-            matched = await _dbContext.Subscribers
-                .Where(s => s.EmailNormalised == exact)
-                .Select(s => s.EmailNormalised)
-                .Distinct()
-                .ToListAsync(cancellationToken);
-        }
-        else
-        {
-            matched = [];
-        }
-
-        if (matched.Count == 0)
-        {
-            // Materialised once, not re-executed for the count and again for the page: two
-            // sequential scans of the match query cost roughly twice one, and the corpus a search
-            // matches is never large enough for holding it in memory to matter.
-            matched = await MatchedEmailsAsync(trimmed).Distinct().ToListAsync(cancellationToken);
-        }
-
-        matched.Sort(StringComparer.Ordinal);
-        var total = matched.Count;
-
         var safePageSize = Math.Max(1, pageSize);
         var skip = (long)(Math.Max(1, page) - 1) * safePageSize;
 
-        if (skip >= total)
+        // A term that normalises to a full address is tried first as an indexed exact match — the
+        // common case (someone pastes an address they were given) never needs the scan below at
+        // all. Falls through to the scan when nothing matched, in case a display name happens to
+        // read as an address.
+        (List<string> Emails, int Total) paged = (new List<string>(), 0);
+        if (EmailAddressNormaliser.TryNormalise(trimmed, out var exact))
+        {
+            paged = await QueryPageAsync(ExactMatchSql, ExactCountSql, exact, skip, safePageSize, cancellationToken);
+        }
+
+        if (paged.Total == 0)
+        {
+            var pattern = EscapeLike(trimmed);
+            paged = await QueryPageAsync(BroadMatchSql, BroadCountSql, pattern, skip, safePageSize, cancellationToken);
+        }
+
+        var total = paged.Total;
+        var pagedEmails = paged.Emails;
+
+        if (pagedEmails.Count == 0)
         {
             return new SubscriberSearchPage([], total);
         }
 
-        var pagedEmails = matched.Skip((int)Math.Min(skip, int.MaxValue)).Take(safePageSize).ToList();
-
         // Everything below is batched across the whole page, not per row: one round trip each for
         // the subscriber rows, the list-membership counts, the page-follow counts and the names,
-        // rather than four per result. The first cut of this method did it per row and measured
-        // p95 well over budget at 100k subscribers — this is the "fix the query first" D11 asks
-        // for before ever reaching for an index.
+        // rather than four per result.
         var subscribersForPage = await _dbContext.Subscribers
             .Where(s => pagedEmails.Contains(s.EmailNormalised))
             .Select(s => new
@@ -224,25 +214,103 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
 
     // ── Internals ───────────────────────────────────────────────────────────
 
-    private IQueryable<string> MatchedEmailsAsync(string term)
+    // The matching addresses, their ordering and the total count all come back from one scan, via
+    // count(*) OVER() — a broad term (a two-letter fragment, a whole domain) can match most of the
+    // corpus, and a separate count query would scan the match set a second time to get it. COLLATE
+    // "C" keeps the ordering byte-wise, matching what the page-detail queries below assume and
+    // what the tests compare against.
+    private const string ExactCountSql =
+        "SELECT count(DISTINCT email_normalised)::int FROM subscribers WHERE email_normalised = @term";
+
+    private const string ExactMatchSql = """
+        SELECT email, count(*) OVER()::int AS total FROM (
+            SELECT DISTINCT email_normalised AS email FROM subscribers WHERE email_normalised = @term
+        ) matched
+        ORDER BY email COLLATE "C"
+        OFFSET @skip LIMIT @take
+        """;
+
+    private const string BroadMatchCte = """
+        WITH matched AS (
+            SELECT email_normalised AS email
+            FROM subscribers
+            WHERE email_normalised ILIKE @term ESCAPE '\'
+               OR (display_name IS NOT NULL AND display_name ILIKE @term ESCAPE '\')
+            UNION
+            SELECT s.email_normalised
+            FROM list_subscriptions m
+            JOIN subscribers s ON s.id = m.subscriber_id
+            WHERE (m.first_name IS NOT NULL AND m.first_name ILIKE @term ESCAPE '\')
+               OR (m.last_name IS NOT NULL AND m.last_name ILIKE @term ESCAPE '\')
+               OR (m.first_name IS NOT NULL AND m.last_name IS NOT NULL
+                   AND (m.first_name || ' ' || m.last_name) ILIKE @term ESCAPE '\')
+        )
+        """;
+
+    private const string BroadCountSql = BroadMatchCte + "SELECT count(*)::int FROM matched";
+
+    private const string BroadMatchSql = BroadMatchCte + """
+        SELECT email, count(*) OVER()::int AS total FROM matched
+        ORDER BY email COLLATE "C" OFFSET @skip LIMIT @take
+        """;
+
+    private async Task<(List<string> Emails, int Total)> QueryPageAsync(
+        string matchSql, string countSql, string term, long skip, int take, CancellationToken cancellationToken)
     {
-        var pattern = EscapeLike(term);
+        var connection = (NpgsqlConnection)_dbContext.Database.GetDbConnection();
+        var opened = false;
+        if (connection.State != ConnectionState.Open)
+        {
+            await connection.OpenAsync(cancellationToken);
+            opened = true;
+        }
 
-        var bySubscriber = _dbContext.Subscribers
-            .Where(s =>
-                EF.Functions.ILike(s.EmailNormalised, pattern, @"\") ||
-                (s.DisplayName != null && EF.Functions.ILike(s.DisplayName, pattern, @"\")))
-            .Select(s => s.EmailNormalised);
+        try
+        {
+            var emails = new List<string>();
+            var total = 0;
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = matchSql;
+                command.Parameters.Add(new NpgsqlParameter("term", NpgsqlDbType.Text) { Value = term });
+                command.Parameters.Add(new NpgsqlParameter("skip", NpgsqlDbType.Bigint) { Value = skip });
+                command.Parameters.Add(new NpgsqlParameter("take", NpgsqlDbType.Integer) { Value = take });
 
-        var byMembership = _dbContext.ListSubscriptions
-            .Where(m =>
-                (m.FirstName != null && EF.Functions.ILike(m.FirstName, pattern, @"\")) ||
-                (m.LastName != null && EF.Functions.ILike(m.LastName, pattern, @"\")) ||
-                (m.FirstName != null && m.LastName != null &&
-                    EF.Functions.ILike(m.FirstName + " " + m.LastName, pattern, @"\")))
-            .Select(m => m.Subscriber.EmailNormalised);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    emails.Add(reader.GetString(0));
+                    total = reader.GetInt32(1);
+                }
+            }
 
-        return bySubscriber.Union(byMembership);
+            // count(*) OVER() rides on a data row, so an OFFSET past the last match returns no
+            // rows and no count with it. That page is rare (paging past what a search actually
+            // found), so only then is a second, cheap count-only scan worth it.
+            if (emails.Count == 0 && skip > 0)
+            {
+                total = await ScalarIntAsync(connection, countSql, term, cancellationToken);
+            }
+
+            return (emails, total);
+        }
+        finally
+        {
+            if (opened)
+            {
+                await connection.CloseAsync();
+            }
+        }
+    }
+
+    private static async Task<int> ScalarIntAsync(
+        NpgsqlConnection connection, string sql, string term, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.Parameters.Add(new NpgsqlParameter("term", NpgsqlDbType.Text) { Value = term });
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is int i ? i : 0;
     }
 
     // %, _ and \ are LIKE metacharacters; a term containing one must be matched literally, not as

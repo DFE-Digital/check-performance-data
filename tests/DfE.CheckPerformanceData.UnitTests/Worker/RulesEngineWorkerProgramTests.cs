@@ -16,8 +16,7 @@ public sealed class RulesEngineWorkerProgramTests
     public void Program_GatesDevZendeskFakeOnConfigFlagNotEnvironmentName()
     {
         // The registration chain, including this call, lives in
-        // WorkerHostServiceCollectionExtensions — Program.cs just calls it — so that is what
-        // this now reads.
+        // WorkerHostServiceCollectionExtensions — Program.cs just calls it.
         var src = File.ReadAllText(ResolveWorkerHostServicesPath());
 
         // The dev outbox fake is selected through the Zendesk:UseFake config flag, not the

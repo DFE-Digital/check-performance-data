@@ -1730,9 +1730,9 @@ public sealed class PageTreeAdminControllerTests
     [Fact]
     public async Task ContentSaveDraft_KnownNode_DelegatesToTheContentEditor_AndRedirectsToEdit()
     {
-        // Save goes through the content editor rather than straight to the service. It used to hand
-        // the service an empty plain-text body, which blanked the page's search text; the editor
-        // derives it from the widget tree. Asserting the delegation is what keeps that true.
+        // Save goes through the content editor rather than straight to the service, because the
+        // editor derives the page's plain-text search body from the widget tree. Asserting the
+        // delegation is what keeps a blank search body from reaching the service.
         var id = Guid.NewGuid();
         _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
             { Id = id, Segment = "p", Path = "p", Title = "P", PageType = "content" });

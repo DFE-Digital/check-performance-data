@@ -498,9 +498,9 @@ public static class DependencyManager
 
     public static IServiceCollection AddNotifyService(this IServiceCollection services, IConfiguration config)
     {
-        // No [Required], no ValidateDataAnnotations, no ValidateOnStart on this binding any more:
-        // missing or malformed Notify configuration is a banner in the admin area now (see
-        // NotifyModeResolver), never a reason either host refuses to start. The one exception is
+        // No [Required], no ValidateDataAnnotations, no ValidateOnStart on this binding: missing
+        // or malformed Notify configuration is a banner in the admin area (see NotifyModeResolver),
+        // never a reason either host refuses to start. The one exception is
         // the journey path below, which still validates its own configured template id — but only
         // when the real client is the one that will actually be used.
         services.AddOptions<NotifySettings>()

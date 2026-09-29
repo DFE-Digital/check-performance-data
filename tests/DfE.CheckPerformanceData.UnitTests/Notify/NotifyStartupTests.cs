@@ -7,11 +7,11 @@ using NSubstitute;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
-// Proves the Notify startup fail-fast is actually gone, not just that the pieces built on top of
-// it individually tolerate missing configuration (that coverage lives in NotifyModeResolverTests
-// and NotifyServiceCompositionTests). An empty Notify:* section on the real path (UseFake=false)
-// used to throw OptionsValidationException the moment AddNotifyService's registrations were
-// validated.
+// Proves that an empty Notify:* section on the real path (UseFake=false) does not throw
+// OptionsValidationException when AddNotifyService's registrations are validated — a missing key
+// or template id is a runtime banner in the admin area, not a startup failure. That is on top of
+// the pieces built on top of it individually tolerating missing configuration (that coverage
+// lives in NotifyModeResolverTests and NotifyServiceCompositionTests).
 public sealed class NotifyStartupTests
 {
     private static ServiceCollection ServicesWith(IConfiguration config)

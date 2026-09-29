@@ -10,12 +10,12 @@ using NSubstitute;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
-// Guards the composition: AddNotifyService no longer picks the fake or the real Notify identity
-// once at startup — INotifyRuntime resolves it per scope instead (see NotifyRuntimeTests) — so
-// what's left to guard here is the shape of the registrations themselves: no static
-// INotifyEmailClient for anything to accidentally depend on, the module's own services resolving
-// regardless of configuration, and the journey path (INotifyService) choosing real or fake from
-// configuration exactly once, independent of the admin-configured key.
+// Guards the composition: AddNotifyService does not pick the fake or the real Notify identity at
+// startup — INotifyRuntime resolves it per scope instead (see NotifyRuntimeTests). What this
+// guards is the shape of the registrations themselves: no static INotifyEmailClient for anything
+// to accidentally depend on, the module's own services resolving regardless of configuration, and
+// the journey path (INotifyService) choosing real or fake from configuration exactly once,
+// independent of the admin-configured key.
 public sealed class NotifyServiceCompositionTests
 {
     private static readonly string ValidTemplateId = Guid.NewGuid().ToString();

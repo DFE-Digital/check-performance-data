@@ -86,7 +86,7 @@ public static class AdminNavKeys
 
     // ── Notifications & mailing lists ────────────────────────────────────────
     //
-    // Nine grantable keys plus one container. The matrix is role x section with membership
+    // Eleven grantable keys plus one container. The matrix is role x section with membership
     // as the only state — there is no access level and no per-user grant — so finer
     // granularity can only be expressed as more keys. Two shapes already in use here are
     // reused rather than invented: a class key ANDed with an action key (content-pages +

@@ -1,8 +1,8 @@
 namespace DfE.CheckPerformanceData.Application.Notify;
 
 /// <summary>
-/// Notify:* configuration. Nothing on this class is validated or required to start either host
-/// any more — a missing or malformed value here is either the admin area's fallback source
+/// Notify:* configuration. Nothing on this class is validated or required to start either host —
+/// a missing or malformed value here is either the admin area's fallback source
 /// (NotifyModeResolver, when it isn't overridden by an admin-entered value) or, for the journey
 /// path, a reason AddNotifyService falls back to the console fake and logs once. See
 /// NotifyApiKeyFormat and NotifyModeResolver for what "malformed" means for the values that

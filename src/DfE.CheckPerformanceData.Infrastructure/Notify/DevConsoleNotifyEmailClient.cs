@@ -46,7 +46,7 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
 
         // Everything a developer needs to follow a confirmation or unsubscribe link locally,
         // gated to Debug so it never ships at a deployed environment's default Information
-        // level (see docs/notify-configuration.md and NotifyFakeStartupWarning).
+        // level (see docs/notify-configuration.md).
         var personalisationText = personalisation is { Count: > 0 }
             ? string.Join(", ", personalisation.Select(kv => $"{kv.Key}={kv.Value}"))
             : "(none)";

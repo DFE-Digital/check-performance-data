@@ -56,9 +56,9 @@ public sealed class WebHostCompositionTests
     [Fact]
     public void AddCpdWebHostServices_ResolvesTheRecipientHasherAndItsKeyStore()
     {
-        // The recipient-hash key is now generated and stored encrypted (RecipientHashKeyStore)
-        // rather than configured, so there is no "unavailable" host shape left to distinguish —
-        // this just guards that both pieces resolve.
+        // The recipient-hash key is generated and stored encrypted (RecipientHashKeyStore), so
+        // there is no "unavailable" host shape to distinguish — this just guards that both
+        // pieces resolve.
         using var app = BuildWebHost();
 
         using var scope = app.Services.CreateScope();

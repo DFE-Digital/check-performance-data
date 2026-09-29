@@ -2,8 +2,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Web.Views;
 
 // Source-file assertion pattern (see SearchIndexViewTests): reads the .cshtml straight off disk
 // and asserts static Razor-source facts, with no WebApplicationFactory or RazorProjectEngine
-// involved. Replaces NotifyIdentityPartialViewTests, which pinned the interim _NotifyIdentity
-// partial these two views replaced.
+// involved.
 public sealed class NotifyStatusComponentViewSourceTests
 {
     private static string ReadComponentView(string name)
@@ -34,7 +33,7 @@ public sealed class NotifyStatusComponentViewSourceTests
     }
 
     [Fact]
-    public void ServiceLine_CarriesTheTestHookTheOldPartialCarried()
+    public void ServiceLine_CarriesTheDataAttributeStylingHooksOnto()
     {
         var view = ReadComponentView("ServiceLine.cshtml");
 

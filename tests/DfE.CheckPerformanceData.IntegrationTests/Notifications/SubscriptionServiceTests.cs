@@ -252,6 +252,22 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task SignedInJoin_WithTypedNames_UsesThemOverBlankClaims()
+    {
+        // The sign-in claims for this identity carry no name at all — the case the names-only join
+        // form exists for. The name typed on that form must be what gets stored.
+        var key = await SeedListAsync(nameCollection: DfE.CheckPerformanceData.Application.Notifications.NameCollection.Required);
+        var identity = Identity() with { FirstName = null, LastName = null };
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(identity, key, new SubscriberNames("Rosalind", "Okonkwo"));
+
+        var membership = await ctx.ListSubscriptions.SingleAsync(s => s.MailingList.Key == key);
+        Assert.Equal("Rosalind", membership.FirstName);
+        Assert.Equal("Okonkwo", membership.LastName);
+    }
+
+    [Fact]
     public async Task SignedInJoin_WithAnOverlongNameClaim_ClampsRatherThanFailing()
     {
         // DfE Sign-in imposes no length limit of its own on given_name/family_name; the column

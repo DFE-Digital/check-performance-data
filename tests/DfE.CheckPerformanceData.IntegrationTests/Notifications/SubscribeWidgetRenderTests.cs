@@ -159,6 +159,37 @@ public sealed class SubscribeWidgetRenderTests
     }
 
     [Fact]
+    public async Task SignedIn_ListThatCollectsNames_ShowsTheSignInNameHint()
+    {
+        var reader = Reader(following: false, list: new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Optional
+        });
+
+        var html = await RenderAsync(Widget(("mode", "list"), ("listKey", "ks4-updates")), true, reader);
+
+        Assert.Contains("DfE Sign-in", html);
+    }
+
+    [Fact]
+    public async Task SignedIn_RequiredNamesList_NotJoined_RoutesToTheJoinPageInsteadOfPostingDirectly()
+    {
+        // The claims may be blank, and there is nowhere on this control to type a name — so a
+        // required-names list has to go via the page that can ask for one, not a same-page form.
+        var reader = Reader(following: false, list: new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+
+        var html = await RenderAsync(Widget(("mode", "list"), ("listKey", "ks4-updates")), true, reader);
+
+        Assert.Contains("/notifications/lists/ks4-updates/join", html);
+        Assert.DoesNotContain("/notifications/list/join", html);
+    }
+
+    [Fact]
     public async Task ListMode_WithAnUnknownKey_RendersNothing()
     {
         // An editor mistyping a key must not 500 a public page.

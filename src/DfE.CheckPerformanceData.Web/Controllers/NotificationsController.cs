@@ -129,7 +129,7 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        await _subscriptions.JoinListAsync(await IdentityAsync(userSub), listKey, cancellationToken);
+        await _subscriptions.JoinListAsync(await IdentityAsync(userSub), listKey, cancellationToken: cancellationToken);
 
         TempData["NotificationBanner"] = "You have been added to the mailing list.";
         return RedirectToLocal(returnPath);
@@ -258,7 +258,22 @@ public sealed class NotificationsController : Controller
         // when nothing happened.
         if (UserSub() is { } userSub && list is { IsActive: true })
         {
-            await _subscriptions.JoinListAsync(await IdentityAsync(userSub), listKey, cancellationToken);
+            var alreadyOn = await _reader.IsOnListAsync(userSub, list.Id, cancellationToken);
+            var identity = await IdentityAsync(userSub);
+
+            // A list that requires a name cannot join silently on blank claims — that would store a
+            // membership with nobody's name on it and nobody to tell. Ask, once, on first join only.
+            if (!alreadyOn && list.NameCollection == NameCollection.Required
+                && string.IsNullOrWhiteSpace(identity.FirstName) && string.IsNullOrWhiteSpace(identity.LastName))
+            {
+                return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
+                {
+                    ListKey = listKey, ListName = list.Name, NameCollection = list.NameCollection,
+                    IsSignedIn = true
+                });
+            }
+
+            await _subscriptions.JoinListAsync(identity, listKey, cancellationToken: cancellationToken);
             TempData["NotificationBanner"] = "You have been added to the mailing list.";
             return RedirectToAction(nameof(Index));
         }
@@ -318,6 +333,40 @@ public sealed class NotificationsController : Controller
             ListName = list?.Name,
             Email = email
         });
+    }
+
+    /// <summary>
+    /// Where the names-only form above posts. Signed-in only — a stranger has no session to carry
+    /// this far — and there is no address field, because the address is the one already proved by
+    /// DfE Sign-in, never one typed on this page.
+    /// </summary>
+    [HttpPost("lists/{listKey}/join-names")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> JoinListWithNames(
+        string listKey, string? firstName, string? lastName, CancellationToken cancellationToken)
+    {
+        var userSub = UserSub();
+        if (userSub is null) return Challenge();
+
+        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+        if (list is not { IsActive: true }) return RedirectToAction(nameof(Index));
+
+        var validation = SubscriberNameRules.Validate(list.NameCollection, firstName, lastName);
+        if (!validation.IsValid)
+        {
+            return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
+            {
+                ListKey = listKey, ListName = list.Name, NameCollection = list.NameCollection,
+                IsSignedIn = true, FirstName = firstName, LastName = lastName,
+                Outcome = OpenSignupOutcome.InvalidName, NameErrors = validation.Errors
+            });
+        }
+
+        await _subscriptions.JoinListAsync(
+            await IdentityAsync(userSub), listKey, validation.Names, cancellationToken);
+
+        TempData["NotificationBanner"] = "You have been added to the mailing list.";
+        return RedirectToAction(nameof(Index));
     }
 
     /// <summary>

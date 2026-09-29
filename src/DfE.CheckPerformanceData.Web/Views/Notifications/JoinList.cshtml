@@ -56,18 +56,17 @@
             }
 
             <h1 class="govuk-heading-xl">Get emails about @Model.ListName</h1>
-            <p class="govuk-body">
-                We will send you an email to confirm your address. You will not be added to the
-                mailing list until you follow the link in it.
-            </p>
 
-            <form method="post" action="/notifications/lists/@Model.ListKey/join">
-                @Html.AntiForgeryToken()
-                @if (Model.NameCollection != NameCollection.None)
-                {
-                    var optionalSuffix = Model.NameCollection == NameCollection.Optional ? " (optional)" : "";
+            @if (Model.IsSignedIn)
+            {
+                <p class="govuk-body">
+                    We will send these emails to the address on your DfE Sign-in account.
+                </p>
+
+                <form method="post" action="/notifications/lists/@Model.ListKey/join-names">
+                    @Html.AntiForgeryToken()
                     <div class="govuk-form-group @(firstNameError is not null ? "govuk-form-group--error" : null)">
-                        <label class="govuk-label" for="firstName">First name@optionalSuffix</label>
+                        <label class="govuk-label" for="firstName">First name</label>
                         @if (firstNameError is not null)
                         {
                             <p id="firstName-error" class="govuk-error-message">
@@ -80,7 +79,7 @@
                                aria-describedby="@(firstNameError is not null ? "firstName-error" : null)" />
                     </div>
                     <div class="govuk-form-group @(lastNameError is not null ? "govuk-form-group--error" : null)">
-                        <label class="govuk-label" for="lastName">Last name@optionalSuffix</label>
+                        <label class="govuk-label" for="lastName">Last name</label>
                         @if (lastNameError is not null)
                         {
                             <p id="lastName-error" class="govuk-error-message">
@@ -92,25 +91,69 @@
                                autocomplete="family-name" value="@Model.LastName"
                                aria-describedby="@(lastNameError is not null ? "lastName-error" : null)" />
                     </div>
-                }
-                <div class="govuk-form-group @(invalid || limited ? "govuk-form-group--error" : null)">
-                    <label class="govuk-label" for="email">Email address</label>
-                    @if (invalid)
+                    <button type="submit" class="govuk-button" data-module="govuk-button">
+                        Continue
+                    </button>
+                </form>
+            }
+            else
+            {
+                <p class="govuk-body">
+                    We will send you an email to confirm your address. You will not be added to the
+                    mailing list until you follow the link in it.
+                </p>
+
+                <form method="post" action="/notifications/lists/@Model.ListKey/join">
+                    @Html.AntiForgeryToken()
+                    @if (Model.NameCollection != NameCollection.None)
                     {
-                        <p id="email-error" class="govuk-error-message">
-                            <span class="govuk-visually-hidden">Error:</span>
-                            Enter an email address in the correct format, like name@@example.com
-                        </p>
+                        var optionalSuffix = Model.NameCollection == NameCollection.Optional ? " (optional)" : "";
+                        <div class="govuk-form-group @(firstNameError is not null ? "govuk-form-group--error" : null)">
+                            <label class="govuk-label" for="firstName">First name@optionalSuffix</label>
+                            @if (firstNameError is not null)
+                            {
+                                <p id="firstName-error" class="govuk-error-message">
+                                    <span class="govuk-visually-hidden">Error:</span> @firstNameError
+                                </p>
+                            }
+                            <input class="govuk-input @(firstNameError is not null ? "govuk-input--error" : null)"
+                                   id="firstName" name="firstName" type="text" spellcheck="false"
+                                   autocomplete="given-name" value="@Model.FirstName"
+                                   aria-describedby="@(firstNameError is not null ? "firstName-error" : null)" />
+                        </div>
+                        <div class="govuk-form-group @(lastNameError is not null ? "govuk-form-group--error" : null)">
+                            <label class="govuk-label" for="lastName">Last name@optionalSuffix</label>
+                            @if (lastNameError is not null)
+                            {
+                                <p id="lastName-error" class="govuk-error-message">
+                                    <span class="govuk-visually-hidden">Error:</span> @lastNameError
+                                </p>
+                            }
+                            <input class="govuk-input @(lastNameError is not null ? "govuk-input--error" : null)"
+                                   id="lastName" name="lastName" type="text" spellcheck="false"
+                                   autocomplete="family-name" value="@Model.LastName"
+                                   aria-describedby="@(lastNameError is not null ? "lastName-error" : null)" />
+                        </div>
                     }
-                    <input class="govuk-input @(invalid || limited ? "govuk-input--error" : null)"
-                           id="email" name="email" type="email" spellcheck="false"
-                           autocomplete="email" value="@Model.Email"
-                           aria-describedby="@(invalid ? "email-error" : null)" />
-                </div>
-                <button type="submit" class="govuk-button" data-module="govuk-button">
-                    Continue
-                </button>
-            </form>
+                    <div class="govuk-form-group @(invalid || limited ? "govuk-form-group--error" : null)">
+                        <label class="govuk-label" for="email">Email address</label>
+                        @if (invalid)
+                        {
+                            <p id="email-error" class="govuk-error-message">
+                                <span class="govuk-visually-hidden">Error:</span>
+                                Enter an email address in the correct format, like name@@example.com
+                            </p>
+                        }
+                        <input class="govuk-input @(invalid || limited ? "govuk-input--error" : null)"
+                               id="email" name="email" type="email" spellcheck="false"
+                               autocomplete="email" value="@Model.Email"
+                               aria-describedby="@(invalid ? "email-error" : null)" />
+                    </div>
+                    <button type="submit" class="govuk-button" data-module="govuk-button">
+                        Continue
+                    </button>
+                </form>
+            }
         }
     </div>
 </div>

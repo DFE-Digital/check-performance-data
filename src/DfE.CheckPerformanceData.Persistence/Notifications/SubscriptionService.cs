@@ -57,7 +57,8 @@ public sealed class SubscriptionService : ISubscriptionService
     }
 
     public async Task JoinListAsync(
-        SubscriberIdentity identity, string listKey, CancellationToken cancellationToken = default)
+        SubscriberIdentity identity, string listKey, SubscriberNames? typedNames = null,
+        CancellationToken cancellationToken = default)
     {
         var list = await FindListAsync(listKey, cancellationToken);
 
@@ -76,14 +77,19 @@ public sealed class SubscriptionService : ISubscriptionService
 
         var collectsNames = list.NameCollection != NameCollection.None;
 
+        // A name typed directly on the join form wins over whatever the sign-in claims carried —
+        // the caller only supplies one when the claims came back blank for a list that needs a name.
+        var firstName = typedNames?.First ?? identity.FirstName;
+        var lastName = typedNames?.Last ?? identity.LastName;
+
         _dbContext.ListSubscriptions.Add(new ListSubscription
         {
             Id = Guid.NewGuid(),
             SubscriberId = subscriber.Id,
             MailingListId = list.Id,
             CreatedAtUtc = DateTime.UtcNow,
-            FirstName = collectsNames ? ClampName(identity.FirstName) : null,
-            LastName = collectsNames ? ClampName(identity.LastName) : null
+            FirstName = collectsNames ? ClampName(firstName) : null,
+            LastName = collectsNames ? ClampName(lastName) : null
         });
 
         await SaveToleratingDuplicateAsync(cancellationToken);

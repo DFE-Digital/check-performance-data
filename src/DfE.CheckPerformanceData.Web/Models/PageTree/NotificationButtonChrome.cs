@@ -30,4 +30,8 @@ public sealed record NotificationButtonChrome
     public IReadOnlyList<(string Name, string Value)> HiddenFields { get; init; } = [];
 
     public bool ShowBell { get; init; }
+
+    /// <summary>Short explanatory text shown under the control, e.g. that a name will be asked for
+    /// or used from a sign-in account. Null renders nothing.</summary>
+    public string? Hint { get; init; }
 }

@@ -30,4 +30,8 @@ public sealed class JoinListViewModel
     public IReadOnlyList<NameFieldError> NameErrors { get; init; } = [];
 
     public bool Confirmed { get; init; }
+
+    /// <summary>True for the signed-in, names-only variant of this page: no address field, because
+    /// the address is the one already proved by DfE Sign-in.</summary>
+    public bool IsSignedIn { get; init; }
 }

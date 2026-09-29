@@ -17,9 +17,14 @@ public interface ISubscriptionService
 
     Task UnfollowPageAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken = default);
 
-    /// <summary>Join a list by its key. No-op when the list is unknown or closed.</summary>
+    /// <summary>
+    /// Join a list by its key. No-op when the list is unknown or closed. <paramref name="typedNames"/>
+    /// is used in place of the sign-in claims when given — the caller has already asked the person
+    /// directly, typically because the claims came back blank for a list that requires a name.
+    /// </summary>
     Task JoinListAsync(
-        SubscriberIdentity identity, string listKey, CancellationToken cancellationToken = default);
+        SubscriberIdentity identity, string listKey, SubscriberNames? typedNames = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Leave a list. Leaving a closed list is still permitted — people may always get out.</summary>
     Task LeaveListAsync(string userSub, string listKey, CancellationToken cancellationToken = default);

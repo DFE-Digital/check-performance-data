@@ -27,7 +27,7 @@ public class NotificationsControllerTests
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
 
-    private NotificationsController Sut(bool signedIn = true)
+    private NotificationsController Sut(bool signedIn = true, string? givenName = null, string? familyName = null)
     {
         _currentUser.Email.Returns("head@school.test");
         _currentUser.DisplayName.Returns("Head");
@@ -39,8 +39,10 @@ public class NotificationsControllerTests
         var httpContext = new DefaultHttpContext();
         if (signedIn)
         {
-            httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, UserSub)], "TestAuth"));
+            var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, UserSub) };
+            if (givenName is not null) claims.Add(new Claim(ClaimTypes.GivenName, givenName));
+            if (familyName is not null) claims.Add(new Claim(ClaimTypes.Surname, familyName));
+            httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth"));
         }
 
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
@@ -152,7 +154,7 @@ public class NotificationsControllerTests
                 i.OrganisationUrn == "100000" &&
                 i.OrganisationLaestab == "9334070" &&
                 i.OrganisationTypeId == "11"),
-            "ks4", Arg.Any<CancellationToken>());
+            "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -173,7 +175,7 @@ public class NotificationsControllerTests
                 i.OrganisationUrn == null &&
                 i.OrganisationLaestab == null &&
                 i.OrganisationTypeId == null),
-            "ks4", Arg.Any<CancellationToken>());
+            "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
     }
 
     // ── Redirect behaviour ──────────────────────────────────────────────────
@@ -392,7 +394,8 @@ public class NotificationsControllerTests
         var result = await Sut().JoinListPage("ks4", CancellationToken.None);
 
         await _subscriptions.Received(1).JoinListAsync(
-            Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), "ks4", Arg.Any<CancellationToken>());
+            Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), "ks4",
+            Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
         Assert.IsType<RedirectToActionResult>(result);
     }
 
@@ -409,10 +412,100 @@ public class NotificationsControllerTests
 
         var result = await Sut().JoinListPage("ks4", CancellationToken.None);
 
-        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default);
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
         var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Null(model.ListName);
         Assert.True(model.IsClosed);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_RequiredListWithoutClaimNames_ShowsTheNamesForm()
+    {
+        // The list needs a name, and DfE Sign-in gave none. Joining straight away would silently
+        // store a nameless membership, so the person is asked instead of the list being joined.
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None);
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.IsSignedIn);
+        Assert.Equal("KS4 updates", model.ListName);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_RequiredListWithClaimNames_JoinsDirectly()
+    {
+        // The claims already carry a name, so there is nothing to ask for.
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+
+        var result = await Sut(givenName: "Zebedee", familyName: "Quennell").JoinListPage("ks4", CancellationToken.None);
+
+        await _subscriptions.Received(1).JoinListAsync(
+            Arg.Is<SubscriberIdentity>(i => i.FirstName == "Zebedee"), "ks4",
+            Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
+        Assert.IsType<RedirectToActionResult>(result);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_AlreadyOnARequiredList_DoesNotReAskForANameEachVisit()
+    {
+        // A member who joined before this form existed may already have blank names. Re-showing the
+        // form on every visit to the link would be a nagging loop, not a one-time gap-fill.
+        var listId = Guid.NewGuid();
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = listId, Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+        _reader.IsOnListAsync(UserSub, listId, Arg.Any<CancellationToken>()).Returns(true);
+
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None);
+
+        Assert.IsType<RedirectToActionResult>(result);
+    }
+
+    [Fact]
+    public async Task JoinListWithNames_ValidNames_JoinsWithThemAndRedirects()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+
+        var result = await Sut().JoinListWithNames("ks4", "Zebedee", "Quennell", CancellationToken.None);
+
+        await _subscriptions.Received(1).JoinListAsync(
+            Arg.Any<SubscriberIdentity>(), "ks4",
+            Arg.Is<SubscriberNames?>(n => n!.First == "Zebedee" && n.Last == "Quennell"),
+            Arg.Any<CancellationToken>());
+        Assert.IsType<RedirectToActionResult>(result);
+    }
+
+    [Fact]
+    public async Task JoinListWithNames_BlankNames_ReRendersWithFieldErrors_AndDoesNotJoin()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+
+        var result = await Sut().JoinListWithNames("ks4", null, null, CancellationToken.None);
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.NotEmpty(model.NameErrors);
+        Assert.True(model.IsSignedIn);
     }
 
     [Fact]

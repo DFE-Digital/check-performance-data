@@ -86,15 +86,27 @@
             else
             {
                 var joined = await Subscriptions.IsOnListAsync(userSub!, list.Id);
+
+                // A required-names list cannot be joined straight from this control: the sign-in
+                // claims may be blank, and there is nowhere here to type a name. Route through the
+                // join page instead, which asks for a name when the claims don't supply one.
+                var needsNamePage = !joined && list.NameCollection == NameCollection.Required;
+
                 chrome = new NotificationButtonChrome
                 {
                     Label = joined
                         ? Label(Model, "textSubscribed", $"Stop getting emails about {list.Name}")
                         : Label(Model, "text", $"Get emails about {list.Name}"),
-                    IsForm = true,
+                    IsForm = !needsNamePage,
                     Action = joined ? "/notifications/list/leave" : "/notifications/list/join",
-                    HiddenFields = [("listKey", list.Key)],
-                    ShowBell = showBell
+                    Href = needsNamePage ? $"/notifications/lists/{Uri.EscapeDataString(list.Key)}/join" : null,
+                    HiddenFields = needsNamePage ? [] : [("listKey", list.Key)],
+                    ShowBell = showBell,
+                    Hint = !joined && list.NameCollection == NameCollection.Required
+                        ? "We'll ask for your name if your DfE Sign-in account does not already give it."
+                        : !joined && list.NameCollection == NameCollection.Optional
+                            ? "We'll use the name on your DfE Sign-in account, if it has one."
+                            : null
                 };
             }
         }

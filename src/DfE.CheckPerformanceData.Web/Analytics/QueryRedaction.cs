@@ -23,7 +23,21 @@ public static class QueryRedaction
     /// </summary>
     public static bool IsRedactedParam(string key) => RedactedParams.Contains(key);
 
-    public static string? Redact(string? query)
+    // Every route the subscriber-administration search and person screens live under. Every query
+    // value on a request to one of these is personal (a typed email address or name) or
+    // near-personal (which person an admin looked at), so nothing there belongs in analytics —
+    // unlike the pupil-name denylist above, which protects specific parameters on public pages that
+    // are otherwise fine to see in BigQuery.
+    private const string FullyRedactedPathPrefix = "/admin/notifications/";
+
+    /// <summary>
+    /// Whether every query value on a request to <paramref name="path"/> must be masked,
+    /// regardless of parameter name. Case-insensitive; matches the prefix and anything under it.
+    /// </summary>
+    public static bool IsFullyRedactedPath(string? path) =>
+        path is not null && path.StartsWith(FullyRedactedPathPrefix, StringComparison.OrdinalIgnoreCase);
+
+    public static string? Redact(string? query, bool maskAll = false)
     {
         if (string.IsNullOrEmpty(query))
         {
@@ -31,7 +45,7 @@ public static class QueryRedaction
         }
 
         var parsed = QueryHelpers.ParseQuery(query.StartsWith('?') ? query : "?" + query);
-        if (!parsed.Keys.Any(IsRedactedParam))
+        if (!maskAll && !parsed.Keys.Any(IsRedactedParam))
         {
             return query;
         }
@@ -41,7 +55,7 @@ public static class QueryRedaction
         {
             foreach (var value in values)
             {
-                var masked = IsRedactedParam(key) && !string.IsNullOrEmpty(value)
+                var masked = (maskAll || IsRedactedParam(key)) && !string.IsNullOrEmpty(value)
                     ? Mask
                     : value ?? string.Empty;
                 builder.Add(key, masked);

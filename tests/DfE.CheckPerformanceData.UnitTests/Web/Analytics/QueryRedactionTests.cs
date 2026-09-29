@@ -28,4 +28,27 @@ public sealed class QueryRedactionTests
     [InlineData("")]
     public void Redact_passes_through_null_and_empty(string? input)
         => Assert.Equal(input, QueryRedaction.Redact(input));
+
+    [Theory]
+    [InlineData("/admin/notifications/subscribers", true)]
+    [InlineData("/admin/notifications/subscribers/", true)]
+    [InlineData("/Admin/Notifications/Subscribers/abc", true)]
+    [InlineData("/admin/notifications", false)]
+    [InlineData("/admin/pages", false)]
+    [InlineData("/search", false)]
+    [InlineData(null, false)]
+    public void IsFullyRedactedPath_MatchesTheAdminNotificationsPrefixOnly(string? path, bool expected)
+        => Assert.Equal(expected, QueryRedaction.IsFullyRedactedPath(path));
+
+    [Fact]
+    public void Redact_MaskAll_MasksEveryQueryValue()
+        => Assert.Equal(
+            "q=%5Bredacted%5D&page=%5Bredacted%5D",
+            QueryRedaction.Redact("q=a@b.test&page=2", maskAll: true));
+
+    [Fact]
+    public void Redact_MaskAll_LeavesEmptyValuesEmpty()
+        => Assert.Equal(
+            "q=&page=%5Bredacted%5D",
+            QueryRedaction.Redact("q=&page=2", maskAll: true));
 }

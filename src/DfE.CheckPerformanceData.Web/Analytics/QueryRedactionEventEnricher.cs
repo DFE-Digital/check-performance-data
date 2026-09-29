@@ -27,9 +27,11 @@ public sealed class QueryRedactionEventEnricher : IWebRequestEventEnricher
         var requestQuery = context.Event.RequestQuery;
         if (requestQuery is not null)
         {
+            var maskAll = QueryRedaction.IsFullyRedactedPath(context.Event.RequestPath);
+
             foreach (var key in requestQuery.Keys.ToList())
             {
-                if (!QueryRedaction.IsRedactedParam(key))
+                if (!maskAll && !QueryRedaction.IsRedactedParam(key))
                 {
                     continue;
                 }
@@ -67,7 +69,8 @@ public sealed class QueryRedactionEventEnricher : IWebRequestEventEnricher
             return referer;
         }
 
-        var redactedQuery = QueryRedaction.Redact(uri.Query);
+        var maskAll = QueryRedaction.IsFullyRedactedPath(uri.AbsolutePath);
+        var redactedQuery = QueryRedaction.Redact(uri.Query, maskAll);
         if (redactedQuery == uri.Query)
         {
             return referer;

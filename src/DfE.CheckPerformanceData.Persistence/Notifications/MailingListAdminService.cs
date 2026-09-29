@@ -215,7 +215,11 @@ public sealed class MailingListAdminService : IMailingListAdminService
             filters = new
             {
                 status = filter.Status.ToString(),
-                search = filter.Search,
+                // The search term itself is not stored: it is often an address or a name, and this
+                // audit row is append-only with no retention. Whether a search narrowed the export
+                // is still recorded, so the audit keeps saying what was looked at without holding a
+                // second, permanent copy of who was searched for.
+                searchApplied = !string.IsNullOrEmpty(filter.Search),
                 joinedFrom = filter.JoinedFrom?.ToString("yyyy-MM-dd"),
                 joinedTo = filter.JoinedTo?.ToString("yyyy-MM-dd"),
                 organisationTypeId = filter.OrganisationTypeId,

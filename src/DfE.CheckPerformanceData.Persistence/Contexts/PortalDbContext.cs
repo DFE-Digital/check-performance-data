@@ -289,7 +289,7 @@ public sealed class PortalDbContext(
         var dict = new Dictionary<string, object?>();
         foreach (var prop in values.Properties)
         {
-            dict[prop.Name] = values[prop];
+            dict[prop.Name] = prop.IsPersonalData() ? AutoAuditAnnotations.RedactedValue : values[prop];
         }
         return JsonSerializer.Serialize(dict);
     }
@@ -299,7 +299,9 @@ public sealed class PortalDbContext(
         var dict = new Dictionary<string, object?>();
         foreach (var prop in entry.Properties.Where(p => p.IsModified))
         {
-            dict[prop.Metadata.Name] = prop.OriginalValue;
+            dict[prop.Metadata.Name] = prop.Metadata.IsPersonalData()
+                ? AutoAuditAnnotations.RedactedValue
+                : prop.OriginalValue;
         }
         return JsonSerializer.Serialize(dict);
     }
@@ -309,7 +311,9 @@ public sealed class PortalDbContext(
         var dict = new Dictionary<string, object?>();
         foreach (var prop in entry.Properties.Where(p => p.IsModified))
         {
-            dict[prop.Metadata.Name] = prop.CurrentValue;
+            dict[prop.Metadata.Name] = prop.Metadata.IsPersonalData()
+                ? AutoAuditAnnotations.RedactedValue
+                : prop.CurrentValue;
         }
         return JsonSerializer.Serialize(dict);
     }

@@ -13,10 +13,13 @@ internal sealed class SubscriberConfiguration : IEntityTypeConfiguration<Subscri
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
 
-        builder.Property(x => x.UserSub).HasColumnName("user_sub").HasMaxLength(200);
+        // Marked IsPersonalData(), not excluded outright: the row is still worth auditing (who
+        // created or changed a subscriber, and when), but the automatic audit must never hold the
+        // value of any of the three. See AutoAuditAnnotations and PortalDbContext.CollectAuditEntries.
+        builder.Property(x => x.UserSub).HasColumnName("user_sub").HasMaxLength(200).IsPersonalData();
         builder.Property(x => x.EmailNormalised)
-            .HasColumnName("email_normalised").IsRequired().HasMaxLength(320);
-        builder.Property(x => x.DisplayName).HasColumnName("display_name").HasMaxLength(200);
+            .HasColumnName("email_normalised").IsRequired().HasMaxLength(320).IsPersonalData();
+        builder.Property(x => x.DisplayName).HasColumnName("display_name").HasMaxLength(200).IsPersonalData();
         builder.Property(x => x.Origin).HasColumnName("origin").IsRequired().HasMaxLength(20);
         builder.Property(x => x.ConfirmedAtUtc)
             .HasColumnName("confirmed_at_utc").HasColumnType("timestamp with time zone");

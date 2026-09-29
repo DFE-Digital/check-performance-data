@@ -7,7 +7,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Web.Analytics;
 
 public sealed class QueryRedactionEventEnricherTests
 {
-    private static async Task<Event> EnrichAsync(IDictionary<string, string[]> requestQuery)
+    private static async Task<Event> EnrichAsync(IDictionary<string, string[]> requestQuery, string? requestPath = null)
     {
         var httpContext = new DefaultHttpContext();
         var @event = new Event
@@ -15,6 +15,7 @@ public sealed class QueryRedactionEventEnricherTests
             EventType = "web_request",
             Environment = "test",
             RequestQuery = requestQuery,
+            RequestPath = requestPath,
         };
 
         await new QueryRedactionEventEnricher()
@@ -135,5 +136,46 @@ public sealed class QueryRedactionEventEnricherTests
         var ev = await EnrichRefererAsync(referer);
 
         Assert.Equal(referer, ev.RequestReferer);
+    }
+
+    // ── Admin notifications: every query value masked, not just the pupil-name denylist ──────
+
+    [Fact]
+    public async Task AdminNotificationsPath_MasksEveryQueryValue()
+    {
+        var ev = await EnrichAsync(
+            new Dictionary<string, string[]> { ["q"] = ["a@b.test"], ["page"] = ["2"] },
+            requestPath: "/admin/notifications/subscribers");
+
+        Assert.Equal([QueryRedaction.Mask], ev.RequestQuery!["q"]);
+        Assert.Equal([QueryRedaction.Mask], ev.RequestQuery!["page"]);
+    }
+
+    [Fact]
+    public async Task OtherAdminPaths_AreUntouched()
+    {
+        var ev = await EnrichAsync(
+            new Dictionary<string, string[]> { ["q"] = ["x"] }, requestPath: "/admin/pages");
+
+        Assert.Equal(["x"], ev.RequestQuery!["q"]);
+    }
+
+    [Fact]
+    public async Task PublicSearch_QIsUntouched()
+    {
+        var ev = await EnrichAsync(
+            new Dictionary<string, string[]> { ["q"] = ["maths"] }, requestPath: "/search");
+
+        Assert.Equal(["maths"], ev.RequestQuery!["q"]);
+    }
+
+    [Fact]
+    public async Task RefererFromAdminNotifications_HasItsQueryMasked()
+    {
+        var ev = await EnrichRefererAsync("https://host/admin/notifications/subscribers?q=a@b.test&page=2");
+
+        Assert.Equal(
+            "https://host/admin/notifications/subscribers?q=%5Bredacted%5D&page=%5Bredacted%5D",
+            ev.RequestReferer);
     }
 }

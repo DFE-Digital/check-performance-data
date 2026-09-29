@@ -641,6 +641,27 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     }
 
     [Fact]
+    public async Task RecordExport_StoresWhetherASearchWasApplied_NotTheSearchText()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, email: "someone@example.test");
+        await using var ctx = fixture.CreateContext();
+        var filter = new MailingListMemberFilter { Search = "someone@example.test" };
+
+        await Sut(ctx).RecordExportAsync(listId, filter, "admin-sub");
+
+        var entry = await ctx.AuditEntries
+            .Where(a => a.EntityType == "MailingList" && a.Action == "MailingListExport")
+            .OrderByDescending(a => a.Id)
+            .FirstAsync();
+
+        Assert.DoesNotContain('@', entry.NewValues);
+        Assert.DoesNotContain("someone", entry.NewValues);
+        using var doc = JsonDocument.Parse(entry.NewValues!);
+        Assert.True(doc.RootElement.GetProperty("filters").GetProperty("searchApplied").GetBoolean());
+    }
+
+    [Fact]
     public async Task ClosingAList_IsAuditedWithWhoDidIt()
     {
         var listId = await NewListAsync();

@@ -600,6 +600,30 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task RecentSends_ExcludesDuplicateAddressRowsFromSkipped()
+    {
+        // A duplicate-address row was never going to be sent — the send history screen (via
+        // NotificationSendHistory) already excludes it from both "processed" and "skipped", so
+        // this read has to agree, or the two screens disagree about the same send.
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddHours(-1));
+        var sent = await SubscriberAsync(ctx, true);
+        var duplicate = await SubscriberAsync(ctx, true);
+        var genuinelySkipped = await SubscriberAsync(ctx, true);
+        await RecipientAsync(ctx, send, sent, "Sent", "delivered", now);
+        await RecipientAsync(ctx, send, duplicate, "Skipped", null, null, skipReason: "DuplicateAddress");
+        await RecipientAsync(ctx, send, genuinelySkipped, "Skipped", null, null, skipReason: "ListClosed");
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rows = await Sut(ctx, now).GetRecentSendsAsync(window, 10);
+
+        var row = rows.Single(r => r.SendId == send);
+        Assert.Equal(1, row.Skipped);
+    }
+
+    [Fact]
     public async Task StalePages_ListsNeverPublishedOldAndDeleted_NotRecent()
     {
         var now = DateTime.UtcNow;
@@ -718,13 +742,14 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
 
     private static async Task RecipientAsync(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
-        Guid sendId, Guid subscriberId, string status, string? deliveryStatus, DateTime? sentAt)
+        Guid sendId, Guid subscriberId, string status, string? deliveryStatus, DateTime? sentAt,
+        string? skipReason = null)
     {
         ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
         {
             Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
             Status = status, DeliveryStatus = deliveryStatus, SentAtUtc = sentAt,
-            CreatedAtUtc = sentAt ?? DateTime.UtcNow
+            CreatedAtUtc = sentAt ?? DateTime.UtcNow, SkipReason = skipReason
         });
         await ctx.SaveChangesAsync();
     }

@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using NpgsqlTypes;
 using NSubstitute;
 using Xunit.Abstractions;
 
@@ -430,35 +431,6 @@ public sealed class NotificationStatsLatencyTests
                 ORDER BY w.watchers DESC, n."Path"
                 LIMIT 20;
                 """),
-            // Kept as a literal copy of NotificationStatsService.GetUnsubscribeRatesAsync's own SQL
-            // rather than a shared constant, because this file's harness runs every plan through a
-            // plain, unparameterised NpgsqlCommand — a shared string still has to be checked against
-            // the service by eye whenever either one changes.
-            ("Unsubscribe rate (per-send correlated EXISTS)", $"""
-                EXPLAIN (ANALYZE, BUFFERS)
-                WITH windowed_sends AS (
-                    SELECT id, created_at_utc, subject, page_node_id
-                    FROM notification_sends s
-                    WHERE created_at_utc >= '{window.FromUtc:O}' AND created_at_utc < '{window.ToUtc:O}'
-                      AND EXISTS (SELECT 1 FROM notification_send_recipients r WHERE r.notification_send_id = s.id)
-                    ORDER BY created_at_utc DESC
-                    LIMIT 50
-                )
-                SELECT s.id, s.created_at_utc, s.subject,
-                       count(*) FILTER (WHERE r.status = 'Sent')::int AS recipients,
-                       count(*) FILTER (WHERE r.status = 'Sent' AND EXISTS (
-                           SELECT 1 FROM subscription_events e
-                           WHERE e.subscriber_id = r.subscriber_id
-                             AND e.kind = 'Removed' AND e.source <> 'merge'
-                             AND e.target = 'Page' AND e.page_node_id = s.page_node_id
-                             AND e.occurred_at_utc >= r.sent_at_utc
-                             AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed,
-                       max(r.sent_at_utc) AS last_sent_at_utc
-                FROM windowed_sends s
-                JOIN notification_send_recipients r ON r.notification_send_id = s.id
-                GROUP BY s.id, s.created_at_utc, s.subject
-                ORDER BY s.created_at_utc DESC;
-                """),
         };
 
         foreach (var (label, sql) in queries)
@@ -475,6 +447,29 @@ public sealed class NotificationStatsLatencyTests
                 sb.AppendLine(reader.GetString(0));
             }
             plans.Add((label, sb.ToString()));
+        }
+
+        // Built from the service's own SQL rather than a hand-kept copy, so this reviews the query
+        // that actually runs and can never silently drift from it. Bound the same way the service
+        // binds it (NotificationStatsService.BindWindow plus its own @limit parameter), because an
+        // inline-literal rewrite of a parameterised query can plan differently from the parameterised
+        // form Postgres actually sees in production.
+        await using (var conn = new NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"EXPLAIN (ANALYZE, BUFFERS) {NotificationStatsService.UnsubscribeRatesSql}";
+            cmd.CommandTimeout = 60;
+            cmd.Parameters.Add(new NpgsqlParameter("from", NpgsqlDbType.TimestampTz) { Value = window.FromUtc });
+            cmd.Parameters.Add(new NpgsqlParameter("to", NpgsqlDbType.TimestampTz) { Value = window.ToUtc });
+            cmd.Parameters.Add(new NpgsqlParameter("limit", NpgsqlDbType.Integer) { Value = 50 });
+            var sb = new StringBuilder();
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                sb.AppendLine(reader.GetString(0));
+            }
+            plans.Add(("Unsubscribe rate (per-send correlated EXISTS)", sb.ToString()));
         }
 
         return plans;

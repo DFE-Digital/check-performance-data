@@ -23,6 +23,34 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // own SuppressedAtUtc flag, which double-counts an address held across more than one subscriber row.
 public sealed class NotificationStatsService : INotificationStatsService
 {
+    // Internal, and read directly by NotificationStatsLatencyTests, so the EXPLAIN plan it
+    // reviews is always the query this service actually runs rather than a hand-kept copy that
+    // can drift the moment one changes without the other.
+    internal const string UnsubscribeRatesSql = """
+        WITH windowed_sends AS (
+            SELECT id, created_at_utc, subject, page_node_id
+            FROM notification_sends s
+            WHERE created_at_utc >= @from AND created_at_utc < @to
+              AND EXISTS (SELECT 1 FROM notification_send_recipients r WHERE r.notification_send_id = s.id)
+            ORDER BY created_at_utc DESC
+            LIMIT @limit
+        )
+        SELECT s.id, s.created_at_utc, s.subject,
+               count(*) FILTER (WHERE r.status = 'Sent')::int AS recipients,
+               count(*) FILTER (WHERE r.status = 'Sent' AND EXISTS (
+                   SELECT 1 FROM subscription_events e
+                   WHERE e.subscriber_id = r.subscriber_id
+                     AND e.kind = 'Removed' AND e.source <> 'merge'
+                     AND e.target = 'Page' AND e.page_node_id = s.page_node_id
+                     AND e.occurred_at_utc >= r.sent_at_utc
+                     AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed,
+               max(r.sent_at_utc) AS last_sent_at_utc
+        FROM windowed_sends s
+        JOIN notification_send_recipients r ON r.notification_send_id = s.id
+        GROUP BY s.id, s.created_at_utc, s.subject
+        ORDER BY s.created_at_utc DESC
+        """;
+
     private readonly IPortalDbContext _dbContext;
     private readonly TimeProvider _timeProvider;
 
@@ -285,33 +313,8 @@ public sealed class NotificationStatsService : INotificationStatsService
         // `limit`, and running the per-recipient correlated EXISTS below against every one of them
         // (rather than only the sends actually returned) is what made this read miss its budget on
         // a quarter-million-row corpus.
-        const string sql = """
-            WITH windowed_sends AS (
-                SELECT id, created_at_utc, subject, page_node_id
-                FROM notification_sends s
-                WHERE created_at_utc >= @from AND created_at_utc < @to
-                  AND EXISTS (SELECT 1 FROM notification_send_recipients r WHERE r.notification_send_id = s.id)
-                ORDER BY created_at_utc DESC
-                LIMIT @limit
-            )
-            SELECT s.id, s.created_at_utc, s.subject,
-                   count(*) FILTER (WHERE r.status = 'Sent')::int AS recipients,
-                   count(*) FILTER (WHERE r.status = 'Sent' AND EXISTS (
-                       SELECT 1 FROM subscription_events e
-                       WHERE e.subscriber_id = r.subscriber_id
-                         AND e.kind = 'Removed' AND e.source <> 'merge'
-                         AND e.target = 'Page' AND e.page_node_id = s.page_node_id
-                         AND e.occurred_at_utc >= r.sent_at_utc
-                         AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed,
-                   max(r.sent_at_utc) AS last_sent_at_utc
-            FROM windowed_sends s
-            JOIN notification_send_recipients r ON r.notification_send_id = s.id
-            GROUP BY s.id, s.created_at_utc, s.subject
-            ORDER BY s.created_at_utc DESC
-            """;
-
         var rows = new List<SendUnsubscribeRate>();
-        await ReadAsync(sql, ct, c =>
+        await ReadAsync(UnsubscribeRatesSql, ct, c =>
         {
             BindWindow(c, window);
             c.Parameters.Add(new NpgsqlParameter("limit", NpgsqlDbType.Integer) { Value = limit });
@@ -411,8 +414,11 @@ public sealed class NotificationStatsService : INotificationStatsService
         var sendIds = sends.Select(s => s.Id).ToList();
         var breakdownByStatus = await _dbContext.NotificationSendRecipients
             .Where(r => sendIds.Contains(r.NotificationSendId))
-            .GroupBy(r => new { r.NotificationSendId, r.Status, r.DeliveryStatus })
-            .Select(g => new { g.Key.NotificationSendId, g.Key.Status, g.Key.DeliveryStatus, Count = g.Count() })
+            .GroupBy(r => new { r.NotificationSendId, r.Status, r.DeliveryStatus, r.SkipReason })
+            .Select(g => new
+            {
+                g.Key.NotificationSendId, g.Key.Status, g.Key.DeliveryStatus, g.Key.SkipReason, Count = g.Count()
+            })
             .ToListAsync(ct);
 
         var pageIds = sends.Where(s => s.PageNodeId is not null).Select(s => s.PageNodeId!.Value).ToList();
@@ -437,6 +443,12 @@ public sealed class NotificationStatsService : INotificationStatsService
             {
                 if (row.Status == "Pending") { pending += row.Count; continue; }
                 if (row.Status == "Sending") { inFlight += row.Count; continue; }
+                // A duplicate-address row was never going to be sent — it's not part of the
+                // recipient total (NotificationOutbox never counted it there either) and the send
+                // history excludes it from both "processed" and "skipped" for the same reason, so
+                // the stats page has to agree rather than showing "not sent" for an address the
+                // send never intended to reach separately.
+                if (row.Status == "Skipped" && row.SkipReason == "DuplicateAddress") continue;
                 if (row.Status == "Skipped") { skipped += row.Count; continue; }
                 if (row.Status is not ("Sent" or "Failed")) continue;
 

@@ -21,13 +21,14 @@ freshly deployed environment holds every page-change email and logs every confir
 email until an administrator turns sending on from the settings page.
 
 The sending switch, and every other setting on this page, covers sign-up confirmations, page-change
-emails and test emails only. Submission confirmation emails (the journey's own transactional mail)
-are configured separately and are never mocked or held by anything here.
+emails and test emails only. Submission confirmation emails and dead-letter-queue alert emails (both
+sent through the journey's own transactional mail path) are configured separately and are never
+mocked or held by anything here.
 
-If the Data Protection key ring that protects the stored API key is lost or rotated away — for
-example after an environment is rebuilt without preserving it — the stored key becomes unreadable
-rather than disappearing outright. The settings page reports this plainly and lets the key be
-removed; either way, the fix is to enter the API key again.
+If the Data Protection key ring that protects the stored API key is lost — for example after an
+environment is rebuilt without preserving it — the stored key becomes unreadable rather than
+disappearing outright. The settings page reports this plainly and lets the key be removed; either
+way, the fix is to enter the API key again.
 
 The settings page shows, for each value, whether it came from the admin area or from the
 environment's configuration, and a "Check the API key works" button makes one read-only call to

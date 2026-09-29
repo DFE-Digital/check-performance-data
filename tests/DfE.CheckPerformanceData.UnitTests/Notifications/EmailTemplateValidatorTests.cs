@@ -137,4 +137,31 @@ public sealed class EmailTemplateValidatorTests
             }
         }
     }
+
+    // Every place in the codebase that sends by a fixed template key, rather than through the rules
+    // engine, refers to a constant rather than a repeated string literal — this is what would catch
+    // one of those constants drifting away from the catalogue's own key for the same template.
+    [Fact]
+    public void EveryKeyTheCodeSendsBy_IsASystemTemplate()
+    {
+        var systemKeys = EmailTemplateCatalogue.SystemTemplates
+            .Select(t => t.Key).ToHashSet(StringComparer.Ordinal);
+
+        Assert.Contains(IPagePublishNotifier.PageChangedTemplateKey, systemKeys);
+        Assert.Contains(EmailTemplateCatalogue.ListSignupConfirmationKey, systemKeys);
+    }
+
+    [Fact]
+    public void TheDefaultSystemTemplates_PutEveryRequiredLinkInTheBody()
+    {
+        foreach (var template in EmailTemplateCatalogue.SystemTemplates)
+        {
+            var trigger = EmailTemplateCatalogue.Triggers.Single(t => t.Trigger == template.Trigger);
+            foreach (var required in trigger.Placeholders.Where(p => p.RequiredToPublish))
+            {
+                Assert.Contains(
+                    $"{{{{{required.Name}}}}}", template.DefaultBody, StringComparison.Ordinal);
+            }
+        }
+    }
 }

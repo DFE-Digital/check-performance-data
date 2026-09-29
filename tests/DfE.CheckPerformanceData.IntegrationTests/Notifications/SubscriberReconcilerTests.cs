@@ -1,9 +1,12 @@
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -474,12 +477,91 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task Reconcile_CollisionWhereTheSurvivorsRowIsSendingOrSent_BeatsAnAbsorbedFailedRow()
+    {
+        // Sending is ranked with Sent: a row a worker is still handing to Notify may already have
+        // gone out, so it must not lose a collision to an absorbed row that has already settled as
+        // Failed, even though "settled" would otherwise beat "in progress".
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var sendId = await SeedSendAsync();
+        var sendingId = await SendRecipientWithStatusAsync(sendId, mineId, "Sending");
+        await SendRecipientWithStatusAsync(sendId, anonId, "Failed");
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(sendingId, row.Id);
+        Assert.Equal(mineId, row.SubscriberId);
+        Assert.Equal("Sending", row.Status);
+    }
+
+    [Fact]
+    public async Task Reconcile_ConcurrentlyWithADeliveryStatusApply_LocksInTheSameOrder_AndBothLandCorrectly()
+    {
+        // A genuine cross-service race: the merge and the delivery-status reconciler's ApplyAsync
+        // (by way of SuppressAddressAsync) both lock recipient rows and then subscriber rows on the
+        // same address. Run concurrently for real, rather than asserted from the lock order alone,
+        // so a regression that puts either path's locks back in the wrong order would show up here
+        // as a deadlock instead of only in a code review.
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var sendId = await SeedSendAsync();
+        var messageId = Guid.NewGuid().ToString();
+        var mineRecipientId = Guid.NewGuid();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = mineRecipientId, NotificationSendId = sendId, SubscriberId = mineId,
+                Status = "Sent", CreatedAtUtc = DateTime.UtcNow, SentAtUtc = DateTime.UtcNow,
+                NotifyMessageId = messageId, Attempts = 1
+            });
+            await seed.SaveChangesAsync();
+        }
+        await SendRecipientWithStatusAsync(sendId, anonId, "Failed");
+
+        var statusClient = Substitute.For<INotifyDeliveryStatusClient>();
+        statusClient.GetEmailStatusesByReferenceAsync(sendId.ToString(), null, Arg.Any<CancellationToken>())
+            .Returns(new NotifyStatusPage(
+                [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, DateTime.UtcNow)],
+                false));
+        var currentUser = Substitute.For<ICurrentUserService>();
+        currentUser.UserId.Returns("rules-engine-worker");
+
+        await using var ctx1 = fixture.CreateContext();
+        await using var ctx2 = fixture.CreateContext();
+
+        var reconcileTask = Sut(ctx1).ReconcileAsync(Identity());
+        var applyTask = new DeliveryStatusReconciler(
+                ctx2, statusClient, currentUser, NullLogger<DeliveryStatusReconciler>.Instance)
+            .ReconcileDueAsync(DateTime.UtcNow);
+
+        await Task.WhenAll(reconcileTask, applyTask);
+
+        await using var verify = fixture.CreateContext();
+        var recipients = await verify.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).ToListAsync();
+        var survivor = Assert.Single(recipients);
+        Assert.Equal(mineRecipientId, survivor.Id);
+        Assert.Equal(mineId, survivor.SubscriberId);
+        Assert.Equal(NotifyDeliveryStatus.PermanentFailure, survivor.DeliveryStatus);
+
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.Id == mineId);
+        Assert.NotNull(subscriber.SuppressedAtUtc);
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.Id == anonId));
+    }
+
+    [Fact]
     public async Task Reconcile_NeverLocksTheSurvivorsOwnRecipientRow_OnlyRowsAMergeCouldActuallyAbsorb()
     {
-        // The survivor's own recipient rows are only ever read here (byAddress never includes
-        // them), never written, so a sign-in with nothing to absorb must not wait behind an
-        // unrelated transaction that happens to hold one of those rows — otherwise every sign-in
-        // by someone with send history pays the cost of locking rows a merge can never touch.
+        // The survivor's own recipient rows are locked only when there is an anonymous row on the
+        // address for them to actually collide with (see the lock query in ReconcileAsync). With
+        // nothing to absorb, a sign-in must not wait behind an unrelated transaction that happens
+        // to hold one of those rows — otherwise every sign-in by someone with send history pays the
+        // cost of locking rows a merge can never touch.
         var mineId = await SignedInAsync();
         var sendId = await SeedSendAsync();
         var recipientId = await SendRecipientAsync(sendId, mineId);

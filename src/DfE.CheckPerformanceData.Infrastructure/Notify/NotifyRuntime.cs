@@ -31,6 +31,11 @@ public sealed class NotifyRuntime : INotifyRuntime
     // change is logged exactly once even when two scopes resolve it at the same moment.
     private static int _lastLoggedMode = -1;
 
+    // 0/1: whether any scope has already logged the stored key being undecryptable. Every scope
+    // that reads the same unreadable row would otherwise log it again — the outbox alone does
+    // this once per drain pass, forever, until someone re-enters the key.
+    private static int _decryptErrorLogged;
+
     private readonly INotifyServiceSettingsStore _settingsStore;
     private readonly IDataProtectionProvider _dataProtection;
     private readonly IOptions<NotifySettings> _configuredSettings;
@@ -115,10 +120,20 @@ public sealed class NotifyRuntime : INotifyRuntime
                 adminParts = new NotifyApiKeyParts(
                     snapshot.ApiKeyName ?? string.Empty, string.Empty, snapshot.ApiKeyLast4 ?? string.Empty);
                 adminRawKey = raw;
+
+                // A key that reads fine again means whatever made the stored value unreadable no
+                // longer applies (it was re-entered, or the key ring came back) — so a future,
+                // genuinely new decrypt failure logs again rather than staying silenced by one
+                // that has already been fixed.
+                Interlocked.Exchange(ref _decryptErrorLogged, 0);
             }
             catch (CryptographicException ex)
             {
-                _logger.LogError(ex, "The stored GOV.UK Notify API key could not be decrypted.");
+                if (Interlocked.Exchange(ref _decryptErrorLogged, 1) == 0)
+                {
+                    _logger.LogError(ex, "The stored GOV.UK Notify API key could not be decrypted.");
+                }
+
                 adminKeyState = AdminKeyState.Unreadable;
             }
         }

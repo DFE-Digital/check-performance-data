@@ -13,7 +13,8 @@ namespace DfE.CheckPerformanceData.Infrastructure.Security;
 internal sealed class LazyContainerXmlRepository(BlobContainerClient container, IXmlRepository inner)
     : IXmlRepository
 {
-    private int _containerEnsured;
+    private readonly Lock _gate = new();
+    private volatile bool _containerEnsured;
 
     public IReadOnlyCollection<XElement> GetAllElements()
     {
@@ -28,13 +29,20 @@ internal sealed class LazyContainerXmlRepository(BlobContainerClient container, 
     }
 
     // Once created, a container is never removed by this application, so a single successful
-    // call is enough for the lifetime of the process; Interlocked.Exchange keeps two racing
-    // callers from both dispatching the request.
+    // call is enough for the lifetime of the process. The flag is set only after
+    // CreateIfNotExists returns, under a lock: a racing second caller blocks behind the first's
+    // in-flight create rather than reaching the inner repository before the container exists, and
+    // a transient failure leaves the flag unset so the very next call retries rather than being
+    // disabled for the rest of the process.
     private void EnsureContainerExists()
     {
-        if (Interlocked.Exchange(ref _containerEnsured, 1) == 0)
+        if (_containerEnsured) return;
+
+        lock (_gate)
         {
+            if (_containerEnsured) return;
             container.CreateIfNotExists();
+            _containerEnsured = true;
         }
     }
 }

@@ -19,6 +19,13 @@ public enum OpenSignupOutcome
     /// <summary>The address is not a plausible email address.</summary>
     InvalidAddress,
 
+    /// <summary>
+    /// The list requires a name and one was missing, or a typed name failed
+    /// <see cref="SubscriberNameRules"/>. Checked before any address- or rate-limit-based outcome,
+    /// so it depends only on what was typed, never on whether the address is already known.
+    /// </summary>
+    InvalidName,
+
     /// <summary>Too many attempts. The only outcome the caller is told apart from acceptance.</summary>
     RateLimited
 }
@@ -39,7 +46,8 @@ public interface IOpenSignupService
     /// clicked, so an address typed by somebody else never receives list mail.
     /// </summary>
     Task<OpenSignupOutcome> RequestAsync(
-        string email, string listKey, string clientKey, CancellationToken cancellationToken = default);
+        string email, string listKey, string clientKey, SubscriberNames? names = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Completes a signup. Returns the list joined, or null when the token is unknown, expired,

@@ -13,8 +13,16 @@ public interface INotificationMailer
     /// than thrown: the subscriber row and the token are already written, so the person can be
     /// re-sent a link, and a Notify outage must not surface as an error page on a public form.
     /// </summary>
+    /// <summary>
+    /// <paramref name="names"/> feeds the {{FirstName}}/{{LastName}} placeholders when the
+    /// published template offers them. An anonymous open-signup request always passes
+    /// <see cref="SubscriberNames.None"/> here — a stranger's typed name must never reach the
+    /// inbox it names before the owner has confirmed anything — so the placeholders render only
+    /// their author-chosen fallback until a future caller has a proven name to offer.
+    /// </summary>
     Task<bool> SendListConfirmationAsync(
-        string email, string listName, string confirmUrl, CancellationToken cancellationToken = default);
+        string email, string listName, string confirmUrl, SubscriberNames? names = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sends words already rendered from an administrator-authored template. Returns Notify's own

@@ -14,4 +14,7 @@ public sealed record MailingListDto
     /// that would be refused.
     /// </summary>
     public required bool IsActive { get; init; }
+
+    /// <summary>Whether joining this list asks for a first and last name, and how strictly.</summary>
+    public NameCollection NameCollection { get; init; } = NameCollection.None;
 }

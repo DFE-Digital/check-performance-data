@@ -270,7 +270,8 @@ public sealed class NotificationsController : Controller
         {
             ListKey = listKey,
             ListName = ActiveListName(list),
-            IsClosed = list is { IsActive: false }
+            IsClosed = list is { IsActive: false },
+            NameCollection = list?.NameCollection ?? NameCollection.None
         });
     }
 
@@ -278,23 +279,33 @@ public sealed class NotificationsController : Controller
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RequestJoinList(
-        string listKey, string? email, CancellationToken cancellationToken)
+        string listKey, string? email, string? firstName = null, string? lastName = null,
+        CancellationToken cancellationToken = default)
     {
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
 
+        var names = new SubscriberNames(firstName, lastName);
         var outcome = await _openSignup.RequestAsync(
-            email ?? string.Empty, listKey, ClientKey(), cancellationToken);
+            email ?? string.Empty, listKey, ClientKey(), names, cancellationToken);
 
         if (outcome is OpenSignupOutcome.InvalidAddress or OpenSignupOutcome.NoSuchList
-            or OpenSignupOutcome.RateLimited)
+            or OpenSignupOutcome.RateLimited or OpenSignupOutcome.InvalidName)
         {
+            var nameErrors = outcome == OpenSignupOutcome.InvalidName && list is not null
+                ? SubscriberNameRules.Validate(list.NameCollection, firstName, lastName).Errors
+                : [];
+
             return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
             {
                 ListKey = listKey,
                 ListName = ActiveListName(list),
                 IsClosed = list is { IsActive: false },
                 Email = email,
-                Outcome = outcome
+                FirstName = firstName,
+                LastName = lastName,
+                NameCollection = list?.NameCollection ?? NameCollection.None,
+                Outcome = outcome,
+                NameErrors = nameErrors
             });
         }
 
@@ -346,12 +357,20 @@ public sealed class NotificationsController : Controller
         return string.IsNullOrWhiteSpace(sub) ? null : sub;
     }
 
+    private string? ClaimValue(string primary, string fallback)
+    {
+        var value = User?.FindFirst(primary)?.Value ?? User?.FindFirst(fallback)?.Value;
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
     private Task<SubscriberIdentity> IdentityAsync(string userSub) =>
         Task.FromResult(new SubscriberIdentity
         {
             UserSub = userSub,
             Email = _currentUser.Email,
             DisplayName = string.IsNullOrWhiteSpace(_currentUser.DisplayName) ? null : _currentUser.DisplayName,
+            FirstName = ClaimValue(ClaimTypes.GivenName, "given_name"),
+            LastName = ClaimValue(ClaimTypes.Surname, "family_name"),
             OrganisationName = string.IsNullOrWhiteSpace(_currentUser.OrganisationName) ? null : _currentUser.OrganisationName,
             Ukprn = string.IsNullOrWhiteSpace(_currentUser.Ukprn) ? null : _currentUser.Ukprn,
             OrganisationUrn = string.IsNullOrWhiteSpace(_currentUser.OrganisationUrn) ? null : _currentUser.OrganisationUrn,

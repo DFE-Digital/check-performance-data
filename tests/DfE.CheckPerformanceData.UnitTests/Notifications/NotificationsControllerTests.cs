@@ -307,14 +307,56 @@ public class NotificationsControllerTests
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
         });
-        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(OpenSignupOutcome.Accepted);
 
         var result = await Sut(signedIn: false)
-            .RequestJoinList("ks4", "someone@example.test", CancellationToken.None);
+            .RequestJoinList("ks4", "someone@example.test", cancellationToken: CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.Contains("CheckYourEmail", view.ViewName);
+    }
+
+    [Fact]
+    public async Task RequestJoinList_PassesTypedNames()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Optional
+        });
+        _openSignup.RequestAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.Accepted);
+
+        await Sut(signedIn: false).RequestJoinList(
+            "ks4", "someone@example.test", "Zebedee", "Quennell", CancellationToken.None);
+
+        await _openSignup.Received(1).RequestAsync(
+            "someone@example.test", "ks4", Arg.Any<string>(),
+            Arg.Is<SubscriberNames?>(n => n!.First == "Zebedee" && n.Last == "Quennell"),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RequestJoinList_InvalidName_ReRendersWithFieldErrors()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+        _openSignup.RequestAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.InvalidName);
+
+        var result = await Sut(signedIn: false).RequestJoinList(
+            "ks4", "someone@example.test", null, null, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.Equal(OpenSignupOutcome.InvalidName, model.Outcome);
+        Assert.NotEmpty(model.NameErrors);
     }
 
     [Theory]
@@ -327,10 +369,10 @@ public class NotificationsControllerTests
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
         });
-        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(outcome);
 
-        var result = await Sut(signedIn: false).RequestJoinList("ks4", "nope", CancellationToken.None);
+        var result = await Sut(signedIn: false).RequestJoinList("ks4", "nope", cancellationToken: CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.Contains("JoinList", view.ViewName);
@@ -413,10 +455,10 @@ public class NotificationsControllerTests
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
         });
-        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(OpenSignupOutcome.NoSuchList);
 
-        var result = await Sut(signedIn: false).RequestJoinList("ks4", "someone@example.test", CancellationToken.None);
+        var result = await Sut(signedIn: false).RequestJoinList("ks4", "someone@example.test", cancellationToken: CancellationToken.None);
 
         var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Null(model.ListName);

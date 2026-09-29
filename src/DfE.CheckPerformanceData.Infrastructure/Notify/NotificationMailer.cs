@@ -30,8 +30,11 @@ public sealed class NotificationMailer : INotificationMailer
     }
 
     public async Task<bool> SendListConfirmationAsync(
-        string email, string listName, string confirmUrl, CancellationToken cancellationToken = default)
+        string email, string listName, string confirmUrl, SubscriberNames? names = null,
+        CancellationToken cancellationToken = default)
     {
+        var subscriberNames = names ?? SubscriberNames.None;
+
         // The CMS template, once an administrator has published it, is what actually gets sent —
         // the confirmation email is authored in the admin area rather than hard-coded here.
         var rendered = await _templates.RenderPublishedAsync(
@@ -39,7 +42,9 @@ public sealed class NotificationMailer : INotificationMailer
             new Dictionary<string, string?>
             {
                 ["ListName"] = listName,
-                ["ConfirmUrl"] = Absolute(confirmUrl)
+                ["ConfirmUrl"] = Absolute(confirmUrl),
+                ["FirstName"] = subscriberNames.First,
+                ["LastName"] = subscriberNames.Last
             },
             cancellationToken);
 

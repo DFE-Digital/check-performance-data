@@ -173,4 +173,54 @@ public sealed class EmailTemplateRendererTests
             Values(("PageUrl", "https://cpd.example.gov.uk/guidance/ks4-results")), null);
         Assert.False(absolute.IsSendable);
     }
+
+    // ── Fallback syntax: {{Name|fallback}} ─────────────────────────────────
+
+    [Fact]
+    public void FallbackIsUsedWhenTheValueIsBlank()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.ListSignupConfirmation, "x", "Hello {{FirstName|there}},",
+            Values(("FirstName", "  ")), null);
+
+        Assert.Equal("Hello there,", rendered.Body);
+    }
+
+    [Fact]
+    public void ValueWinsOverTheFallback()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.ListSignupConfirmation, "x", "Hello {{FirstName|there}},",
+            Values(("FirstName", "Zebedee")), null);
+
+        Assert.Equal("Hello Zebedee,", rendered.Body);
+    }
+
+    [Fact]
+    public void NoFallback_BlankIsEmpty()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.ListSignupConfirmation, "x", "Hello {{FirstName}},",
+            Values(("FirstName", null)), null);
+
+        Assert.Equal("Hello ,", rendered.Body);
+    }
+
+    [Fact]
+    public void FallbackTextIsEscaped()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.ListSignupConfirmation, "x", "Hello {{FirstName|*there*}},",
+            Values(("FirstName", null)), null);
+
+        Assert.DoesNotContain("*there*", rendered.Body);
+    }
+
+    [Fact]
+    public void PlaceholdersIn_ReturnsTheNameWithoutTheFallback()
+    {
+        var names = EmailTemplateRenderer.PlaceholdersIn("Hello {{FirstName|there}}, see {{ConfirmUrl}}");
+
+        Assert.Equal(["FirstName", "ConfirmUrl"], names);
+    }
 }

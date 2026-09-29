@@ -293,6 +293,25 @@ public sealed class NotificationMailerTests
             Arg.Is<IReadOnlyList<string>>(l => l.SequenceEqual(new[] { "subject" })));
     }
 
+    [Fact]
+    public async Task ListConfirmation_PassesFirstAndLastNameValues()
+    {
+        IReadOnlyDictionary<string, string?>? captured = null;
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.ListSignupConfirmationKey,
+                Arg.Do<IReadOnlyDictionary<string, string?>>(d => captured = d), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "Confirm your list", Body = "Confirm here" });
+        ClientReturns(Result());
+        var sut = Sut(RealSettings(), templateId: ValidTemplateId, replyToId: null);
+
+        await sut.SendListConfirmationAsync(
+            "alice@example.org", "Weekly digest", "/confirm/abc", new SubscriberNames("Zebedee", "Quennell"));
+
+        Assert.NotNull(captured);
+        Assert.Equal("Zebedee", captured!["FirstName"]);
+        Assert.Equal("Quennell", captured["LastName"]);
+    }
+
     // --- List confirmation interim fallback: the configured id, sent through the Delivery channel ---
 
     [Fact]

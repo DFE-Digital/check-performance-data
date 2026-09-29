@@ -35,7 +35,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await ctx.SaveChangesAsync();
 
         _mailer.SendListConfirmationAsync(
-                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(true);
     }
 
@@ -260,6 +260,112 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
             await Sut(ctx).RequestAsync(NewAddress(), _listKey, "client-1"));
     }
 
+    // ── Names ───────────────────────────────────────────────────────────────
+
+    private async Task SetNameCollectionAsync(NameCollection value)
+    {
+        await using var ctx = fixture.CreateContext();
+        var list = await ctx.MailingLists.SingleAsync(l => l.Id == _listId);
+        list.NameCollection = value;
+        await ctx.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Request_WithNames_ParksThemOnTheConfirmationToken()
+    {
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestAsync(
+            address, _listKey, Guid.NewGuid().ToString("N"), new SubscriberNames("Zebedee", "Quennell"));
+
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var token = await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == subscriber.Id);
+        Assert.Equal("Zebedee", token.PendingFirstName);
+        Assert.Equal("Quennell", token.PendingLastName);
+    }
+
+    [Fact]
+    public async Task Confirm_CopiesTheNamesToTheMembership_AndClearsThemFromTheToken()
+    {
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var address = NewAddress();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).RequestAsync(address, _listKey, Guid.NewGuid().ToString("N"), new SubscriberNames("Zebedee", "Quennell"));
+        }
+
+        var confirmUrl = CapturedUrl(_mailer);
+        var token = TokenFrom(confirmUrl);
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            var confirmed = await Sut(ctx).ConfirmAsync(token);
+            Assert.NotNull(confirmed);
+        }
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var membership = await verify.ListSubscriptions.SingleAsync(m => m.SubscriberId == subscriber.Id);
+        Assert.Equal("Zebedee", membership.FirstName);
+        Assert.Equal("Quennell", membership.LastName);
+
+        var tokenRow = await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == subscriber.Id);
+        Assert.Null(tokenRow.PendingFirstName);
+        Assert.Null(tokenRow.PendingLastName);
+    }
+
+    [Fact]
+    public async Task Request_RequiredListWithoutNames_IsInvalidName_AndWritesNothing()
+    {
+        await SetNameCollectionAsync(NameCollection.Required);
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestAsync(address, _listKey, Guid.NewGuid().ToString("N"), SubscriberNames.None);
+
+        Assert.Equal(OpenSignupOutcome.InvalidName, outcome);
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == address));
+        await _mailer.DidNotReceiveWithAnyArgs().SendListConfirmationAsync(
+            default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task Request_NoneList_IgnoresTypedNames()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestAsync(
+            address, _listKey, Guid.NewGuid().ToString("N"), new SubscriberNames("Zebedee", "Quennell"));
+
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var token = await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == subscriber.Id);
+        Assert.Null(token.PendingFirstName);
+        Assert.Null(token.PendingLastName);
+    }
+
+    [Fact]
+    public async Task Request_WithNames_DoesNotPassThemToTheMailer()
+    {
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).RequestAsync(address, _listKey, Guid.NewGuid().ToString("N"), new SubscriberNames("Zebedee", "Quennell"));
+
+        var call = _mailer.ReceivedCalls()
+            .Last(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendListConfirmationAsync));
+        var passedNames = (SubscriberNames?)call.GetArguments()[3];
+        Assert.Equal(SubscriberNames.None, passedNames);
+    }
+
     [Fact]
     public async Task Request_NormalisesTheAddress_SoCasingCannotCreateASecondRow()
     {
@@ -307,7 +413,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         // The row and the token are already written, so a link can be re-sent. A Notify outage is
         // ours, not the visitor's.
         _mailer.SendListConfirmationAsync(
-                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(false);
 
         await using var ctx = fixture.CreateContext();

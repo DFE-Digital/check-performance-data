@@ -39,13 +39,22 @@ public sealed class OpenSignupService : IOpenSignupService
     }
 
     public async Task<OpenSignupOutcome> RequestAsync(
-        string email, string listKey, string clientKey, CancellationToken cancellationToken = default)
+        string email, string listKey, string clientKey, SubscriberNames? names = null,
+        CancellationToken cancellationToken = default)
     {
         if (!EmailAddressNormaliser.TryNormalise(email, out var normalised))
             return OpenSignupOutcome.InvalidAddress;
 
         var list = await FindActiveListAsync(listKey, cancellationToken);
         if (list is null) return OpenSignupOutcome.NoSuchList;
+
+        // Checked before anything address-based, so the outcome depends only on what was typed —
+        // an enumeration guard, the same reasoning as the rate limit and the accepted-either-way
+        // ending below.
+        var requested = names ?? SubscriberNames.None;
+        var nameValidation = SubscriberNameRules.Validate(list.NameCollection, requested.First, requested.Last);
+        if (!nameValidation.IsValid) return OpenSignupOutcome.InvalidName;
+        var validatedNames = nameValidation.Names ?? SubscriberNames.None;
 
         // Two limits, because they stop different things. The per-address limit stops one person's
         // inbox being used as a target; the per-client limit stops one source enumerating many
@@ -94,8 +103,17 @@ public sealed class OpenSignupService : IOpenSignupService
 
         await ApplyConfirmationLifetimeAsync(token, cancellationToken);
 
+        if (validatedNames.First is not null || validatedNames.Last is not null)
+        {
+            await ParkPendingNamesAsync(token, validatedNames, cancellationToken);
+        }
+
+        // Coordinator decision: an anonymous request's confirmation email never renders the name
+        // it was typed with — the mailbox owner has not proved anything yet, so a stranger cannot
+        // put a rude (or simply wrong) name in someone else's inbox. The name is only trusted once
+        // the click confirms control of the address, at which point it moves onto the membership.
         var sent = await _mailer.SendListConfirmationAsync(
-            normalised, list.Name, BuildConfirmUrl(token), cancellationToken);
+            normalised, list.Name, BuildConfirmUrl(token), SubscriberNames.None, cancellationToken);
 
         if (!sent)
         {
@@ -152,13 +170,17 @@ public sealed class OpenSignupService : IOpenSignupService
                 Id = Guid.NewGuid(),
                 SubscriberId = subscriber.Id,
                 MailingListId = listId,
-                CreatedAtUtc = DateTime.UtcNow
+                CreatedAtUtc = DateTime.UtcNow,
+                FirstName = row.PendingFirstName,
+                LastName = row.PendingLastName
             });
         }
 
         // Single-use, unlike the unsubscribe tokens. This one grants joining something, so a
         // leaked or replayed link is worth having; an unsubscribe link only ever takes away.
         row.UsedAtUtc = DateTime.UtcNow;
+        row.PendingFirstName = null;
+        row.PendingLastName = null;
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
@@ -214,6 +236,18 @@ public sealed class OpenSignupService : IOpenSignupService
         var row = await _dbContext.SubscriberTokens
             .SingleAsync(t => t.TokenHash == hash, cancellationToken);
         row.ExpiresAtUtc = DateTime.UtcNow.Add(_abuse.ConfirmationLifetime);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    // Names ride on the token, not the subscriber row, until the click proves the address —
+    // see the SubscriberToken entity's own comment on the pending columns.
+    private async Task ParkPendingNamesAsync(string token, SubscriberNames names, CancellationToken cancellationToken)
+    {
+        var hash = SubscriberTokenService.HashForLookup(token)!;
+        var row = await _dbContext.SubscriberTokens
+            .SingleAsync(t => t.TokenHash == hash, cancellationToken);
+        row.PendingFirstName = names.First;
+        row.PendingLastName = names.Last;
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 

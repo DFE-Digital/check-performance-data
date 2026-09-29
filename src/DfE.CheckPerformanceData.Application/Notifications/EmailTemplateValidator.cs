@@ -11,6 +11,7 @@ public sealed record TemplateValidationError(string Field, string Message);
 public static class EmailTemplateValidator
 {
     public const int SubjectMaxLength = 500;
+    public const int FallbackMaxLength = 50;
 
     public static IReadOnlyList<TemplateValidationError> Validate(
         string trigger, string? subject, string? body, bool forPublish)
@@ -103,6 +104,37 @@ public static class EmailTemplateValidator
             {
                 errors.Add(new TemplateValidationError(
                     field, $"{{{{{name}}}}} is not a placeholder. This email can use {validList}"));
+            }
+        }
+
+        ValidateFallbacks(field, text, definition, errors);
+    }
+
+    // A fallback beside a known placeholder: rejected on a link (Notify's own sanitiser and the
+    // link guard have nothing to check a free-text fallback against, and "the link, or else some
+    // words" is not a link a person can click) or over length.
+    private static void ValidateFallbacks(
+        string field, string text, EmailTriggerDefinition? definition, List<TemplateValidationError> errors)
+    {
+        foreach (var (name, fallback) in EmailTemplateRenderer.PlaceholderTokensIn(text))
+        {
+            if (fallback is null) continue;
+
+            var placeholder = definition?.Placeholders
+                .FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (placeholder is null) continue;
+
+            if (placeholder.Kind == PlaceholderKind.Url)
+            {
+                errors.Add(new TemplateValidationError(
+                    field, $"{{{{{placeholder.Name}}}}} is a link, so it cannot have a fallback"));
+                continue;
+            }
+
+            if (fallback.Length > FallbackMaxLength)
+            {
+                errors.Add(new TemplateValidationError(
+                    field, $"The fallback after | must be {FallbackMaxLength} characters or fewer"));
             }
         }
     }

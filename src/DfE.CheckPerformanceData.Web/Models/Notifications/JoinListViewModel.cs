@@ -16,8 +16,18 @@ public sealed class JoinListViewModel
     /// <summary>Echoed back so a rejected form does not make the person retype their address.</summary>
     public string? Email { get; init; }
 
+    public string? FirstName { get; init; }
+    public string? LastName { get; init; }
+
+    /// <summary>Whether this list asks for names, and how strictly — drives which fields the form
+    /// shows and whether they are marked optional.</summary>
+    public NameCollection NameCollection { get; init; } = NameCollection.None;
+
     /// <summary>Set only when the request was refused. Accepted requests render the same page regardless.</summary>
     public OpenSignupOutcome? Outcome { get; init; }
+
+    /// <summary>Field-level messages when <see cref="Outcome"/> is InvalidName.</summary>
+    public IReadOnlyList<NameFieldError> NameErrors { get; init; } = [];
 
     public bool Confirmed { get; init; }
 }

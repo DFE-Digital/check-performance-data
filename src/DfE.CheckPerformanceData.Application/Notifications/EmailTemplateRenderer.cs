@@ -38,16 +38,34 @@ public static partial class EmailTemplateRenderer
         };
     }
 
-    /// <summary>Distinct placeholder names in <paramref name="text"/>, in order of first appearance.</summary>
-    public static IReadOnlyList<string> PlaceholdersIn(string text)
+    /// <summary>Distinct placeholder names in <paramref name="text"/>, in order of first
+    /// appearance — the name part only, with any <c>|fallback</c> stripped.</summary>
+    public static IReadOnlyList<string> PlaceholdersIn(string text) =>
+        PlaceholderTokensIn(text).Select(t => t.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Every <c>{{Name}}</c> or <c>{{Name|fallback}}</c> token in <paramref name="text"/>,
+    /// split into its name and optional fallback (null when no <c>|</c> was present). Not
+    /// de-duplicated: a validator checking a fallback needs every occurrence, not just the first.</summary>
+    public static IReadOnlyList<(string Name, string? Fallback)> PlaceholderTokensIn(string text)
     {
         if (string.IsNullOrEmpty(text)) return [];
 
         return Placeholder().Matches(text)
-            .Select(m => m.Groups[1].Value.Trim())
-            .Where(n => n.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(m => SplitToken(m.Groups[1].Value))
+            .Where(t => t.Name.Length > 0)
             .ToList();
+    }
+
+    // Splits on the FIRST '|' only: a fallback is free text and may itself contain no further '|'
+    // per the validator, but splitting on the first occurrence keeps this robust either way.
+    private static (string Name, string? Fallback) SplitToken(string raw)
+    {
+        var bar = raw.IndexOf('|');
+        if (bar < 0) return (raw.Trim(), null);
+
+        var name = raw[..bar].Trim();
+        var fallback = raw[(bar + 1)..].Trim();
+        return (name, fallback);
     }
 
     public static IReadOnlyList<string> NotifyStylePlaceholdersIn(string text)
@@ -69,7 +87,7 @@ public static partial class EmailTemplateRenderer
 
         return Placeholder().Replace(text, match =>
         {
-            var name = match.Groups[1].Value.Trim();
+            var (name, fallback) = SplitToken(match.Groups[1].Value);
             var placeholder = definition?.Placeholders
                 .FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
 
@@ -91,6 +109,14 @@ public static partial class EmailTemplateRenderer
 
                 rejected.Add(placeholder.Name);
                 return string.Empty;
+            }
+
+            // A blank value falls back to the author's own text (escaped exactly like a real
+            // value, never trusted as markup) when one was given; with none, blank stays empty —
+            // the pre-existing behaviour for every placeholder that carries no fallback.
+            if (string.IsNullOrWhiteSpace(value) && fallback is not null)
+            {
+                return inSubject ? NotifyMarkdownEscaper.Flatten(fallback) : NotifyMarkdownEscaper.Escape(fallback);
             }
 
             return inSubject ? NotifyMarkdownEscaper.Flatten(value) : NotifyMarkdownEscaper.Escape(value);

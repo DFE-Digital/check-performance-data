@@ -74,12 +74,16 @@ public sealed class SubscriptionService : ISubscriptionService
             return;
         }
 
+        var collectsNames = list.NameCollection != NameCollection.None;
+
         _dbContext.ListSubscriptions.Add(new ListSubscription
         {
             Id = Guid.NewGuid(),
             SubscriberId = subscriber.Id,
             MailingListId = list.Id,
-            CreatedAtUtc = DateTime.UtcNow
+            CreatedAtUtc = DateTime.UtcNow,
+            FirstName = collectsNames ? Blank(identity.FirstName) : null,
+            LastName = collectsNames ? Blank(identity.LastName) : null
         });
 
         await SaveToleratingDuplicateAsync(cancellationToken);
@@ -283,6 +287,9 @@ public sealed class SubscriptionService : ISubscriptionService
     // Digits only, so a mailing-list export can match on the first three (the local authority)
     // without caring whether the claim arrived as "933/4070" or "9334070". Blank becomes null
     // rather than an empty string, matching every other optional snapshot field on the entity.
+    private static string? Blank(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     private static string? NormaliseLaestab(string? laestab)
     {
         var digits = LaestabNormaliser.Normalise(laestab);

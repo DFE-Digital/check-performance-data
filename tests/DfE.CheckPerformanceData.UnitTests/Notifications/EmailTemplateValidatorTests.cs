@@ -151,6 +151,47 @@ public sealed class EmailTemplateValidatorTests
         Assert.Contains(EmailTemplateCatalogue.ListSignupConfirmationKey, systemKeys);
     }
 
+    // ── Fallback syntax ─────────────────────────────────────────────────────
+
+    [Fact]
+    public void FallbackOnALink_IsAnError()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.ListSignupConfirmation, "Confirm", "{{ConfirmUrl|x}}", forPublish: false);
+
+        Assert.Contains(errors, e => e.Message.Contains("cannot have a fallback"));
+    }
+
+    [Fact]
+    public void FallbackOverFiftyCharacters_IsAnError()
+    {
+        var longFallback = new string('a', 51);
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.ListSignupConfirmation, "Confirm",
+            $"{{{{FirstName|{longFallback}}}}} {{{{ConfirmUrl}}}}", forPublish: false);
+
+        Assert.Contains(errors, e => e.Message.Contains("50 characters or fewer"));
+    }
+
+    [Fact]
+    public void FirstNameAndLastName_AreValidForTheListConfirmation()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.ListSignupConfirmation, "Hello {{FirstName}} {{LastName}}",
+            "{{ConfirmUrl}}", forPublish: false);
+
+        Assert.DoesNotContain(errors, e => e.Message.Contains("FirstName") || e.Message.Contains("LastName"));
+    }
+
+    [Fact]
+    public void FirstName_IsNotValidForAPageChangedEmail()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "x", "Hello {{FirstName}}", forPublish: false);
+
+        Assert.Contains(errors, e => e.Message.Contains("can only be used in emails for"));
+    }
+
     [Fact]
     public void TheDefaultSystemTemplates_PutEveryRequiredLinkInTheBody()
     {

@@ -58,7 +58,10 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         return id;
     }
 
-    private async Task<string> SeedListAsync(bool active = true, string name = "KS4 updates")
+    private async Task<string> SeedListAsync(
+        bool active = true, string name = "KS4 updates",
+        DfE.CheckPerformanceData.Application.Notifications.NameCollection nameCollection =
+            DfE.CheckPerformanceData.Application.Notifications.NameCollection.None)
     {
         var id = Guid.NewGuid();
         _listIds.Add(id);
@@ -66,7 +69,8 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         await using var ctx = fixture.CreateContext();
         ctx.MailingLists.Add(new MailingList
         {
-            Id = id, Key = key, Name = name, IsActive = active, CreatedAtUtc = DateTime.UtcNow
+            Id = id, Key = key, Name = name, IsActive = active, CreatedAtUtc = DateTime.UtcNow,
+            NameCollection = nameCollection
         });
         await ctx.SaveChangesAsync();
         return key;
@@ -231,6 +235,34 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         await Sut(ctx).JoinListAsync(Identity(), "no-such-list");
 
         Assert.Equal(0, await ctx.Subscribers.CountAsync(s => s.UserSub == _userSub));
+    }
+
+    [Fact]
+    public async Task SignedInJoin_ToANamesList_StoresTheSignInNames()
+    {
+        var key = await SeedListAsync(nameCollection: DfE.CheckPerformanceData.Application.Notifications.NameCollection.Required);
+        var identity = Identity() with { FirstName = "Zebedee", LastName = "Quennell" };
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(identity, key);
+
+        var membership = await ctx.ListSubscriptions.SingleAsync(s => s.MailingList.Key == key);
+        Assert.Equal("Zebedee", membership.FirstName);
+        Assert.Equal("Quennell", membership.LastName);
+    }
+
+    [Fact]
+    public async Task SignedInJoin_ToANoneList_StoresNoNames()
+    {
+        var key = await SeedListAsync();
+        var identity = Identity() with { FirstName = "Zebedee", LastName = "Quennell" };
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(identity, key);
+
+        var membership = await ctx.ListSubscriptions.SingleAsync(s => s.MailingList.Key == key);
+        Assert.Null(membership.FirstName);
+        Assert.Null(membership.LastName);
     }
 
     [Fact]

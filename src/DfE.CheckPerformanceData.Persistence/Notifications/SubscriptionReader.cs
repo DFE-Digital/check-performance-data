@@ -63,7 +63,8 @@ public sealed class SubscriptionReader : ISubscriptionReader
                 Key = l.Key,
                 Name = l.Name,
                 Description = l.Description,
-                IsActive = l.IsActive
+                IsActive = l.IsActive,
+                NameCollection = l.NameCollection
             })
             .SingleOrDefaultAsync(cancellationToken);
     }

@@ -61,8 +61,12 @@ public sealed class SuppressionService : ISuppressionService
             // Added, and the retry's own Add calls would save a second set alongside them.
             _dbContext.ChangeTracker.Clear();
 
+            // By id alone, not requiring this row itself to be suppressed: the person page is
+            // routed by the address's lowest id, which need not be the row a bounce landed on, so
+            // requiring it here would leave "turn emails back on" silently doing nothing whenever
+            // they differ.
             var email = await _dbContext.Subscribers
-                .Where(s => s.Id == subscriberId && s.SuppressedAtUtc != null)
+                .Where(s => s.Id == subscriberId)
                 .Select(s => s.EmailNormalised)
                 .SingleOrDefaultAsync(cancellationToken);
 

@@ -1,7 +1,8 @@
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model SubscriberSuppressionActionViewModel
 @{
-    ViewData["Title"] = $"Turn emails back on for {Model.Email}?";
+    // See Person.cshtml's title comment — the address stays out of the title.
+    ViewData["Title"] = "Turn emails back on for this address?";
     var isBounce = Model.SuppressionReason is "permanent-failure" or "repeated-temporary-failure";
 }
 

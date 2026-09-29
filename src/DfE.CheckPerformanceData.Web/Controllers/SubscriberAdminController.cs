@@ -109,8 +109,11 @@ public sealed class SubscriberAdminController(
             var stillThere = await directory.GetPersonAsync(id, cancellationToken);
             if (stillThere is null) return NotFound();
         }
+        else
+        {
+            TempData[ResultBannerKey] = "Emails to this address have been turned back on";
+        }
 
-        TempData[ResultBannerKey] = "Emails to this address have been turned back on";
         return RedirectToAction(nameof(Person), new { id });
     }
 

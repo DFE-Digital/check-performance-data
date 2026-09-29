@@ -4,10 +4,26 @@
 @{
     ViewData["Title"] = "Find a subscriber";
     var hasError = Model.Query.Error is not null;
+    var flash = TempData["SubscriberAdminResult"] as string;
 }
 
 @section BackLink {
     <a href="/admin" class="govuk-back-link">Back to administration</a>
+}
+
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="subscriber-search-flash-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="subscriber-search-flash-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@flash</p>
+            </div>
+        </div>
+    }
 }
 
 @if (hasError)

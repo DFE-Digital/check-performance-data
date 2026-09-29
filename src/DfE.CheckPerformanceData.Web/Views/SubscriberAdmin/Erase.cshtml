@@ -1,7 +1,8 @@
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model SubscriberEraseViewModel
 @{
-    ViewData["Title"] = $"Erase all data about {Model.Email}?";
+    // See Person.cshtml's title comment — the address stays out of the title.
+    ViewData["Title"] = "Erase all data about this person?";
     var hasErrors = Model.ChoiceError is not null || Model.ConfirmError is not null;
 }
 

@@ -2,7 +2,9 @@
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model SubscriberPersonViewModel
 @{
-    ViewData["Title"] = Model.Person.Email;
+    // The address itself stays out of the title — it goes into browser history and, on a
+    // client-side analytics tag, into GA's page_title — even though the H1 below does show it.
+    ViewData["Title"] = "Subscriber";
     var flash = TempData["SubscriberAdminResult"] as string;
     var isSuppressed = Model.Person.Status == SubscriberStatus.Suppressed;
 }

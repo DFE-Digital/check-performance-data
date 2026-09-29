@@ -144,6 +144,35 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
+    public async Task Unsuppress_CalledOnTheAddressesNonSuppressedRow_StillLiftsTheOtherRow()
+    {
+        // The person page is routed by the address's lowest id, which need not be the row a
+        // bounce landed on — two DfE Sign-in accounts sharing one mailbox is the concrete case.
+        // Calling with that row's own id must still find and lift the address's suppressed row.
+        await using var ctx = fixture.CreateContext();
+        var sharedEmail = $"non-suppressed-caller-{Guid.NewGuid():N}@school.test";
+        var suppressedRow = await SeedSuppressedAsync(ctx, sharedEmail);
+
+        var notSuppressedId = Guid.NewGuid();
+        _subscriberIds.Add(notSuppressedId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = notSuppressedId, UserSub = $"dsi-{notSuppressedId:N}", EmailNormalised = sharedEmail,
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            SuppressedAtUtc = null, SuppressionReason = null
+        });
+        await ctx.SaveChangesAsync();
+
+        var result = await Sut(ctx).UnsuppressAsync(notSuppressedId, "admin-sub");
+
+        Assert.True(result);
+        await using var verify = fixture.CreateContext();
+        var lifted = await verify.Subscribers.SingleAsync(s => s.Id == suppressedRow);
+        Assert.Null(lifted.SuppressedAtUtc);
+        Assert.NotNull(lifted.SuppressionClearedAtUtc);
+    }
+
+    [Fact]
     public async Task Unsuppress_WritesAnAuditEntryPerRow_WithTheAdminUserAndNoAddress()
     {
         await using var ctx = fixture.CreateContext();

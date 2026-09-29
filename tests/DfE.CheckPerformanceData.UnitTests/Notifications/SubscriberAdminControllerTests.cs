@@ -207,6 +207,49 @@ public sealed class SubscriberAdminControllerTests
         Assert.Equal("manual", model.SuppressionReason);
     }
 
+    [Fact]
+    public async Task TurnOn_Post_WhenLifted_SetsTheBanner_AndRedirectsToThePerson()
+    {
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>()).Returns(true);
+        var controller = Build();
+
+        var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(SubscriberAdminController.Person), redirect.ActionName);
+        Assert.Equal(
+            "Emails to this address have been turned back on",
+            controller.TempData["SubscriberAdminResult"]);
+    }
+
+    [Fact]
+    public async Task TurnOn_Post_WhenNothingWasLifted_SetsNoBanner_ButStillRedirects()
+    {
+        // A partly-suppressed address routed to the person's non-suppressed row would otherwise
+        // report success while doing nothing — the caller must be able to tell the two apart.
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>()).Returns(false);
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person());
+        var controller = Build();
+
+        var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(SubscriberAdminController.Person), redirect.ActionName);
+        Assert.Null(controller.TempData["SubscriberAdminResult"]);
+    }
+
+    [Fact]
+    public async Task TurnOn_Post_WhenNothingWasLifted_AndThePersonIsGone_Is404()
+    {
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>()).Returns(false);
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns((SubscriberPerson?)null);
+        var controller = Build();
+
+        var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
     // ── Erase ───────────────────────────────────────────────────────────────
 
     [Fact]

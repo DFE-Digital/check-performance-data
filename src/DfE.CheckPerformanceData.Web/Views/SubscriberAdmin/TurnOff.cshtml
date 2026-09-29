@@ -1,7 +1,8 @@
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model SubscriberSuppressionActionViewModel
 @{
-    ViewData["Title"] = $"Stop emailing {Model.Email}?";
+    // See Person.cshtml's title comment — the address stays out of the title.
+    ViewData["Title"] = "Stop emailing this address?";
 }
 
 @section BackLink {

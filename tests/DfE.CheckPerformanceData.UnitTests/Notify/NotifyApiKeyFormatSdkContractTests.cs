@@ -28,8 +28,10 @@ public sealed class NotifyApiKeyFormatSdkContractTests
             valid.Insert(valid.Length / 2, " "), // an internal space
             $"my service-{Guid.NewGuid()}-{Guid.NewGuid()}", // a space in the name
             $"-{new string('a', 36)}-{new string('b', 36)}", // 74 chars, empty name, no GUIDs
+            $"{Guid.NewGuid()}-{Guid.NewGuid()}", // 73 chars — one short of the minimum length
             $"my-service-{new string('a', 36)}-{new string('b', 36)}", // non-GUID service id and secret
             $"my-service-{Guid.NewGuid()}-{new string('b', 36)}", // GUID service id, non-GUID secret
+            $"my-service-{new string('a', 36)}-{Guid.NewGuid()}", // non-GUID service id, GUID secret
             $"my-really-long-hyphenated-service-name-{Guid.NewGuid()}-{Guid.NewGuid()}",
         };
     }

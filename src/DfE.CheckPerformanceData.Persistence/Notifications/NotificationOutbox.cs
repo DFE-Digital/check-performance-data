@@ -14,13 +14,13 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // part-way through a fan-out would drop the remainder silently and leave nothing to say who had
 // been reached. Rows in a table survive the restart, and the same rows are the audit.
 //
-// The module's lock order, wherever a path needs to hold both a notification_send_recipients row
-// and a subscribers row at once: the recipient row (or rows) first, then subscriber rows, each set
-// taken FOR UPDATE ORDER BY id. The delivery reconciler's ApplyAsync and SuppressAddressAsync, and
-// the sign-in reconciler's merge, both lock across these two tables and both follow this order, so
-// neither can ever deadlock against the other by taking the two tables in opposite directions.
-// (A second, narrower order covers this class's own send-row-then-recipient-row locking — see
-// CancelAsync and MarkFailedAsync below.)
+// The module's one total lock order, wherever a path needs more than one of these tables at
+// once: a notification_sends row first, then notification_send_recipients rows, then subscribers
+// rows, each set taken FOR UPDATE ORDER BY id. This class's own send-row-then-recipient-row
+// locking (see CancelAsync and MarkFailedAsync below) is the first two steps of it; the delivery
+// reconciler's ApplyAsync and SuppressAddressAsync, and the sign-in reconciler's merge, both lock
+// across the last two and both follow the same order, so neither can ever deadlock against the
+// other, or against this class, by taking the shared tables in opposite directions.
 public sealed class NotificationOutbox : INotificationOutbox
 {
     // How long a claim holds a row before another worker may take it back. Far longer than any
@@ -189,12 +189,11 @@ public sealed class NotificationOutbox : INotificationOutbox
             // stamps it first, so it starts a full lease from that point rather than being reclaimed
             // on the very next pass. That matters on a rolling deploy: an old pod can be mid-send on
             // a row it claimed before this column existed, and immediately reclaiming that row would
-            // hand it to a second worker while the first is still holding it, sending it twice. A
-            // worker dying in the gap between Notify accepting a message and this row being marked
-            // Sent has the same effect on a single replica: the message has already gone, but the
-            // row still looks unclaimed until the lease it was given here runs out, so a resumed
-            // send can email that one recipient a second time. This module is at-least-once, not
-            // exactly-once, for that reason.
+            // hand it to a second worker while the first is still holding it, sending it twice.
+            // A worker that dies after Notify accepted a message but before the row was marked
+            // Sent leaves it Sending; once its lease expires the claim takes it back and that
+            // recipient can get the email twice. The module is at-least-once, not exactly-once,
+            // for that reason.
             //
             // Cancelled sends are excluded in the same statement: a cancel must stop the remainder
             // even if a drain is already in flight.

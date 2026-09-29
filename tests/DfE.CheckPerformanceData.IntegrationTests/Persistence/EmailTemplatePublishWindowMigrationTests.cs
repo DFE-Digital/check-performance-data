@@ -205,6 +205,54 @@ public sealed class EmailTemplatePublishWindowMigrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ATemplateWithNothingCurrentlyPublished_ButAPastPublishTimestamp_AbortsTheMigration()
+    {
+        // The old flag model has no unpublish, so this state cannot arise through the application
+        // itself — but the fail-closed check must catch it by construction, not by trusting that
+        // callers never produce it.
+        await using var ctx = CreateContext();
+        var migrator = ctx.Database.GetService<IMigrator>();
+        var all = ctx.Database.GetMigrations().ToList();
+        var previous = FindPrevious(all, "_AddEmailTemplatePublishWindows");
+        var target = all.Single(m => m.EndsWith("_AddEmailTemplatePublishWindows"));
+        await migrator.MigrateAsync(previous);
+
+        var templateId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+
+        await using (var conn = await OpenAsync())
+        {
+            await ExecAsync(conn, $"""
+                INSERT INTO email_templates (id, key, name, trigger, created_at_utc, created_by, updated_at_utc, updated_by)
+                VALUES ('{templateId}', 'mig-orphan', 'Orphan test', 'PagePublished', now(), 'admin', now(), 'admin');
+
+                INSERT INTO email_template_versions
+                    (id, email_template_id, version_id, is_published, subject, body, minor_version,
+                     created_at_utc, created_by, published_at_utc, published_by)
+                VALUES ('{versionId}', '{templateId}', 1, false, 's', 'b', 0,
+                    now() - interval '2 hours', 'admin', now() - interval '2 hours', 'admin');
+                """);
+        }
+
+        await Assert.ThrowsAnyAsync<Exception>(() => migrator.MigrateAsync(target));
+
+        // The abort rolled back cleanly: the column this migration would have dropped is still there.
+        await using var read = await OpenAsync();
+        await using var cmd = read.CreateCommand();
+        cmd.CommandText = "SELECT is_published FROM email_template_versions WHERE id = @id";
+        cmd.Parameters.AddWithValue("id", versionId);
+        Assert.Equal(false, await cmd.ExecuteScalarAsync());
+
+        // And a clean environment still migrates forward past the same point.
+        await using (var conn = await OpenAsync())
+        {
+            await ExecAsync(conn, $"DELETE FROM email_template_versions WHERE id = '{versionId}';");
+            await ExecAsync(conn, $"DELETE FROM email_templates WHERE id = '{templateId}';");
+        }
+        await migrator.MigrateAsync(target);
+    }
+
+    [Fact]
     public async Task TheMigrationCanBeRolledBack_AndTheSameVersionIsPublishedAgain()
     {
         await using var ctx = CreateContext();

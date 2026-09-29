@@ -274,6 +274,12 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
 
         Assert.Contains("Render page", html);
         Assert.DoesNotContain($"/admin/pages/{page}/edit", html);
+
+        // Most-watched is a top-10 across a shared test database, so the negative assertion above
+        // proves nothing on its own if the seeded page falls out of the top 10 — this positive
+        // control, rendered the ordinary way, proves the link would have been there to hide.
+        var withAccess = await RenderAsync(ctx, now, canOpenPages: true);
+        Assert.Contains($"/admin/pages/{page}/edit", withAccess);
     }
 
     [Fact]
@@ -303,6 +309,47 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
         var html = await RenderAsync(ctx, now);
 
         Assert.Contains($"/admin/pages/{pageId}/edit", html);
+    }
+
+    [Fact]
+    public async Task EveryScrollableTableWrapper_IsAKeyboardReachableRegion()
+    {
+        // Every sa-table-scroll and moj-scrollable-pane wrapper on this page must carry
+        // role="region" tabindex="0" and its own aria-label — otherwise a keyboard user who can't
+        // scroll the page itself (only the wrapper) has no way to reach the rest of a wide table,
+        // and a screen reader user has no way to tell one scrollable table from another.
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx, now);
+        var listId = Guid.NewGuid();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = listId, Key = $"render-{listId:N}"[..30], Name = "Render test list",
+            IsActive = true, CreatedAtUtc = now
+        });
+        var listMember = await SubscriberAsync(ctx, now, "list-member@school.test");
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = listMember, MailingListId = listId, CreatedAtUtc = now
+        });
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = Guid.NewGuid(), Kind = "PageChanged", PageNodeId = page, Subject = "A page changed",
+            CreatedAtUtc = now, RecipientCount = 0
+        });
+        await ctx.SaveChangesAsync();
+
+        var html = await RenderAsync(ctx, now);
+
+        var wrapperOpenTags = Regex.Matches(
+            html, "<div class=\"(?:sa-table-scroll|moj-scrollable-pane[^\"]*)\"[^>]*>");
+        Assert.NotEmpty(wrapperOpenTags);
+        foreach (Match wrapper in wrapperOpenTags)
+        {
+            Assert.Contains("role=\"region\"", wrapper.Value);
+            Assert.Contains("tabindex=\"0\"", wrapper.Value);
+            Assert.Contains("aria-label=\"", wrapper.Value);
+        }
     }
 
     // ── Seeding helpers ─────────────────────────────────────────────────────

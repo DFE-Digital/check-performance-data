@@ -145,6 +145,109 @@ public sealed class NotificationSendsViewRenderTests
     }
 
     [Fact]
+    public async Task Detail_PagerText_ReflectsPageSizeAndCurrentPage()
+    {
+        var send = Send(waiting: 0, inFlight: 0, sent: 45);
+        var rows = Enumerable.Range(0, 5)
+            .Select(i => new NotificationRecipientRow(
+                Guid.NewGuid(), $"a{i}•••@s•••.test", "Sent", null, DeliveryOutcome.Delivered, 1, null, DateTime.UtcNow, null))
+            .ToList();
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send, Recipients = new NotificationRecipientPage(rows, 45), Filter = RecipientStateFilter.All,
+            CurrentPage = 3, TotalPages = 3, CanStop = false, PageSize = 20,
+            CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains("Showing 41&ndash;45 of 45", html);
+    }
+
+    [Fact]
+    public async Task Detail_FailedRowWithANextAttempt_NeverShowsRetryingAfter_OnlyAPendingRowDoes()
+    {
+        var send = Send(waiting: 1, inFlight: 0, sent: 0);
+        var failedWithNextAttempt = new NotificationRecipientRow(
+            Guid.NewGuid(), "f•••@s•••.test", "Failed", null, DeliveryOutcome.PermanentFailure, 3, "Rejected",
+            null, DateTime.UtcNow.AddMinutes(10));
+        var pendingWithNextAttempt = new NotificationRecipientRow(
+            Guid.NewGuid(), "p•••@s•••.test", "Pending", null, null, 1, null, null, DateTime.UtcNow.AddMinutes(10));
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send,
+            Recipients = new NotificationRecipientPage([failedWithNextAttempt, pendingWithNextAttempt], 2),
+            Filter = RecipientStateFilter.All, CurrentPage = 1, TotalPages = 1, CanStop = true, PageSize = 20,
+            CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains("Retrying after", html);
+        // A Failed row's cell renders "—" (the fallback), never "Retrying after" — only a Pending
+        // row's NextAttemptAtUtc is a promise to try again; a Failed row's is stale scheduling
+        // data left over from before it gave up.
+        var retryingCount = System.Text.RegularExpressions.Regex.Matches(html, "Retrying after").Count;
+        Assert.Equal(1, retryingCount);
+    }
+
+    [Fact]
+    public async Task Index_PageChangeKind_RendersAsPageChanged()
+    {
+        var send = Send();
+        var model = new NotificationSendsIndexViewModel
+        {
+            Page = new NotificationSendPage([send], 1), CurrentPage = 1, TotalPages = 1,
+            CanOpenPages = false, CanOpenTemplates = false
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("Page changed", html);
+    }
+
+    [Fact]
+    public async Task Detail_RecipientsPane_IsAKeyboardReachableScrollRegion()
+    {
+        var send = Send(waiting: 0, inFlight: 0, sent: 1);
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send,
+            Recipients = new NotificationRecipientPage(
+                [new NotificationRecipientRow(
+                    Guid.NewGuid(), "j•••@s•••.test", "Sent", null, DeliveryOutcome.Delivered, 1, null, DateTime.UtcNow, null)],
+                1),
+            Filter = RecipientStateFilter.All, CurrentPage = 1, TotalPages = 1, CanStop = false, PageSize = 20,
+            CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains(
+            "class=\"moj-scrollable-pane moj-scrollable-pane--contained\" role=\"region\" tabindex=\"0\" " +
+            "aria-label=\"Recipients of this send\"",
+            html);
+    }
+
+    [Fact]
+    public async Task Index_SendsTable_IsAKeyboardReachableScrollRegion()
+    {
+        var send = Send();
+        var model = new NotificationSendsIndexViewModel
+        {
+            Page = new NotificationSendPage([send], 1), CurrentPage = 1, TotalPages = 1,
+            CanOpenPages = false, CanOpenTemplates = false
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains(
+            "class=\"moj-scrollable-pane moj-scrollable-pane--contained\" role=\"region\" tabindex=\"0\" " +
+            "aria-label=\"Emails sent to subscribers\"",
+            html);
+    }
+
+    [Fact]
     public async Task ConfirmStop_RepeatsTheFiguresAndPostsWithAnAntiforgeryToken()
     {
         var send = Send();

@@ -111,10 +111,14 @@ internal sealed class NotificationSendRecipientConfiguration
             .HasDatabaseName("ix_notification_send_recipients_sent_at_utc")
             .HasFilter("sent_at_utc IS NOT NULL");
 
+        // SetNull, not Cascade: a subscriber row can be deleted (an erasure request today, a
+        // future retention job later) without deleting the send history and statistics that
+        // depended on it. A row with a null subscriber_id keeps its delivery outcome and carries
+        // no personal data — see the entity's own comment.
         builder.HasOne(x => x.Subscriber)
             .WithMany()
             .HasForeignKey(x => x.SubscriberId)
             .HasConstraintName("fk_notification_send_recipients_subscribers")
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }

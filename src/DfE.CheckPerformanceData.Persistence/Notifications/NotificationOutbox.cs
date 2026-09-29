@@ -205,6 +205,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                         JOIN notification_sends s ON s.id = r.notification_send_id
                         WHERE s.cancelled_at_utc IS NULL
                           AND r.attempts < {MaxAttempts}
+                          AND r.subscriber_id IS NOT NULL
                           AND (
                             (r.status = 'Pending'
                              AND (r.next_attempt_at_utc IS NULL OR r.next_attempt_at_utc <= {now}))

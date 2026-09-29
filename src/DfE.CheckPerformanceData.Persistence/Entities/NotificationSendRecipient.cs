@@ -12,8 +12,12 @@ public sealed class NotificationSendRecipient
     public Guid NotificationSendId { get; set; }
     public NotificationSend NotificationSend { get; set; } = null!;
 
-    public Guid SubscriberId { get; set; }
-    public Subscriber Subscriber { get; set; } = null!;
+    // Nullable so deleting a subscriber (an erasure request, or any future retention job) can
+    // anonymise this row instead of taking it with them — see the FK's ON DELETE SET NULL. A row
+    // with no subscriber carries no personal data: there is no separate stored address on this
+    // entity, and its Notify message id resolves to one only inside Notify's own short retention.
+    public Guid? SubscriberId { get; set; }
+    public Subscriber? Subscriber { get; set; }
 
     /// <summary>Pending, Sending, Sent, Skipped or Failed.</summary>
     public string Status { get; set; } = "Pending";

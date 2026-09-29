@@ -387,6 +387,69 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
               && (a.EntityId == onSend.ToString() || a.EntityId == notOnSend.ToString())));
     }
 
+    [Fact]
+    public async Task Reconcile_RowWithNoSubscriber_RecordsTheStatus_AndSuppressesNothing()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        var messageId = Guid.NewGuid().ToString();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Subject",
+            CreatedAtUtc = now.AddHours(-1), RecipientCount = 1
+        });
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = null,
+            Status = "Sent", CreatedAtUtc = now.AddHours(-1), SentAtUtc = now.AddHours(-1),
+            NotifyMessageId = messageId, Attempts = 1
+        });
+        await ctx.SaveChangesAsync();
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotifyDeliveryStatus.PermanentFailure, recipient.DeliveryStatus);
+        Assert.False(await verify.AuditEntries.AnyAsync(a => a.Action == "Suppress"));
+    }
+
+    [Fact]
+    public async Task Reconcile_RowWithNoSubscriber_TemporaryFailureRuleIsSkipped()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        var messageId = Guid.NewGuid().ToString();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Subject",
+            CreatedAtUtc = now.AddHours(-1), RecipientCount = 1
+        });
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = null,
+            Status = "Sent", CreatedAtUtc = now.AddHours(-1), SentAtUtc = now.AddHours(-1),
+            NotifyMessageId = messageId, Attempts = 1
+        });
+        await ctx.SaveChangesAsync();
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.TemporaryFailure, now)];
+
+        // Never throws evaluating a consecutive-failure rule against an address that does not
+        // exist — the call simply records the status and returns.
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotifyDeliveryStatus.TemporaryFailure, recipient.DeliveryStatus);
+    }
+
     // ── The derived consecutive-temporary-failure rule ──────────────────────
 
     [Fact]

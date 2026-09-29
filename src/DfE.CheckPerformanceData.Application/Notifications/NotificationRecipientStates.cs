@@ -49,6 +49,7 @@ public static class NotificationRecipientStates
         "NoTemplate" => "No email template to send",
         "TemplateMissing" => "No email template to send",
         "DuplicateAddress" => "Another subscriber on this send has the same address",
+        "Erased" => "The address was erased before this was sent",
         _ => reason
     };
 

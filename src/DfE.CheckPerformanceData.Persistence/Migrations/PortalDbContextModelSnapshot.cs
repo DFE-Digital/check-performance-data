@@ -1917,7 +1917,7 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("status");
 
-                    b.Property<Guid>("SubscriberId")
+                    b.Property<Guid?>("SubscriberId")
                         .HasColumnType("uuid")
                         .HasColumnName("subscriber_id");
 
@@ -2759,8 +2759,7 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.Subscriber", "Subscriber")
                         .WithMany()
                         .HasForeignKey("SubscriberId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
+                        .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_notification_send_recipients_subscribers");
 
                     b.Navigation("NotificationSend");

@@ -267,7 +267,8 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
         var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Masked", [new SeededRow("Sent")]);
         await using var ctx = fixture.CreateContext();
         var addresses = await ctx.NotificationSendRecipients
-            .Where(r => r.NotificationSendId == sendId).Select(r => r.Subscriber.EmailNormalised).ToListAsync();
+            .Where(r => r.NotificationSendId == sendId && r.Subscriber != null)
+            .Select(r => r.Subscriber!.EmailNormalised).ToListAsync();
 
         var page = await Sut(ctx).GetRecipientsAsync(sendId, RecipientStateFilter.All, 1, 50);
 
@@ -277,6 +278,33 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
             Assert.DoesNotContain(address, json);
         }
         Assert.All(page.Rows, r => Assert.Equal(RecipientMask.Mask(addresses.Single()), r.MaskedEmail));
+    }
+
+    [Fact]
+    public async Task Recipients_WithNoSubscriber_ReadAsAddressErased()
+    {
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Erased recipient",
+                CreatedAtUtc = DateTime.UtcNow.AddYears(5), RecipientCount = 1
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = null,
+                Status = "Skipped", SkipReason = "Erased", CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var readCtx = fixture.CreateContext();
+        var page = await Sut(readCtx).GetRecipientsAsync(sendId, RecipientStateFilter.All, 1, 50);
+
+        var row = Assert.Single(page.Rows);
+        Assert.Equal("Address erased", row.MaskedEmail);
     }
 
     [Fact]

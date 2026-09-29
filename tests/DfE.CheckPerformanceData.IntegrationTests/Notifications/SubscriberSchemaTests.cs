@@ -443,4 +443,36 @@ public sealed class SubscriberSchemaTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Equal("Ottoline", token.PendingFirstName);
         Assert.Equal("Vasquez-Hart", token.PendingLastName);
     }
+
+    [Fact]
+    public async Task DeletingASubscriber_KeepsTheirRecipientRows_WithNoSubscriber()
+    {
+        await using var ctx = fixture.CreateContext();
+        var subscriber = Anonymous();
+        subscriber.ConfirmedAtUtc = DateTime.UtcNow;
+        ctx.Subscribers.Add(subscriber);
+        var send = new NotificationSend
+        {
+            Id = Guid.NewGuid(), Kind = "PageChanged", Subject = "Schema test", CreatedAtUtc = DateTime.UtcNow
+        };
+        ctx.NotificationSends.Add(send);
+        await ctx.SaveChangesAsync();
+
+        var recipient = new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = send.Id, SubscriberId = subscriber.Id, Status = "Pending"
+        };
+        ctx.NotificationSendRecipients.Add(recipient);
+        await ctx.SaveChangesAsync();
+
+        ctx.Subscribers.Remove(subscriber);
+        await ctx.SaveChangesAsync();
+
+        await using var verify = fixture.CreateContext();
+        var read = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipient.Id);
+        Assert.Null(read.SubscriberId);
+
+        await verify.NotificationSendRecipients.Where(r => r.Id == recipient.Id).ExecuteDeleteAsync();
+        await verify.NotificationSends.Where(s => s.Id == send.Id).ExecuteDeleteAsync();
+    }
 }

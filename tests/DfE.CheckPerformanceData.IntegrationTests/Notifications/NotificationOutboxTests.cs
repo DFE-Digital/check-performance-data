@@ -82,6 +82,28 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     // ── Enqueue ─────────────────────────────────────────────────────────────
 
     [Fact]
+    public async Task Claim_NeverClaimsARowWithNoSubscriber()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sendId = Guid.NewGuid();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Subject",
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = null,
+            Status = "Pending", CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        var claimed = await ClaimAsync(Sut(ctx), 10);
+
+        Assert.Empty(claimed);
+    }
+
+    [Fact]
     public async Task Enqueue_WritesOneRecipientRowPerFollower()
     {
         await FollowerAsync();

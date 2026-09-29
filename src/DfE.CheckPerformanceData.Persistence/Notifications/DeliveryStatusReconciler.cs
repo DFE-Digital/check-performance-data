@@ -154,7 +154,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 NotifyMessageId = r.NotifyMessageId!,
                 SentAtUtc = r.SentAtUtc,
                 Attempts = r.Attempts,
-                Email = r.Subscriber.EmailNormalised
+                Email = r.Subscriber != null ? r.Subscriber.EmailNormalised : null
             })
             .ToListAsync(cancellationToken);
 
@@ -275,7 +275,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     // One recipient's resolved status, applied atomically with whatever it triggers — a status
     // write can never land without its suppression (or its re-queue) in the same transaction.
     private async Task<ApplyOutcome> ApplyAsync(
-        Guid recipientId, string notifyMessageId, string email, int attempts, Guid sendId,
+        Guid recipientId, string notifyMessageId, string? email, int attempts, Guid sendId,
         string status, DateTime completedAtUtc, DateTime nowUtc, CancellationToken cancellationToken) =>
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
@@ -331,6 +331,14 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
             // Another pass already recorded this message; writing nothing here is the point.
             if (written == 0) return ApplyOutcome.NoOp;
+
+            // A row an erasure has already anonymised has no address left to suppress, and no
+            // subscriber for the temporary-failure rule to evaluate an address's recent history
+            // against — the status above is still recorded, which is everything this row can do.
+            if (email is null)
+            {
+                return ApplyOutcome.Recorded;
+            }
 
             if (status == NotifyDeliveryStatus.PermanentFailure)
             {
@@ -431,7 +439,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             .MaxAsync(cancellationToken);
 
         var rows = await _dbContext.NotificationSendRecipients
-            .Where(r => r.Subscriber.EmailNormalised == email
+            .Where(r => r.Subscriber != null && r.Subscriber.EmailNormalised == email
                      && (r.DeliveryStatus == NotifyDeliveryStatus.Delivered
                          || r.DeliveryStatus == NotifyDeliveryStatus.TemporaryFailure
                          || r.DeliveryStatus == NotifyDeliveryStatus.PermanentFailure)
@@ -463,7 +471,10 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
         public string NotifyMessageId { get; set; } = string.Empty;
         public DateTime? SentAtUtc { get; set; }
         public int Attempts { get; set; }
-        public string Email { get; set; } = string.Empty;
+
+        // Null for a row an erasure has already anonymised — see ApplyAsync, which records the
+        // status but skips suppression and the temporary-failure rule entirely for one of these.
+        public string? Email { get; set; }
     }
 
     private enum ApplyOutcome { NoOp, Recorded, RecordedAndSuppressed, Requeued }

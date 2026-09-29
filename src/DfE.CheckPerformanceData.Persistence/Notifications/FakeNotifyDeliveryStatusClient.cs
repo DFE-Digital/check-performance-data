@@ -43,7 +43,11 @@ public sealed class FakeNotifyDeliveryStatusClient : INotifyDeliveryStatusClient
         // never actually sent them — see RoutingNotifyDeliveryStatusClient.
         var rows = await _dbContext.NotificationSendRecipients
             .Where(r => r.NotificationSendId == sendId && r.NotifyMessageId != null && r.Mocked)
-            .Select(r => new { r.NotifyMessageId, r.SentAtUtc, Email = r.Subscriber.EmailNormalised })
+            .Select(r => new
+            {
+                r.NotifyMessageId, r.SentAtUtc,
+                Email = r.Subscriber != null ? r.Subscriber.EmailNormalised : null
+            })
             .ToListAsync(cancellationToken);
 
         // Newest first, exactly like Notify's own ordering, so the reconciler's paging logic (which
@@ -70,7 +74,11 @@ public sealed class FakeNotifyDeliveryStatusClient : INotifyDeliveryStatusClient
         return new NotifyStatusPage(messages, hasMore);
     }
 
-    private static string StatusFor(string email) => email switch
+    // A row an erasure anonymised keeps its Mocked flag and message id but has no subscriber, so
+    // its address is null here. Falling through to the default outcome (Delivered) is deliberate:
+    // there is nothing left to simulate a failure against, and the row already carries a terminal
+    // Sent status from before it was anonymised.
+    private static string StatusFor(string? email) => email switch
     {
         PermanentFailureAddress => NotifyDeliveryStatus.PermanentFailure,
         TemporaryFailureAddress => NotifyDeliveryStatus.TemporaryFailure,

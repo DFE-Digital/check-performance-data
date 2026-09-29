@@ -77,7 +77,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
             .Select(r => new
             {
                 r.Id,
-                Email = r.Subscriber.EmailNormalised,
+                Email = r.Subscriber != null ? r.Subscriber.EmailNormalised : null,
                 r.Status,
                 r.SkipReason,
                 r.DeliveryStatus,
@@ -91,7 +91,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
         var mapped = rows
             .Select(r => new NotificationRecipientRow(
                 r.Id,
-                RecipientMask.Mask(r.Email),
+                r.Email is null ? "Address erased" : RecipientMask.Mask(r.Email),
                 r.Status,
                 r.SkipReason,
                 r.Status is "Sent" or "Failed" ? DeliveryOutcomes.Classify(r.Status, r.DeliveryStatus) : null,

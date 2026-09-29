@@ -16,6 +16,8 @@ internal sealed class ListSubscriptionConfiguration : IEntityTypeConfiguration<L
         builder.Property(x => x.MailingListId).HasColumnName("mailing_list_id");
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.FirstName).HasColumnName("first_name").HasMaxLength(50).IsPersonalData();
+        builder.Property(x => x.LastName).HasColumnName("last_name").HasMaxLength(50).IsPersonalData();
 
         builder.HasIndex(x => new { x.SubscriberId, x.MailingListId })
             .HasDatabaseName("ux_list_subscriptions_subscriber_list")

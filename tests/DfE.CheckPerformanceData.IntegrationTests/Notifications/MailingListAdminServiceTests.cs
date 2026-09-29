@@ -655,9 +655,10 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
             .OrderByDescending(a => a.Id)
             .FirstAsync();
 
+        Assert.NotNull(entry.NewValues);
         Assert.DoesNotContain('@', entry.NewValues);
         Assert.DoesNotContain("someone", entry.NewValues);
-        using var doc = JsonDocument.Parse(entry.NewValues!);
+        using var doc = JsonDocument.Parse(entry.NewValues);
         Assert.True(doc.RootElement.GetProperty("filters").GetProperty("searchApplied").GetBoolean());
     }
 

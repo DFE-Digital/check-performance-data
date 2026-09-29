@@ -172,6 +172,44 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
     }
 
     [Fact]
+    public async Task ListSubscriptionNames_AreRedactedInTheAudit()
+    {
+        var listId = Guid.NewGuid();
+        _listIds.Add(listId);
+        var subscriberId = Guid.NewGuid();
+        _subscriberIds.Add(subscriberId);
+
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = listId, Key = $"redact-{listId:N}"[..30], Name = "KS4 updates", IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = subscriberId, EmailNormalised = $"{subscriberId:N}@example.test", Origin = "Anonymous",
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        var membershipId = Guid.NewGuid();
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = membershipId, SubscriberId = subscriberId, MailingListId = listId,
+            CreatedAtUtc = DateTime.UtcNow, FirstName = "Zebedee", LastName = "Quennell"
+        });
+        await ctx.SaveChangesAsync();
+
+        var entry = await ctx.AuditEntries
+            .Where(a => a.EntityType == "ListSubscription" && a.Action == "Insert" && a.EntityId == membershipId.ToString())
+            .SingleAsync();
+
+        Assert.NotNull(entry.NewValues);
+        Assert.DoesNotContain("Zebedee", entry.NewValues);
+        Assert.DoesNotContain("Quennell", entry.NewValues);
+        Assert.Contains("\"FirstName\":\"[personal data]\"", entry.NewValues);
+        Assert.Contains("\"LastName\":\"[personal data]\"", entry.NewValues);
+    }
+
+    [Fact]
     public async Task NonPersonalColumns_AreStillAuditedInFull()
     {
         var listId = Guid.NewGuid();

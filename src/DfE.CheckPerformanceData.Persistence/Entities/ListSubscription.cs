@@ -12,4 +12,10 @@ public sealed class ListSubscription
     public MailingList MailingList { get; set; } = null!;
 
     public DateTime CreatedAtUtc { get; set; }
+
+    // Given for THIS list at THIS join — never subscriber-level (see SubscriberToken's pending
+    // columns for the anonymous case). Null means not given, whether because the list does not ask
+    // or the person skipped an optional field.
+    public string? FirstName { get; set; }
+    public string? LastName { get; set; }
 }

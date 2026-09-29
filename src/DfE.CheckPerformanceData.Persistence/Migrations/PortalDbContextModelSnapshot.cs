@@ -1575,6 +1575,18 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
 
+                    b.Property<string>("FirstName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("first_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("LastName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("last_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
                     b.Property<Guid>("MailingListId")
                         .HasColumnType("uuid")
                         .HasColumnName("mailing_list_id");
@@ -1632,6 +1644,14 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
+
+                    b.Property<string>("NameCollection")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("None")
+                        .HasColumnName("name_collection");
 
                     b.HasKey("Id");
 
@@ -2365,13 +2385,15 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<string>("DisplayName")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
-                        .HasColumnName("display_name");
+                        .HasColumnName("display_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
 
                     b.Property<string>("EmailNormalised")
                         .IsRequired()
                         .HasMaxLength(320)
                         .HasColumnType("character varying(320)")
-                        .HasColumnName("email_normalised");
+                        .HasColumnName("email_normalised")
+                        .HasAnnotation("Cpd:PersonalData", true);
 
                     b.Property<DateTime?>("LastSeenAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -2424,7 +2446,8 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<string>("UserSub")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
-                        .HasColumnName("user_sub");
+                        .HasColumnName("user_sub")
+                        .HasAnnotation("Cpd:PersonalData", true);
 
                     b.HasKey("Id");
 
@@ -2465,6 +2488,18 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<Guid?>("PageNodeId")
                         .HasColumnType("uuid")
                         .HasColumnName("page_node_id");
+
+                    b.Property<string>("PendingFirstName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("pending_first_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("PendingLastName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("pending_last_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
 
                     b.Property<DateTime?>("RevokedAtUtc")
                         .HasColumnType("timestamp with time zone")

@@ -44,4 +44,11 @@ public sealed class SubscriberToken
     // Confirmation tokens expire; unsubscribe tokens do not, because an email lives in an inbox
     // indefinitely and its unsubscribe link has to keep working.
     public DateTime? ExpiresAtUtc { get; set; }
+
+    // Names typed on an open (anonymous) sign-up form ride here, not on the subscriber row, until
+    // the confirmation link is clicked — only used by a ConfirmAddress-scoped token. ConfirmAsync
+    // copies them onto the new membership and clears them from this row in the same save, so a
+    // name only ever exists in one place at a time.
+    public string? PendingFirstName { get; set; }
+    public string? PendingLastName { get; set; }
 }

@@ -383,4 +383,63 @@ public sealed class SubscriberSchemaTests(PostgresFixture fixture) : IAsyncLifet
         var subscriber = await verify.Subscribers.SingleAsync(s => s.Id == id);
         Assert.Equal("Immediate", subscriber.DigestCadence);
     }
+
+    // ── Names at sign-up ───────────────────────────────────────────────────
+
+    [Fact]
+    public async Task MailingList_NameCollection_DefaultsToNone()
+    {
+        await using var ctx = fixture.CreateContext();
+        var list = List();
+        ctx.MailingLists.Add(list);
+        await ctx.SaveChangesAsync();
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal("None", (await verify.MailingLists.SingleAsync(l => l.Id == list.Id)).NameCollection);
+    }
+
+    [Fact]
+    public async Task ListSubscription_StoresFirstAndLastName()
+    {
+        await using var ctx = fixture.CreateContext();
+        var subscriber = Anonymous();
+        var list = List();
+        ctx.Subscribers.Add(subscriber);
+        ctx.MailingLists.Add(list);
+        await ctx.SaveChangesAsync();
+
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriber.Id, MailingListId = list.Id,
+            CreatedAtUtc = DateTime.UtcNow, FirstName = "Zebedee", LastName = "Quennell"
+        });
+        await ctx.SaveChangesAsync();
+
+        await using var verify = fixture.CreateContext();
+        var membership = await verify.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriber.Id);
+        Assert.Equal("Zebedee", membership.FirstName);
+        Assert.Equal("Quennell", membership.LastName);
+    }
+
+    [Fact]
+    public async Task ConfirmToken_StoresPendingNames()
+    {
+        await using var ctx = fixture.CreateContext();
+        var subscriber = Anonymous();
+        ctx.Subscribers.Add(subscriber);
+        await ctx.SaveChangesAsync();
+
+        ctx.SubscriberTokens.Add(new SubscriberToken
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriber.Id, TokenHash = $"hash-{subscriber.Id:N}",
+            Scope = "ConfirmAddress", CreatedAtUtc = DateTime.UtcNow,
+            PendingFirstName = "Ottoline", PendingLastName = "Vasquez-Hart"
+        });
+        await ctx.SaveChangesAsync();
+
+        await using var verify = fixture.CreateContext();
+        var token = await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == subscriber.Id);
+        Assert.Equal("Ottoline", token.PendingFirstName);
+        Assert.Equal("Vasquez-Hart", token.PendingLastName);
+    }
 }

@@ -16,6 +16,8 @@ internal sealed class MailingListConfiguration : IEntityTypeConfiguration<Mailin
         builder.Property(x => x.Name).HasColumnName("name").IsRequired().HasMaxLength(200);
         builder.Property(x => x.Description).HasColumnName("description").HasMaxLength(1000);
         builder.Property(x => x.IsActive).HasColumnName("is_active").HasDefaultValue(true);
+        builder.Property(x => x.NameCollection)
+            .HasColumnName("name_collection").IsRequired().HasMaxLength(20).HasDefaultValue("None");
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(200);

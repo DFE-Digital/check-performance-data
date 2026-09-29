@@ -26,6 +26,10 @@ internal sealed class SubscriberTokenConfiguration : IEntityTypeConfiguration<Su
             .HasColumnName("revoked_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.ExpiresAtUtc)
             .HasColumnName("expires_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.PendingFirstName)
+            .HasColumnName("pending_first_name").HasMaxLength(50).IsPersonalData();
+        builder.Property(x => x.PendingLastName)
+            .HasColumnName("pending_last_name").HasMaxLength(50).IsPersonalData();
 
         // Unique, not merely indexed: the hash is the identity of the capability, and two rows
         // sharing one would make which subscription a click unsubscribes depend on row order.

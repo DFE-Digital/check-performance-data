@@ -603,6 +603,27 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task AScheduledNewestVersion_MeansThereIsNoDraft_AndTheNextDraftCopiesIt()
+    {
+        // A scheduled-but-not-yet-live version has dates, so DraftVersionOf must not mistake it for
+        // an editable draft — and the next GetOrCreateDraftAsync has to copy its words, the same as
+        // it would copy a published version's, not start from blank.
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "Future subject", "Future body" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 1, DateTime.UtcNow.AddDays(1), null, "admin");
+
+        var summary = await sut.GetByKeyAsync(_key);
+        Assert.Null(summary!.DraftVersion);
+
+        var draft = await sut.GetOrCreateDraftAsync(_templateId, "admin");
+
+        Assert.Equal(2, draft!.VersionId);
+        Assert.Equal("Future subject", draft.Subject);
+    }
+
+    [Fact]
     public async Task ANewVersionNumber_IsNeverReused_AfterADeletion()
     {
         await using var ctx = fixture.CreateContext();

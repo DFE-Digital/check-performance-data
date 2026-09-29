@@ -40,7 +40,9 @@ public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixtu
     // wider than the viewport, regardless of what any ancestor does. Elements inside a pane that
     // is deliberately scrollable sideways (the wide tables) are excluded — that is the one place
     // content is allowed to run wider than the viewport, because the pane itself gives a way to
-    // reach it.
+    // reach it. The exclusion starts from the element's parent, not the element itself, so the
+    // pane's own box (and anything else, if the pane itself ever grew past the viewport) is still
+    // measured — only what the pane contains is exempt.
     //
     // Neither of those catches an unbroken run of text (a long token with no space to wrap at)
     // overflowing its own block: with the default overflow: visible, a block keeps its laid-out
@@ -57,7 +59,7 @@ public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixtu
                 const clientWidth = document.documentElement.clientWidth;
                 const found = [];
                 document.querySelectorAll('body *').forEach(el => {
-                    if (el.closest('.moj-scrollable-pane') || el.closest('.sa-table-scroll')) return;
+                    if (el.parentElement?.closest('.moj-scrollable-pane') || el.parentElement?.closest('.sa-table-scroll')) return;
                     const rect = el.getBoundingClientRect();
                     if (rect.width > 0 && rect.right > clientWidth + 1) {
                         found.push(el.tagName + '.' + (el.className || '') + ' (bounding rect past viewport)');
@@ -66,7 +68,7 @@ public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixtu
                 document.querySelectorAll(
                     'h1, .govuk-summary-list__value, .govuk-table__cell'
                 ).forEach(el => {
-                    if (el.closest('.moj-scrollable-pane') || el.closest('.sa-table-scroll')) return;
+                    if (el.parentElement?.closest('.moj-scrollable-pane') || el.parentElement?.closest('.sa-table-scroll')) return;
                     if (el.scrollWidth > el.clientWidth + 2) {
                         found.push(el.tagName + '.' + (el.className || '') + ' (own text overflows its box)');
                     }

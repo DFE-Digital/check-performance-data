@@ -39,18 +39,19 @@ public static class NotificationSendSeedHelper
     }
 
     /// <summary>
-    /// Inserts one confirmed, signed-in subscriber and a send with one <c>Sent</c> recipient row
-    /// addressed to them. Returns the send id, so a caller can navigate straight to its drill-in.
-    /// The subject is <paramref name="subjectPrefix"/> followed by the send id with its dashes
-    /// stripped — a deliberate long, unbroken token (a stand-in for a URL an editor might paste
-    /// into a subject line), so a viewport test using this subject exercises text wrapping rather
-    /// than only the ordinary, space-separated case.
+    /// Inserts one confirmed, signed-in subscriber, one page, and a send against that page with
+    /// one <c>Sent</c> recipient row addressed to the subscriber. Returns the send id, so a caller
+    /// can navigate straight to its drill-in. Both the subject and the page title carry
+    /// <paramref name="subjectPrefix"/> followed by a long, unbroken token — a stand-in for a URL
+    /// an editor might paste into either field — so a viewport test using either value exercises
+    /// text wrapping rather than only the ordinary, space-separated case.
     /// </summary>
     public static async Task<Guid> SeedSentSendAsync(NpgsqlConnection conn, string subjectPrefix)
     {
         var subscriberId = Guid.NewGuid();
         var sendId = Guid.NewGuid();
         var recipientId = Guid.NewGuid();
+        var pageNodeId = Guid.NewGuid();
         var now = DateTime.UtcNow;
         var email = $"{Guid.NewGuid():N}@e2e-viewport.test";
 
@@ -68,15 +69,33 @@ public static class NotificationSendSeedHelper
             await cmd.ExecuteNonQueryAsync();
         }
 
+        // A page title with the same shape of long, unbroken token as the subject — the send
+        // history's drill-in shows this value in the same wrapping form as the subject, so a
+        // viewport check that only ever seeds a short title never actually exercises it.
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT INTO "PageNodes"
+                    ("Id","Segment","Path","SortOrder","Title","PageType","ShowInMenu","AppearInSearch","CreatedDate","UpdatedDate")
+                VALUES (@id, @segment, @segment, 0, @title, 'content', true, true, @now, @now)
+                """;
+            cmd.Parameters.AddWithValue("id", pageNodeId);
+            cmd.Parameters.AddWithValue("segment", $"e2e-viewport-{pageNodeId:N}");
+            cmd.Parameters.AddWithValue("title", $"{subjectPrefix}Title{pageNodeId:N}");
+            cmd.Parameters.AddWithValue("now", now);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
         await using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
                 INSERT INTO notification_sends
-                    (id, kind, subject, created_at_utc, created_by, recipient_count, completed_at_utc)
-                VALUES (@id, 'PageChanged', @subject, @now, 'e2e@school.test', 1, @now)
+                    (id, kind, subject, page_node_id, created_at_utc, created_by, recipient_count, completed_at_utc)
+                VALUES (@id, 'PageChanged', @subject, @pageNodeId, @now, 'e2e@school.test', 1, @now)
                 """;
             cmd.Parameters.AddWithValue("id", sendId);
             cmd.Parameters.AddWithValue("subject", $"{subjectPrefix} {sendId:N}");
+            cmd.Parameters.AddWithValue("pageNodeId", pageNodeId);
             cmd.Parameters.AddWithValue("now", now);
             await cmd.ExecuteNonQueryAsync();
         }
@@ -102,6 +121,15 @@ public static class NotificationSendSeedHelper
 
     public static async Task CleanupAsync(NpgsqlConnection conn, Guid sendId)
     {
+        Guid? pageNodeId = null;
+        await using (var read = conn.CreateCommand())
+        {
+            read.CommandText = "SELECT page_node_id FROM notification_sends WHERE id = @id";
+            read.Parameters.AddWithValue("id", sendId);
+            var result = await read.ExecuteScalarAsync();
+            if (result is Guid id) pageNodeId = id;
+        }
+
         await using (var recipients = conn.CreateCommand())
         {
             recipients.CommandText = "DELETE FROM notification_send_recipients WHERE notification_send_id = @id";
@@ -121,6 +149,14 @@ public static class NotificationSendSeedHelper
             send.CommandText = "DELETE FROM notification_sends WHERE id = @id";
             send.Parameters.AddWithValue("id", sendId);
             await send.ExecuteNonQueryAsync();
+        }
+
+        if (pageNodeId is { } page)
+        {
+            await using var pageCmd = conn.CreateCommand();
+            pageCmd.CommandText = """DELETE FROM "PageNodes" WHERE "Id" = @id""";
+            pageCmd.Parameters.AddWithValue("id", page);
+            await pageCmd.ExecuteNonQueryAsync();
         }
     }
 }

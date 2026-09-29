@@ -192,8 +192,8 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     [Fact]
     public async Task PublishingASecondVersion_ReplacesTheFirstFromThatMoment()
     {
-        // Unlike the single-flag model, publishing again does not clear the earlier version's
-        // window — it simply never resolves live again once a later start overtakes it.
+        // Publishing again does not clear the earlier version's window — it simply never resolves
+        // live again once a later start overtakes it.
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
 
@@ -273,9 +273,8 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     [Fact]
     public async Task AnEndBeforeTheStart_IsRejectedByTheDatabase()
     {
-        // Overlapping windows are allowed (unlike the old one-published-row model), but an inverted
-        // window is nonsense whatever the resolver does with it — the check constraint, not a unique
-        // index, is what now guards the table.
+        // Overlapping windows are allowed, but an inverted window is nonsense whatever the resolver
+        // does with it — a check constraint, not a unique index, guards the table against one.
         await using var ctx = fixture.CreateContext();
         var now = DateTime.UtcNow;
 

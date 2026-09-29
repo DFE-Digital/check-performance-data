@@ -310,7 +310,11 @@ public sealed class EmailTemplatesAdminController(
         }
 
         var outcome = await templates.ScheduleVersionAsync(id, version, fromUtc, toUtc, currentUser.UserId, cancellationToken);
-        if (outcome.Status != TemplateScheduleStatus.Scheduled)
+        // NoChange means a second, no-JS double submit read the version as already matching what
+        // was asked for (most often "now" landing after an earlier request had already published
+        // it) — a successful outcome from the admin's point of view, not a validation failure with
+        // nothing to say about it.
+        if (outcome.Status is not (TemplateScheduleStatus.Scheduled or TemplateScheduleStatus.NoChange))
         {
             return View("Schedule", await BuildScheduleViewModelAsync(detail.Summary.Name, id, versionDto, cancellationToken, form, outcome.Errors));
         }

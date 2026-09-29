@@ -62,4 +62,13 @@ public sealed class EmailTemplateVersionsViewModelTests
         Assert.Equal("—", EmailTemplateVersionsViewModel.DisplayUser(null));
         Assert.Equal("—", EmailTemplateVersionsViewModel.DisplayUser(""));
     }
+
+    // The seeded v1 of a system template stores "system" as its creator/publisher, not a real DfE
+    // Sign-in subject — showing "An administrator" for it would misattribute the seed to a person
+    // who never touched it.
+    [Fact]
+    public void DisplayUser_ForTheSeedMarker_IsNotAttributedToAnAdministrator()
+    {
+        Assert.Equal("Automatically, when the service started", EmailTemplateVersionsViewModel.DisplayUser("system"));
+    }
 }

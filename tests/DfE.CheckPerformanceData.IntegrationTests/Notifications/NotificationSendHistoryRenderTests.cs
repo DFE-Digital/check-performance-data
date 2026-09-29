@@ -5,10 +5,9 @@ using DfE.CheckPerformanceData.Web.Models.Notifications;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
-// Two 480-VERIFICATION-REPORT L11 fixes had no render test proving them, only a description in a
-// commit message: a deleted page keeps its title next to the "Deleted" tag on the send-history
-// index (rather than dropping it), and the recipients filter on the drill-in is one form group,
-// not one nested inside another.
+// A deleted page keeps its title next to the "Deleted" tag on the send-history index, rather than
+// dropping it, and the recipients filter on the drill-in is a single form group, not one nested
+// inside another.
 public sealed class NotificationSendHistoryRenderTests
 {
     private const string IndexPath = "/Views/NotificationSends/Index.cshtml";

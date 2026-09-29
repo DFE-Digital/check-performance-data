@@ -821,6 +821,24 @@ public sealed class EmailTemplatesAdminControllerTests
     }
 
     [Fact]
+    public async Task SaveSchedule_NoChange_RedirectsWithTheInUseBanner_LikeScheduled()
+    {
+        // A no-JS double submit of "Now" can post twice; the second call reads the version as
+        // already live and the service reports NoChange rather than Scheduled. That is still a
+        // successful outcome from the admin's point of view — not an error page with no message.
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.NoChange });
+
+        var result = await Sut().SaveSchedule(id, 1, new EmailTemplateScheduleForm { StartOption = "now" }, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal($"/admin/notifications/templates/{id}/versions", redirect.Url);
+    }
+
+    [Fact]
     public async Task CancelSchedule_Success_RedirectsWithABanner()
     {
         var id = Guid.NewGuid();

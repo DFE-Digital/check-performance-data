@@ -61,7 +61,7 @@
     </div>
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Saved by</dt>
-        <dd class="govuk-summary-list__value">@(version.UpdatedBy ?? version.CreatedBy ?? "—")</dd>
+        <dd class="govuk-summary-list__value">@EmailTemplateVersionsViewModel.DisplayUser(version.UpdatedBy ?? version.CreatedBy)</dd>
     </div>
 </dl>
 

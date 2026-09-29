@@ -86,9 +86,15 @@ public sealed record EmailTemplateVersionsViewModel
     // A stored "saved by" or "dates set by" value is a DfE Sign-in subject id — a GUID with nothing
     // readable in it — and this admin area has no directory lookup to turn one into a name. Showing
     // it as-is would put a meaningless string in front of an administrator, so this shows a clear
-    // label instead.
-    public static string DisplayUser(string? userId) =>
-        string.IsNullOrEmpty(userId) ? "—" : "An administrator";
+    // label instead. "system" is not a subject id at all — it is what the seed migration stamps on
+    // a template's first, always-published version — so it gets its own label rather than being
+    // misattributed to a person who never touched it.
+    public static string DisplayUser(string? userId) => userId switch
+    {
+        null or "" => "—",
+        "system" => "Automatically, when the service started",
+        _ => "An administrator"
+    };
 }
 
 public sealed record EmailTemplatePreviewViewModel

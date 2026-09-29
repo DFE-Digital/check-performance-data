@@ -74,10 +74,12 @@ public static class NotificationSendSeedHelper
         // viewport check that only ever seeds a short title never actually exercises it.
         await using (var cmd = conn.CreateCommand())
         {
+            // false/false: this row exists only for the send-history drill-in to render its title
+            // — it must not surface in site navigation or search while other tests run alongside it.
             cmd.CommandText = """
                 INSERT INTO "PageNodes"
                     ("Id","Segment","Path","SortOrder","Title","PageType","ShowInMenu","AppearInSearch","CreatedDate","UpdatedDate")
-                VALUES (@id, @segment, @segment, 0, @title, 'content', true, true, @now, @now)
+                VALUES (@id, @segment, @segment, 0, @title, 'content', false, false, @now, @now)
                 """;
             cmd.Parameters.AddWithValue("id", pageNodeId);
             cmd.Parameters.AddWithValue("segment", $"e2e-viewport-{pageNodeId:N}");

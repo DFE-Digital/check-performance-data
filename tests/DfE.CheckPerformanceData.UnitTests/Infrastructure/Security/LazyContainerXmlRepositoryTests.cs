@@ -38,7 +38,7 @@ public sealed class LazyContainerXmlRepositoryTests
     }
 
     [Fact]
-    public void StoreElement_ASecondCallerRacingTheFirst_WaitsForTheContainerRatherThanSkippingAhead()
+    public async Task StoreElement_ASecondCallerRacingTheFirst_WaitsForTheContainerRatherThanSkippingAhead()
     {
         var container = Substitute.For<BlobContainerClient>();
         var firstCallStarted = new ManualResetEventSlim(false);
@@ -63,7 +63,7 @@ public sealed class LazyContainerXmlRepositoryTests
         inner.DidNotReceive().StoreElement(Arg.Any<XElement>(), "second");
 
         releaseFirstCall.Set();
-        Task.WaitAll(firstCall, secondCall);
+        await Task.WhenAll(firstCall, secondCall);
 
         inner.Received(1).StoreElement(Arg.Any<XElement>(), "first");
         inner.Received(1).StoreElement(Arg.Any<XElement>(), "second");

@@ -14,8 +14,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Persistence;
 // relative to the moment the test runs, never a literal, following the fixed-date lesson.
 public sealed class EmailTemplatePublishWindowMigrationTests : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder()
-        .WithImage("postgres:17-alpine")
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:17-alpine")
         .Build();
 
     public Task InitializeAsync() => _postgres.StartAsync();

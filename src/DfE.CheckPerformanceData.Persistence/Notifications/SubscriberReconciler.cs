@@ -44,18 +44,21 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             // them rather than against a clean read.
             _dbContext.ChangeTracker.Clear();
 
-            // Recipient rows on either candidate are locked first, before the subscriber rows below
-            // — the module's fixed lock order (see NotificationOutbox's class comment). A merge is
-            // about to re-point this subject's or address's notification_send_recipients rows onto
-            // the survivor, and the delivery reconciler locks a recipient row before it ever locks a
-            // subscriber row, so taking these first here is what keeps the two paths from ever being
-            // able to deadlock against each other.
+            // Recipient rows are locked first, before the subscriber rows below — the module's
+            // fixed lock order (see NotificationOutbox's class comment). Scoped to the rows a
+            // merge can actually absorb: an anonymous row on this address, never the signed-in
+            // subject's own rows, which the merge only ever reads (see byAddress below). Every
+            // send kind today requires a signed-in subscriber, so an anonymous row can't hold a
+            // recipient row yet and this lock is defensive, ahead of any send kind that changes
+            // that; the delivery reconciler locks a recipient row before it ever locks a subscriber
+            // row, so taking these first here is what would keep the two paths from ever being
+            // able to deadlock against each other once one does.
             await _dbContext.Database
                 .SqlQuery<Guid>($"""
                     SELECT r.id AS "Value"
                     FROM notification_send_recipients r
                     JOIN subscribers s ON s.id = r.subscriber_id
-                    WHERE s.user_sub = {identity.UserSub} OR s.email_normalised = {email}
+                    WHERE s.user_sub IS NULL AND s.email_normalised = {email}
                     ORDER BY r.id
                     FOR UPDATE OF r
                     """)
@@ -254,17 +257,19 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         foreach (var token in tokens)
             token.SubscriberId = survivor.Id;
 
-        // Send history is re-pointed too, for the same reason: the absorbed row's recipient rows
-        // are real emails that genuinely went out, and cascade-deleting them with the row would
-        // retroactively shrink the survivor's "Emails sent" figure and the delivery mix on the
-        // stats dashboard for something that already happened. The one collision is a send both
-        // rows already have a recipient row on — the survivor's own copy already records it, so the
-        // absorbed row's copy is dropped, the same choice made for a duplicate page follow or list
-        // membership above.
-        var existingSends = await _dbContext.NotificationSendRecipients
+        // Send history is re-pointed too, for the same reason: a recipient row is a real email
+        // that genuinely went out (or is still due to), and cascade-deleting one with the row it's
+        // on would retroactively shrink the survivor's "Emails sent" figure and the delivery mix on
+        // the stats dashboard for something that already happened, or silently drop a mailbox from
+        // a send still in flight. The one collision is a send both rows already have a recipient
+        // row on: whichever row carries no delivery evidence (a duplicate-address placeholder) is
+        // the one dropped; between two real rows, a terminal outcome is kept over one still
+        // pending, and Sent over any other terminal outcome — the row that best answers "did this
+        // person get the email" survives, re-pointed onto the survivor if it was the absorbed
+        // row's copy.
+        var existingSendRecipients = await _dbContext.NotificationSendRecipients
             .Where(r => r.SubscriberId == survivor.Id)
-            .Select(r => r.NotificationSendId)
-            .ToListAsync(cancellationToken);
+            .ToDictionaryAsync(r => r.NotificationSendId, cancellationToken);
 
         var movingRecipients = await _dbContext.NotificationSendRecipients
             .Where(r => r.SubscriberId == absorbed.Id)
@@ -272,10 +277,22 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
 
         foreach (var recipient in movingRecipients)
         {
-            if (existingSends.Contains(recipient.NotificationSendId))
-                _dbContext.NotificationSendRecipients.Remove(recipient);
+            if (existingSendRecipients.TryGetValue(recipient.NotificationSendId, out var survivorsCopy))
+            {
+                if (RecipientRowRank(recipient) > RecipientRowRank(survivorsCopy))
+                {
+                    _dbContext.NotificationSendRecipients.Remove(survivorsCopy);
+                    recipient.SubscriberId = survivor.Id;
+                }
+                else
+                {
+                    _dbContext.NotificationSendRecipients.Remove(recipient);
+                }
+            }
             else
+            {
                 recipient.SubscriberId = survivor.Id;
+            }
         }
 
         // Suppression is kept if either side had it. Someone whose address hard-bounced must not
@@ -334,4 +351,16 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
     // treats an empty string and a missing claim the same way, as null, so both forms of "this
     // organisation has none" land the same way in the stored snapshot.
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    // How well a recipient row answers "did this person get the email", for choosing which of two
+    // colliding rows on the same send survives a merge. A duplicate-address placeholder carries no
+    // delivery evidence at all; between two rows that do, a settled outcome beats one still
+    // pending, and Sent beats any other settled outcome.
+    private static int RecipientRowRank(NotificationSendRecipient row) => row switch
+    {
+        { Status: "Skipped", SkipReason: "DuplicateAddress" } => 0,
+        { Status: "Sent" } => 3,
+        { Status: "Failed" } => 2,
+        _ => 1
+    };
 }

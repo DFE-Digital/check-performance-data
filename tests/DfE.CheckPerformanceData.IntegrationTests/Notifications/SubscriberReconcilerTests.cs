@@ -215,6 +215,21 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         return id;
     }
 
+    private async Task<Guid> SendRecipientWithStatusAsync(
+        Guid sendId, Guid subscriberId, string status, string? skipReason = null)
+    {
+        var id = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = id, NotificationSendId = sendId, SubscriberId = subscriberId,
+            Status = status, SkipReason = skipReason, CreatedAtUtc = DateTime.UtcNow,
+            SentAtUtc = status == "Sent" ? DateTime.UtcNow : null
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
     private async Task<Guid> JoinListAsync(Guid subscriberId)
     {
         var listId = Guid.NewGuid();
@@ -414,6 +429,87 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         await using var verify = fixture.CreateContext();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
         Assert.Equal(mineId, row.SubscriberId);
+    }
+
+    [Fact]
+    public async Task Reconcile_CollisionWithADuplicateAddressSkip_KeepsTheRealSentRecordInstead()
+    {
+        // Unreachable via a real send today (anonymous rows can't follow a page yet), but the
+        // collision rule must still not be the one thing that deletes history if that ever
+        // changes: a duplicate-address placeholder carries no delivery evidence at all, so it
+        // must never win over a row that genuinely records an email having gone out.
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var sendId = await SeedSendAsync();
+        await SendRecipientWithStatusAsync(sendId, mineId, "Skipped", skipReason: "DuplicateAddress");
+        var realSentId = await SendRecipientWithStatusAsync(sendId, anonId, "Sent");
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(realSentId, row.Id);
+        Assert.Equal(mineId, row.SubscriberId);
+        Assert.Equal("Sent", row.Status);
+    }
+
+    [Fact]
+    public async Task Reconcile_CollisionWithADuplicateAddressSkip_KeepsAPendingRowRatherThanLosingTheSend()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var sendId = await SeedSendAsync();
+        await SendRecipientWithStatusAsync(sendId, mineId, "Skipped", skipReason: "DuplicateAddress");
+        var pendingId = await SendRecipientWithStatusAsync(sendId, anonId, "Pending");
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(pendingId, row.Id);
+        Assert.Equal(mineId, row.SubscriberId);
+        Assert.Equal("Pending", row.Status);
+    }
+
+    [Fact]
+    public async Task Reconcile_NeverLocksTheSurvivorsOwnRecipientRow_OnlyRowsAMergeCouldActuallyAbsorb()
+    {
+        // The survivor's own recipient rows are only ever read here (byAddress never includes
+        // them), never written, so a sign-in with nothing to absorb must not wait behind an
+        // unrelated transaction that happens to hold one of those rows — otherwise every sign-in
+        // by someone with send history pays the cost of locking rows a merge can never touch.
+        var mineId = await SignedInAsync();
+        var sendId = await SeedSendAsync();
+        var recipientId = await SendRecipientAsync(sendId, mineId);
+
+        await using var holder = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await holder.OpenAsync();
+        await using var holderTx = await holder.BeginTransactionAsync();
+        await using (var lockCmd = holder.CreateCommand())
+        {
+            lockCmd.CommandText = "SELECT id FROM notification_send_recipients WHERE id = @id FOR UPDATE";
+            lockCmd.Parameters.AddWithValue("id", recipientId);
+            await lockCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            await using var ctx = fixture.CreateContext();
+            // No anonymous row on the address: nothing to absorb, so this should complete
+            // immediately. If the reconciler still locked the survivor's own row above, it would
+            // block behind holderTx until it times out or the holder releases.
+            var reconcile = Sut(ctx).ReconcileAsync(Identity());
+            var completed = await Task.WhenAny(reconcile, Task.Delay(TimeSpan.FromSeconds(10)));
+
+            Assert.Same(reconcile, completed);
+            Assert.Equal(ReconcileOutcome.Refreshed, await reconcile);
+        }
+        finally
+        {
+            await holderTx.RollbackAsync();
+        }
     }
 
     [Fact]

@@ -149,16 +149,57 @@ public sealed class EmailTemplateViewSourceTests
     public void VersionActionsSitInSeparateCells()
     {
         var view = ReadView("Versions.cshtml");
+        var bodyStart = view.IndexOf("<tbody", StringComparison.Ordinal);
 
         // Each action link lives in its own <td>, not stacked inside a single actions cell — a
         // screen reader announces each link's cell separately instead of running them together.
-        var previewCellIndex = view.IndexOf("Preview</a>", StringComparison.Ordinal);
-        var editCellIndex = view.IndexOf("Edit</a>", StringComparison.Ordinal);
+        var previewCellIndex = view.IndexOf("Preview<span", bodyStart, StringComparison.Ordinal);
+        var editCellIndex = view.IndexOf("Edit<span", bodyStart, StringComparison.Ordinal);
         Assert.True(previewCellIndex > 0);
         Assert.True(editCellIndex > 0);
 
         var betweenLinks = view[previewCellIndex..editCellIndex];
         Assert.Contains("</td>", betweenLinks);
         Assert.Contains("<td", betweenLinks);
+    }
+
+    [Fact]
+    public void TheDeleteConfirmationIsAPlainFormPost_WithNoScript()
+    {
+        var view = ReadView("ConfirmDelete.cshtml");
+
+        Assert.Contains("method=\"post\"", view);
+        Assert.Contains("govuk-button--warning", view);
+        Assert.DoesNotContain("<script", view);
+        Assert.DoesNotContain("govuk-confirm-modal", view);
+    }
+
+    [Fact]
+    public void TheScheduleFormUsesDateTimeLocalInputsWithLabelsAndHints()
+    {
+        var view = ReadView("Schedule.cshtml");
+
+        Assert.Contains("type=\"datetime-local\"", view);
+        Assert.Contains("govuk-label", view);
+        Assert.Contains("govuk-hint", view);
+    }
+
+    [Fact]
+    public void VersionHistoryShowsDatesInUkTime()
+    {
+        var view = ReadView("Versions.cshtml");
+
+        Assert.Contains("ToLondonString", view);
+        Assert.DoesNotContain(".ToString(\"dd MMM", view);
+    }
+
+    [Fact]
+    public void DeleteAndChangeDatesLinksSitInTheirOwnCells()
+    {
+        var view = ReadView("Versions.cshtml");
+
+        Assert.Contains("Schedule\"", view);
+        Assert.Contains("Change dates", view);
+        Assert.Contains("/delete\">", view);
     }
 }

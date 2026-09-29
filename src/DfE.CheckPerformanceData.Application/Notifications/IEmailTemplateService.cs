@@ -66,6 +66,10 @@ public interface IEmailTemplateService
     Task<TemplateVersionDeleteOutcome> DeleteVersionAsync(
         Guid templateId, int versionId, string? userId, CancellationToken cancellationToken = default);
 
+    /// <summary>How many versions of this template are deleted and so hidden from the history —
+    /// shown as a line under the table so the gap in the numbering is explained.</summary>
+    Task<int> GetDeletedVersionCountAsync(Guid templateId, CancellationToken cancellationToken = default);
+
     /// <summary>Creates a new, empty template for the given trigger. Returns its id.</summary>
     Task<Guid> CreateAsync(
         string name, string? description, string trigger, string? userId,

@@ -1,3 +1,4 @@
+@using DfE.CheckPerformanceData.Web.Extensions
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
 @model EmailTemplateEditViewModel
 @{
@@ -53,11 +54,23 @@
 <p>
     @if (Model.PublishedVersion is null)
     {
-        <strong class="govuk-tag govuk-tag--red">Not published</strong>
+        <strong class="govuk-tag govuk-tag--red">Not in use</strong>
     }
     else
     {
-        <strong class="govuk-tag govuk-tag--green">Live – version @Model.PublishedVersion</strong>
+        <strong class="govuk-tag govuk-tag--green">In use &ndash; version @Model.PublishedVersion</strong>
+        @if (Model.NextScheduledVersion is not null)
+        {
+            <strong class="govuk-tag govuk-tag--blue">Version @Model.NextScheduledVersion scheduled</strong>
+        }
+        @if (Model.HasUnpublishedDraft)
+        {
+            <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
+        }
+    }
+    else if (Model.NextScheduledVersion is not null)
+    {
+        <strong class="govuk-tag govuk-tag--blue">Scheduled &ndash; version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToLondonString(LondonTime.Friendly)</strong>
         @if (Model.HasUnpublishedDraft)
         {
             <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
@@ -75,11 +88,35 @@
         <dd class="govuk-summary-list__value">@Model.TriggerLabel</dd>
     </div>
     <div class="govuk-summary-list__row">
-        <dt class="govuk-summary-list__key">Live version</dt>
+        <dt class="govuk-summary-list__key">In use</dt>
         <dd class="govuk-summary-list__value">
-            @(Model.PublishedVersion is null ? "Not published" : $"Version {Model.PublishedVersion}")
+            @if (Model.PublishedVersion is null)
+            {
+                <text>No version in use</text>
+            }
+            else
+            {
+                <text>Version @Model.PublishedVersion, since @Model.LiveFromUtc.ToLondonString(LondonTime.Friendly) (UK time)</text>
+                @if (Model.LiveToUtc is not null)
+                {
+                    <text> until @Model.LiveToUtc.ToLondonString(LondonTime.Friendly) (UK time)</text>
+                }
+                else
+                {
+                    <text>, with no end date</text>
+                }
+            }
         </dd>
     </div>
+    @if (Model.NextScheduledVersion is not null)
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Scheduled</dt>
+            <dd class="govuk-summary-list__value">
+                Version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToLondonString(LondonTime.Friendly) (UK time)
+            </dd>
+        </div>
+    }
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Draft</dt>
         <dd class="govuk-summary-list__value">
@@ -195,14 +232,17 @@
         @if (Model.CanPublish)
         {
             <button class="govuk-button" data-module="govuk-button" type="submit"
-                    formaction="/admin/notifications/templates/@Model.Id/publish">Publish</button>
+                    formaction="/admin/notifications/templates/@Model.Id/publish">Publish now</button>
+            <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit"
+                    formaction="/admin/notifications/templates/@Model.Id/save-and-schedule">Schedule</button>
         }
     </div>
 
     @if (Model.CanPublish)
     {
         <p class="govuk-hint">
-            Publishing saves what is on this page and uses it for every email sent from now on. Emails already sent are not affected.
+            Publish now saves what is on this page and uses it for emails from now on. Schedule lets
+            you choose when it starts and stops. Emails already sent or being sent are not affected.
         </p>
     }
     else

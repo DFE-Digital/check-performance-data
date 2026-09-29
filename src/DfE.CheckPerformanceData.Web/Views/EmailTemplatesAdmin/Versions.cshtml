@@ -1,4 +1,5 @@
 @using DfE.CheckPerformanceData.Application.PageTree
+@using DfE.CheckPerformanceData.Web.Extensions
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
 @model EmailTemplateVersionsViewModel
 @{
@@ -9,6 +10,21 @@
     <a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
 }
 
+@section PageBanner {
+    @if (TempData["EmailTemplateResult"] is string banner)
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="govuk-notification-banner-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="govuk-notification-banner-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@banner</p>
+            </div>
+        </div>
+    }
+}
+
 <span class="govuk-caption-l">@Model.Name</span>
 <h1 class="govuk-heading-l">Version history</h1>
 
@@ -17,41 +33,87 @@
         <tr class="govuk-table__row">
             <th scope="col" class="govuk-table__header">Version</th>
             <th scope="col" class="govuk-table__header">Status</th>
-            <th scope="col" class="govuk-table__header">Last saved</th>
+            <th scope="col" class="govuk-table__header">In use from (UK time)</th>
+            <th scope="col" class="govuk-table__header">In use until (UK time)</th>
+            <th scope="col" class="govuk-table__header">Last saved (UK time)</th>
             <th scope="col" class="govuk-table__header">Saved by</th>
-            <th scope="col" class="govuk-table__header">Published</th>
-            <th scope="col" class="govuk-table__header">Published by</th>
+            <th scope="col" class="govuk-table__header">Dates set by</th>
             <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Preview</span></th>
             <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Edit</span></th>
+            @if (Model.CanManageDates)
+            {
+                <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Change dates</span></th>
+                <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Delete</span></th>
+            }
         </tr>
     </thead>
     <tbody class="govuk-table__body">
         @foreach (var version in Model.Versions)
         {
             var status = PageVersionStatus.Of(version.IsLive, version.PublishFromUtc, DateTime.UtcNow);
+            var isDraft = Model.IsDraft(version);
             <tr class="govuk-table__row">
                 <td class="govuk-table__cell">@version.VersionId</td>
                 <td class="govuk-table__cell">
                     <strong class="govuk-tag @status.TagClass">@status.Label</strong>
                 </td>
+                <td class="govuk-table__cell">@(version.PublishFromUtc.ToLondonString(LondonTime.Friendly) is { Length: > 0 } from ? from : "—")</td>
                 <td class="govuk-table__cell">
-                    @((version.UpdatedAtUtc ?? version.CreatedAtUtc).ToString("dd MMM yyyy HH:mm"))
+                    @if (version.PublishToUtc is not null)
+                    {
+                        @version.PublishToUtc.ToLondonString(LondonTime.Friendly)
+                    }
+                    else if (version.PublishFromUtc is not null)
+                    {
+                        <text>No end date</text>
+                    }
+                    else
+                    {
+                        <text>—</text>
+                    }
+                </td>
+                <td class="govuk-table__cell">
+                    @((version.UpdatedAtUtc ?? version.CreatedAtUtc).ToLondonString(LondonTime.Friendly))
                 </td>
                 <td class="govuk-table__cell">@(version.UpdatedBy ?? version.CreatedBy ?? "—")</td>
                 <td class="govuk-table__cell">
-                    @(version.PublishedAtUtc?.ToString("dd MMM yyyy HH:mm") ?? "—")
-                </td>
-                <td class="govuk-table__cell">@(version.PublishedBy ?? "—")</td>
-                <td class="govuk-table__cell">
-                    <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/preview">Preview</a>
+                    @(version.PublishedAtUtc.ToLondonString(LondonTime.Friendly) is { Length: > 0 } published ? $"{published} by {version.PublishedBy ?? "—"}" : "—")
                 </td>
                 <td class="govuk-table__cell">
-                    @if (Model.IsDraft(version))
+                    <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/preview">
+                        Preview<span class="govuk-visually-hidden"> version @version.VersionId</span>
+                    </a>
+                </td>
+                <td class="govuk-table__cell">
+                    @if (isDraft)
                     {
-                        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">Edit</a>
+                        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">
+                            Edit<span class="govuk-visually-hidden"> version @version.VersionId</span>
+                        </a>
                     }
                 </td>
+                @if (Model.CanManageDates)
+                {
+                    <td class="govuk-table__cell">
+                        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/schedule">
+                            @(isDraft ? "Schedule" : "Change dates")<span class="govuk-visually-hidden"> version @version.VersionId</span>
+                        </a>
+                    </td>
+                    <td class="govuk-table__cell">
+                        @if (version.CanDelete)
+                        {
+                            <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/delete">
+                                Delete<span class="govuk-visually-hidden"> version @version.VersionId</span>
+                            </a>
+                        }
+                    </td>
+                }
             </tr>
         }
     </tbody>
 </table>
+
+@if (Model.DeletedCount > 0)
+{
+    <p class="govuk-body">@Model.DeletedCount deleted version@(Model.DeletedCount == 1 ? "" : "s") not shown.</p>
+}

@@ -2,8 +2,10 @@ using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.EmailTemplates;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -104,6 +106,7 @@ public sealed class EmailTemplatesAdminController(
             await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
         }
 
+        var replaced = detail.Summary.PublishedVersion;
         var outcome = await templates.PublishDraftAsync(id, currentUser.UserId, cancellationToken);
 
         switch (outcome.Status)
@@ -115,11 +118,43 @@ public sealed class EmailTemplatesAdminController(
                 TempData[ResultBannerKey] = "There are no unpublished changes to publish.";
                 break;
             default:
-                TempData[ResultBannerKey] = $"Version {outcome.VersionId} published. It is now what this service sends.";
+                TempData[ResultBannerKey] = replaced is null
+                    ? $"Version {outcome.VersionId} is now in use."
+                    : $"Version {outcome.VersionId} is now in use. It replaces version {replaced}.";
                 break;
         }
 
         return Redirect($"/admin/notifications/templates/{id}");
+    }
+
+    [HttpPost("/admin/notifications/templates/{id:guid}/save-and-schedule")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> SaveAndSchedule(Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken)
+    {
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+        if (detail is null) return NotFound();
+
+        var errors = EmailTemplateValidator.Validate(detail.Summary.Trigger, form.Subject, form.Body, forPublish: false);
+        if (errors.Count > 0)
+        {
+            return View("Edit", await BuildEditViewModelAsync(detail, cancellationToken, form, errors));
+        }
+
+        if (detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body))
+        {
+            await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
+        }
+
+        var reloaded = await templates.GetDetailAsync(id, cancellationToken);
+        var draftVersion = reloaded?.Draft?.VersionId;
+        if (draftVersion is null)
+        {
+            TempData[ResultBannerKey] = "There are no unpublished changes to schedule.";
+            return Redirect($"/admin/notifications/templates/{id}");
+        }
+
+        return Redirect($"/admin/notifications/templates/{id}/versions/{draftVersion}/schedule");
     }
 
     [HttpGet("/admin/notifications/templates/{id:guid}/details")]
@@ -166,7 +201,14 @@ public sealed class EmailTemplatesAdminController(
         if (detail is null) return NotFound();
 
         var versions = await templates.GetVersionsAsync(id, cancellationToken);
-        return View(new EmailTemplateVersionsViewModel { Id = id, Name = detail.Summary.Name, Versions = versions });
+        var deletedCount = await templates.GetDeletedVersionCountAsync(id, cancellationToken);
+        var canManageDates = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTemplatePublish);
+
+        return View(new EmailTemplateVersionsViewModel
+        {
+            Id = id, Name = detail.Summary.Name, Versions = versions,
+            DeletedCount = deletedCount, CanManageDates = canManageDates
+        });
     }
 
     [HttpGet("/admin/notifications/templates/{id:guid}/versions/{version:int}/preview")]
@@ -197,6 +239,154 @@ public sealed class EmailTemplatesAdminController(
             SampleValues = sampleValues.Select(kv => (kv.Key, kv.Value ?? string.Empty)).ToList(),
             MarkdownWarnings = NotifyMarkdownConformance.FindUnsupported(versionDto.Body)
         });
+    }
+
+    [HttpGet("/admin/notifications/templates/{id:guid}/versions/{version:int}/schedule")]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> Schedule(Guid id, int version, CancellationToken cancellationToken)
+    {
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+        if (detail is null) return NotFound();
+        var versionDto = await templates.GetVersionAsync(id, version, cancellationToken);
+        if (versionDto is null) return NotFound();
+
+        return View(await BuildScheduleViewModelAsync(detail.Summary.Name, id, versionDto, cancellationToken));
+    }
+
+    [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/schedule")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> SaveSchedule(
+        Guid id, int version, EmailTemplateScheduleForm form, CancellationToken cancellationToken)
+    {
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+        if (detail is null) return NotFound();
+        var versionDto = await templates.GetVersionAsync(id, version, cancellationToken);
+        if (versionDto is null) return NotFound();
+
+        var errors = new List<TemplateValidationError>();
+        DateTime? fromUtc = versionDto.IsLive ? versionDto.PublishFromUtc : null;
+
+        if (!versionDto.IsLive)
+        {
+            switch (form.StartOption)
+            {
+                case "now":
+                    fromUtc = null;
+                    break;
+                case "at":
+                    if (EmailTemplateScheduleForm.TryParseLondon(form.StartAt, out var parsedFrom, out var startError))
+                    {
+                        fromUtc = parsedFrom;
+                    }
+                    else
+                    {
+                        errors.Add(new TemplateValidationError("StartAt", startError!));
+                    }
+
+                    break;
+                default:
+                    errors.Add(new TemplateValidationError("StartOption", "Select when to start sending this version"));
+                    break;
+            }
+        }
+
+        DateTime? toUtc = null;
+        if (!string.IsNullOrWhiteSpace(form.EndAt))
+        {
+            if (EmailTemplateScheduleForm.TryParseLondon(form.EndAt, out var parsedTo, out var endError))
+            {
+                toUtc = parsedTo;
+            }
+            else
+            {
+                errors.Add(new TemplateValidationError("EndAt", endError!));
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            return View("Schedule", await BuildScheduleViewModelAsync(detail.Summary.Name, id, versionDto, cancellationToken, form, errors));
+        }
+
+        var outcome = await templates.ScheduleVersionAsync(id, version, fromUtc, toUtc, currentUser.UserId, cancellationToken);
+        if (outcome.Status != TemplateScheduleStatus.Scheduled)
+        {
+            return View("Schedule", await BuildScheduleViewModelAsync(detail.Summary.Name, id, versionDto, cancellationToken, form, outcome.Errors));
+        }
+
+        TempData[ResultBannerKey] = versionDto.IsLive
+            ? (toUtc is null
+                ? $"Version {version} will keep being used with no end date."
+                : $"Version {version} will stop being used at {toUtc.Value.ToLondonString(LondonTime.Friendly)} (UK time).")
+            : (fromUtc is null
+                ? $"Version {version} is now in use."
+                : $"Version {version} will be used from {fromUtc.Value.ToLondonString(LondonTime.Friendly)} (UK time).");
+        return Redirect($"/admin/notifications/templates/{id}/versions");
+    }
+
+    [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/schedule/cancel")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> CancelSchedule(Guid id, int version, CancellationToken cancellationToken)
+    {
+        var outcome = await templates.CancelScheduleAsync(id, version, currentUser.UserId, cancellationToken);
+        if (outcome.Status != TemplateScheduleStatus.Scheduled)
+        {
+            var detail = await templates.GetDetailAsync(id, cancellationToken);
+            if (detail is null) return NotFound();
+            var versionDto = await templates.GetVersionAsync(id, version, cancellationToken);
+            if (versionDto is null) return NotFound();
+
+            return View("Schedule", await BuildScheduleViewModelAsync(detail.Summary.Name, id, versionDto, cancellationToken, errors: outcome.Errors));
+        }
+
+        TempData[ResultBannerKey] = $"The schedule for version {version} has been cancelled.";
+        return Redirect($"/admin/notifications/templates/{id}/versions");
+    }
+
+    [HttpGet("/admin/notifications/templates/{id:guid}/versions/{version:int}/delete")]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> ConfirmDelete(Guid id, int version, CancellationToken cancellationToken)
+    {
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+        if (detail is null) return NotFound();
+        var versionDto = await templates.GetVersionAsync(id, version, cancellationToken);
+        if (versionDto is null) return NotFound();
+
+        var check = await templates.CheckDeleteAsync(id, version, cancellationToken);
+        if (check.Status == TemplateVersionDeleteStatus.NotFound) return NotFound();
+
+        return View(new EmailTemplateDeleteViewModel
+        {
+            Id = id, Name = detail.Summary.Name, Version = versionDto, Check = check
+        });
+    }
+
+    [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/delete")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> Delete(Guid id, int version, CancellationToken cancellationToken)
+    {
+        var outcome = await templates.DeleteVersionAsync(id, version, currentUser.UserId, cancellationToken);
+
+        if (outcome.Status == TemplateVersionDeleteStatus.NotFound) return NotFound();
+
+        if (outcome.Status == TemplateVersionDeleteStatus.Refused)
+        {
+            var detail = await templates.GetDetailAsync(id, cancellationToken);
+            if (detail is null) return NotFound();
+            var versionDto = await templates.GetVersionAsync(id, version, cancellationToken);
+            if (versionDto is null) return NotFound();
+
+            return View("ConfirmDelete", new EmailTemplateDeleteViewModel
+            {
+                Id = id, Name = detail.Summary.Name, Version = versionDto, Check = outcome
+            });
+        }
+
+        TempData[ResultBannerKey] = $"Version {version} deleted.";
+        return Redirect($"/admin/notifications/templates/{id}/versions");
     }
 
     // ── Internals ───────────────────────────────────────────────────────────
@@ -259,6 +449,66 @@ public sealed class EmailTemplatesAdminController(
             Errors = errors ?? [],
             MarkdownWarnings = NotifyMarkdownConformance.FindUnsupported(body)
         };
+    }
+
+    private async Task<EmailTemplateScheduleViewModel> BuildScheduleViewModelAsync(
+        string templateName, Guid id, EmailTemplateVersionDto versionDto, CancellationToken cancellationToken,
+        EmailTemplateScheduleForm? form = null, IReadOnlyList<TemplateValidationError>? errors = null)
+    {
+        var now = DateTime.UtcNow;
+        var status = PageVersionStatus.Of(versionDto.IsLive, versionDto.PublishFromUtc, now);
+        var canCancel = !versionDto.IsLive && versionDto.PublishFromUtc is { } from && from > now;
+
+        string? noSuccessorWarning = null;
+        if (versionDto.IsLive)
+        {
+            var proposedEnd = form?.EndAt is { Length: > 0 } text && EmailTemplateScheduleForm.TryParseLondon(text, out var parsed, out _)
+                ? parsed
+                : versionDto.PublishToUtc;
+
+            if (proposedEnd is { } endUtc)
+            {
+                noSuccessorWarning = await NoSuccessorWarningAsync(id, versionDto.VersionId, endUtc, cancellationToken);
+            }
+        }
+
+        return new EmailTemplateScheduleViewModel
+        {
+            Id = id,
+            Name = templateName,
+            VersionId = versionDto.VersionId,
+            StatusLabel = status.Label,
+            IsLive = versionDto.IsLive,
+            CurrentFromUtc = versionDto.PublishFromUtc,
+            CurrentToUtc = versionDto.PublishToUtc,
+            CanCancel = canCancel,
+            Form = form ?? new EmailTemplateScheduleForm
+            {
+                StartOption = versionDto.IsLive ? null : "at",
+                StartAt = versionDto.IsLive ? null : EmailTemplateScheduleForm.DateTimeLocalValue(versionDto.PublishFromUtc),
+                EndAt = EmailTemplateScheduleForm.DateTimeLocalValue(versionDto.PublishToUtc)
+            },
+            Errors = errors ?? [],
+            NoSuccessorWarning = noSuccessorWarning
+        };
+    }
+
+    // Whether ending the live version at proposedEndUtc would leave anything else in use at that
+    // instant — resolved with the same public resolver CMS pages use, over this template's current
+    // windows with the version under discussion's end replaced by the value being considered.
+    private async Task<string?> NoSuccessorWarningAsync(
+        Guid id, int versionId, DateTime proposedEndUtc, CancellationToken cancellationToken)
+    {
+        var versions = await templates.GetVersionsAsync(id, cancellationToken);
+        var windows = versions
+            .Select(v => new PageVersionWindow(
+                v.VersionId, v.PublishFromUtc, v.VersionId == versionId ? proposedEndUtc : v.PublishToUtc))
+            .ToList();
+
+        var successor = LiveVersionResolver.Resolve(windows, proposedEndUtc);
+        return successor is null
+            ? "No other version will be used after this one stops. Emails that use this template will not be sent until you publish or schedule another version."
+            : null;
     }
 
     private static List<TemplateValidationError> ValidateNameAndDescription(string? name, string? description)

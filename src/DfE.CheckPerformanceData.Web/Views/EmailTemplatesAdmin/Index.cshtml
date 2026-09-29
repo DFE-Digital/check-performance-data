@@ -1,3 +1,4 @@
+@using DfE.CheckPerformanceData.Web.Extensions
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
 @using DfE.CheckPerformanceData.Web.ViewComponents
 @model EmailTemplateIndexViewModel
@@ -30,7 +31,7 @@
 
 <p class="govuk-body">
     The words of the emails this service sends. Edit a draft as often as you like — nothing
-    changes for recipients until it is published.
+    changes for recipients until it is published or its scheduled time comes.
 </p>
 
 <a class="govuk-button govuk-button--secondary" data-module="govuk-button" href="/admin/notifications/templates/new">
@@ -61,17 +62,25 @@ else
                     </td>
                     <td class="govuk-table__cell">@EmailTemplateIndexViewModel.TriggerLabel(template.Trigger)</td>
                     <td class="govuk-table__cell">
-                        @if (template.PublishedVersion is null)
+                        @if (template.PublishedVersion is not null)
                         {
-                            <strong class="govuk-tag govuk-tag--red">Not published</strong>
+                            <strong class="govuk-tag govuk-tag--green">In use &ndash; version @template.PublishedVersion</strong>
+                            @if (template.NextScheduledVersion is not null)
+                            {
+                                <strong class="govuk-tag govuk-tag--blue">Version @template.NextScheduledVersion scheduled</strong>
+                            }
+                        }
+                        else if (template.NextScheduledVersion is not null)
+                        {
+                            <strong class="govuk-tag govuk-tag--blue">Scheduled &ndash; version @template.NextScheduledVersion from @template.NextScheduledFromUtc.ToLondonString(LondonTime.Friendly)</strong>
                         }
                         else
                         {
-                            <strong class="govuk-tag govuk-tag--green">Live – version @template.PublishedVersion</strong>
-                            @if (template.HasUnpublishedDraft)
-                            {
-                                <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
-                            }
+                            <strong class="govuk-tag govuk-tag--red">Not in use</strong>
+                        }
+                        @if (template.HasUnpublishedDraft)
+                        {
+                            <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
                         }
                     </td>
                 </tr>

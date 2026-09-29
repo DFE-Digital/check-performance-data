@@ -77,9 +77,9 @@
                             else
                             {
                                 <li>
-                                    The email template for this page's rule no longer has a published
-                                    version, so there are no words to send.
-                                    <a class="govuk-link" href="/admin/notifications/templates">Publish an email template</a>
+                                    The email template for this page's rule has no version in use at
+                                    the moment.
+                                    <a class="govuk-link" href="/admin/notifications/templates">Publish or schedule an email template</a>
                                     first, or use
                                     <strong>Publish draft</strong> to publish this page without
                                     notifying anyone.
@@ -157,7 +157,9 @@
             </strong>
         </div>
 
-        @if (Model.SendingHeld)
+        @* The blocked-send error above already says nothing can be sent, so the held-sending
+           inset would repeat itself with a different reason — the two never show together. *@
+        @if (Model.SendingHeld && !blocked)
         {
             <div class="govuk-inset-text">
                 Email sending is currently turned off. Publishing will queue this email, but it

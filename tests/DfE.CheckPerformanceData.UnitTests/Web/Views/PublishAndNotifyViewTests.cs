@@ -51,4 +51,12 @@ public sealed class PublishAndNotifyViewTests
 
         Assert.DoesNotContain("name=\"overrideCeiling\" value=\"false\"", view);
     }
+
+    [Fact]
+    public void TheHeldSendingInset_NeverShowsAlongsideTheBlockedError()
+    {
+        var view = ReadView();
+
+        Assert.Contains("Model.SendingHeld && !blocked", view);
+    }
 }

@@ -75,15 +75,33 @@ public sealed class EmailTemplatesAdminControllerTests
     }
 
     [Fact]
-    public void PublishRequiresThePublishKeyAsWell()
+    public void PublishAndEveryScheduleAndDeleteAction_RequireThePublishKeyAsWell()
     {
         var actions = typeof(EmailTemplatesAdminController)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
 
         var gated = actions.Where(m => m.GetCustomAttribute<RequireAdminSectionAttribute>() is not null).ToList();
-        var publish = Assert.Single(gated);
-        Assert.Equal(nameof(EmailTemplatesAdminController.Publish), publish.Name);
-        Assert.Equal(AdminNavKeys.NotificationTemplatePublish, publish.GetCustomAttribute<RequireAdminSectionAttribute>()!.SectionKey);
+        var gatedNames = gated.Select(m => m.Name).ToHashSet();
+
+        Assert.Equal(
+            new HashSet<string>
+            {
+                nameof(EmailTemplatesAdminController.Publish),
+                nameof(EmailTemplatesAdminController.SaveAndSchedule),
+                nameof(EmailTemplatesAdminController.Schedule),
+                nameof(EmailTemplatesAdminController.SaveSchedule),
+                nameof(EmailTemplatesAdminController.CancelSchedule),
+                nameof(EmailTemplatesAdminController.ConfirmDelete),
+                nameof(EmailTemplatesAdminController.Delete)
+            },
+            gatedNames);
+
+        foreach (var action in gated)
+        {
+            Assert.Equal(
+                AdminNavKeys.NotificationTemplatePublish,
+                action.GetCustomAttribute<RequireAdminSectionAttribute>()!.SectionKey);
+        }
     }
 
     private static AuthorizationFilterContext BuildAuthContext(IAdminAccessPolicy policy)
@@ -567,6 +585,253 @@ public sealed class EmailTemplatesAdminControllerTests
         var result = await Sut().Preview(id, 1, CancellationToken.None);
 
         Assert.IsType<ViewResult>(result);
+    }
+
+    // ── Publish banner ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Publish_BannerNamesTheVersionItReplaced()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail
+            {
+                Summary = Summary(id, published: 1), Draft = Draft(versionId: 2, body: "B {{UnsubscribeUrl}}")
+            });
+        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = 2 });
+
+        var sut = Sut();
+        await sut.Publish(id, new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" }, CancellationToken.None);
+
+        Assert.Equal("Version 2 is now in use. It replaces version 1.", sut.TempData["EmailTemplateResult"]);
+    }
+
+    [Fact]
+    public async Task Publish_WhenNothingWasLiveBefore_DoesNotMentionAReplacedVersion()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail
+            {
+                Summary = Summary(id, published: null), Draft = Draft(versionId: 1, body: "B {{UnsubscribeUrl}}")
+            });
+        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = 1 });
+
+        var sut = Sut();
+        await sut.Publish(id, new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" }, CancellationToken.None);
+
+        Assert.Equal("Version 1 is now in use.", sut.TempData["EmailTemplateResult"]);
+    }
+
+    // ── Schedule ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task SaveAndSchedule_SavesThenRedirectsToTheDraftsSchedulePage()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(
+                new EmailTemplateDetail { Summary = Summary(id), Draft = null, Published = Published(subject: "Old", body: "Old {{UnsubscribeUrl}}") },
+                new EmailTemplateDetail { Summary = Summary(id), Draft = Draft(versionId: 2, body: "New {{UnsubscribeUrl}}") });
+
+        var result = await Sut().SaveAndSchedule(
+            id, new EmailTemplateEditForm { Subject = "New", Body = "New {{UnsubscribeUrl}}" }, CancellationToken.None);
+
+        await _templates.Received(1).SaveDraftAsync(id, "New", "New {{UnsubscribeUrl}}", "admin-1", Arg.Any<CancellationToken>());
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal($"/admin/notifications/templates/{id}/versions/2/schedule", redirect.Url);
+    }
+
+    [Fact]
+    public async Task SaveAndSchedule_WithAnUnknownPlaceholder_PersistsNothing()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail { Summary = Summary(id), Draft = null });
+
+        await Sut().SaveAndSchedule(id, new EmailTemplateEditForm { Subject = "S", Body = "{{Nope}}" }, CancellationToken.None);
+
+        await _templates.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task Schedule_UnknownOrDeletedVersion_Is404()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 9, Arg.Any<CancellationToken>()).Returns((EmailTemplateVersionDto?)null);
+
+        var result = await Sut().Schedule(id, 9, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task SaveSchedule_ConvertsUkTimeToUtc_BeforeCallingTheService()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.ScheduleVersionAsync(id, 1, Arg.Any<DateTime?>(), Arg.Any<DateTime?>(), "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
+
+        // A BST date found relative to today, so the test keeps passing however far in the future it runs.
+        var bstDate = Enumerable.Range(1, 400)
+            .Select(o => DateTime.UtcNow.Date.AddDays(o))
+            .First(d => DfE.CheckPerformanceData.Web.Extensions.LondonTime.Zone.IsDaylightSavingTime(d.AddHours(9)));
+        var typed = $"{bstDate:yyyy-MM-dd}T09:00";
+
+        var form = new EmailTemplateScheduleForm { StartOption = "at", StartAt = typed };
+        await Sut().SaveSchedule(id, 1, form, CancellationToken.None);
+
+        await _templates.Received(1).ScheduleVersionAsync(
+            id, 1, new DateTime(bstDate.Year, bstDate.Month, bstDate.Day, 8, 0, 0, DateTimeKind.Utc),
+            null, "admin-1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SaveSchedule_WithAnUnparseableDate_RedisplaysWithoutCallingTheService()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+
+        var form = new EmailTemplateScheduleForm { StartOption = "at", StartAt = "not a date" };
+        var result = await Sut().SaveSchedule(id, 1, form, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Contains(model.Errors, e => e.Field == "StartAt");
+        await _templates.DidNotReceiveWithAnyArgs().ScheduleVersionAsync(default, default, default, default, default, default);
+    }
+
+    [Fact]
+    public async Task SaveSchedule_WhenTheServiceRefuses_ShowsItsErrors()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.ScheduleVersionAsync(id, 1, Arg.Any<DateTime?>(), Arg.Any<DateTime?>(), "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateScheduleOutcome
+            {
+                Status = TemplateScheduleStatus.Invalid,
+                Errors = [new TemplateValidationError("StartAt", "refused")]
+            });
+
+        var result = await Sut().SaveSchedule(id, 1, new EmailTemplateScheduleForm { StartOption = "now" }, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Contains(model.Errors, e => e.Message == "refused");
+    }
+
+    [Fact]
+    public async Task SaveSchedule_StartNow_PassesNoStart()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
+
+        await Sut().SaveSchedule(id, 1, new EmailTemplateScheduleForm { StartOption = "now" }, CancellationToken.None);
+
+        await _templates.Received(1).ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CancelSchedule_Success_RedirectsWithABanner()
+    {
+        var id = Guid.NewGuid();
+        _templates.CancelScheduleAsync(id, 2, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
+
+        var sut = Sut();
+        var result = await sut.CancelSchedule(id, 2, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        Assert.Equal("The schedule for version 2 has been cancelled.", sut.TempData["EmailTemplateResult"]);
+    }
+
+    // ── Delete ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ConfirmDelete_ForADeletableVersion_ShowsTheButton()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 3, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 3));
+        _templates.CheckDeleteAsync(id, 3, Arg.Any<CancellationToken>())
+            .Returns(new TemplateVersionDeleteOutcome { Status = TemplateVersionDeleteStatus.Deleted });
+
+        var result = await Sut().ConfirmDelete(id, 3, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateDeleteViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(TemplateVersionDeleteStatus.Deleted, model.Check.Status);
+    }
+
+    [Fact]
+    public async Task ConfirmDelete_ForTheLiveVersion_Is200WithTheReasonAndNoButton()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Published(versionId: 1));
+        _templates.CheckDeleteAsync(id, 1, Arg.Any<CancellationToken>())
+            .Returns(new TemplateVersionDeleteOutcome { Status = TemplateVersionDeleteStatus.Refused, Block = TemplateVersionDeleteBlock.IsLive });
+
+        var result = await Sut().ConfirmDelete(id, 1, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<EmailTemplateDeleteViewModel>(view.Model);
+        Assert.Equal(TemplateVersionDeleteBlock.IsLive, model.Check.Block);
+    }
+
+    [Fact]
+    public async Task Delete_Refused_RedisplaysTheReason()
+    {
+        var id = Guid.NewGuid();
+        _templates.DeleteVersionAsync(id, 1, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateVersionDeleteOutcome
+            {
+                Status = TemplateVersionDeleteStatus.Refused, Block = TemplateVersionDeleteBlock.UsedBySends, SendCount = 2
+            });
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1));
+
+        var result = await Sut().Delete(id, 1, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateDeleteViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(TemplateVersionDeleteBlock.UsedBySends, model.Check.Block);
+        Assert.Equal(2, model.Check.SendCount);
+    }
+
+    [Fact]
+    public async Task Delete_Success_RedirectsToTheHistoryWithABanner()
+    {
+        var id = Guid.NewGuid();
+        _templates.DeleteVersionAsync(id, 3, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateVersionDeleteOutcome { Status = TemplateVersionDeleteStatus.Deleted });
+
+        var sut = Sut();
+        var result = await sut.Delete(id, 3, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal($"/admin/notifications/templates/{id}/versions", redirect.Url);
+        Assert.Equal("Version 3 deleted.", sut.TempData["EmailTemplateResult"]);
+    }
+
+    [Fact]
+    public async Task Versions_CountsDeletedVersions()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionsAsync(id, Arg.Any<CancellationToken>()).Returns((IReadOnlyList<EmailTemplateVersionDto>)[Draft(versionId: 2)]);
+        _templates.GetDeletedVersionCountAsync(id, Arg.Any<CancellationToken>()).Returns(3);
+
+        var result = await Sut().Versions(id, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateVersionsViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(3, model.DeletedCount);
     }
 
     // ── Antiforgery ──────────────────────────────────────────────────────────

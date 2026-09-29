@@ -384,6 +384,10 @@ public sealed class EmailTemplateService : IEmailTemplateService
         return true;
     }
 
+    public Task<int> GetDeletedVersionCountAsync(Guid templateId, CancellationToken cancellationToken = default) =>
+        _dbContext.EmailTemplateVersions
+            .CountAsync(v => v.EmailTemplateId == templateId && v.DeletedAtUtc != null, cancellationToken);
+
     public async Task<int> EnsureSystemTemplatesAsync(CancellationToken cancellationToken = default) =>
         await EnsureSystemTemplatesAsync(EmailTemplateCatalogue.SystemTemplates, cancellationToken);
 

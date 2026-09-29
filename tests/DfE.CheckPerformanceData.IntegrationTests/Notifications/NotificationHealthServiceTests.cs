@@ -245,6 +245,20 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
     }
 
     [Fact]
+    public async Task TemplateDraftsRow_ResolvesTheLiveVersion_AgainstTheInjectedClock_NotTheWallClock()
+    {
+        // A start years ahead of the real wall clock but at (just before) the injected "now": only
+        // reading the injected clock can call this version live.
+        var now = DateTime.UtcNow.AddYears(5);
+        await using var ctx = fixture.CreateContext();
+        await TemplateWithVersionsAsync(ctx, "future-live", now, (1, true), (2, false));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Contains(report.TemplateDrafts, t => t.Key == "future-live" && t.LiveVersion == 1 && t.DraftVersion == 2);
+    }
+
+    [Fact]
     public async Task SharedAddresses_AreCountedAndMasked()
     {
         var now = DateTime.UtcNow;

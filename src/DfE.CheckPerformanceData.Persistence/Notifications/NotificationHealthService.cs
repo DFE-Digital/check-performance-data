@@ -51,7 +51,7 @@ public sealed class NotificationHealthService : INotificationHealthService
             .Concat(enabledRuleKeys)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var templateDrafts = FindTemplateDrafts(templates, windows);
+        var templateDrafts = FindTemplateDrafts(templates, windows, now);
         var templateGaps = FindTemplateGaps(templates, windows, requiredKeys, now);
         var suppressed = await AddressSuppression.SuppressedEmails(_dbContext).CountAsync(ct);
         var (sharedCount, sharedMasked) = await FindSharedAddressesAsync(ct);
@@ -129,7 +129,7 @@ public sealed class NotificationHealthService : INotificationHealthService
     // A template whose highest non-deleted version has no dates (matches EmailTemplateService's own
     // draft rule: the highest non-deleted version, only when it has never been given dates).
     private static List<TemplateDraftRow> FindTemplateDrafts(
-        IEnumerable<TemplateRow> templates, IReadOnlyDictionary<Guid, List<PageVersionWindow>> windows)
+        IEnumerable<TemplateRow> templates, IReadOnlyDictionary<Guid, List<PageVersionWindow>> windows, DateTime now)
     {
         var rows = new List<TemplateDraftRow>();
         foreach (var t in templates)
@@ -140,7 +140,7 @@ public sealed class NotificationHealthService : INotificationHealthService
             var highest = w.OrderByDescending(x => x.VersionId).First();
             if (highest.PublishFrom is not null) continue;
 
-            var live = LiveVersionResolver.Resolve(w, DateTime.UtcNow);
+            var live = LiveVersionResolver.Resolve(w, now);
             rows.Add(new TemplateDraftRow(t.Key, t.Name, highest.VersionId, live));
         }
 

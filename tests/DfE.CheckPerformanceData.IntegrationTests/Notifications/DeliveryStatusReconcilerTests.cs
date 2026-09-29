@@ -894,6 +894,71 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
     }
 
+    // A send held for longer than the finalise window (sending off, or no usable key) must not be
+    // finalised while it's still draining — created_at_utc alone is not evidence the send is done,
+    // only that nobody has sent it yet. Finalising here would stop this send ever being claimed
+    // again (the claim query requires delivery_reconciled_at_utc IS NULL), so once sending resumes
+    // and the held row is actually sent, its delivery status would never be polled.
+    [Fact]
+    public async Task Reconcile_SendHeldPastTheFinaliseWindow_IsNotFinalised_AndIsStillPolledOnceItsHeldRowIsSent()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        // Created 9 days ago — past the 8-day finalise window — but one recipient is still
+        // Pending, exactly as a send held by "sending off" or "no usable key" would be.
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddDays(-9));
+        var pendingRecipientId = Guid.NewGuid();
+        var pendingSubscriberId = await SeedSubscriberAsync(ctx);
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = pendingRecipientId, NotificationSendId = sendId, SubscriberId = pendingSubscriberId,
+            Status = "Pending", CreatedAtUtc = now.AddDays(-9)
+        });
+        await ctx.SaveChangesAsync();
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.Delivered, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using (var verify = fixture.CreateContext())
+        {
+            Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
+        }
+
+        // Sending resumes and the held row drains.
+        var newMessageId = Guid.NewGuid().ToString();
+        await using (var updateCtx = fixture.CreateContext())
+        {
+            await updateCtx.NotificationSendRecipients.Where(r => r.Id == pendingRecipientId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Sent")
+                    .SetProperty(r => r.SentAtUtc, now)
+                    .SetProperty(r => r.NotifyMessageId, newMessageId));
+        }
+        client.Statuses[sendId.ToString()] =
+        [
+            new NotifyMessageStatus(messageId, NotifyDeliveryStatus.Delivered, now),
+            new NotifyMessageStatus(newMessageId, NotifyDeliveryStatus.Delivered, now)
+        ];
+        client.Calls.Clear();
+
+        // A fresh context: the first ctx's change tracker still holds the recipient it seeded
+        // with its original Status, which a raw-SQL update through a different context (as
+        // sending-resumes-and-drains would be, from another process entirely) never invalidates.
+        // Past the first pass's 10-minute lease too, so the send is due again.
+        await using var secondPassCtx = fixture.CreateContext();
+        await Sut(secondPassCtx, client).ReconcileDueAsync(now.AddMinutes(11));
+
+        // Proves the send was actually claimed and polled on this second pass — it would not
+        // have been if the first pass had wrongly finalised it while the row was still Pending.
+        Assert.Contains(client.Calls, c => c.Reference == sendId.ToString());
+        await using var finalVerify = fixture.CreateContext();
+        var drainedRecipient = await finalVerify.NotificationSendRecipients.SingleAsync(r => r.Id == pendingRecipientId);
+        Assert.Equal(NotifyDeliveryStatus.Delivered, drainedRecipient.DeliveryStatus);
+        Assert.NotNull((await finalVerify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
+    }
+
     // ── Safe under concurrency ──────────────────────────────────────────────
 
     [Fact]

@@ -76,7 +76,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
             try
             {
-                var outcome = await ReconcileSendAsync(send.SendId, send.CreatedAtUtc, nowUtc, cancellationToken);
+                var outcome = await ReconcileSendAsync(send.SendId, nowUtc, cancellationToken);
                 recorded += outcome.Recorded;
                 suppressed += outcome.Suppressed;
                 requeued += outcome.Requeued;
@@ -135,7 +135,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 UPDATE notification_sends s
                 SET delivery_next_check_at_utc = {lease}
                 FROM due WHERE s.id = due.id
-                RETURNING s.id AS "SendId", s.created_at_utc AS "CreatedAtUtc"
+                RETURNING s.id AS "SendId"
                 """)
             .ToListAsync(cancellationToken);
     }
@@ -143,7 +143,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     // ── Per-send reconciliation ─────────────────────────────────────────────
 
     private async Task<SendOutcome> ReconcileSendAsync(
-        Guid sendId, DateTime createdAtUtc, DateTime nowUtc, CancellationToken cancellationToken)
+        Guid sendId, DateTime nowUtc, CancellationToken cancellationToken)
     {
         var outstanding = await _dbContext.NotificationSendRecipients
             .Where(r => r.NotificationSendId == sendId && r.Status == "Sent"
@@ -228,13 +228,32 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 .SetProperty(r => r.DeliveryStatus, NotifyDeliveryStatus.UnknownAfterRetention)
                 .SetProperty(r => r.DeliveryStatusAtUtc, nowUtc), cancellationToken);
 
-        var stillDraining = await _dbContext.NotificationSendRecipients.AnyAsync(
-            r => r.NotificationSendId == sendId
-              && (r.Status == "Pending" || r.Status == "Sending"
-                  || (r.Status == "Sent" && r.DeliveryStatus == null)),
+        var isHeld = await _dbContext.NotificationSendRecipients.AnyAsync(
+            r => r.NotificationSendId == sendId && (r.Status == "Pending" || r.Status == "Sending"),
             cancellationToken);
 
-        if (!stillDraining || createdAtUtc < nowUtc - FinaliseAfter)
+        var stillDraining = isHeld || await _dbContext.NotificationSendRecipients.AnyAsync(
+            r => r.NotificationSendId == sendId && r.Status == "Sent" && r.DeliveryStatus == null,
+            cancellationToken);
+
+        // FinaliseAfter is measured from when the send actually went out, not when it was
+        // created: a send held by sending-off or a missing key can sit with Pending rows for far
+        // longer than eight days, and finalising it anyway would stop it ever being claimed again
+        // (the claim query requires delivery_reconciled_at_utc IS NULL) — so held rows are never
+        // finalised on a timer, however old the send is.
+        DateTime? pastFinaliseWindowSince = null;
+        if (!isHeld)
+        {
+            var latestSentAtUtc = await _dbContext.NotificationSendRecipients
+                .Where(r => r.NotificationSendId == sendId && r.SentAtUtc != null)
+                .MaxAsync(r => (DateTime?)r.SentAtUtc, cancellationToken);
+            if (latestSentAtUtc is { } latest && latest < nowUtc - FinaliseAfter)
+            {
+                pastFinaliseWindowSince = latest;
+            }
+        }
+
+        if (!stillDraining || pastFinaliseWindowSince is not null)
         {
             await _dbContext.NotificationSends.Where(s => s.Id == sendId)
                 .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, nowUtc), cancellationToken);
@@ -426,7 +445,6 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     private sealed class ClaimedSendRow
     {
         public Guid SendId { get; set; }
-        public DateTime CreatedAtUtc { get; set; }
     }
 
     private sealed class OutstandingRow

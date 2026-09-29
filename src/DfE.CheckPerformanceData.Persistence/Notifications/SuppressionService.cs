@@ -140,45 +140,14 @@ public sealed class SuppressionService : ISuppressionService
 
             if (email is null) return false;
 
-            // Same lock order as UnsuppressAsync above and the reconciler's own suppression write:
-            // every row on the address, in id order, whether or not it is already suppressed.
-            var lockedIds = await _dbContext.Database
-                .SqlQuery<Guid>($"""
-                    SELECT id FROM subscribers
-                    WHERE email_normalised = {email}
-                    ORDER BY id
-                    FOR UPDATE
-                    """)
-                .ToListAsync(cancellationToken);
+            // Same writer, same lock order, as UnsuppressAsync's lift above and the reconciler's
+            // own automatic suppression — every row on the address, in id order.
+            var suppressed = await AddressSuppressionWriter.SuppressAsync(
+                _dbContext, email, SuppressionReasons.Manual,
+                AddressSuppressionWriter.Payload(new { reason = SuppressionReasons.Manual }),
+                userId, DateTime.UtcNow, cancellationToken);
 
-            var now = DateTime.UtcNow;
-
-            var suppressedIds = await _dbContext.Database
-                .SqlQuery<Guid>($"""
-                    UPDATE subscribers SET suppressed_at_utc = {now}, suppression_reason = {SuppressionReasons.Manual}
-                    WHERE id = ANY({lockedIds.ToArray()}) AND suppressed_at_utc IS NULL
-                    RETURNING id
-                    """)
-                .ToListAsync(cancellationToken);
-
-            if (suppressedIds.Count == 0) return false;
-
-            var userSub = userId;
-            foreach (var id in suppressedIds)
-            {
-                _dbContext.AuditEntries.Add(new AuditEntry
-                {
-                    EntityType = "Subscriber",
-                    EntityId = id.ToString(),
-                    Action = "Suppress",
-                    NewValues = JsonSerializer.Serialize(new { reason = SuppressionReasons.Manual }),
-                    Timestamp = now,
-                    UserId = userSub
-                });
-            }
-
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            return true;
+            return suppressed.Count > 0;
         }, cancellationToken);
 
     public Task<int> CountManualAsync(CancellationToken cancellationToken = default) =>

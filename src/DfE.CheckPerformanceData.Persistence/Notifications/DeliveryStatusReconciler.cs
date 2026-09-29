@@ -1,5 +1,3 @@
-using System.Text.Json;
-using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
@@ -374,50 +372,12 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     private async Task<bool> SuppressAddressAsync(
         string email, string reason, Guid sendId, DateTime now, CancellationToken cancellationToken)
     {
-        // Every row on the address is locked here, in id order, not just the unsuppressed ones the
-        // UPDATE below will actually touch — the same order the suppressions admin lift takes its
-        // own lock in. Locking only the rows a plain WHERE would update takes them in whatever
-        // order Postgres happens to scan the heap, which does not agree with the lift's id order
-        // and can deadlock against it.
-        var lockedIds = await _dbContext.Database
-            .SqlQuery<Guid>($"""
-                SELECT id FROM subscribers
-                WHERE email_normalised = {email}
-                ORDER BY id
-                FOR UPDATE
-                """)
-            .ToListAsync(cancellationToken);
-
-        if (lockedIds.Count == 0) return false;
-
-        var suppressedIds = await _dbContext.Database
-            .SqlQuery<Guid>($"""
-                UPDATE subscribers SET suppressed_at_utc = {now}, suppression_reason = {reason}
-                WHERE id = ANY({lockedIds.ToArray()}) AND suppressed_at_utc IS NULL
-                RETURNING id
-                """)
-            .ToListAsync(cancellationToken);
-
-        if (suppressedIds.Count == 0) return false;
-
-        var payload = JsonSerializer.Serialize(new { reason, notificationSendId = sendId });
-        var userId = _currentUser.UserId;
-
-        foreach (var subscriberId in suppressedIds)
-        {
-            _dbContext.AuditEntries.Add(new AuditEntry
-            {
-                EntityType = "Subscriber",
-                EntityId = subscriberId.ToString(),
-                Action = "Suppress",
-                NewValues = payload,
-                Timestamp = now,
-                UserId = userId
-            });
-        }
-
-        await _dbContext.SaveChangesAsync(cancellationToken);
-        return true;
+        // Locks every row on the address in id order — see AddressSuppressionWriter — the same
+        // order the suppressions admin lift and the identity merge take theirs.
+        var suppressed = await AddressSuppressionWriter.SuppressAsync(
+            _dbContext, email, reason, AddressSuppressionWriter.Payload(new { reason, notificationSendId = sendId }),
+            _currentUser.UserId, now, cancellationToken);
+        return suppressed.Count > 0;
     }
 
     // Derived, not counted — see the class comment. Reads every resolved, non-neutral send for the

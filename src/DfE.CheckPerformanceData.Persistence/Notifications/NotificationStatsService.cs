@@ -41,7 +41,9 @@ public sealed class NotificationStatsService : INotificationStatsService
                count(*) FILTER (WHERE r.status = 'Sent' AND EXISTS (
                    SELECT 1 FROM subscription_events e
                    WHERE e.subscriber_id = r.subscriber_id
-                     AND e.kind = 'Removed' AND e.source NOT IN ('merge', 'erasure')
+                     AND e.kind = 'Removed' AND e.
+        """ + DfE.CheckPerformanceData.Application.Notifications.SubscriptionEventSources.ExcludedFromLeavesSql + """
+
                      AND e.target = 'Page' AND e.page_node_id = s.page_node_id
                      AND e.occurred_at_utc >= r.sent_at_utc
                      AND e.occurred_at_utc < r.sent_at_utc + INTERVAL '72 hours'))::int AS unsubscribed,

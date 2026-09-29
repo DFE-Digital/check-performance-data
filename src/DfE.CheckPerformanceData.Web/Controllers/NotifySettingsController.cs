@@ -51,6 +51,7 @@ public sealed class NotifySettingsController(
             ReplyToId = state.ReplyToId,
             ReplyToIdSource = state.ReplyToIdSource,
             ConfiguredValueWarnings = state.ConfiguredValueWarnings,
+            AdminKeyUnreadable = state.AdminKeyUnreadable,
             CanSendTestEmail = canSendTestEmail,
             BannerHeading = TempData[BannerHeadingKey] as string,
             BannerBody = TempData[BannerBodyKey] as string,
@@ -73,7 +74,10 @@ public sealed class NotifySettingsController(
         {
             // The submitted value is never re-rendered, even on error — see the form model, which
             // has no value carried back from this POST.
-            return View(new NotifyApiKeyFormModel { Version = version, ApiKeyError = "Enter an API key" });
+            return View(new NotifyApiKeyFormModel
+            {
+                Version = version, ApiKeyError = "Enter an API key", HasExistingKey = await HasExistingKeyAsync()
+            });
         }
 
         if (!NotifyApiKeyFormat.IsValid(apiKey))
@@ -82,14 +86,19 @@ public sealed class NotifySettingsController(
             {
                 Version = version,
                 ApiKeyError = "Enter the API key in the correct format. Copy the whole key that " +
-                    "GOV.UK Notify showed you when you created it."
+                    "GOV.UK Notify showed you when you created it.",
+                HasExistingKey = await HasExistingKeyAsync()
             });
         }
 
         var result = await settingsStore.SetApiKeyAsync(apiKey, version, currentUser.UserId ?? "unknown");
         if (result.ConcurrencyConflict)
         {
-            return View(new NotifyApiKeyFormModel { Version = result.NewVersion, ApiKeyError = ConcurrencyMessage });
+            return View(new NotifyApiKeyFormModel
+            {
+                Version = result.NewVersion, ApiKeyError = ConcurrencyMessage,
+                HasExistingKey = await HasExistingKeyAsync()
+            });
         }
 
         var last4 = apiKey.Trim()[^4..];
@@ -102,15 +111,18 @@ public sealed class NotifySettingsController(
     [HttpGet("/admin/notifications/settings/api-key/remove")]
     public async Task<IActionResult> RemoveApiKey()
     {
-        var state = await notifyRuntime.GetStateAsync();
-        if (state.KeySource != ValueSource.Admin || state.KeyLast4 is null) return NotFound();
-
+        // Gated on whether a key is stored, not on whether it currently resolves through Admin —
+        // an unreadable stored key still needs to be removable, and its last 4 characters are
+        // plain metadata on the row rather than anything that needs decrypting.
         var snapshot = await settingsStore.GetAsync();
+        if (!snapshot.HasApiKey) return NotFound();
+
+        var state = await notifyRuntime.GetStateAsync();
         var fallsBack = !useFake.Value && NotifyApiKeyFormat.IsValid(configuredSettings.Value.ApiKey);
         return View(new NotifyRemoveApiKeyViewModel
         {
             Version = snapshot.Version,
-            Last4 = state.KeyLast4,
+            Last4 = state.KeyLast4 ?? snapshot.ApiKeyLast4 ?? "????",
             WillFallBackToConfiguration = fallsBack
         });
     }
@@ -119,10 +131,13 @@ public sealed class NotifySettingsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RemoveApiKey(int version)
     {
-        var result = await settingsStore.RemoveApiKeyAsync(version, currentUser.UserId ?? "unknown");
+        var fallsBack = !useFake.Value && NotifyApiKeyFormat.IsValid(configuredSettings.Value.ApiKey);
+        var result = await settingsStore.RemoveApiKeyAsync(version, currentUser.UserId ?? "unknown", fallsBack);
         if (result.ConcurrencyConflict)
         {
-            TempData[BannerHeadingKey] = null;
+            TempData[BannerHeadingKey] = "Could not remove the API key";
+            TempData[BannerBodyKey] = ConcurrencyMessage;
+            TempData[BannerIsSuccessKey] = false;
             return Redirect("/admin/notifications/settings");
         }
 
@@ -130,6 +145,8 @@ public sealed class NotifySettingsController(
         TempData[BannerIsSuccessKey] = true;
         return Redirect("/admin/notifications/settings");
     }
+
+    private async Task<bool> HasExistingKeyAsync() => (await settingsStore.GetAsync()).HasApiKey;
 
     [HttpGet("/admin/notifications/settings/ids")]
     public async Task<IActionResult> Ids()

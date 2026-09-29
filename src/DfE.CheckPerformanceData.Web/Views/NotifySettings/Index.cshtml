@@ -10,6 +10,16 @@
         ValueSource.Configuration => "From this environment's configuration",
         _ => "Not set"
     };
+
+    // The resolver reports a malformed configuration value by the NotifyResolverInputs property
+    // it read it from, not the Notify:* config key an operator would actually search for.
+    string ConfigKeyName(string warning) => warning switch
+    {
+        "ConfiguredApiKey" => "Notify:ApiKey",
+        "ConfiguredTemplateId" => "Notify:GenericEmailTemplateId",
+        "ConfiguredReplyToId" => "Notify:ReplyToId",
+        _ => warning
+    };
 }
 
 @section BackLink {
@@ -40,6 +50,17 @@
 <span class="govuk-caption-l">Notifications</span>
 <h1 class="govuk-heading-l">Email settings</h1>
 
+@if (Model.AdminKeyUnreadable)
+{
+    <div class="govuk-warning-text">
+        <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+        <strong class="govuk-warning-text__text">
+            <span class="govuk-visually-hidden">Warning</span>
+            The API key entered here can no longer be read. Enter it again or remove it.
+        </strong>
+    </div>
+}
+
 @if (Model.ConfiguredValueWarnings.Count > 0)
 {
     foreach (var warning in Model.ConfiguredValueWarnings)
@@ -48,8 +69,8 @@
             <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
             <strong class="govuk-warning-text__text">
                 <span class="govuk-visually-hidden">Warning</span>
-                This environment's configuration has a value for @warning, but it is not in the
-                correct format, so it is being ignored.
+                This environment's configuration has a value for @ConfigKeyName(warning), but it is
+                not in the correct format, so it is being ignored.
             </strong>
         </div>
     }

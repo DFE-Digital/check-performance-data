@@ -54,12 +54,13 @@ public sealed class NotifySettingsControllerTests
         string? keyName = null, string? keyLast4 = null, string? templateId = null,
         ValueSource templateSource = ValueSource.None, string? replyToId = null,
         ValueSource replyToSource = ValueSource.None, string serviceLabel = "No GOV.UK Notify service",
-        IReadOnlyList<string>? warnings = null) => new(
+        IReadOnlyList<string>? warnings = null, bool adminKeyUnreadable = false) => new(
         Mode: mode, KeySource: keySource, KeyName: keyName, KeyLast4: keyLast4,
         TemplateId: templateId, TemplateIdSource: templateSource,
         ReplyToId: replyToId, ReplyToIdSource: replyToSource,
         SendingEnabled: mode != NotifyMode.SendingOff, ServiceLabel: serviceLabel,
-        ConfiguredValueWarnings: warnings ?? [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold);
+        ConfiguredValueWarnings: warnings ?? [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold,
+        AdminKeyUnreadable: adminKeyUnreadable);
 
     // ── Gates ───────────────────────────────────────────────────────────────
 
@@ -104,6 +105,18 @@ public sealed class NotifySettingsControllerTests
     }
 
     [Fact]
+    public async Task Index_CarriesAdminKeyUnreadable_FromTheRuntimeState()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: true));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.NoKey, ValueSource.None, adminKeyUnreadable: true));
+
+        var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(await Sut().Index()).Model);
+
+        Assert.True(model.AdminKeyUnreadable);
+    }
+
+    [Fact]
     public async Task Index_CanSendTestEmail_ReflectsTheGrant()
     {
         _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot());
@@ -134,6 +147,8 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task ApiKeyPost_Blank_EnterAnApiKey()
     {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: false));
+
         var result = await Sut().ApiKey(0, "");
 
         var model = Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(result).Model);
@@ -144,6 +159,8 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task ApiKeyPost_Malformed_FormatError()
     {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: false));
+
         var result = await Sut().ApiKey(0, "not-a-real-key");
 
         var model = Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(result).Model);
@@ -151,8 +168,24 @@ public sealed class NotifySettingsControllerTests
     }
 
     [Fact]
+    public async Task ApiKeyPost_OnError_CarriesWhetherAKeyAlreadyExists()
+    {
+        // Otherwise the heading flips from "Replace" to "Add" the moment the form re-renders
+        // with an error, even though a key is already stored.
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: true));
+
+        var blank = await Sut().ApiKey(0, "");
+        var malformed = await Sut().ApiKey(0, "not-a-real-key");
+
+        Assert.True(Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(blank).Model).HasExistingKey);
+        Assert.True(Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(malformed).Model).HasExistingKey);
+    }
+
+    [Fact]
     public async Task ApiKeyPost_OnError_DoesNotRenderTheSubmittedValue()
     {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: false));
+
         var result = await Sut().ApiKey(0, "not-a-real-key");
 
         var model = Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(result).Model);
@@ -182,12 +215,14 @@ public sealed class NotifySettingsControllerTests
         var key = $"my-service-{Guid.NewGuid()}-{Guid.NewGuid()}";
         _store.SetApiKeyAsync(key, 0, "admin-1", Arg.Any<CancellationToken>())
             .Returns(NotifySettingsSaveResult.Conflict(5));
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: true));
 
         var result = await Sut().ApiKey(0, key);
 
         var model = Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(5, model.Version);
         Assert.Contains("Somebody else changed", model.ApiKeyError);
+        Assert.True(model.HasExistingKey);
     }
 
     [Fact]
@@ -206,14 +241,47 @@ public sealed class NotifySettingsControllerTests
     }
 
     [Fact]
-    public async Task Remove_Get_404_WhenKeySourceIsNotAdmin()
+    public async Task Remove_Get_404_WhenNoAdminKeyIsStoredAtAll()
     {
         _runtime.GetStateAsync(Arg.Any<CancellationToken>())
             .Returns(State(NotifyMode.Live, ValueSource.Configuration, null, null));
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: false));
 
         var result = await Sut().RemoveApiKey();
 
         Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task Remove_Get_OffersRemoval_WhenTheStoredKeyIsUnreadable()
+    {
+        // KeySource resolves to Configuration (or None) when the stored admin key can't be
+        // decrypted, but the row still holds one — an admin must be able to clear it without
+        // ever being able to read it back.
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Configuration, null, null));
+        _store.GetAsync(Arg.Any<CancellationToken>())
+            .Returns(Snapshot(version: 4, hasApiKey: true, last4: "EF56"));
+
+        var result = await Sut().RemoveApiKey();
+
+        var model = Assert.IsType<NotifyRemoveApiKeyViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("EF56", model.Last4);
+        Assert.Equal(4, model.Version);
+    }
+
+    [Fact]
+    public async Task RemovePost_ConcurrencyConflict_ReportsIt_AndDoesNotClaimSuccess()
+    {
+        _store.RemoveApiKeyAsync(3, "admin-1", Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(NotifySettingsSaveResult.Conflict(7));
+
+        var sut = Sut();
+        var result = await sut.RemoveApiKey(3);
+
+        Assert.IsType<RedirectResult>(result);
+        Assert.False(sut.TempData["NotifySettingsBannerIsSuccess"] is true);
+        Assert.Contains("Somebody else changed", sut.TempData["NotifySettingsBannerBody"] as string);
     }
 
     // ── IDs ────────────────────────────────────────────────────────────────

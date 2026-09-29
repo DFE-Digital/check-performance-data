@@ -22,6 +22,11 @@ public sealed class NotifySettingsIndexViewModel
 
     public required IReadOnlyList<string> ConfiguredValueWarnings { get; init; }
 
+    /// <summary>Whether the stored admin API key exists but could not be decrypted — a different
+    /// situation from a malformed configuration value, and given its own copy rather than being
+    /// folded into <see cref="ConfiguredValueWarnings"/>.</summary>
+    public required bool AdminKeyUnreadable { get; init; }
+
     /// <summary>Whether the current user holds notification-test-email, gating the "Send a test
     /// email" link — a more capable relay than a template test, so it can be withheld without a
     /// deployment even from a notification-settings holder.</summary>

@@ -51,15 +51,31 @@ public sealed class NotifyApiKeyFormatTests
     }
 
     [Fact]
-    public void ANonGuidServiceIdOrSecret_IsStillAccepted()
+    public void ANonGuidServiceIdAndSecret_IsRejected()
     {
-        // The Notify SDK itself never validates these substrings as GUIDs — only the overall
-        // length and the absence of a space — so this must match it rather than the stricter
-        // shape the key's name suggests.
+        // The Notify SDK's constructor doesn't check these substrings, but every authenticated
+        // call it makes with a key like this fails (NotifyApiKeyFormatSdkContractTests proves it
+        // against the real SDK), so accepting it here would let an admin save a key that can
+        // never actually send.
         var key = $"my-service-{new string('a', 36)}-{new string('b', 36)}";
 
-        Assert.True(NotifyApiKeyFormat.TryParse(key, out var parts));
-        Assert.Equal("my-service", parts!.Name);
+        Assert.False(NotifyApiKeyFormat.TryParse(key, out _));
+    }
+
+    [Fact]
+    public void AGuidShapedServiceIdWithANonGuidSecret_IsRejected()
+    {
+        var key = $"my-service-{Guid.NewGuid()}-{new string('b', 36)}";
+
+        Assert.False(NotifyApiKeyFormat.TryParse(key, out _));
+    }
+
+    [Fact]
+    public void ANonGuidServiceIdWithAGuidShapedSecret_IsRejected()
+    {
+        var key = $"my-service-{new string('a', 36)}-{Guid.NewGuid()}";
+
+        Assert.False(NotifyApiKeyFormat.TryParse(key, out _));
     }
 
     [Fact]

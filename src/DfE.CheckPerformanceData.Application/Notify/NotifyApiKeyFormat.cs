@@ -11,21 +11,22 @@ public sealed record NotifyApiKeyParts(string Name, string ServiceId, string Las
 
 /// <summary>
 /// Whether a string is shaped like a GOV.UK Notify API key — <c>{name}-{serviceId}-{secret}</c>,
-/// where the service id and secret are each meant to be a GUID. This mirrors what the Notify SDK
-/// itself (<c>Notify.Client.NotificationClient</c>) actually checks before it will construct a
-/// client, which — proven against the real SDK by
-/// <c>NotifyApiKeyFormatSdkContractTests</c> — is only the length and the absence of a literal
-/// space, not whether the service id or secret substrings are valid GUIDs, and not whether the
-/// name is non-empty. Matching the SDK's real rule (rather than the stricter one the shape above
-/// suggests) means a key this method accepts is a key the SDK will accept too.
+/// where the service id and secret are each a GUID. The Notify SDK's constructor
+/// (<c>Notify.Client.NotificationClient</c>) accepts a wider set of strings than this — only the
+/// length and the absence of a literal space, not whether the service id or secret substrings
+/// parse as GUIDs — but every authenticated call made with a key outside that stricter shape
+/// fails, wrapped in an <c>AggregateException</c> around a <c>NotifyAuthException</c>. This
+/// method requires GUIDs on both segments so that a key it accepts is a key the SDK can actually
+/// authenticate with, not merely construct a client from; <c>NotifyApiKeyFormatSdkContractTests</c>
+/// proves both halves of that against the real SDK.
 /// </summary>
 public static class NotifyApiKeyFormat
 {
     private const int SecretLength = 36;
     private const int ServiceIdLength = 36;
 
-    /// <summary>The shortest a key can be: a one-character name, two separating dashes, a
-    /// 36-character service id and a 36-character secret.</summary>
+    /// <summary>The shortest a key can be: an empty name, two separating dashes, a 36-character
+    /// service id and a 36-character secret.</summary>
     private const int MinimumLength = SecretLength + ServiceIdLength + 2;
 
     public static bool TryParse(string? raw, out NotifyApiKeyParts? parts)
@@ -39,9 +40,11 @@ public static class NotifyApiKeyFormat
 
         var name = trimmed[..^MinimumLength];
         var serviceId = trimmed[^(SecretLength + ServiceIdLength + 1)..^(SecretLength + 1)];
-        var last4 = trimmed[^4..];
+        var secret = trimmed[^SecretLength..];
 
-        parts = new NotifyApiKeyParts(name, serviceId, last4);
+        if (!Guid.TryParse(serviceId, out _) || !Guid.TryParse(secret, out _)) return false;
+
+        parts = new NotifyApiKeyParts(name, serviceId, secret[^4..]);
         return true;
     }
 

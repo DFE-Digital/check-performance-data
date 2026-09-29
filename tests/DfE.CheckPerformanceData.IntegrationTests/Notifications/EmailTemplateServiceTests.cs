@@ -35,6 +35,11 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     public async Task DisposeAsync()
     {
         await using var ctx = fixture.CreateContext();
+        var versionIds = await ctx.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == _templateId).Select(v => v.Id).ToListAsync();
+        await ctx.NotificationSends
+            .Where(s => s.EmailTemplateVersionId != null && versionIds.Contains(s.EmailTemplateVersionId!.Value))
+            .ExecuteDeleteAsync();
         await ctx.EmailTemplateVersions.Where(v => v.EmailTemplateId == _templateId).ExecuteDeleteAsync();
         await ctx.EmailTemplates.Where(t => t.Id == _templateId).ExecuteDeleteAsync();
     }
@@ -552,6 +557,36 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task AVersionUsedByASend_StillRendersForTheOutbox()
+    {
+        // The service itself refuses to delete a version a send has used (see
+        // AVersionUsedByASend_CannotBeDeleted_AndTheCountIsReported in the deletion-guard tests), so
+        // the one way left to prove RenderVersionByIdAsync's own "no deletion filter, deliberately"
+        // comment is to flag the row deleted directly and confirm it still renders exactly as the
+        // outbox needs it to for a send already on its way out.
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var row = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = Guid.NewGuid(), Kind = "PageChanged", Subject = "s", EmailTemplateVersionId = row.Id,
+            CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+        });
+        row.DeletedAtUtc = DateTime.UtcNow;
+        row.DeletedBy = "admin";
+        await ctx.SaveChangesAsync();
+
+        var rendered = await sut.RenderVersionByIdAsync(row.Id, Values());
+
+        Assert.NotNull(rendered);
+        Assert.Equal("V1", rendered!.Subject);
+    }
+
+    [Fact]
     public async Task TheDraft_IsTheNewestVersionWithNoDates()
     {
         await using var ctx = fixture.CreateContext();
@@ -801,6 +836,30 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     }
 
     // ── Deleting versions ─────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AnEndedVersionNoSendUsed_CanBeDeleted()
+    {
+        // Distinct from ADraft_CanBeDeleted: this version was genuinely live at one point and has
+        // since been superseded, not merely never published — the deletion guard's "not live right
+        // now" check has to hold for both shapes.
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V2", "V2 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var outcome = await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        Assert.Equal(TemplateVersionDeleteStatus.Deleted, outcome.Status);
+        var versions = await sut.GetVersionsAsync(_templateId);
+        Assert.DoesNotContain(versions, v => v.VersionId == 1);
+        Assert.Contains(versions, v => v.VersionId == 2 && v.IsLive);
+    }
 
     [Fact]
     public async Task ADraft_CanBeDeleted_AndDisappearsFromTheHistory()

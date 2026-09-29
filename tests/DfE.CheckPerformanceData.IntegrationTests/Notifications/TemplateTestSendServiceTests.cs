@@ -736,6 +736,21 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         Assert.False(draft!.IsLive);
     }
 
+    [Fact]
+    public async Task ADeletedVersionsTestSends_StillAppearInTheTemplatesRecentTestSends()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sent = await Sut(ctx).SendToSelfAsync(_templateId, 2, Sender());
+        Assert.Equal(TemplateTestSendStatus.Sent, sent.Status);
+
+        var deleteOutcome = await new EmailTemplateService(ctx).DeleteVersionAsync(_templateId, 2, "admin");
+        Assert.Equal(TemplateVersionDeleteStatus.Deleted, deleteOutcome.Status);
+
+        var recent = await Sut(ctx).RecentAsync(_templateId);
+
+        Assert.Contains(recent, r => r.VersionNumber == 2);
+    }
+
     // ── Deletion ─────────────────────────────────────────────────────────────
 
     [Fact]

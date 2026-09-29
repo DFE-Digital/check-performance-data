@@ -117,12 +117,14 @@ public sealed class NotifySettingsController(
         var snapshot = await settingsStore.GetAsync();
         if (!snapshot.HasApiKey) return NotFound();
 
-        var state = await notifyRuntime.GetStateAsync();
         var fallsBack = !useFake.Value && NotifyApiKeyFormat.IsValid(configuredSettings.Value.ApiKey);
         return View(new NotifyRemoveApiKeyViewModel
         {
             Version = snapshot.Version,
-            Last4 = state.KeyLast4 ?? snapshot.ApiKeyLast4 ?? "????",
+            // The stored row's own last 4, not the resolved state's — a configured fallback key can
+            // be what state.KeyLast4 actually names when the stored one is unreadable, and this page
+            // is specifically about removing the stored row, never the configured key.
+            Last4 = snapshot.ApiKeyLast4 ?? "????",
             WillFallBackToConfiguration = fallsBack
         });
     }

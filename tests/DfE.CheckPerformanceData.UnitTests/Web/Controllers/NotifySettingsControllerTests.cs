@@ -237,7 +237,25 @@ public sealed class NotifySettingsControllerTests
 
         var model = Assert.IsType<NotifyRemoveApiKeyViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.True(model.WillFallBackToConfiguration);
-        Assert.Equal("CD34", model.Last4);
+    }
+
+    [Fact]
+    public async Task Remove_Get_ShowsTheStoredKeysOwnLast4_NotAConfiguredFallbacksLast4()
+    {
+        // A deployed environment can have both a configured key and an unreadable admin key: the
+        // resolved state's KeyLast4 then names the configured fallback, not the stored row this
+        // page is offering to remove — showing that value here would invite removing "the API key
+        // ending CD34" when CD34 is not the row Remove actually deletes.
+        var configuredKey = $"configured-{Guid.NewGuid()}-{Guid.NewGuid()}";
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Configuration, keyLast4: "CD34"));
+        _store.GetAsync(Arg.Any<CancellationToken>())
+            .Returns(Snapshot(version: 1, hasApiKey: true, last4: "AB12"));
+
+        var result = await Sut(new NotifySettings { ApiKey = configuredKey }, useFake: false).RemoveApiKey();
+
+        var model = Assert.IsType<NotifyRemoveApiKeyViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("AB12", model.Last4);
     }
 
     [Fact]

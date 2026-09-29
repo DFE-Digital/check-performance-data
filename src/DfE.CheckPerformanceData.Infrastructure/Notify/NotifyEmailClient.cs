@@ -114,7 +114,10 @@ public sealed class NotifyEmailClient : INotifyEmailClient, INotifyDeliveryStatu
                 ? NotifyVerifyOutcome.Works
                 : NotifyVerifyOutcome.TemplateWrongShape;
         }
-        catch (global::Notify.Exceptions.NotifyAuthException)
+        // A bare catch (NotifyAuthException) here would go unreached: most call shapes on this
+        // SDK version wrap the failure in an AggregateException instead (see
+        // NotifyAuthExceptionUnwrapper), so both shapes are matched through the same filter.
+        catch (Exception ex) when (NotifyAuthExceptionUnwrapper.IsNotifyAuthException(ex))
         {
             return NotifyVerifyOutcome.KeyRejected;
         }

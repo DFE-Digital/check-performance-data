@@ -10,7 +10,7 @@ namespace DfE.CheckPerformanceData.UnitTests.Notify;
 // Constructed directly with a substitute channel rather than through DI, so these pin the
 // mailer's own contract regardless of how AddNotifyService wires it together (that wiring is
 // covered separately, by NotifyServiceCompositionTests). Which template id and reply-to id are
-// effective, and whether the channel is mocked, are entirely INotifyRuntime's decision now — the
+// effective, and whether the channel is mocked, are entirely INotifyRuntime's decision — the
 // mailer just uses whatever channel it is handed, which is what MockedChannel_ReturnsSucceededAndMocked
 // and LiveChannel_UsesEffectiveTemplateAndReplyTo pin directly.
 public sealed class NotificationMailerTests
@@ -200,6 +200,43 @@ public sealed class NotificationMailerTests
 
         Assert.False(outcome.Succeeded);
         Assert.True(outcome.Retryable);
+    }
+
+    // The real SDK signs a request before it reaches the network, and does that synchronously
+    // inside what looks like an async method — so a key whose parts aren't GUIDs fails wrapped in
+    // an AggregateException, not as a bare NotifyAuthException (proven against the real SDK by
+    // NotifyApiKeyFormatSdkContractTests). Retrying never helps: the same key fails identically
+    // every time until it's re-entered, so this is permanent, unlike an unexpected exception.
+    [Fact]
+    public async Task SendRenderedAsync_AggregateExceptionWrappingAuthException_IsNotRetryable()
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new AggregateException(
+                new global::Notify.Exceptions.NotifyAuthException("Invalid secret or serviceId")));
+        var sut = Sut(RealSettings());
+
+        var outcome = await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.False(outcome.Succeeded);
+        Assert.False(outcome.Retryable);
+    }
+
+    [Fact]
+    public async Task SendRenderedAsync_BareAuthException_IsNotRetryable()
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new global::Notify.Exceptions.NotifyAuthException(
+                "Invalid secret or serviceId"));
+        var sut = Sut(RealSettings());
+
+        var outcome = await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.False(outcome.Succeeded);
+        Assert.False(outcome.Retryable);
     }
 
     [Fact]

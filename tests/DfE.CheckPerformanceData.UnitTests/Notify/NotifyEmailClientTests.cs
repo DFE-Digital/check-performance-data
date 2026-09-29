@@ -409,6 +409,36 @@ public class NotifyEmailClientTests
         Assert.Equal(NotifyVerifyOutcome.KeyRejected, outcome);
     }
 
+    // The real SDK signs a request (checking the service id and secret are GUIDs) before it ever
+    // reaches the network, and it does that synchronously inside what looks like an async method
+    // — so the failure comes back wrapped in an AggregateException rather than as a bare
+    // NotifyAuthException (proven against the real SDK by NotifyApiKeyFormatSdkContractTests).
+    // A key whose parts aren't GUIDs is meant to be unreachable via the admin form once it's
+    // validated, but this still has to classify correctly for a row written any other way.
+    [Fact]
+    public async Task Verify_AggregateExceptionWrappingAuthExceptionOnTemplateLookup_ReportsKeyRejected()
+    {
+        _sdk.GetTemplateByIdAsync("template-abc")
+            .Returns<Task<TemplateResponse>>(_ => throw new AggregateException(
+                new global::Notify.Exceptions.NotifyAuthException("Invalid secret or serviceId")));
+
+        var outcome = await Sut().VerifyKeyAsync("template-abc");
+
+        Assert.Equal(NotifyVerifyOutcome.KeyRejected, outcome);
+    }
+
+    [Fact]
+    public async Task Verify_AggregateExceptionWrappingAuthExceptionOnNotificationsList_ReportsKeyRejected()
+    {
+        _sdk.GetNotificationsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
+            .Returns<Task<NotificationList>>(_ => throw new AggregateException(
+                new global::Notify.Exceptions.NotifyAuthException("Invalid secret or serviceId")));
+
+        var outcome = await Sut().VerifyKeyAsync(null);
+
+        Assert.Equal(NotifyVerifyOutcome.KeyRejected, outcome);
+    }
+
     [Fact]
     public async Task Verify_ClientException404_ReportsTemplateNotFound()
     {

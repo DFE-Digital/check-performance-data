@@ -167,6 +167,16 @@ public sealed class NotificationMailer : INotificationMailer
             _logger.LogError(ex, "GOV.UK Notify rejected a notification send.");
             return new NotifySendOutcome { Succeeded = false, Error = message, Retryable = !permanent };
         }
+        // A rejected key fails identically on every retry until it's re-entered, so this is
+        // permanent rather than falling through to the generic, retryable case below.
+        catch (Exception ex) when (NotifyAuthExceptionUnwrapper.IsNotifyAuthException(ex))
+        {
+            _logger.LogError(ex, "GOV.UK Notify rejected the API key.");
+            return new NotifySendOutcome
+            {
+                Succeeded = false, Error = "GOV.UK Notify rejected the API key.", Retryable = false
+            };
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to send a notification email.");

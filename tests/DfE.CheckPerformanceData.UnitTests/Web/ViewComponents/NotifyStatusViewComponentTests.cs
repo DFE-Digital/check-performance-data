@@ -42,13 +42,14 @@ public sealed class NotifyStatusViewComponentTests
 
     private static NotifyRuntimeState State(
         NotifyMode mode, ValueSource keySource, ValueSource templateSource = ValueSource.Admin,
-        bool sendingEnabled = true, string serviceLabel = "my-service", bool linkBaseValid = true) => new(
+        bool sendingEnabled = true, string serviceLabel = "my-service", bool linkBaseValid = true,
+        bool adminKeyUnreadable = false) => new(
         Mode: mode, KeySource: keySource, KeyName: null, KeyLast4: null,
         TemplateId: null, TemplateIdSource: templateSource,
         ReplyToId: null, ReplyToIdSource: ValueSource.None,
         SendingEnabled: sendingEnabled, ServiceLabel: serviceLabel,
         ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold,
-        LinkBaseValid: linkBaseValid);
+        LinkBaseValid: linkBaseValid, AdminKeyUnreadable: adminKeyUnreadable);
 
     // ── ServiceLine ────────────────────────────────────────────────────────
 
@@ -110,11 +111,25 @@ public sealed class NotifyStatusViewComponentTests
     public async Task Banner_KeyUnreadable_ReportsKeyUnreadableOnly()
     {
         _runtime.GetStateAsync(Arg.Any<CancellationToken>())
-            .Returns(State(NotifyMode.KeyUnreadable, ValueSource.None));
+            .Returns(State(NotifyMode.KeyUnreadable, ValueSource.None, adminKeyUnreadable: true));
 
         var model = ModelOf(await Sut().InvokeAsync(NotifyStatusDisplay.Banner));
 
         Assert.Equal([NotifyMockReason.KeyUnreadable], model.Reasons);
+    }
+
+    [Fact]
+    public async Task Banner_SendingOffWithAnUnreadableKeyAndNoFallback_ReportsBothReasons()
+    {
+        // Sending off and an unreadable key with no configured fallback are simultaneously true —
+        // the banner must still name the key problem as KeyUnreadable rather than the more generic
+        // NoKey, even though SendingOff is the Mode that actually won resolution.
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.SendingOff, ValueSource.None, sendingEnabled: false, adminKeyUnreadable: true));
+
+        var model = ModelOf(await Sut().InvokeAsync(NotifyStatusDisplay.Banner));
+
+        Assert.Equal([NotifyMockReason.SendingOff, NotifyMockReason.KeyUnreadable], model.Reasons);
     }
 
     [Fact]

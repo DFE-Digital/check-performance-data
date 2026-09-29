@@ -65,13 +65,8 @@ public sealed class NotifyStatusViewComponent(
     // the banner has to name every applicable reason at once — e.g. both "no key" and "sending
     // off" together. Each check below is independent of the others and of which Mode won, using
     // the fields NotifyRuntimeState carries for exactly that (KeySource, TemplateIdSource,
-    // LinkBaseValid, SendingEnabled), so fixing one reason reveals the next rather than jumping
-    // straight to Live. The one exception is KeyUnreadable vs. NoKey: NotifyRuntimeState doesn't
-    // carry the raw AdminKeyState the resolver saw (only the winning Mode), so when another
-    // reason wins over a masked KeyUnreadable, this reports the key problem as NoKey rather than
-    // the more specific KeyUnreadable — both leave KeySource at None, the guidance is the same
-    // ("add the key again"), and telling them apart in that masked case would mean extending
-    // NotifyModeResolver's inputs. Recorded as a deliberate, minimal approximation.
+    // LinkBaseValid, SendingEnabled, AdminKeyUnreadable), so fixing one reason reveals the next
+    // rather than jumping straight to Live.
     internal static IReadOnlyList<NotifyMockReason> ApplicableReasons(NotifyRuntimeState state)
     {
         var reasons = new List<NotifyMockReason>();
@@ -83,7 +78,7 @@ public sealed class NotifyStatusViewComponent(
 
         if (state.KeySource == ValueSource.None)
         {
-            reasons.Add(state.Mode == NotifyMode.KeyUnreadable
+            reasons.Add(state.AdminKeyUnreadable
                 ? NotifyMockReason.KeyUnreadable
                 : NotifyMockReason.NoKey);
         }

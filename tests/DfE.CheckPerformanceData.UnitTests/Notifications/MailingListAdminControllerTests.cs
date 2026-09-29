@@ -242,7 +242,7 @@ public sealed class MailingListAdminControllerTests
     [Fact]
     public async Task Create_TakenKey_RedisplaysWithAnErrorNamingTheKey()
     {
-        _lists.CreateAsync("ks4", "KS4", null, "admin-sub", Arg.Any<CancellationToken>())
+        _lists.CreateAsync("ks4", "KS4", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>())
             .Returns((Guid?)null);
         var controller = Build();
 
@@ -257,7 +257,7 @@ public sealed class MailingListAdminControllerTests
     [Fact]
     public async Task Create_Success_RedirectsToTheNewListWithABanner()
     {
-        _lists.CreateAsync("ks4-updates", "KS4 updates", null, "admin-sub", Arg.Any<CancellationToken>())
+        _lists.CreateAsync("ks4-updates", "KS4 updates", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>())
             .Returns(ListId);
         var controller = Build();
 
@@ -266,7 +266,7 @@ public sealed class MailingListAdminControllerTests
 
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal("/admin/notifications/lists/ks4-updates", redirect.Url);
-        await _lists.Received(1).CreateAsync("ks4-updates", "KS4 updates", null, "admin-sub", Arg.Any<CancellationToken>());
+        await _lists.Received(1).CreateAsync("ks4-updates", "KS4 updates", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>());
     }
 
     // ── Edit / update ───────────────────────────────────────────────────────
@@ -293,7 +293,7 @@ public sealed class MailingListAdminControllerTests
         Assert.IsType<ViewResult>(result);
         var error = Assert.Single(controller.ModelState[nameof(MailingListFormViewModel.Key)]!.Errors);
         Assert.Equal(MailingListAdminController.KeyImmutableMessage, error.ErrorMessage);
-        await _lists.DidNotReceiveWithAnyArgs().UpdateAsync(default, default!, default, default, default);
+        await _lists.DidNotReceiveWithAnyArgs().UpdateAsync(default, default!, default, default, default, default);
     }
 
     [Fact]
@@ -306,7 +306,7 @@ public sealed class MailingListAdminControllerTests
             "ks4", new MailingListFormViewModel { Key = "KS4", Name = "KS4 updates" }, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
-        await _lists.Received(1).UpdateAsync(ListId, "KS4 updates", null, "admin-sub", Arg.Any<CancellationToken>());
+        await _lists.Received(1).UpdateAsync(ListId, "KS4 updates", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -321,7 +321,7 @@ public sealed class MailingListAdminControllerTests
 
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal("/admin/notifications/lists/ks4", redirect.Url);
-        await _lists.Received(1).UpdateAsync(ListId, "New name", "New description", "admin-sub", Arg.Any<CancellationToken>());
+        await _lists.Received(1).UpdateAsync(ListId, "New name", "New description", "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>());
     }
 
     // ── Close / reopen ──────────────────────────────────────────────────────

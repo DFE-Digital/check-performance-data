@@ -63,7 +63,9 @@ public sealed class MailingListAdminController(
         }
 
         var normalisedKey = MailingListKey.Normalise(form.Key);
-        var id = await lists.CreateAsync(normalisedKey, form.Name!.Trim(), form.Description, currentUser.UserId, cancellationToken);
+        var id = await lists.CreateAsync(
+            normalisedKey, form.Name!.Trim(), form.Description, currentUser.UserId,
+            form.NameCollection, cancellationToken);
         if (id is null)
         {
             ModelState.AddModelError(nameof(form.Key), KeyTakenMessage(normalisedKey));
@@ -130,7 +132,8 @@ public sealed class MailingListAdminController(
 
         return View(new MailingListFormViewModel
         {
-            IsNew = false, Key = summary.Key, Name = summary.Name, Description = summary.Description
+            IsNew = false, Key = summary.Key, Name = summary.Name, Description = summary.Description,
+            NameCollection = summary.NameCollection
         });
     }
 
@@ -159,7 +162,9 @@ public sealed class MailingListAdminController(
             return View("Edit", form);
         }
 
-        await lists.UpdateAsync(summary.Id, form.Name!.Trim(), form.Description, currentUser.UserId, cancellationToken);
+        await lists.UpdateAsync(
+            summary.Id, form.Name!.Trim(), form.Description, currentUser.UserId,
+            form.NameCollection, cancellationToken);
         TempData[ResultBannerKey] = "Changes saved.";
         return Redirect($"/admin/notifications/lists/{summary.Key}");
     }

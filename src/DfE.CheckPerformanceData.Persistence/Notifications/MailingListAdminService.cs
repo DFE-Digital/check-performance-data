@@ -49,6 +49,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
 
     public async Task<Guid?> CreateAsync(
         string key, string name, string? description, string? userId,
+        NameCollection nameCollection = NameCollection.None,
         CancellationToken cancellationToken = default)
     {
         var normalised = MailingListKey.Normalise(key);
@@ -68,6 +69,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
             Name = name.Trim(),
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
             IsActive = true,
+            NameCollection = nameCollection,
             CreatedAtUtc = DateTime.UtcNow,
             CreatedBy = userId
         });
@@ -92,6 +94,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
 
     public async Task UpdateAsync(
         Guid id, string name, string? description, string? userId,
+        NameCollection nameCollection = NameCollection.None,
         CancellationToken cancellationToken = default)
     {
         var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
@@ -101,6 +104,9 @@ public sealed class MailingListAdminService : IMailingListAdminService
         // renaming it would silently break every one of them.
         list.Name = name.Trim();
         list.Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        // Changing this affects only sign-ups from this point on; names already given on existing
+        // memberships are untouched, because this call never writes to ListSubscription.
+        list.NameCollection = nameCollection;
 
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
@@ -260,6 +266,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
             Name = l.Name,
             Description = l.Description,
             IsActive = l.IsActive,
+            NameCollection = l.NameCollection,
             CreatedAtUtc = l.CreatedAtUtc,
             ActiveMembers = l.Subscriptions.Count(s =>
                 s.Subscriber.ConfirmedAtUtc != null

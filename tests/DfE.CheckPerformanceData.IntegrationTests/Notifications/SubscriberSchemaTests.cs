@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -395,7 +396,7 @@ public sealed class SubscriberSchemaTests(PostgresFixture fixture) : IAsyncLifet
         await ctx.SaveChangesAsync();
 
         await using var verify = fixture.CreateContext();
-        Assert.Equal("None", (await verify.MailingLists.SingleAsync(l => l.Id == list.Id)).NameCollection);
+        Assert.Equal(NameCollection.None, (await verify.MailingLists.SingleAsync(l => l.Id == list.Id)).NameCollection);
     }
 
     [Fact]

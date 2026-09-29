@@ -1,3 +1,4 @@
+@using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model MailingListIndexViewModel
 @{
@@ -53,6 +54,7 @@ else
                 <th scope="col" class="govuk-table__header govuk-table__header--numeric">Unconfirmed</th>
                 <th scope="col" class="govuk-table__header govuk-table__header--numeric">Joined in last 7 days</th>
                 <th scope="col" class="govuk-table__header govuk-table__header--numeric">Joined in last 30 days</th>
+                <th scope="col" class="govuk-table__header">Asks for names</th>
                 <th scope="col" class="govuk-table__header">Status</th>
             </tr>
         </thead>
@@ -69,6 +71,14 @@ else
                     <td class="govuk-table__cell govuk-table__cell--numeric">@list.UnconfirmedMembers</td>
                     <td class="govuk-table__cell govuk-table__cell--numeric">@list.JoinedLast7Days</td>
                     <td class="govuk-table__cell govuk-table__cell--numeric">@list.JoinedLast30Days</td>
+                    <td class="govuk-table__cell">
+                        @(list.NameCollection switch
+                        {
+                            NameCollection.Required => "Required",
+                            NameCollection.Optional => "Optional",
+                            _ => "No"
+                        })
+                    </td>
                     <td class="govuk-table__cell">
                         @if (list.IsActive)
                         {

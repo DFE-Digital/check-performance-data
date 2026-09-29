@@ -1,3 +1,5 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+
 namespace DfE.CheckPerformanceData.Persistence.Entities;
 
 // A named list people can join from a subscribe widget. The service collects and exports the
@@ -22,10 +24,11 @@ public sealed class MailingList
     // list would destroy the record of who asked to be on it.
     public bool IsActive { get; set; } = true;
 
-    // "None", "Optional" or "Required" — whether joining this list asks for a first and last name.
-    // Stored as the name so a new setting does not renumber existing rows, matching DigestCadence.
-    // Changing it only affects sign-ups from this point on; names already given are not touched.
-    public string NameCollection { get; set; } = "None";
+    // Whether joining this list asks for a first and last name. Stored as the name (see the
+    // column's HasConversion<string>()) so a new setting does not renumber existing rows, matching
+    // the RulesConfigType convention. Changing it only affects sign-ups from this point on; names
+    // already given are not touched.
+    public NameCollection NameCollection { get; set; } = NameCollection.None;
 
     public DateTime CreatedAtUtc { get; set; }
     public string? CreatedBy { get; set; }

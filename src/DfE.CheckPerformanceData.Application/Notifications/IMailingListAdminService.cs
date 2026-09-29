@@ -9,6 +9,9 @@ public sealed record MailingListSummary
     public string? Description { get; init; }
     public required bool IsActive { get; init; }
 
+    /// <summary>Whether joining this list asks for a first and last name.</summary>
+    public NameCollection NameCollection { get; init; } = NameCollection.None;
+
     /// <summary>Members who can actually be emailed — confirmed and not suppressed.</summary>
     public required int ActiveMembers { get; init; }
 
@@ -114,11 +117,14 @@ public interface IMailingListAdminService
     /// <summary>Creates a list. Returns null when the key is already taken.</summary>
     Task<Guid?> CreateAsync(
         string key, string name, string? description, string? userId,
+        NameCollection nameCollection = NameCollection.None,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Renames or re-describes a list. The key is immutable — widgets point at it.</summary>
+    /// <summary>Renames or re-describes a list, and sets whether it collects names. The key is
+    /// immutable — widgets point at it. Changing the setting never touches names already given.</summary>
     Task UpdateAsync(
         Guid id, string name, string? description, string? userId,
+        NameCollection nameCollection = NameCollection.None,
         CancellationToken cancellationToken = default);
 
     /// <summary>

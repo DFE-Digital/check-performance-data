@@ -19,6 +19,7 @@ public sealed class MailingListFormViewModel
     public string? Key { get; set; }
     public string? Name { get; set; }
     public string? Description { get; set; }
+    public NameCollection NameCollection { get; set; } = NameCollection.None;
 }
 
 public sealed record MailingListDetailViewModel

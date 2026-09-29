@@ -663,6 +663,40 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     }
 
     [Fact]
+    public async Task Create_StoresTheNameCollectionSetting()
+    {
+        var key = $"list-{Guid.NewGuid():N}"[..28];
+        await using var ctx = fixture.CreateContext();
+        var id = await Sut(ctx).CreateAsync(key, "KS4 updates", null, "admin", NameCollection.Required);
+        _listIds.Add(id!.Value);
+
+        var summary = await Sut(ctx).GetAsync(id.Value);
+        Assert.Equal(NameCollection.Required, summary!.NameCollection);
+    }
+
+    [Fact]
+    public async Task Update_ChangesTheNameCollectionSetting_AndLeavesExistingNamesAlone()
+    {
+        var listId = await NewListAsync();
+        var subscriberId = await AddMemberAsync(listId);
+        await using (var ctx = fixture.CreateContext())
+        {
+            var membership = await ctx.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriberId);
+            membership.FirstName = "Zebedee";
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var ctx2 = fixture.CreateContext();
+        await Sut(ctx2).UpdateAsync(listId, "KS4 updates", null, "admin", NameCollection.Optional);
+
+        var summary = await Sut(ctx2).GetAsync(listId);
+        Assert.Equal(NameCollection.Optional, summary!.NameCollection);
+
+        var stillNamed = await ctx2.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriberId);
+        Assert.Equal("Zebedee", stillNamed.FirstName);
+    }
+
+    [Fact]
     public async Task ClosingAList_IsAuditedWithWhoDidIt()
     {
         var listId = await NewListAsync();

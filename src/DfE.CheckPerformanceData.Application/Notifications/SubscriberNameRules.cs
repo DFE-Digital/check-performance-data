@@ -1,0 +1,98 @@
+using System.Text.RegularExpressions;
+
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>
+/// Whether a mailing list's sign-up form asks for a first and last name. Stored as the name so a
+/// new value does not renumber existing rows, the same convention as DigestCadence.
+/// </summary>
+public enum NameCollection
+{
+    None,
+    Optional,
+    Required
+}
+
+/// <summary>A name pair as it will be stored: trimmed, whitespace-collapsed, blank turned to null.</summary>
+public sealed record SubscriberNames(string? First, string? Last)
+{
+    public static readonly SubscriberNames None = new(null, null);
+}
+
+public sealed record NameFieldError(string Field, string Message);
+
+public sealed record NameValidationResult(SubscriberNames? Names, IReadOnlyList<NameFieldError> Errors)
+{
+    public bool IsValid => Errors.Count == 0;
+}
+
+/// <summary>
+/// Normalises and validates the names typed on a mailing-list sign-up form. A name goes into an
+/// email sent to a stranger's inbox before anyone has proved anything, so the allow-list is
+/// deliberately strict: Unicode letters, spaces, hyphens, apostrophes and full stops only — no
+/// digits, no markup, nothing that reads as a URL.
+/// </summary>
+public static class SubscriberNameRules
+{
+    public const int MaxLength = 50;
+
+    private static readonly Regex Allowed = new(
+        @"^[\p{L}\p{M}' ’.\-]+$", RegexOptions.Compiled);
+
+    public static NameValidationResult Validate(NameCollection collection, string? first, string? last)
+    {
+        if (collection == NameCollection.None)
+        {
+            return new NameValidationResult(SubscriberNames.None, []);
+        }
+
+        var normalisedFirst = Normalise(first);
+        var normalisedLast = Normalise(last);
+
+        var errors = new List<NameFieldError>();
+        ValidateField("FirstName", normalisedFirst, collection == NameCollection.Required, errors);
+        ValidateField("LastName", normalisedLast, collection == NameCollection.Required, errors);
+
+        if (errors.Count > 0)
+        {
+            return new NameValidationResult(null, errors);
+        }
+
+        return new NameValidationResult(
+            new SubscriberNames(
+                string.IsNullOrEmpty(normalisedFirst) ? null : normalisedFirst,
+                string.IsNullOrEmpty(normalisedLast) ? null : normalisedLast),
+            []);
+    }
+
+    private static void ValidateField(string field, string normalised, bool required, List<NameFieldError> errors)
+    {
+        if (normalised.Length == 0)
+        {
+            if (required)
+            {
+                errors.Add(new NameFieldError(field, $"Enter your {(field == "FirstName" ? "first" : "last")} name"));
+            }
+            return;
+        }
+
+        if (normalised.Length > MaxLength)
+        {
+            errors.Add(new NameFieldError(
+                field, $"{(field == "FirstName" ? "First" : "Last")} name must be {MaxLength} characters or fewer"));
+            return;
+        }
+
+        if (!Allowed.IsMatch(normalised))
+        {
+            errors.Add(new NameFieldError(
+                field,
+                $"{(field == "FirstName" ? "First" : "Last")} name must only include letters, spaces, " +
+                "hyphens, apostrophes and full stops"));
+        }
+    }
+
+    // Trims, then collapses any run of internal whitespace to a single space.
+    private static string Normalise(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? string.Empty : Regex.Replace(value.Trim(), @"\s+", " ");
+}

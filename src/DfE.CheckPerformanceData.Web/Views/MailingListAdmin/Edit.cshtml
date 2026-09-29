@@ -1,3 +1,4 @@
+@using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model MailingListFormViewModel
 @{
@@ -92,6 +93,36 @@
                   name="Description" rows="3"
                   aria-describedby="Description-hint@(descriptionError is not null ? " Description-error" : "")">@Model.Description</textarea>
     </div>
+
+    <fieldset class="govuk-fieldset">
+        <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">Ask for names when people sign up</legend>
+        <div id="NameCollection-hint" class="govuk-hint">
+            Names can be used in the confirmation email and are included in exports. People signed
+            in with DfE Sign-in use the name on their account. Changing this only affects people who
+            sign up from now on.
+        </div>
+        <div class="govuk-radios" data-module="govuk-radios">
+            <div class="govuk-radios__item">
+                <input class="govuk-radios__input" id="NameCollection" name="NameCollection" type="radio"
+                       value="None" checked="@(Model.NameCollection == NameCollection.None)" />
+                <label class="govuk-label govuk-radios__label" for="NameCollection">Do not ask</label>
+            </div>
+            <div class="govuk-radios__item">
+                <input class="govuk-radios__input" id="NameCollection-optional" name="NameCollection" type="radio"
+                       value="Optional" checked="@(Model.NameCollection == NameCollection.Optional)" />
+                <label class="govuk-label govuk-radios__label" for="NameCollection-optional">
+                    Ask for first and last name, but let people skip them
+                </label>
+            </div>
+            <div class="govuk-radios__item">
+                <input class="govuk-radios__input" id="NameCollection-required" name="NameCollection" type="radio"
+                       value="Required" checked="@(Model.NameCollection == NameCollection.Required)" />
+                <label class="govuk-label govuk-radios__label" for="NameCollection-required">
+                    Require first and last name
+                </label>
+            </div>
+        </div>
+    </fieldset>
 
     <div class="govuk-button-group">
         <button class="govuk-button" data-module="govuk-button" type="submit">

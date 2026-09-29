@@ -211,6 +211,43 @@ public sealed class MailingListAdminViewRenderTests
     }
 
     [Fact]
+    public async Task Edit_RendersTheNameCollectionRadios_WithTheCurrentOneChecked()
+    {
+        var model = new MailingListFormViewModel
+        {
+            IsNew = false, Key = "ks4", Name = "KS4 updates", NameCollection = NameCollection.Optional
+        };
+
+        var html = await RenderAsync("Edit", model);
+        var normalised = System.Text.RegularExpressions.Regex.Replace(html, @"\s+", " ");
+
+        Assert.Contains("Ask for names when people sign up", html);
+        Assert.Contains(
+            "id=\"NameCollection-optional\" name=\"NameCollection\" type=\"radio\" value=\"Optional\" checked=\"checked\"",
+            normalised);
+        Assert.DoesNotContain("id=\"NameCollection\" name=\"NameCollection\" type=\"radio\" value=\"None\" checked=\"checked\"", normalised);
+    }
+
+    [Fact]
+    public async Task Index_ShowsWhetherEachListAsksForNames()
+    {
+        var model = new MailingListIndexViewModel
+        {
+            Lists =
+            [
+                Summary(key: "asks", name: "Asks list") with { NameCollection = NameCollection.Required },
+                Summary(key: "none", name: "None list") with { NameCollection = NameCollection.None }
+            ],
+            SuppressedCount = 0
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("Asks for names", html);
+        Assert.Contains("Required", html);
+    }
+
+    [Fact]
     public async Task Close_ExplainsWhatClosingDoes()
     {
         var model = new MailingListCloseViewModel { Key = "ks4", Name = "KS4 updates", TotalMembers = 40 };

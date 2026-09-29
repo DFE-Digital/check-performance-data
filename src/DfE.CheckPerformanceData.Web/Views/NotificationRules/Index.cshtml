@@ -1,4 +1,5 @@
 @using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Extensions
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model NotificationRulesIndexViewModel
 @{
@@ -85,8 +86,12 @@ else
                                     case NotificationRuleProblem.TemplateMissing:
                                         @($"No email template has the key {rule.EmailTemplateKey}, so this rule is skipped.")
                                         break;
+                                    case NotificationRuleProblem.TemplateNotPublished when rule.TemplateNextScheduledVersion is not null:
+                                        @($"{rule.TemplateName} has no version in use yet. Version {rule.TemplateNextScheduledVersion} starts on " +
+                                           $"{rule.TemplateNextScheduledFromUtc.ToLondonString(LondonTime.Friendly)} (UK time).")
+                                        break;
                                     case NotificationRuleProblem.TemplateNotPublished:
-                                        @($"The {rule.TemplateName} template has not been published, so this rule is skipped.")
+                                        @($"The {rule.TemplateName} template has no version in use, so this rule is skipped.")
                                         break;
                                     case NotificationRuleProblem.TemplateForAnotherTrigger:
                                         @($"The {rule.TemplateName} template is not used for page publications, so this rule is skipped.")

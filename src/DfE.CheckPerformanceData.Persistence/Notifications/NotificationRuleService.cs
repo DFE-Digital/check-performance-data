@@ -417,6 +417,8 @@ public sealed class NotificationRuleService : INotificationRuleService
                     EmailTemplateKey = r.EmailTemplateKey,
                     TemplateName = template?.Name,
                     TemplatePublishedVersion = template?.PublishedVersion,
+                    TemplateNextScheduledVersion = template?.NextScheduledVersion,
+                    TemplateNextScheduledFromUtc = template?.NextScheduledFromUtc,
                     Audience = r.Audience,
                     IsEnabled = r.IsEnabled,
                     Problem = problem,

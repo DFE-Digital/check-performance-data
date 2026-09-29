@@ -1005,4 +1005,66 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
         var resolved = await sut.ResolveForPagePublishAsync(scope);
         Assert.Equal(1, resolved!.TemplateVersion);
     }
+
+    [Fact]
+    public async Task ARuleWhoseTemplateHasOnlyAScheduledVersion_ShowsNotSending_WithTheStartDate()
+    {
+        // A rule can only be created against a template that already has something live, so the
+        // template is published first and the rule created against it, exactly as it would be in
+        // practice — the version then lapses and a second one is scheduled to replace it.
+        var templateKey = UniqueKey("t");
+        var templateId = await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("res-sched");
+        var from = DateTime.UtcNow.AddDays(3);
+
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var rule = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Scheduled only", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(rule.Id!.Value);
+
+        var templates = new EmailTemplateService(ctx);
+        var v1 = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == templateId);
+        await templates.ScheduleVersionAsync(templateId, v1.VersionId, v1.PublishFromUtc, DateTime.UtcNow.AddMilliseconds(200), "admin");
+        await Task.Delay(TimeSpan.FromMilliseconds(400));
+
+        await templates.GetOrCreateDraftAsync(templateId, "admin");
+        await templates.SaveDraftAsync(templateId, "S2 {{PageTitle}}", "B2 {{UnsubscribeUrl}}", "admin");
+        var scheduleOutcome = await templates.ScheduleVersionAsync(templateId, 2, from, null, "admin");
+
+        var view = await sut.GetAsync(rule.Id!.Value);
+
+        Assert.Equal(TemplateScheduleStatus.Scheduled, scheduleOutcome.Status);
+        Assert.Equal(NotificationRuleProblem.TemplateNotPublished, view!.Problem);
+        Assert.Equal(2, view.TemplateNextScheduledVersion);
+        Assert.NotNull(view.TemplateNextScheduledFromUtc);
+        Assert.True((from - view.TemplateNextScheduledFromUtc!.Value).Duration() < TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
+    public async Task ARuleWhoseTemplateWindowEnded_ShowsNotSending()
+    {
+        var templateKey = UniqueKey("t");
+        var templateId = await PublishTemplateAsync(templateKey);
+        var scope = UniqueScope("res-ended");
+
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var rule = await sut.CreateAsync(
+            new NotificationRuleInput { Name = "Will end", ScopePathPrefix = scope, EmailTemplateKey = templateKey, IsEnabled = true },
+            "admin");
+        _ruleIds.Add(rule.Id!.Value);
+
+        var templates = new EmailTemplateService(ctx);
+        var version = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == templateId);
+        await templates.ScheduleVersionAsync(
+            templateId, version.VersionId, version.PublishFromUtc, DateTime.UtcNow.AddMilliseconds(200), "admin");
+        await Task.Delay(TimeSpan.FromMilliseconds(400));
+
+        var view = await sut.GetAsync(rule.Id!.Value);
+
+        Assert.Equal(NotificationRuleProblem.TemplateNotPublished, view!.Problem);
+        Assert.Null(view.TemplateNextScheduledVersion);
+    }
 }

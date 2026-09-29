@@ -26,6 +26,8 @@ public sealed record NotificationRuleView
     public required string EmailTemplateKey { get; init; }
     public string? TemplateName { get; init; }
     public int? TemplatePublishedVersion { get; init; }
+    public int? TemplateNextScheduledVersion { get; init; }
+    public DateTime? TemplateNextScheduledFromUtc { get; init; }
     public required string Audience { get; init; }
     public required bool IsEnabled { get; init; }
     public required NotificationRuleProblem Problem { get; init; }

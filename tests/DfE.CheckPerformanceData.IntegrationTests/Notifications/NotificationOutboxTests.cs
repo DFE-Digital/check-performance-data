@@ -636,11 +636,13 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
         var claimTimes = new List<DateTime>();
         var totalClaimed = 0;
+        var emptyPassesWhileRowsRemained = 0;
         for (var second = 0; second < 240 && totalClaimed < totalRows; second++)
         {
             await using var ctx = fixture.CreateContext();
             var sut = Sut(ctx, clock);
             var claim = await sut.ClaimAsync(batchSize, limit);
+            if (claim.Recipients.Count == 0) emptyPassesWhileRowsRemained++;
             foreach (var _ in claim.Recipients) claimTimes.Add(clock.GetUtcNow().UtcDateTime);
             foreach (var r in claim.Recipients) await sut.MarkSentAsync(r.RecipientId, "notify-x", mocked: false);
             totalClaimed += claim.Recipients.Count;
@@ -650,9 +652,15 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         // No starvation: every row was eventually claimed rather than stuck behind the budget
         // forever, which is the failure mode a sliding window that never recovers would produce.
         Assert.Equal(totalRows, totalClaimed);
-        // The budget actually engaged: draining 1,500 rows 50 at a time with no throttle at all
-        // would finish in 30 passes; it took more than that here.
-        Assert.True(claimTimes.Count > limit);
+        // The budget actually engaged: every successful claim takes a full batch until the very
+        // last one (the budget either has room for batchSize or none at all here), so counting
+        // non-empty passes proves nothing — it is always totalRows / batchSize regardless of any
+        // throttle. What only a real throttle produces is at least one pass that came back empty
+        // while rows were still waiting to be claimed; with no throttle at all every pass would
+        // claim a full batch and this count would be zero.
+        Assert.True(
+            emptyPassesWhileRowsRemained > 0,
+            "no pass ever came back empty while rows remained — the budget may not have engaged");
         foreach (var t in claimTimes)
         {
             var windowCount = claimTimes.Count(c => c > t.AddSeconds(-60) && c <= t);

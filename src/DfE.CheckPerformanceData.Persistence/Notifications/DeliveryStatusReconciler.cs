@@ -258,6 +258,16 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             await _dbContext.NotificationSends.Where(s => s.Id == sendId)
                 .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, nowUtc), cancellationToken);
         }
+        else if (isHeld && live.Count == 0)
+        {
+            // Held with nothing outstanding to ask Notify about: claiming this send again on the
+            // very next pass would spend one of the fixed per-pass claim slots for no Notify call
+            // at all, for as long as it stays held. Pushed out well past the claim lease so a held
+            // send stops competing with genuinely due ones every pass.
+            await _dbContext.NotificationSends.Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(s => s.DeliveryNextCheckAtUtc, nowUtc.AddHours(1)), cancellationToken);
+        }
 
         return new SendOutcome(recorded, suppressed, requeued, expired, calls);
     }

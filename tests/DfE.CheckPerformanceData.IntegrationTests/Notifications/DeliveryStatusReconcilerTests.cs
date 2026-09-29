@@ -894,6 +894,44 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
     }
 
+    [Fact]
+    public async Task Reconcile_HeldSendWithNothingLive_PushesTheNextCheckWellPastTheOrdinaryLease()
+    {
+        // A fully held send — nothing has even gone out yet, so there is nothing Sent to ask
+        // Notify about — must not be reclaimed on every pass for as long as it stays held. That is
+        // DB work with no Notify call behind it, competing for the fixed per-pass claim ceiling
+        // against sends that do have something to check.
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Held send",
+            CreatedAtUtc = now.AddHours(-1), RecipientCount = 1
+        });
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+            Status = "Pending", CreatedAtUtc = now.AddHours(-1)
+        });
+        await ctx.SaveChangesAsync();
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.Empty(client.Calls);
+        await using var verify = fixture.CreateContext();
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Null(send.DeliveryReconciledAtUtc);
+        // The ordinary claim lease is 10 minutes and the job runs every 15; anything past that
+        // proves this was pushed out deliberately rather than left at the lease's own value.
+        Assert.True(
+            send.DeliveryNextCheckAtUtc > now.AddMinutes(15),
+            $"Expected DeliveryNextCheckAtUtc well past {now.AddMinutes(15):O}, was {send.DeliveryNextCheckAtUtc:O}.");
+    }
+
     // A send held for longer than the finalise window (sending off, or no usable key) must not be
     // finalised while it's still draining — created_at_utc alone is not evidence the send is done,
     // only that nobody has sent it yet. Finalising here would stop this send ever being claimed
@@ -946,9 +984,11 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         // A fresh context: the first ctx's change tracker still holds the recipient it seeded
         // with its original Status, which a raw-SQL update through a different context (as
         // sending-resumes-and-drains would be, from another process entirely) never invalidates.
-        // Past the first pass's 10-minute lease too, so the send is due again.
+        // Past the first pass's own next-check time too, so the send is due again — pushed out an
+        // hour rather than the ordinary 10-minute lease, because that first pass had nothing live
+        // to ask Notify about at all (the one Sent row was already past its retention window).
         await using var secondPassCtx = fixture.CreateContext();
-        await Sut(secondPassCtx, client).ReconcileDueAsync(now.AddMinutes(11));
+        await Sut(secondPassCtx, client).ReconcileDueAsync(now.AddHours(1).AddMinutes(1));
 
         // Proves the send was actually claimed and polled on this second pass — it would not
         // have been if the first pass had wrongly finalised it while the row was still Pending.

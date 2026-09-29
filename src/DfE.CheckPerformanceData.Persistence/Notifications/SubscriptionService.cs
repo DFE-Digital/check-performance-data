@@ -82,8 +82,8 @@ public sealed class SubscriptionService : ISubscriptionService
             SubscriberId = subscriber.Id,
             MailingListId = list.Id,
             CreatedAtUtc = DateTime.UtcNow,
-            FirstName = collectsNames ? Blank(identity.FirstName) : null,
-            LastName = collectsNames ? Blank(identity.LastName) : null
+            FirstName = collectsNames ? ClampName(identity.FirstName) : null,
+            LastName = collectsNames ? ClampName(identity.LastName) : null
         });
 
         await SaveToleratingDuplicateAsync(cancellationToken);
@@ -292,6 +292,17 @@ public sealed class SubscriptionService : ISubscriptionService
     // rather than an empty string, matching every other optional snapshot field on the entity.
     private static string? Blank(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    // DfE Sign-in's given_name/family_name claims carry no length limit of their own; the column
+    // does (Application.Notifications.SubscriberNameRules.MaxLength) — a claim longer than that
+    // must not turn a routine sign-in into a 500 from Postgres's own truncation error.
+    private static string? ClampName(string? value)
+    {
+        var trimmed = Blank(value);
+        return trimmed is null
+            ? null
+            : trimmed[..Math.Min(trimmed.Length, Application.Notifications.SubscriberNameRules.MaxLength)];
+    }
 
     private static string? NormaliseLaestab(string? laestab)
     {

@@ -252,6 +252,25 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task SignedInJoin_WithAnOverlongNameClaim_ClampsRatherThanFailing()
+    {
+        // DfE Sign-in imposes no length limit of its own on given_name/family_name; the column
+        // does (varchar(50)) — a longer claim must not turn a sign-in into a 500 from Postgres's
+        // own truncation error.
+        var key = await SeedListAsync(nameCollection: DfE.CheckPerformanceData.Application.Notifications.NameCollection.Required);
+        var overlong = new string('Z', 80);
+        var identity = Identity() with { FirstName = overlong, LastName = overlong };
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(identity, key);
+
+        var membership = await ctx.ListSubscriptions.SingleAsync(s => s.MailingList.Key == key);
+        Assert.Equal(50, membership.FirstName!.Length);
+        Assert.Equal(50, membership.LastName!.Length);
+        Assert.Equal(new string('Z', 50), membership.FirstName);
+    }
+
+    [Fact]
     public async Task SignedInJoin_ToANoneList_StoresNoNames()
     {
         var key = await SeedListAsync();

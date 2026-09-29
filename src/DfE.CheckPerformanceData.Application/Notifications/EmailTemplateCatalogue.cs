@@ -112,13 +112,15 @@ public static class EmailTemplateCatalogue
             """
             # {{PageTitle}} has been updated
 
-            We are emailing you because you asked to be told when this page changes.
+            A page you follow on Check performance data has changed.
 
-            [View the page]({{PageUrl}})
+            [Read the updated page]({{PageUrl}})
+
+            You are getting this email because you asked to be told when this page changes.
 
             ---
 
-            ^ You can [manage your email updates]({{ManageUrl}}) or [unsubscribe]({{UnsubscribeUrl}}) at any time.
+            ^ [Manage your email updates]({{ManageUrl}}) or [stop getting emails about this page]({{UnsubscribeUrl}}).
             """),
         new SystemEmailTemplate(
             ListSignupConfirmationKey,
@@ -127,11 +129,15 @@ public static class EmailTemplateCatalogue
             EmailTemplateTriggers.ListSignupConfirmation,
             "Confirm you want updates about {{ListName}}",
             """
+            # Confirm your email address
+
             Someone asked for this email address to get updates about {{ListName}} from Check performance data.
 
             [Confirm your email address]({{ConfirmUrl}})
 
-            If this was not you, you can ignore this email. You will not get any updates unless you confirm.
+            If you did not ask for these updates, you can ignore this email. We will not send you anything unless you confirm.
+
+            If the link does not work, sign up again to get a new one.
             """)
     ];
 

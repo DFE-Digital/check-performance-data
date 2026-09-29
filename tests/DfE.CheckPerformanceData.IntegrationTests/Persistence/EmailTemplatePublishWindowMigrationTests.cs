@@ -205,6 +205,115 @@ public sealed class EmailTemplatePublishWindowMigrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ASeededTemplateSomeoneRenamed_IsLeftUnpublished()
+    {
+        // The template row itself carries the "untouched" signal (created_by/updated_by), not just
+        // its version: renaming a seeded template updates the template row's updated_by away from
+        // 'system', so this must be excluded the same way a saved draft already is.
+        await using var ctx = CreateContext();
+        var migrator = ctx.Database.GetService<IMigrator>();
+        var all = ctx.Database.GetMigrations().ToList();
+        await MigrateToPreviousAsync(migrator, all);
+
+        var templateId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+
+        await using (var conn = await OpenAsync())
+        {
+            await ExecAsync(conn, $"""
+                INSERT INTO email_templates (id, key, name, trigger, created_at_utc, created_by, updated_at_utc, updated_by)
+                VALUES ('{templateId}', 'page-changed', 'Renamed by an admin', 'PagePublished', now(), 'system', now(), 'admin');
+
+                INSERT INTO email_template_versions
+                    (id, email_template_id, version_id, is_published, subject, body, minor_version, created_at_utc, created_by)
+                VALUES ('{versionId}', '{templateId}', 1, false, 's', 'b', 0, now(), 'system');
+                """);
+        }
+
+        await migrator.MigrateAsync(all.Single(m => m.EndsWith("_AddEmailTemplatePublishWindows")));
+
+        await using var read = await OpenAsync();
+        await using var cmd = read.CreateCommand();
+        cmd.CommandText = "SELECT publish_from_utc FROM email_template_versions WHERE id = @id";
+        cmd.Parameters.AddWithValue("id", versionId);
+        Assert.True(await cmd.ExecuteScalarAsync() is DBNull);
+    }
+
+    [Fact]
+    public async Task ASeededTemplateWithASecondVersion_IsLeftUnpublished()
+    {
+        // The template row can still look entirely untouched (an extra version can exist without
+        // anyone ever saving text or renaming anything) — the migration's own single-version count
+        // check is what has to catch this case, not the created_by/updated_by columns.
+        await using var ctx = CreateContext();
+        var migrator = ctx.Database.GetService<IMigrator>();
+        var all = ctx.Database.GetMigrations().ToList();
+        await MigrateToPreviousAsync(migrator, all);
+
+        var templateId = Guid.NewGuid();
+        var v1 = Guid.NewGuid();
+        var v2 = Guid.NewGuid();
+
+        await using (var conn = await OpenAsync())
+        {
+            await ExecAsync(conn, $"""
+                INSERT INTO email_templates (id, key, name, trigger, created_at_utc, created_by, updated_at_utc, updated_by)
+                VALUES ('{templateId}', 'page-changed', 'Seeded', 'PagePublished', now(), 'system', now(), 'system');
+
+                INSERT INTO email_template_versions
+                    (id, email_template_id, version_id, is_published, subject, body, minor_version, created_at_utc, created_by)
+                VALUES
+                    ('{v1}', '{templateId}', 1, false, 's', 'b', 0, now(), 'system'),
+                    ('{v2}', '{templateId}', 2, false, 's2', 'b2', 0, now(), 'system');
+                """);
+        }
+
+        await migrator.MigrateAsync(all.Single(m => m.EndsWith("_AddEmailTemplatePublishWindows")));
+
+        await using var read = await OpenAsync();
+        await using var cmd = read.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM email_template_versions WHERE email_template_id = @id AND publish_from_utc IS NOT NULL";
+        cmd.Parameters.AddWithValue("id", templateId);
+        Assert.Equal(0L, await cmd.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task ANonSystemTemplateThatLooksUntouched_IsLeftUnpublished()
+    {
+        // Matches every "untouched seed" signal (created_by/updated_by, single version, version
+        // created_by, minor_version) except the one that actually matters: its key is not one of the
+        // two templates this migration seeds. A custom template an admin created and never touched
+        // must never be silently published just because it happens to look the same shape.
+        await using var ctx = CreateContext();
+        var migrator = ctx.Database.GetService<IMigrator>();
+        var all = ctx.Database.GetMigrations().ToList();
+        await MigrateToPreviousAsync(migrator, all);
+
+        var templateId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+
+        await using (var conn = await OpenAsync())
+        {
+            await ExecAsync(conn, $"""
+                INSERT INTO email_templates (id, key, name, trigger, created_at_utc, created_by, updated_at_utc, updated_by)
+                VALUES ('{templateId}', 'mig-lookalike', 'Custom template', 'PagePublished', now(), 'system', now(), 'system');
+
+                INSERT INTO email_template_versions
+                    (id, email_template_id, version_id, is_published, subject, body, minor_version, created_at_utc, created_by)
+                VALUES ('{versionId}', '{templateId}', 1, false, 's', 'b', 0, now(), 'system');
+                """);
+        }
+
+        await migrator.MigrateAsync(all.Single(m => m.EndsWith("_AddEmailTemplatePublishWindows")));
+
+        await using var read = await OpenAsync();
+        await using var cmd = read.CreateCommand();
+        cmd.CommandText = "SELECT publish_from_utc FROM email_template_versions WHERE id = @id";
+        cmd.Parameters.AddWithValue("id", versionId);
+        Assert.True(await cmd.ExecuteScalarAsync() is DBNull);
+    }
+
+    [Fact]
     public async Task ATemplateWithNothingCurrentlyPublished_ButAPastPublishTimestamp_AbortsTheMigration()
     {
         // The old flag model has no unpublish, so this state cannot arise through the application

@@ -4,22 +4,25 @@ using DfE.CheckPerformanceData.Web.Models.EmailTemplates;
 namespace DfE.CheckPerformanceData.Application.UnitTests.Web.Models;
 
 // The version-history page's Edit link must point at the version SaveDraftAsync would actually
-// update: the highest version, and only when it is unpublished. Publishing a version leaves it
-// (and every version below it) unpublished-but-superseded, so "highest unpublished" alone is not
-// enough — the check has to be "highest overall, and that one happens to be unpublished".
+// update: the highest non-deleted version, and only when it has no dates. Scheduling a version
+// leaves it (and every version below it) undated-but-superseded once its window lapses, so "highest
+// undated" alone is not enough — the check has to be "highest overall, and that one happens to have
+// no dates".
 public sealed class EmailTemplateVersionsViewModelTests
 {
-    private static EmailTemplateVersionDto Version(int versionId, bool isPublished) => new()
+    private static readonly DateTime Now = DateTime.UtcNow;
+
+    private static EmailTemplateVersionDto Version(int versionId, DateTime? publishFromUtc) => new()
     {
-        Id = Guid.NewGuid(), VersionId = versionId, IsPublished = isPublished,
-        Subject = "S", Body = "B", MinorVersion = 0, CreatedAtUtc = DateTime.UtcNow, CreatedBy = "admin"
+        Id = Guid.NewGuid(), VersionId = versionId, IsLive = false, PublishFromUtc = publishFromUtc,
+        Subject = "S", Body = "B", MinorVersion = 0, CreatedAtUtc = Now, CreatedBy = "admin"
     };
 
     [Fact]
     public void AfterPublishingV2_V1IsNotTheDraft()
     {
-        var v1 = Version(1, isPublished: false);
-        var v2 = Version(2, isPublished: true);
+        var v1 = Version(1, publishFromUtc: null);
+        var v2 = Version(2, publishFromUtc: Now.AddMinutes(-1));
         var model = new EmailTemplateVersionsViewModel { Id = Guid.NewGuid(), Name = "T", Versions = [v2, v1] };
 
         Assert.False(model.IsDraft(v1));
@@ -27,10 +30,10 @@ public sealed class EmailTemplateVersionsViewModelTests
     }
 
     [Fact]
-    public void TheHighestUnpublishedVersion_IsTheDraft()
+    public void TheHighestUndatedVersion_IsTheDraft()
     {
-        var v1 = Version(1, isPublished: true);
-        var v2 = Version(2, isPublished: false);
+        var v1 = Version(1, publishFromUtc: Now.AddMinutes(-1));
+        var v2 = Version(2, publishFromUtc: null);
         var model = new EmailTemplateVersionsViewModel { Id = Guid.NewGuid(), Name = "T", Versions = [v2, v1] };
 
         Assert.True(model.IsDraft(v2));
@@ -42,6 +45,6 @@ public sealed class EmailTemplateVersionsViewModelTests
     {
         var model = new EmailTemplateVersionsViewModel { Id = Guid.NewGuid(), Name = "T", Versions = [] };
 
-        Assert.False(model.IsDraft(Version(1, isPublished: false)));
+        Assert.False(model.IsDraft(Version(1, publishFromUtc: null)));
     }
 }

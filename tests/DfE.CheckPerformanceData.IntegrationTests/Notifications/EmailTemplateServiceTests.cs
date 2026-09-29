@@ -81,7 +81,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         await sut.SaveDraftAsync(_templateId, "S2", "B2" + UnsubscribeSuffix, "admin");
         await sut.SaveDraftAsync(_templateId, "S3", "B3" + UnsubscribeSuffix, "admin");
 
-        var current = (await sut.GetVersionsAsync(_templateId)).First(v => !v.IsPublished);
+        var current = (await sut.GetVersionsAsync(_templateId)).First(v => v.PublishFromUtc is null);
         Assert.Equal(2, current.MinorVersion);
 
         var live = await sut.RenderPublishedAsync(_key, Values());
@@ -99,7 +99,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
 
         await sut.PublishDraftAsync(_templateId, "admin");
 
-        var published = (await sut.GetVersionsAsync(_templateId)).Single(v => v.IsPublished);
+        var published = (await sut.GetVersionsAsync(_templateId)).Single(v => v.IsLive);
         Assert.Equal(0, published.MinorVersion);
     }
 
@@ -139,7 +139,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         var draft = await sut.GetOrCreateDraftAsync(_templateId, "admin");
 
         Assert.Equal("Published subject", draft!.Subject);
-        Assert.False(draft.IsPublished);
+        Assert.Null(draft.PublishFromUtc);
         Assert.Equal(2, draft.VersionId);
     }
 
@@ -168,12 +168,14 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         await sut.PublishDraftAsync(_templateId, "admin");
 
         Assert.Equal(1, await ctx.EmailTemplateVersions
-            .CountAsync(v => v.EmailTemplateId == _templateId && v.IsPublished));
+            .CountAsync(v => v.EmailTemplateId == _templateId && v.PublishFromUtc != null));
     }
 
     [Fact]
-    public async Task OnlyOneVersionIsEverPublished()
+    public async Task PublishingASecondVersion_ReplacesTheFirstFromThatMoment()
     {
+        // Unlike the single-flag model, publishing again does not clear the earlier version's
+        // window — it simply never resolves live again once a later start overtakes it.
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
 
@@ -184,35 +186,33 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
             await sut.PublishDraftAsync(_templateId, "admin");
         }
 
-        var published = await ctx.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == _templateId && v.IsPublished)
-            .ToListAsync();
-
-        var only = Assert.Single(published);
-        Assert.Equal("Subject 3", only.Subject);
+        // All three versions have open windows (publishing again never closes an earlier one), so
+        // only the resolver's own tie-break — latest start wins — says which is actually live.
+        var versions = await sut.GetVersionsAsync(_templateId);
+        var live = Assert.Single(versions, v => v.IsLive);
+        Assert.Equal("Subject 3", live.Subject);
         // The superseded versions survive, so an administrator can see what changed.
         Assert.Equal(3, await ctx.EmailTemplateVersions.CountAsync(v => v.EmailTemplateId == _templateId));
     }
 
     [Fact]
-    public async Task TheDatabaseRefusesASecondPublishedVersion()
+    public async Task AnEndBeforeTheStart_IsRejectedByTheDatabase()
     {
-        // The service clears the old one first, but the guarantee is the partial unique index —
-        // two live versions would make which words get sent depend on row order.
+        // Overlapping windows are allowed (unlike the old one-published-row model), but an inverted
+        // window is nonsense whatever the resolver does with it — the check constraint, not a unique
+        // index, is what now guards the table.
         await using var ctx = fixture.CreateContext();
-        var sut = Sut(ctx);
-        await sut.GetOrCreateDraftAsync(_templateId, "admin");
-        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
-        await sut.PublishDraftAsync(_templateId, "admin");
+        var now = DateTime.UtcNow;
 
         ctx.EmailTemplateVersions.Add(new EmailTemplateVersion
         {
             Id = Guid.NewGuid(), EmailTemplateId = _templateId, VersionId = 99,
-            IsPublished = true, Subject = "Rogue", Body = "Rogue", CreatedAtUtc = DateTime.UtcNow
+            PublishFromUtc = now, PublishToUtc = now.AddMinutes(-1),
+            Subject = "Rogue", Body = "Rogue", CreatedAtUtc = now
         });
 
         var ex = await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
-        Assert.Equal(Npgsql.PostgresErrorCodes.UniqueViolation,
+        Assert.Equal(Npgsql.PostgresErrorCodes.CheckViolation,
             ((Npgsql.PostgresException)ex.InnerException!).SqlState);
     }
 
@@ -354,6 +354,6 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal(TemplatePublishStatus.Invalid, outcome.Status);
         Assert.NotEmpty(outcome.Errors);
         Assert.Equal(0, await ctx.EmailTemplateVersions
-            .CountAsync(v => v.EmailTemplateId == _templateId && v.IsPublished));
+            .CountAsync(v => v.EmailTemplateId == _templateId && v.PublishFromUtc != null));
     }
 }

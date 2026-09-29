@@ -60,7 +60,7 @@ public sealed class EmailTemplatesAdminControllerTests
     private static EmailTemplateVersionDto Draft(
         Guid? id = null, int versionId = 1, string subject = "S", string body = "B", int minorVersion = 0) => new()
     {
-        Id = id ?? Guid.NewGuid(), VersionId = versionId, IsPublished = false, Subject = subject, Body = body,
+        Id = id ?? Guid.NewGuid(), VersionId = versionId, IsLive = false, Subject = subject, Body = body,
         MinorVersion = minorVersion, CreatedAtUtc = DateTime.UtcNow, CreatedBy = "admin"
     };
 
@@ -322,7 +322,8 @@ public sealed class EmailTemplatesAdminControllerTests
     private static EmailTemplateVersionDto Published(
         Guid? id = null, int versionId = 1, string subject = "S", string body = "B") => new()
     {
-        Id = id ?? Guid.NewGuid(), VersionId = versionId, IsPublished = true, Subject = subject, Body = body,
+        Id = id ?? Guid.NewGuid(), VersionId = versionId, IsLive = true, Subject = subject, Body = body,
+        PublishFromUtc = DateTime.UtcNow.AddMinutes(-1),
         MinorVersion = 0, CreatedAtUtc = DateTime.UtcNow, CreatedBy = "admin",
         PublishedAtUtc = DateTime.UtcNow, PublishedBy = "admin"
     };

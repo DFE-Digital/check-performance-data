@@ -43,8 +43,8 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         await templates.SaveDraftAsync(_templateId, "Draft {{PageTitle}}", "Draft body for {{PageTitle}}", "seed");
 
         var versions = await ctx.EmailTemplateVersions.Where(v => v.EmailTemplateId == _templateId).ToListAsync();
-        _publishedVersionRowId = versions.Single(v => v.IsPublished).Id;
-        _draftVersionRowId = versions.Single(v => !v.IsPublished).Id;
+        _publishedVersionRowId = versions.Single(v => v.PublishFromUtc != null).Id;
+        _draftVersionRowId = versions.Single(v => v.PublishFromUtc == null).Id;
 
         // Bait: a real subscriber whose data must never appear in a test send.
         var subscriberId = Guid.NewGuid();

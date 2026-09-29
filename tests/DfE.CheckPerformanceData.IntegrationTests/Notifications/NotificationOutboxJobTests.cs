@@ -148,9 +148,13 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         }
         await ctx.SaveChangesAsync();
 
+        // The version this call just published: overlapping windows are allowed, so a second call
+        // to this helper leaves an earlier version's window still open too — the highest version
+        // number is always the one just given dates above.
         var versionId = await ctx.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == _templateId && v.IsPublished)
-            .Select(v => v.Id).SingleAsync();
+            .Where(v => v.EmailTemplateId == _templateId && v.PublishFromUtc != null)
+            .OrderByDescending(v => v.VersionId)
+            .Select(v => v.Id).FirstAsync();
 
         var sendId = await new NotificationOutbox(ctx).EnqueuePageChangeAsync(
             _pageId, "Exclusions guidance has changed", versionId, "editor", "page-change");

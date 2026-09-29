@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -16,41 +17,38 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 //
 // Rendering itself — placeholder matching, escaping, link checking — lives in
 // EmailTemplateRenderer, pure and trigger-aware, so it is unit-testable without Postgres. This
-// class is the database boundary around it: loading versions, saving drafts, and enforcing the
-// publish invariant (at most one live version) at the database as well as in the transaction that
-// sets it.
+// class is the database boundary around it: loading versions, saving drafts, and resolving which
+// version is live from each version's publish window, the same model CMS pages use.
 public sealed class EmailTemplateService : IEmailTemplateService
 {
     private readonly IPortalDbContext _dbContext;
     private readonly string? _linkBaseUrl;
+    private readonly TimeProvider _timeProvider;
 
     // notifySettings is optional so existing `new EmailTemplateService(ctx)` test constructions
     // still compile; both hosts resolve IOptions<NotifySettings> through DI in practice.
-    public EmailTemplateService(IPortalDbContext dbContext, IOptions<NotifySettings>? notifySettings = null)
+    public EmailTemplateService(
+        IPortalDbContext dbContext, IOptions<NotifySettings>? notifySettings = null, TimeProvider? timeProvider = null)
     {
         _dbContext = dbContext;
         _linkBaseUrl = notifySettings?.Value.LinkBaseUrl;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
+
+    private DateTime Now => _timeProvider.GetUtcNow().UtcDateTime;
 
     public async Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        var rows = await _dbContext.EmailTemplates
-            .Select(t => new
-            {
-                t.Id, t.Key, t.Name, t.Description, t.Trigger,
-                Published = t.Versions.Where(v => v.IsPublished).Select(v => (int?)v.VersionId).FirstOrDefault(),
-                Latest = t.Versions.Max(v => (int?)v.VersionId)
-            })
+        var templates = await _dbContext.EmailTemplates
+            .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger })
             .ToListAsync(cancellationToken);
 
-        return rows
-            .Select(r => new EmailTemplateSummary
-            {
-                Id = r.Id, Key = r.Key, Name = r.Name, Description = r.Description, Trigger = r.Trigger,
-                PublishedVersion = r.Published,
-                LatestVersion = r.Latest ?? 0
-            })
+        var windows = await EmailTemplateLiveVersions.WindowsAsync(_dbContext, null, cancellationToken);
+        var now = Now;
+
+        return templates
+            .Select(t => Summarise(t.Id, t.Key, t.Name, t.Description, t.Trigger, windows, now))
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -69,35 +67,32 @@ public sealed class EmailTemplateService : IEmailTemplateService
     {
         var template = await _dbContext.EmailTemplates
             .Where(t => t.Id == templateId)
-            .Select(t => new
-            {
-                t.Id, t.Key, t.Name, t.Description, t.Trigger,
-                Published = t.Versions.Where(v => v.IsPublished).Select(v => (int?)v.VersionId).FirstOrDefault(),
-                Latest = t.Versions.Max(v => (int?)v.VersionId)
-            })
+            .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger })
             .SingleOrDefaultAsync(cancellationToken);
         if (template is null) return null;
 
+        var windowsByTemplate = await EmailTemplateLiveVersions.WindowsAsync(
+            _dbContext, [templateId], cancellationToken);
+        var now = Now;
+        var windows = windowsByTemplate.GetValueOrDefault(templateId, []);
+        var liveVersionId = EmailTemplateLiveVersions.LiveAt(windows, now);
+        var draftVersionId = DraftVersionOf(windows);
+
         var versions = await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId)
+            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null)
             .OrderByDescending(v => v.VersionId)
             .ToListAsync(cancellationToken);
 
-        var published = versions.FirstOrDefault(v => v.IsPublished);
-        // Newest version, only when it is unpublished — reads as a draft without creating one.
-        var newest = versions.FirstOrDefault();
-        var draft = newest is { IsPublished: false } ? newest : null;
+        var published = liveVersionId is { } liveId ? versions.SingleOrDefault(v => v.VersionId == liveId) : null;
+        var draft = draftVersionId is { } draftId ? versions.SingleOrDefault(v => v.VersionId == draftId) : null;
 
         return new EmailTemplateDetail
         {
-            Summary = new EmailTemplateSummary
-            {
-                Id = template.Id, Key = template.Key, Name = template.Name,
-                Description = template.Description, Trigger = template.Trigger,
-                PublishedVersion = template.Published, LatestVersion = template.Latest ?? 0
-            },
-            Draft = draft is null ? null : Map(draft),
-            Published = published is null ? null : Map(published)
+            Summary = Summarise(
+                template.Id, template.Key, template.Name, template.Description, template.Trigger,
+                windowsByTemplate, now),
+            Draft = draft is null ? null : Map(draft, isLive: false),
+            Published = published is null ? null : Map(published, isLive: true)
         };
     }
 
@@ -105,11 +100,30 @@ public sealed class EmailTemplateService : IEmailTemplateService
         Guid templateId, CancellationToken cancellationToken = default)
     {
         var rows = await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId)
+            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null)
             .OrderByDescending(v => v.VersionId)
             .ToListAsync(cancellationToken);
+        if (rows.Count == 0) return [];
 
-        return rows.Select(Map).ToList();
+        var now = Now;
+        var windows = rows.Select(v => new PageVersionWindow(v.VersionId, v.PublishFromUtc, v.PublishToUtc)).ToList();
+        var liveVersionId = EmailTemplateLiveVersions.LiveAt(windows, now);
+
+        var versionIds = rows.Select(v => v.Id).ToList();
+        var sendCounts = await _dbContext.NotificationSends
+            .Where(s => s.EmailTemplateVersionId != null && versionIds.Contains(s.EmailTemplateVersionId!.Value))
+            .GroupBy(s => s.EmailTemplateVersionId!.Value)
+            .Select(g => new { VersionRowId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.VersionRowId, g => g.Count, cancellationToken);
+
+        return rows.Select(v =>
+        {
+            var isLive = v.VersionId == liveVersionId;
+            var sendCount = sendCounts.GetValueOrDefault(v.Id, 0);
+            var (canDelete, blockedBy) = DeleteBlock(isLive, v.PublishFromUtc, now, sendCount);
+
+            return Map(v, isLive) with { CanDelete = canDelete, DeleteBlockedBy = blockedBy, SendCount = sendCount };
+        }).ToList();
     }
 
     public async Task<EmailTemplateVersionDto?> GetVersionAsync(
@@ -117,9 +131,12 @@ public sealed class EmailTemplateService : IEmailTemplateService
     {
         var version = await _dbContext.EmailTemplateVersions
             .SingleOrDefaultAsync(
-                v => v.EmailTemplateId == templateId && v.VersionId == versionId, cancellationToken);
+                v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null,
+                cancellationToken);
+        if (version is null) return null;
 
-        return version is null ? null : Map(version);
+        var isLive = await IsLiveAsync(templateId, versionId, cancellationToken);
+        return Map(version, isLive);
     }
 
     public async Task<EmailTemplateVersionDto?> GetOrCreateDraftAsync(
@@ -129,14 +146,18 @@ public sealed class EmailTemplateService : IEmailTemplateService
             return null;
 
         var draft = await CurrentDraftAsync(templateId, cancellationToken);
-        if (draft is not null) return Map(draft);
+        if (draft is not null) return Map(draft, isLive: false);
 
-        // Nothing unpublished: start a new version from the published words, or from blank if
-        // nothing has ever been published. Copying rather than editing in place is the whole point
-        // — a keystroke must not change what is being sent right now.
-        var published = await _dbContext.EmailTemplateVersions
-            .SingleOrDefaultAsync(v => v.EmailTemplateId == templateId && v.IsPublished, cancellationToken);
+        // Nothing unpublished: start a new version from the newest non-deleted version's words
+        // (whatever its state), or from blank if there is no such version. Copying rather than
+        // editing in place is the whole point — a keystroke must not change what is being sent now.
+        var newest = await _dbContext.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null)
+            .OrderByDescending(v => v.VersionId)
+            .FirstOrDefaultAsync(cancellationToken);
 
+        // MAX over every row, deleted included: version numbers are never reused, so a deleted
+        // version's number stays retired.
         var nextVersion = (await _dbContext.EmailTemplateVersions
             .Where(v => v.EmailTemplateId == templateId)
             .MaxAsync(v => (int?)v.VersionId, cancellationToken)) + 1 ?? 1;
@@ -146,17 +167,16 @@ public sealed class EmailTemplateService : IEmailTemplateService
             Id = Guid.NewGuid(),
             EmailTemplateId = templateId,
             VersionId = nextVersion,
-            IsPublished = false,
-            Subject = published?.Subject ?? string.Empty,
-            Body = published?.Body ?? string.Empty,
+            Subject = newest?.Subject ?? string.Empty,
+            Body = newest?.Body ?? string.Empty,
             MinorVersion = 0,
-            CreatedAtUtc = DateTime.UtcNow,
+            CreatedAtUtc = Now,
             CreatedBy = userId
         };
 
         _dbContext.EmailTemplateVersions.Add(created);
         await _dbContext.SaveChangesAsync(cancellationToken);
-        return Map(created);
+        return Map(created, isLive: false);
     }
 
     public async Task SaveDraftAsync(
@@ -175,11 +195,11 @@ public sealed class EmailTemplateService : IEmailTemplateService
         draft.Body = body ?? string.Empty;
         // CreatedBy stays whoever started this version; UpdatedBy records the most recent saver.
         draft.MinorVersion += 1;
-        draft.UpdatedAtUtc = DateTime.UtcNow;
+        draft.UpdatedAtUtc = Now;
         draft.UpdatedBy = userId;
 
         var template = await _dbContext.EmailTemplates.SingleAsync(t => t.Id == templateId, cancellationToken);
-        template.UpdatedAtUtc = DateTime.UtcNow;
+        template.UpdatedAtUtc = Now;
         template.UpdatedBy = userId;
 
         await _dbContext.SaveChangesAsync(cancellationToken);
@@ -193,37 +213,127 @@ public sealed class EmailTemplateService : IEmailTemplateService
         // pressing it at once, should leave the same state as one.
         if (draft is null) return new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish };
 
-        var trigger = await _dbContext.EmailTemplates
-            .Where(t => t.Id == templateId).Select(t => t.Trigger).SingleAsync(cancellationToken);
+        var outcome = await ScheduleVersionAsync(
+            templateId, draft.VersionId, fromUtc: null, toUtc: null, userId, cancellationToken);
 
-        // Validated here too, not only in the controller: a crafted POST that skipped the form must
-        // not be able to publish an invalid template.
-        var errors = EmailTemplateValidator.Validate(trigger, draft.Subject, draft.Body, forPublish: true);
-        if (errors.Count > 0)
+        return outcome.Status switch
         {
-            return new TemplatePublishOutcome { Status = TemplatePublishStatus.Invalid, Errors = errors };
-        }
+            TemplateScheduleStatus.Scheduled =>
+                new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = draft.VersionId },
+            TemplateScheduleStatus.Invalid =>
+                new TemplatePublishOutcome { Status = TemplatePublishStatus.Invalid, Errors = outcome.Errors },
+            _ => new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish }
+        };
+    }
 
+    public async Task<TemplateScheduleOutcome> ScheduleVersionAsync(
+        Guid templateId, int versionId, DateTime? fromUtc, DateTime? toUtc, string? userId,
+        CancellationToken cancellationToken = default) =>
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
-            // Unpublish first. The partial unique index permits only one published row per
-            // template, so setting the new one before clearing the old would violate it.
-            var current = await _dbContext.EmailTemplateVersions
-                .Where(v => v.EmailTemplateId == templateId && v.IsPublished)
-                .ToListAsync(cancellationToken);
+            var version = await LockVersionAsync(templateId, versionId, cancellationToken);
+            if (version is null || version.DeletedAtUtc is not null)
+            {
+                return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.NotFound };
+            }
 
-            foreach (var version in current) version.IsPublished = false;
+            var trigger = await _dbContext.EmailTemplates
+                .Where(t => t.Id == templateId).Select(t => t.Trigger).SingleAsync(cancellationToken);
+            var errors = EmailTemplateValidator.Validate(trigger, version.Subject, version.Body, forPublish: true);
+            if (errors.Count > 0)
+            {
+                return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Invalid, Errors = errors };
+            }
+
+            var now = Now;
+            var isLive = await IsLiveAsync(templateId, versionId, cancellationToken);
+            var startIsNow = fromUtc is null;
+            var from = fromUtc ?? now;
+
+            var windowErrors = EmailTemplateWindowRules.Validate(
+                from, toUtc, now, isLive, version.PublishFromUtc, startIsNow);
+            if (windowErrors.Count > 0)
+            {
+                return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Invalid, Errors = windowErrors };
+            }
+
+            version.PublishFromUtc = from;
+            version.PublishToUtc = toUtc;
+            version.PublishedAtUtc = now;
+            version.PublishedBy = userId;
+            version.MinorVersion = 0;
             await _dbContext.SaveChangesAsync(cancellationToken);
 
-            draft.IsPublished = true;
-            draft.PublishedAtUtc = DateTime.UtcNow;
-            draft.PublishedBy = userId;
-            draft.MinorVersion = 0;
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled };
         }, cancellationToken);
 
-        return new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = draft.VersionId };
+    public async Task<TemplateScheduleOutcome> CancelScheduleAsync(
+        Guid templateId, int versionId, string? userId, CancellationToken cancellationToken = default) =>
+        await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            var version = await LockVersionAsync(templateId, versionId, cancellationToken);
+            if (version is null || version.DeletedAtUtc is not null)
+            {
+                return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.NotFound };
+            }
+
+            if (version.PublishFromUtc is null || version.PublishFromUtc.Value <= Now)
+            {
+                return new TemplateScheduleOutcome
+                {
+                    Status = TemplateScheduleStatus.Invalid,
+                    Errors = [new TemplateValidationError(
+                        "StartAt", "This schedule cannot be cancelled because it has already started")]
+                };
+            }
+
+            version.PublishFromUtc = null;
+            version.PublishToUtc = null;
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled };
+        }, cancellationToken);
+
+    public async Task<TemplateVersionDeleteOutcome> CheckDeleteAsync(
+        Guid templateId, int versionId, CancellationToken cancellationToken = default)
+    {
+        var version = await _dbContext.EmailTemplateVersions
+            .SingleOrDefaultAsync(v => v.EmailTemplateId == templateId && v.VersionId == versionId, cancellationToken);
+        if (version is null || version.DeletedAtUtc is not null)
+        {
+            return new TemplateVersionDeleteOutcome { Status = TemplateVersionDeleteStatus.NotFound };
+        }
+
+        var isLive = await IsLiveAsync(templateId, versionId, cancellationToken);
+        var sendCount = await _dbContext.NotificationSends
+            .CountAsync(s => s.EmailTemplateVersionId == version.Id, cancellationToken);
+
+        return EvaluateDelete(version, isLive, sendCount);
     }
+
+    public async Task<TemplateVersionDeleteOutcome> DeleteVersionAsync(
+        Guid templateId, int versionId, string? userId, CancellationToken cancellationToken = default) =>
+        await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            var version = await LockVersionAsync(templateId, versionId, cancellationToken);
+            if (version is null || version.DeletedAtUtc is not null)
+            {
+                return new TemplateVersionDeleteOutcome { Status = TemplateVersionDeleteStatus.NotFound };
+            }
+
+            var isLive = await IsLiveAsync(templateId, versionId, cancellationToken);
+            var sendCount = await _dbContext.NotificationSends
+                .CountAsync(s => s.EmailTemplateVersionId == version.Id, cancellationToken);
+
+            var outcome = EvaluateDelete(version, isLive, sendCount);
+            if (outcome.Status != TemplateVersionDeleteStatus.Deleted) return outcome;
+
+            version.DeletedAtUtc = Now;
+            version.DeletedBy = userId;
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            return outcome;
+        }, cancellationToken);
 
     public async Task<Guid> CreateAsync(
         string name, string? description, string trigger, string? userId,
@@ -233,7 +343,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
             ?? throw new ArgumentException($"'{trigger}' is not a known trigger.", nameof(trigger));
 
         var key = await UniqueKeyAsync(Slugify(name), cancellationToken);
-        var now = DateTime.UtcNow;
+        var now = Now;
 
         var template = new EmailTemplate
         {
@@ -267,7 +377,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         // invalidate placeholders already typed into the words.
         template.Name = name;
         template.Description = description;
-        template.UpdatedAtUtc = DateTime.UtcNow;
+        template.UpdatedAtUtc = Now;
         template.UpdatedBy = userId;
 
         await _dbContext.SaveChangesAsync(cancellationToken);
@@ -278,9 +388,11 @@ public sealed class EmailTemplateService : IEmailTemplateService
         await EnsureSystemTemplatesAsync(EmailTemplateCatalogue.SystemTemplates, cancellationToken);
 
     // Internal overload so the seeding behaviour can be tested against unique keys without
-    // colliding with other test classes' own "page-changed" rows.
+    // colliding with other test classes' own "page-changed" rows, and (the beforeSave hook) so a
+    // race between two replicas seeding at once can be forced rather than left probabilistic.
     internal async Task<int> EnsureSystemTemplatesAsync(
-        IReadOnlyList<SystemEmailTemplate> systemTemplates, CancellationToken cancellationToken = default)
+        IReadOnlyList<SystemEmailTemplate> systemTemplates, CancellationToken cancellationToken = default,
+        Func<Task>? beforeSave = null)
     {
         var existingKeys = await _dbContext.EmailTemplates
             .Where(t => systemTemplates.Select(s => s.Key).Contains(t.Key))
@@ -293,7 +405,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         {
             if (existing.Contains(system.Key)) continue;
 
-            var now = DateTime.UtcNow;
+            var now = Now;
             var templateId = Guid.NewGuid();
 
             _dbContext.EmailTemplates.Add(new EmailTemplate
@@ -314,7 +426,10 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 Id = Guid.NewGuid(),
                 EmailTemplateId = templateId,
                 VersionId = 1,
-                IsPublished = false,
+                PublishFromUtc = now,
+                PublishToUtc = null,
+                PublishedAtUtc = now,
+                PublishedBy = "system",
                 Subject = system.DefaultSubject,
                 Body = system.DefaultBody,
                 MinorVersion = 0,
@@ -322,26 +437,23 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 CreatedBy = "system"
             });
 
-            created++;
-        }
+            if (beforeSave is not null) await beforeSave();
 
-        if (created == 0) return 0;
-
-        try
-        {
-            await _dbContext.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-        {
-            SqlState: PostgresErrorCodes.UniqueViolation
-        })
-        {
-            // Another replica starting at the same time inserted the same key first — the unique
-            // index caught it. The tracked-but-unsaved entries would otherwise poison every later
-            // SaveChangesAsync on this (startup-only, short-lived) context, so they are dropped
-            // rather than retried: whichever replica won already did the seeding this call wanted.
-            _dbContext.ChangeTracker.Clear();
-            return 0;
+            try
+            {
+                await _dbContext.SaveChangesAsync(cancellationToken);
+                created++;
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UniqueViolation
+            })
+            {
+                // Another replica starting at the same time inserted this key first. Only this
+                // template's own tracked entries are dropped — saving one template at a time means
+                // losing this race never costs a different, still-missing template its own insert.
+                _dbContext.ChangeTracker.Clear();
+            }
         }
 
         return created;
@@ -354,14 +466,24 @@ public sealed class EmailTemplateService : IEmailTemplateService
         if (string.IsNullOrWhiteSpace(key)) return null;
         var normalised = key.Trim().ToLowerInvariant();
 
+        var template = await _dbContext.EmailTemplates
+            .Where(t => t.Key == normalised)
+            .Select(t => new { t.Id, t.Trigger })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (template is null) return null;
+
+        var windows = await EmailTemplateLiveVersions.WindowsAsync(_dbContext, [template.Id], cancellationToken);
+        var liveVersionId = EmailTemplateLiveVersions.LiveAt(windows.GetValueOrDefault(template.Id, []), Now);
+        if (liveVersionId is null) return null;
+
         var version = await _dbContext.EmailTemplateVersions
-            .Where(v => v.IsPublished && v.EmailTemplate.Key == normalised)
-            .Select(v => new { v.Subject, v.Body, v.EmailTemplate.Trigger })
+            .Where(v => v.EmailTemplateId == template.Id && v.VersionId == liveVersionId && v.DeletedAtUtc == null)
+            .Select(v => new { v.Subject, v.Body })
             .SingleOrDefaultAsync(cancellationToken);
 
         return version is null
             ? null
-            : EmailTemplateRenderer.Render(version.Trigger, version.Subject, version.Body, values, _linkBaseUrl);
+            : EmailTemplateRenderer.Render(template.Trigger, version.Subject, version.Body, values, _linkBaseUrl);
     }
 
     public async Task<RenderedTemplate?> RenderVersionAsync(
@@ -369,7 +491,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         CancellationToken cancellationToken = default)
     {
         var version = await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId)
+            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null)
             .Select(v => new { v.Subject, v.Body, v.EmailTemplate.Trigger })
             .SingleOrDefaultAsync(cancellationToken);
 
@@ -378,6 +500,10 @@ public sealed class EmailTemplateService : IEmailTemplateService
             : EmailTemplateRenderer.Render(version.Trigger, version.Subject, version.Body, values, _linkBaseUrl);
     }
 
+    // No deletion filter, deliberately: this is what the outbox uses to render the version a send
+    // recorded, and a send has to keep rendering the words it went out with whatever happens to that
+    // version afterwards — including a later deletion, which can only ever apply to a version no
+    // send has used yet.
     public async Task<RenderedTemplate?> RenderVersionByIdAsync(
         Guid versionId, IReadOnlyDictionary<string, string?> values,
         CancellationToken cancellationToken = default)
@@ -397,20 +523,121 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
     // ── Internals ───────────────────────────────────────────────────────────
 
-    // The draft is the HIGHEST version, and only when that version is unpublished.
+    private EmailTemplateSummary Summarise(
+        Guid id, string key, string name, string? description, string trigger,
+        IReadOnlyDictionary<Guid, List<PageVersionWindow>> windowsByTemplate, DateTime now)
+    {
+        var windows = windowsByTemplate.GetValueOrDefault(id, []);
+        var liveVersionId = EmailTemplateLiveVersions.LiveAt(windows, now);
+        var draftVersionId = DraftVersionOf(windows);
+        var nextScheduled = EmailTemplateLiveVersions.NextScheduled(windows, now);
+        var latest = windows.Count == 0 ? 0 : windows.Max(w => w.VersionId);
+
+        return new EmailTemplateSummary
+        {
+            Id = id, Key = key, Name = name, Description = description, Trigger = trigger,
+            PublishedVersion = liveVersionId,
+            DraftVersion = draftVersionId,
+            LatestVersion = latest,
+            NextScheduledVersion = nextScheduled?.VersionId,
+            NextScheduledFromUtc = nextScheduled?.PublishFrom
+        };
+    }
+
+    // The highest non-deleted version, only when THAT version has no dates. Publishing version 2
+    // leaves version 1 (and any version below it) without a live window too, and that reading would
+    // wrongly hand version 1 back as "the draft" — it is a superseded version, not a draft.
+    private static int? DraftVersionOf(IReadOnlyList<PageVersionWindow> windows)
+    {
+        if (windows.Count == 0) return null;
+        var highest = windows.OrderByDescending(w => w.VersionId).First();
+        return highest.PublishFrom is null ? highest.VersionId : null;
+    }
+
+    private async Task<bool> IsLiveAsync(Guid templateId, int versionId, CancellationToken ct)
+    {
+        var windows = await EmailTemplateLiveVersions.WindowsAsync(_dbContext, [templateId], ct);
+        var liveVersionId = EmailTemplateLiveVersions.LiveAt(windows.GetValueOrDefault(templateId, []), Now);
+        return liveVersionId == versionId;
+    }
+
+    private static (bool CanDelete, TemplateVersionDeleteBlock? Block) DeleteBlock(
+        bool isLive, DateTime? publishFromUtc, DateTime now, int sendCount)
+    {
+        if (isLive) return (false, TemplateVersionDeleteBlock.IsLive);
+        if (publishFromUtc is { } from && from > now) return (false, TemplateVersionDeleteBlock.IsScheduled);
+        if (sendCount > 0) return (false, TemplateVersionDeleteBlock.UsedBySends);
+        return (true, null);
+    }
+
+    private TemplateVersionDeleteOutcome EvaluateDelete(EmailTemplateVersion version, bool isLive, int sendCount)
+    {
+        if (isLive)
+        {
+            return new TemplateVersionDeleteOutcome
+            {
+                Status = TemplateVersionDeleteStatus.Refused, Block = TemplateVersionDeleteBlock.IsLive
+            };
+        }
+
+        if (version.PublishFromUtc is { } from && from > Now)
+        {
+            return new TemplateVersionDeleteOutcome
+            {
+                Status = TemplateVersionDeleteStatus.Refused,
+                Block = TemplateVersionDeleteBlock.IsScheduled,
+                ScheduledFromUtc = from
+            };
+        }
+
+        if (sendCount > 0)
+        {
+            return new TemplateVersionDeleteOutcome
+            {
+                Status = TemplateVersionDeleteStatus.Refused,
+                Block = TemplateVersionDeleteBlock.UsedBySends,
+                SendCount = sendCount
+            };
+        }
+
+        return new TemplateVersionDeleteOutcome { Status = TemplateVersionDeleteStatus.Deleted };
+    }
+
+    // The draft is the HIGHEST non-deleted version, and only when that version has no dates.
     //
-    // Not "the highest unpublished version": publishing version 2 leaves version 1 unpublished, and
-    // that reading would then hand version 1 back as the thing to edit — silently overwriting the
-    // superseded words an administrator is relying on for the version history.
+    // Not "the highest undated version": scheduling version 2 leaves version 1 undated-but-
+    // superseded once it lapses, and that reading would then hand version 1 back as the thing to
+    // edit — silently overwriting the superseded words an administrator is relying on for the
+    // version history.
     private async Task<EmailTemplateVersion?> CurrentDraftAsync(
         Guid templateId, CancellationToken cancellationToken)
     {
         var newest = await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId)
+            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null)
             .OrderByDescending(v => v.VersionId)
             .FirstOrDefaultAsync(cancellationToken);
 
-        return newest is { IsPublished: false } ? newest : null;
+        return newest is { PublishFromUtc: null } ? newest : null;
+    }
+
+    // Locks the row FOR UPDATE before any of scheduling, cancelling or deleting reads or changes it —
+    // the one row lock this module's tables ever take on a template version, always taken before any
+    // send, recipient or subscriber row (see the lock-order comment on NotificationOutbox). Returns
+    // the tracked entity so the caller can mutate and save it within the same transaction.
+    private async Task<EmailTemplateVersion?> LockVersionAsync(
+        Guid templateId, int versionId, CancellationToken cancellationToken)
+    {
+        var found = await _dbContext.Database
+            .SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM email_template_versions
+                WHERE email_template_id = {templateId} AND version_id = {versionId}
+                FOR UPDATE
+                """)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (found == 0) return null;
+
+        return await _dbContext.EmailTemplateVersions
+            .SingleOrDefaultAsync(v => v.EmailTemplateId == templateId && v.VersionId == versionId, cancellationToken);
     }
 
     private async Task<string> UniqueKeyAsync(string baseSlug, CancellationToken cancellationToken)
@@ -434,11 +661,13 @@ public sealed class EmailTemplateService : IEmailTemplateService
         return string.IsNullOrEmpty(slug) ? "template" : slug;
     }
 
-    private static EmailTemplateVersionDto Map(EmailTemplateVersion v) => new()
+    private static EmailTemplateVersionDto Map(EmailTemplateVersion v, bool isLive) => new()
     {
         Id = v.Id,
         VersionId = v.VersionId,
-        IsPublished = v.IsPublished,
+        IsLive = isLive,
+        PublishFromUtc = v.PublishFromUtc,
+        PublishToUtc = v.PublishToUtc,
         Subject = v.Subject,
         Body = v.Body,
         MinorVersion = v.MinorVersion,

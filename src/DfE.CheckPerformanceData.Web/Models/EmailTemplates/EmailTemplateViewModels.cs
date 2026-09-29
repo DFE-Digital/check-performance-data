@@ -38,6 +38,10 @@ public sealed record EmailTemplateEditViewModel
     public required string Subject { get; init; }
     public required string Body { get; init; }
     public int? PublishedVersion { get; init; }
+    public DateTime? LiveFromUtc { get; init; }
+    public DateTime? LiveToUtc { get; init; }
+    public int? NextScheduledVersion { get; init; }
+    public DateTime? NextScheduledFromUtc { get; init; }
     public int? DraftVersion { get; init; }
     public DateTime? DraftSavedAtUtc { get; init; }
     public string? DraftSavedBy { get; init; }
@@ -64,11 +68,20 @@ public sealed record EmailTemplateVersionsViewModel
     public required string Name { get; init; }
     public required IReadOnlyList<EmailTemplateVersionDto> Versions { get; init; }
 
-    // The draft is the HIGHEST version, and only when that version is unpublished — the same rule
-    // EmailTemplateService uses to decide what SaveDraftAsync updates. Publishing version 2 leaves
-    // version 1 unpublished too, so "highest unpublished" alone would wrongly point Edit at it.
+    /// <summary>How many deleted versions are hidden from this list — shown as a line under the
+    /// table so the gap in the version numbering is explained.</summary>
+    public int DeletedCount { get; init; }
+
+    /// <summary>Whether the viewer holds the publish key — governs the Schedule/Change dates/Delete
+    /// links and the deleted-versions count line.</summary>
+    public bool CanManageDates { get; init; }
+
+    // The draft is the HIGHEST version, and only when that version has no dates — the same rule
+    // EmailTemplateService uses to decide what SaveDraftAsync updates. Scheduling version 2 leaves
+    // version 1 undated-but-superseded too, so "highest undated" alone would wrongly point Edit at it
+    // once version 1's own window lapses.
     public bool IsDraft(EmailTemplateVersionDto version) =>
-        Versions.Count > 0 && !version.IsPublished && version.VersionId == Versions.Max(v => v.VersionId);
+        Versions.Count > 0 && version.PublishFromUtc is null && version.VersionId == Versions.Max(v => v.VersionId);
 }
 
 public sealed record EmailTemplatePreviewViewModel
@@ -76,7 +89,7 @@ public sealed record EmailTemplatePreviewViewModel
     public required Guid Id { get; init; }
     public required string Name { get; init; }
     public required int VersionId { get; init; }
-    public required bool IsPublished { get; init; }
+    public required bool IsLive { get; init; }
     public required bool IsDraft { get; init; }
     public required string TriggerLabel { get; init; }
     public required EmailTemplatePreview Preview { get; init; }

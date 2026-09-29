@@ -161,7 +161,7 @@ public sealed class EmailTemplateTestSendController(
             TemplateId = context.TemplateId,
             TemplateName = context.TemplateName,
             VersionNumber = context.VersionNumber,
-            IsPublished = context.IsPublished,
+            IsLive = context.IsLive,
             PreviewSubject = context.PreviewSubject,
             YourEmail = string.IsNullOrWhiteSpace(currentUser.Email) ? null : currentUser.Email,
             CanSendToAddress = canSendToAddress,

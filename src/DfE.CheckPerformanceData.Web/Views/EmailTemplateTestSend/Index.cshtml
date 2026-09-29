@@ -89,13 +89,13 @@
         <dt class="govuk-summary-list__key">Version</dt>
         <dd class="govuk-summary-list__value">
             @Model.VersionNumber
-            @if (Model.IsPublished)
+            @if (Model.IsLive)
             {
-                <strong class="govuk-tag govuk-tag--green">Published</strong>
+                <strong class="govuk-tag govuk-tag--green">In use</strong>
             }
             else
             {
-                <strong class="govuk-tag govuk-tag--grey">Draft</strong>
+                <strong class="govuk-tag govuk-tag--grey">Not in use</strong>
             }
         </dd>
     </div>

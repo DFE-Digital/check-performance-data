@@ -11,9 +11,15 @@ public enum MisconfiguredWidgetReason
 public sealed record MisconfiguredWidget(
     Guid PageNodeId, string PageTitle, string PagePath, string ListKey, MisconfiguredWidgetReason Reason);
 
-public sealed record TemplateDraftRow(string Key, string Name, int DraftVersion, int? PublishedVersion);
+public sealed record TemplateDraftRow(string Key, string Name, int DraftVersion, int? LiveVersion);
 
 public sealed record StuckSendRow(Guid SendId, string Subject, DateTime CreatedAtUtc, int Outstanding);
+
+/// <summary>A template with nothing in use right now, or whose live version is about to end with
+/// nothing scheduled to follow it.</summary>
+public sealed record TemplateGapRow(
+    string Key, string Name, bool IsRequired, int? LiveVersion, DateTime? LiveEndsUtc,
+    int? NextScheduledVersion, DateTime? NextScheduledFromUtc);
 
 /// <summary>
 /// Everything the health panel needs, gathered in one read. Every item here is a failure mode that
@@ -24,6 +30,7 @@ public sealed record StuckSendRow(Guid SendId, string Subject, DateTime CreatedA
 public sealed record NotificationHealthReport(
     IReadOnlyList<MisconfiguredWidget> Widgets,
     IReadOnlyList<TemplateDraftRow> TemplateDrafts,
+    IReadOnlyList<TemplateGapRow> TemplateGaps,
     int Suppressed,
     int SharedAddressCount,
     IReadOnlyList<string> SharedAddressesMasked,

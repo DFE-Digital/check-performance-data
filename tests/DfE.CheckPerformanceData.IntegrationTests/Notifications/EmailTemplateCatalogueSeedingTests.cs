@@ -44,7 +44,7 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
     // ── EnsureSystemTemplatesAsync ────────────────────────────────────────────
 
     [Fact]
-    public async Task EnsureSystemTemplates_CreatesEachMissingTemplateWithAnUnpublishedDraft()
+    public async Task EnsureSystemTemplates_CreatesEachMissingTemplateAsAPublishedVersionOne()
     {
         await using var ctx = fixture.CreateContext();
         var sut = new EmailTemplateService(ctx);
@@ -55,8 +55,64 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
         Assert.Equal(1, created);
         var summary = await sut.GetByKeyAsync(key);
         Assert.NotNull(summary);
-        Assert.Null(summary!.PublishedVersion);
+        Assert.Equal(1, summary!.PublishedVersion);
         Assert.Equal(1, summary.LatestVersion);
+        var rendered = await sut.RenderPublishedAsync(
+            key, new Dictionary<string, string?> { ["PageTitle"] = "x", ["PageUrl"] = "/x",
+                ["ManageUrl"] = "/m", ["UnsubscribeUrl"] = "/u" });
+        Assert.NotNull(rendered);
+    }
+
+    [Fact]
+    public async Task EnsureSystemTemplates_NeverTouchesAnExistingTemplate_EvenOneWithNothingLive()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+        var key = UniqueKey("no-live");
+
+        // An administrator could deliberately end a template's window, leaving nothing live. Seeding
+        // must not treat that as "missing" and hand it a fresh published version.
+        var id = await sut.CreateAsync("Deliberately undated", null, EmailTemplateTriggers.PagePublished, "admin");
+        await using var raw = fixture.CreateContext();
+        var template = await raw.EmailTemplates.SingleAsync(t => t.Id == id);
+        template.Key = key;
+        await raw.SaveChangesAsync();
+
+        await using var ctx2 = fixture.CreateContext();
+        var created = await new EmailTemplateService(ctx2).EnsureSystemTemplatesAsync(new[] { SystemTemplate(key) });
+
+        Assert.Equal(0, created);
+        var summary = await sut.GetByKeyAsync(key);
+        Assert.Null(summary!.PublishedVersion);
+    }
+
+    [Fact]
+    public async Task EnsureSystemTemplates_WhenOneKeyLosesARace_StillCreatesTheOthers()
+    {
+        // Forces the race deterministically: a second context inserts key A's row (with the exact
+        // key it will use, since real callers compute the same missing set from the same catalogue)
+        // right before this call's own attempt to save it.
+        var keyA = UniqueKey("race-a");
+        var keyB = UniqueKey("race-b");
+        var templates = new[] { SystemTemplate(keyA), SystemTemplate(keyB) };
+
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx);
+
+        var created = await sut.EnsureSystemTemplatesAsync(templates, beforeSave: async () =>
+        {
+            await using var racer = fixture.CreateContext();
+            if (await racer.EmailTemplates.AnyAsync(t => t.Key == keyA)) return;
+            await new EmailTemplateService(racer).EnsureSystemTemplatesAsync(new[] { SystemTemplate(keyA) });
+        });
+
+        Assert.Equal(1, created); // only B, from this call's own perspective
+        var a = await sut.GetByKeyAsync(keyA);
+        var b = await sut.GetByKeyAsync(keyB);
+        Assert.NotNull(a);
+        Assert.NotNull(b);
+        Assert.Equal(1, a!.PublishedVersion);
+        Assert.Equal(1, b!.PublishedVersion);
     }
 
     [Fact]

@@ -34,6 +34,11 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
         builder.HasIndex(x => x.CreatedAtUtc).HasDatabaseName("ix_notification_sends_created_at_utc");
         builder.HasIndex(x => x.PageNodeId).HasDatabaseName("ix_notification_sends_page_node_id");
 
+        // The version-deletion guard asks whether any send used a version before allowing it to be
+        // removed; without this the check would be a full scan of every send ever made.
+        builder.HasIndex(x => x.EmailTemplateVersionId)
+            .HasDatabaseName("ix_notification_sends_email_template_version_id");
+
         // The reconcile claim's index: sends still due a poll, oldest first. Partial, so it stays
         // small as reconciled history accumulates.
         builder.HasIndex(x => x.DeliveryNextCheckAtUtc)

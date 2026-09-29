@@ -239,9 +239,9 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
 
         var report = await Sut(ctx, now).GetReportAsync();
 
-        Assert.Contains(report.TemplateDrafts, t => t.Key == "with-draft" && t.PublishedVersion == 1 && t.DraftVersion == 2);
+        Assert.Contains(report.TemplateDrafts, t => t.Key == "with-draft" && t.LiveVersion == 1 && t.DraftVersion == 2);
         Assert.DoesNotContain(report.TemplateDrafts, t => t.Key == "published-only");
-        Assert.Contains(report.TemplateDrafts, t => t.Key == "draft-only" && t.PublishedVersion == null);
+        Assert.Contains(report.TemplateDrafts, t => t.Key == "draft-only" && t.LiveVersion == null);
     }
 
     [Fact]
@@ -398,7 +398,7 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
             ctx.EmailTemplateVersions.Add(new EmailTemplateVersion
             {
                 Id = Guid.NewGuid(), EmailTemplateId = templateId, VersionId = versionId,
-                IsPublished = published, Subject = "s", Body = "b", CreatedAtUtc = now,
+                PublishFromUtc = published ? now.AddMinutes(-1) : null, Subject = "s", Body = "b", CreatedAtUtc = now,
                 PublishedAtUtc = published ? now : null
             });
         }

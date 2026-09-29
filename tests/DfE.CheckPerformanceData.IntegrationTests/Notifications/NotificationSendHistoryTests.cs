@@ -189,7 +189,7 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
             });
             ctx.EmailTemplateVersions.Add(new EmailTemplateVersion
             {
-                Id = versionId, EmailTemplateId = templateId, VersionId = 3, IsPublished = true,
+                Id = versionId, EmailTemplateId = templateId, VersionId = 3, PublishFromUtc = DateTime.UtcNow.AddMinutes(-1),
                 Subject = "s", Body = "b", CreatedAtUtc = DateTime.UtcNow, CreatedBy = "admin"
             });
             await ctx.SaveChangesAsync();

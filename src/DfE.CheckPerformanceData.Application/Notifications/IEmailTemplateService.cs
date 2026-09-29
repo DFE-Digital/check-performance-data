@@ -36,12 +36,35 @@ public interface IEmailTemplateService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Validates the current draft and, if it passes, makes it the one that gets sent. Refuses to
-    /// publish an invalid draft even if a caller skipped the form-level check — a crafted POST must
-    /// not be able to publish broken words. Idempotent: nothing to publish is not an error.
+    /// Validates the current draft and, if it passes, gives it a publish window starting now with no
+    /// end — "publish now". Refuses to publish an invalid draft even if a caller skipped the
+    /// form-level check. Idempotent: nothing to publish is not an error.
     /// </summary>
     Task<TemplatePublishOutcome> PublishDraftAsync(
         Guid templateId, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gives a version a publish window: <paramref name="fromUtc"/> null means "start now". Validates
+    /// the version's words every time, not only on first publish, because validation rules can have
+    /// changed since an old version was written.
+    /// </summary>
+    Task<TemplateScheduleOutcome> ScheduleVersionAsync(
+        Guid templateId, int versionId, DateTime? fromUtc, DateTime? toUtc, string? userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Clears a scheduled version's dates. Refused unless its start is still in the future —
+    /// nothing has ever been sent from it, so turning it back into an undated version is safe.</summary>
+    Task<TemplateScheduleOutcome> CancelScheduleAsync(
+        Guid templateId, int versionId, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Reports whether a version could be deleted, without changing anything. Used by the
+    /// confirm page's GET.</summary>
+    Task<TemplateVersionDeleteOutcome> CheckDeleteAsync(
+        Guid templateId, int versionId, CancellationToken cancellationToken = default);
+
+    /// <summary>Soft-deletes a version: live, scheduled, and send-referenced versions are refused.</summary>
+    Task<TemplateVersionDeleteOutcome> DeleteVersionAsync(
+        Guid templateId, int versionId, string? userId, CancellationToken cancellationToken = default);
 
     /// <summary>Creates a new, empty template for the given trigger. Returns its id.</summary>
     Task<Guid> CreateAsync(

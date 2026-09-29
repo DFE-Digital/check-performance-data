@@ -7,7 +7,7 @@ public sealed class TemplateTestSendViewModel
     public required Guid TemplateId { get; init; }
     public required string TemplateName { get; init; }
     public required int VersionNumber { get; init; }
-    public required bool IsPublished { get; init; }
+    public required bool IsLive { get; init; }
     public required string PreviewSubject { get; init; }
 
     /// <summary>Null or blank means "send to me" is disabled — the account has no address.</summary>

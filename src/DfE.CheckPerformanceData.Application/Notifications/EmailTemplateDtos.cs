@@ -9,21 +9,35 @@ public sealed record EmailTemplateSummary
     public string? Description { get; init; }
     public required string Trigger { get; init; }
 
-    /// <summary>The version every send renders. Null when nothing has been published yet.</summary>
+    /// <summary>The version live right now. Null when nothing is currently in use.</summary>
     public int? PublishedVersion { get; init; }
 
-    /// <summary>The highest version. Equal to <see cref="PublishedVersion"/> when there is no draft.</summary>
+    /// <summary>The highest non-deleted version, only when it has no dates — the version an
+    /// administrator is working on. Null when the newest version already has dates.</summary>
+    public int? DraftVersion { get; init; }
+
+    /// <summary>The highest non-deleted version, deleted or not counted.</summary>
     public required int LatestVersion { get; init; }
 
-    /// <summary>True when the newest version is not the published one — an unpublished draft exists.</summary>
-    public bool HasUnpublishedDraft => PublishedVersion != LatestVersion;
+    /// <summary>The next version due to start after now, if any.</summary>
+    public int? NextScheduledVersion { get; init; }
+    public DateTime? NextScheduledFromUtc { get; init; }
+
+    /// <summary>True while the newest version has no dates — an unpublished draft exists.</summary>
+    public bool HasUnpublishedDraft => DraftVersion is not null;
 }
+
+public enum TemplateVersionDeleteBlock { IsLive, IsScheduled, UsedBySends }
 
 public sealed record EmailTemplateVersionDto
 {
     public required Guid Id { get; init; }
     public required int VersionId { get; init; }
-    public required bool IsPublished { get; init; }
+
+    /// <summary>Live right now — the resolver's pick for this template's non-deleted windows.</summary>
+    public required bool IsLive { get; init; }
+    public DateTime? PublishFromUtc { get; init; }
+    public DateTime? PublishToUtc { get; init; }
     public required string Subject { get; init; }
     public required string Body { get; init; }
     public required int MinorVersion { get; init; }
@@ -31,8 +45,16 @@ public sealed record EmailTemplateVersionDto
     public string? CreatedBy { get; init; }
     public DateTime? UpdatedAtUtc { get; init; }
     public string? UpdatedBy { get; init; }
+
+    /// <summary>When and by whom this version's dates were last set.</summary>
     public DateTime? PublishedAtUtc { get; init; }
     public string? PublishedBy { get; init; }
+
+    /// <summary>Filled by <c>GetVersionsAsync</c>: whether the history's Delete link should be
+    /// offered, and if not, why.</summary>
+    public bool CanDelete { get; init; }
+    public TemplateVersionDeleteBlock? DeleteBlockedBy { get; init; }
+    public int SendCount { get; init; }
 }
 
 /// <summary>The draft and the published version of one template, read-only (no draft is created).</summary>
@@ -56,6 +78,26 @@ public sealed record TemplatePublishOutcome
     public required TemplatePublishStatus Status { get; init; }
     public int? VersionId { get; init; }
     public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
+}
+
+public enum TemplateScheduleStatus { Scheduled, NotFound, Invalid }
+
+/// <summary>What scheduling or cancelling a version's dates produced.</summary>
+public sealed record TemplateScheduleOutcome
+{
+    public required TemplateScheduleStatus Status { get; init; }
+    public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
+}
+
+public enum TemplateVersionDeleteStatus { Deleted, NotFound, Refused }
+
+/// <summary>What deleting (or checking whether to allow deleting) a version produced.</summary>
+public sealed record TemplateVersionDeleteOutcome
+{
+    public required TemplateVersionDeleteStatus Status { get; init; }
+    public TemplateVersionDeleteBlock? Block { get; init; }
+    public int SendCount { get; init; }
+    public DateTime? ScheduledFromUtc { get; init; }
 }
 
 /// <summary>

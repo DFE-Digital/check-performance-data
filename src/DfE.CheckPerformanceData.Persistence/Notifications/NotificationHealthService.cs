@@ -3,6 +3,7 @@ using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -38,7 +39,20 @@ public sealed class NotificationHealthService : INotificationHealthService
         var now = _timeProvider.GetUtcNow().UtcDateTime;
 
         var widgets = await FindMisconfiguredWidgetsAsync(ct);
-        var templateDrafts = await FindTemplateDraftsAsync(ct);
+        var windows = await EmailTemplateLiveVersions.WindowsAsync(_dbContext, null, ct);
+        var templates = await _dbContext.EmailTemplates
+            .Select(t => new TemplateRow(t.Id, t.Key, t.Name))
+            .ToListAsync(ct);
+        var enabledRuleKeys = await _dbContext.NotificationRules
+            .Where(r => r.IsEnabled)
+            .Select(r => r.EmailTemplateKey)
+            .ToListAsync(ct);
+        var requiredKeys = EmailTemplateCatalogue.SystemTemplates.Select(s => s.Key)
+            .Concat(enabledRuleKeys)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var templateDrafts = FindTemplateDrafts(templates, windows);
+        var templateGaps = FindTemplateGaps(templates, windows, requiredKeys, now);
         var suppressed = await AddressSuppression.SuppressedEmails(_dbContext).CountAsync(ct);
         var (sharedCount, sharedMasked) = await FindSharedAddressesAsync(ct);
         var (unconfirmedCount, oldestUnconfirmed) = await FindUnconfirmedSignupsAsync(now, ct);
@@ -47,7 +61,7 @@ public sealed class NotificationHealthService : INotificationHealthService
             && (await _notifyRuntime.GetStateAsync(ct)).Outbox == OutboxBehaviour.Hold;
 
         return new NotificationHealthReport(
-            widgets, templateDrafts, suppressed, sharedCount, sharedMasked,
+            widgets, templateDrafts, templateGaps, suppressed, sharedCount, sharedMasked,
             unconfirmedCount, oldestUnconfirmed, stuckSends, sendingHeld);
     }
 
@@ -112,20 +126,63 @@ public sealed class NotificationHealthService : INotificationHealthService
         return result;
     }
 
-    // A template whose highest version is unpublished (matches CurrentDraftAsync's own rule:
-    // the highest version, only if it is not the published one).
-    private Task<List<TemplateDraftRow>> FindTemplateDraftsAsync(CancellationToken ct) =>
-        _dbContext.EmailTemplates
-            .Select(t => new
+    // A template whose highest non-deleted version has no dates (matches EmailTemplateService's own
+    // draft rule: the highest non-deleted version, only when it has never been given dates).
+    private static List<TemplateDraftRow> FindTemplateDrafts(
+        IEnumerable<TemplateRow> templates, IReadOnlyDictionary<Guid, List<PageVersionWindow>> windows)
+    {
+        var rows = new List<TemplateDraftRow>();
+        foreach (var t in templates)
+        {
+            var w = windows.GetValueOrDefault(t.Id, []);
+            if (w.Count == 0) continue;
+
+            var highest = w.OrderByDescending(x => x.VersionId).First();
+            if (highest.PublishFrom is not null) continue;
+
+            var live = LiveVersionResolver.Resolve(w, DateTime.UtcNow);
+            rows.Add(new TemplateDraftRow(t.Key, t.Name, highest.VersionId, live));
+        }
+
+        return rows;
+    }
+
+    // (a) nothing live at all, or (b) the live version ends within a week and nothing takes over —
+    // the two ways a template can go silent without anyone having deleted or unpublished anything.
+    private static List<TemplateGapRow> FindTemplateGaps(
+        IEnumerable<TemplateRow> templates, IReadOnlyDictionary<Guid, List<PageVersionWindow>> windows,
+        IReadOnlySet<string> requiredKeys, DateTime now)
+    {
+        var horizon = now.AddDays(7);
+        var rows = new List<TemplateGapRow>();
+
+        foreach (var t in templates)
+        {
+            var w = windows.GetValueOrDefault(t.Id, []);
+            var liveId = LiveVersionResolver.Resolve(w, now);
+            var isRequired = requiredKeys.Contains(t.Key);
+
+            if (liveId is null)
             {
-                t.Key,
-                t.Name,
-                MaxVersion = t.Versions.Max(v => (int?)v.VersionId) ?? 0,
-                PublishedVersion = t.Versions.Where(v => v.IsPublished).Max(v => (int?)v.VersionId)
-            })
-            .Where(x => x.MaxVersion > (x.PublishedVersion ?? 0))
-            .Select(x => new TemplateDraftRow(x.Key, x.Name, x.MaxVersion, x.PublishedVersion))
-            .ToListAsync(ct);
+                var next = EmailTemplateLiveVersions.NextScheduled(w, now);
+                rows.Add(new TemplateGapRow(
+                    t.Key, t.Name, isRequired, null, null, next?.VersionId, next?.PublishFrom));
+                continue;
+            }
+
+            var live = w.Single(x => x.VersionId == liveId);
+            if (live.PublishTo is { } endsUtc && endsUtc <= horizon && LiveVersionResolver.Resolve(w, endsUtc) is null)
+            {
+                var next = EmailTemplateLiveVersions.NextScheduled(w, now);
+                rows.Add(new TemplateGapRow(
+                    t.Key, t.Name, isRequired, liveId, endsUtc, next?.VersionId, next?.PublishFrom));
+            }
+        }
+
+        return rows;
+    }
+
+    private sealed record TemplateRow(Guid Id, string Key, string Name);
 
     // One address held by more than one signed-in account.
     private async Task<(int Count, IReadOnlyList<string> Masked)> FindSharedAddressesAsync(CancellationToken ct)

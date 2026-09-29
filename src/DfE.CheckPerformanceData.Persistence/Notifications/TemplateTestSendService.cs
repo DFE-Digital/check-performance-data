@@ -72,13 +72,14 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
 
         var sampleValues = EmailTemplateCatalogue.SampleValues(row.EmailTemplate.Trigger, _notifySettings.LinkBaseUrl);
         var rendered = await _templates.RenderVersionAsync(templateId, versionId, sampleValues, cancellationToken);
+        var isLive = await IsLiveAsync(templateId, versionId, cancellationToken);
 
         return new TemplateTestSendContext(
             TemplateId: templateId,
             TemplateKey: row.EmailTemplate.Key,
             TemplateName: row.EmailTemplate.Name,
             VersionNumber: row.VersionId,
-            IsPublished: row.IsPublished,
+            IsLive: isLive,
             PreviewSubject: TestEmailComposer.SubjectPrefix + (rendered?.Subject ?? row.Subject),
             MarkdownWarnings: NotifyMarkdownConformance.FindUnsupported(row.Body));
     }
@@ -376,11 +377,20 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
+    // Deleted versions excluded: this covers both "Send to me" and the addressed batch send, since
+    // both call through here first.
     private Task<EmailTemplateVersion?> LoadAsync(Guid templateId, int versionId, CancellationToken cancellationToken) =>
         _dbContext.EmailTemplateVersions
             .Include(v => v.EmailTemplate)
-            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId)
+            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null)
             .SingleOrDefaultAsync(cancellationToken);
+
+    private async Task<bool> IsLiveAsync(Guid templateId, int versionId, CancellationToken ct)
+    {
+        var summary = await _templates.GetByKeyAsync(
+            (await _dbContext.EmailTemplates.Where(t => t.Id == templateId).Select(t => t.Key).SingleAsync(ct)), ct);
+        return summary?.PublishedVersion == versionId;
+    }
 
     // camelCase to match how JsonSerializer.Serialize wrote the anonymous object above;
     // PropertyNameCaseInsensitive means the PascalCase properties here still bind to it.

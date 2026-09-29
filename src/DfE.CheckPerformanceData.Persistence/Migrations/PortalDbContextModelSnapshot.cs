@@ -1495,19 +1495,32 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("created_by");
 
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at_utc");
+
+                    b.Property<string>("DeletedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("deleted_by");
+
                     b.Property<Guid>("EmailTemplateId")
                         .HasColumnType("uuid")
                         .HasColumnName("email_template_id");
-
-                    b.Property<bool>("IsPublished")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_published");
 
                     b.Property<int>("MinorVersion")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(0)
                         .HasColumnName("minor_version");
+
+                    b.Property<DateTime?>("PublishFromUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("publish_from_utc");
+
+                    b.Property<DateTime?>("PublishToUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("publish_to_utc");
 
                     b.Property<DateTime?>("PublishedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -1539,16 +1552,17 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("EmailTemplateId")
-                        .IsUnique()
-                        .HasDatabaseName("ux_email_template_versions_one_published")
-                        .HasFilter("is_published");
+                    b.HasIndex("EmailTemplateId", "PublishFromUtc")
+                        .HasDatabaseName("ix_email_template_versions_template_window");
 
                     b.HasIndex("EmailTemplateId", "VersionId")
                         .IsUnique()
                         .HasDatabaseName("ux_email_template_versions_template_version");
 
-                    b.ToTable("email_template_versions", (string)null);
+                    b.ToTable("email_template_versions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_email_template_versions_window", "publish_to_utc IS NULL OR (publish_from_utc IS NOT NULL AND publish_to_utc >= publish_from_utc)");
+                        });
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.ListSubscription", b =>
@@ -1807,6 +1821,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex("DeliveryNextCheckAtUtc")
                         .HasDatabaseName("ix_notification_sends_delivery_due")
                         .HasFilter("delivery_reconciled_at_utc IS NULL");
+
+                    b.HasIndex("EmailTemplateVersionId")
+                        .HasDatabaseName("ix_notification_sends_email_template_version_id");
 
                     b.HasIndex("PageNodeId")
                         .HasDatabaseName("ix_notification_sends_page_node_id");

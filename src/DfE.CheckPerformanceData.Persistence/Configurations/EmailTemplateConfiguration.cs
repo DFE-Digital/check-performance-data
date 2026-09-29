@@ -47,7 +47,10 @@ internal sealed class EmailTemplateVersionConfiguration : IEntityTypeConfigurati
         builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(x => x.EmailTemplateId).HasColumnName("email_template_id");
         builder.Property(x => x.VersionId).HasColumnName("version_id");
-        builder.Property(x => x.IsPublished).HasColumnName("is_published");
+        builder.Property(x => x.PublishFromUtc)
+            .HasColumnName("publish_from_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.PublishToUtc)
+            .HasColumnName("publish_to_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.Subject).HasColumnName("subject").IsRequired().HasMaxLength(500);
         builder.Property(x => x.Body).HasColumnName("body").IsRequired();
         builder.Property(x => x.MinorVersion).HasColumnName("minor_version").HasDefaultValue(0);
@@ -60,18 +63,24 @@ internal sealed class EmailTemplateVersionConfiguration : IEntityTypeConfigurati
         builder.Property(x => x.PublishedAtUtc)
             .HasColumnName("published_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.PublishedBy).HasColumnName("published_by").HasMaxLength(200);
+        builder.Property(x => x.DeletedAtUtc)
+            .HasColumnName("deleted_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.DeletedBy).HasColumnName("deleted_by").HasMaxLength(200);
 
         builder.HasIndex(x => new { x.EmailTemplateId, x.VersionId })
             .HasDatabaseName("ux_email_template_versions_template_version")
             .IsUnique();
 
-        // At most one published version per template, enforced at the database rather than by the
-        // service that sets it. Two published versions would make which words get sent depend on
-        // row order, and a partial unique index is the only way to say "at most one true" in
-        // Postgres.
-        builder.HasIndex(x => x.EmailTemplateId)
-            .HasDatabaseName("ux_email_template_versions_one_published")
-            .IsUnique()
-            .HasFilter("is_published");
+        // Resolving which version is live scans a template's windows; this keeps that scan indexed
+        // rather than a full table scan per template.
+        builder.HasIndex(x => new { x.EmailTemplateId, x.PublishFromUtc })
+            .HasDatabaseName("ix_email_template_versions_template_window");
+
+        // A version cannot end before it starts. ">=" rather than ">" lets a zero-length window —
+        // two dates set in the same tick, which the migration backfilling this column from publish
+        // history can produce — through; the application layer still requires a strict "later than".
+        builder.ToTable("email_template_versions", t => t.HasCheckConstraint(
+            "ck_email_template_versions_window",
+            "publish_to_utc IS NULL OR (publish_from_utc IS NOT NULL AND publish_to_utc >= publish_from_utc)"));
     }
 }

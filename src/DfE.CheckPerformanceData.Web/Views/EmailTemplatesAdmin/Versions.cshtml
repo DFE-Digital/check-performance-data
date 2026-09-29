@@ -28,7 +28,7 @@
     <tbody class="govuk-table__body">
         @foreach (var version in Model.Versions)
         {
-            var status = PageVersionStatus.Of(version.IsPublished, version.PublishedAtUtc, DateTime.UtcNow);
+            var status = PageVersionStatus.Of(version.IsLive, version.PublishFromUtc, DateTime.UtcNow);
             <tr class="govuk-table__row">
                 <td class="govuk-table__cell">@version.VersionId</td>
                 <td class="govuk-table__cell">

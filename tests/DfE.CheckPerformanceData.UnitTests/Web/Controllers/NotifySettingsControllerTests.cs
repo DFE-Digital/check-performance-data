@@ -317,6 +317,7 @@ public sealed class NotifySettingsControllerTests
             .Returns(NotifySettingsSaveResult.Saved(1));
         _store.SetSendingAsync(false, 1, "admin-1", Arg.Any<CancellationToken>())
             .Returns(NotifySettingsSaveResult.Saved(2));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State());
 
         var on = await Sut().Sending(0, true);
         var off = await Sut().Sending(1, false);
@@ -325,6 +326,45 @@ public sealed class NotifySettingsControllerTests
         Assert.IsType<RedirectResult>(off);
         await _store.Received(1).SetSendingAsync(true, 0, "admin-1", Arg.Any<CancellationToken>());
         await _store.Received(1).SetSendingAsync(false, 1, "admin-1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendingPost_On_WithNothingElseConfigured_SaysEmailsAreStillHeld()
+    {
+        // Turning the switch on does not by itself drain the outbox — a key, a template and a
+        // usable link base all have to be in place too, and the message must not overpromise when
+        // they are not.
+        _store.SetSendingAsync(true, 0, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(NotifySettingsSaveResult.Saved(1));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(mode: NotifyMode.NoKey, keySource: ValueSource.None));
+
+        var sut = Sut();
+        await sut.Sending(0, true);
+
+        var body = (string)sut.TempData["NotifySettingsBannerBody"]!;
+        Assert.Contains("Sending is on, but emails are still held", body);
+        Assert.DoesNotContain("will now be sent", body);
+    }
+
+    [Fact]
+    public async Task SendingPost_On_ReadyToDrain_SaysHeldEmailsWillNowBeSent()
+    {
+        _store.SetSendingAsync(true, 0, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(NotifySettingsSaveResult.Saved(1));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(new NotifyRuntimeState(
+                Mode: NotifyMode.Live, KeySource: ValueSource.Admin, KeyName: null, KeyLast4: null,
+                TemplateId: "template", TemplateIdSource: ValueSource.Admin,
+                ReplyToId: null, ReplyToIdSource: ValueSource.None,
+                SendingEnabled: true, ServiceLabel: "Live service",
+                ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
+
+        var sut = Sut();
+        await sut.Sending(0, true);
+
+        var body = (string)sut.TempData["NotifySettingsBannerBody"]!;
+        Assert.Contains("will now be sent", body);
     }
 
     [Fact]

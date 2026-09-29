@@ -148,6 +148,18 @@ public sealed class NotifySettingsController(
 
     private async Task<bool> HasExistingKeyAsync() => (await settingsStore.GetAsync()).HasApiKey;
 
+    // Turning the switch on is not by itself enough to make the outbox actually drain — a key, a
+    // template and a usable link base all have to be in place too. Read fresh, after the switch's
+    // own write, so this reflects what just changed rather than whatever this request resolved
+    // before it.
+    private async Task<string> SendingOnMessageAsync()
+    {
+        var state = await notifyRuntime.GetStateAsync();
+        return state.Outbox == OutboxBehaviour.Send
+            ? "Page-change emails that were waiting will now be sent. Stop any you no longer want from the send history."
+            : "Sending is on, but emails are still held because the service is not fully configured yet.";
+    }
+
     [HttpGet("/admin/notifications/settings/ids")]
     public async Task<IActionResult> Ids()
     {
@@ -239,7 +251,7 @@ public sealed class NotifySettingsController(
 
         TempData[BannerHeadingKey] = sendingEnabled.Value ? "Email sending turned on" : "Email sending turned off";
         TempData[BannerBodyKey] = sendingEnabled.Value
-            ? "Page-change emails that were waiting will now be sent. Stop any you no longer want from the send history."
+            ? await SendingOnMessageAsync()
             : "Emails already being handed to GOV.UK Notify may still go out over the next minute.";
         TempData[BannerIsSuccessKey] = true;
         return Redirect("/admin/notifications/settings");

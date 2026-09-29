@@ -89,7 +89,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
             Assert.Equal(0xBF, bytes[2]);
             var text = System.Text.Encoding.UTF8.GetString(bytes);
             var lines = text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
-            Assert.StartsWith("Email,Name,Organisation", lines[0]);
+            Assert.StartsWith("Email,First name,Last name,Sign-in name,Organisation", lines[0]);
             Assert.Equal(2, lines.Length);
         }
         finally

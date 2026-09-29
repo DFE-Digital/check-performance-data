@@ -708,12 +708,20 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         await using var services = BuildServices();
         var runTask = NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
 
-        // A regression that stops the drain before the first send (a claim returning nothing, a
-        // suppression or template skip landing first, a DI change) would otherwise hang this test
-        // until the CI job's own timeout, with nothing pointing at the cause.
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
         try
         {
+            // A regression that stops the drain before the first send (a claim returning nothing,
+            // a suppression or template skip landing first, a DI change) would otherwise hang this
+            // test until the CI job's own timeout, with nothing pointing at the cause.
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            catch (TimeoutException)
+            {
+                Assert.Fail("The drain never reached the mailer within 30 seconds.");
+            }
+
             await using (var ctx = fixture.CreateContext())
             {
                 await new NotificationOutbox(ctx).CancelAsync(sendId, "admin");

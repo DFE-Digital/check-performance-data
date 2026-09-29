@@ -1,0 +1,206 @@
+using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+/// <summary>
+/// Erases every trace of one email address, physically, in one transaction. Follows the module's
+/// one lock order (see NotificationOutbox's class comment): recipient rows first, then subscriber
+/// rows, both ORDER BY id — so this can never deadlock against the delivery reconciler, a
+/// suppression write, or the sign-in reconciler's merge, all of which take the same two tables in
+/// the same order.
+///
+/// Send-recipient rows are anonymised rather than deleted (nulled subscriber_id, cleared
+/// last_error), which is what keeps send history and statistics intact after the person they were
+/// sent to no longer exists. The audit entry this writes carries counts and row ids, never the
+/// address or a name — the automatic audit already redacts those on the Delete it also sees, but
+/// this explicit entry is what actually says an erasure happened and who did it.
+/// </summary>
+public sealed class SubscriberErasureService : ISubscriberErasureService
+{
+    private const int MaxAttempts = 3;
+
+    private readonly IPortalDbContext _dbContext;
+    private readonly IRateLimiter _rateLimiter;
+
+    public SubscriberErasureService(IPortalDbContext dbContext, IRateLimiter rateLimiter)
+    {
+        _dbContext = dbContext;
+        _rateLimiter = rateLimiter;
+    }
+
+    public async Task<ErasurePreview?> PreviewAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var email = await _dbContext.Subscribers
+            .Where(s => s.Id == id)
+            .Select(s => s.EmailNormalised)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (email is null) return null;
+
+        var ids = await _dbContext.Subscribers
+            .Where(s => s.EmailNormalised == email)
+            .Select(s => s.Id)
+            .ToListAsync(cancellationToken);
+
+        var listCount = await _dbContext.ListSubscriptions
+            .CountAsync(m => ids.Contains(m.SubscriberId), cancellationToken);
+        var pageCount = await _dbContext.PageSubscriptions
+            .CountAsync(p => ids.Contains(p.SubscriberId), cancellationToken);
+        var sentCount = await _dbContext.NotificationSendRecipients
+            .CountAsync(r => r.SubscriberId != null && ids.Contains(r.SubscriberId.Value), cancellationToken);
+
+        return new ErasurePreview(email, ids.Count, listCount, pageCount, sentCount);
+    }
+
+    public async Task<ErasureResult> EraseAsync(
+        Guid id, bool keepBlocked, string? userId, CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+        {
+            var outcome = await TryEraseAsync(id, keepBlocked, userId, cancellationToken);
+            if (outcome is { } result) return result;
+
+            // The address gained or lost a row between the unlocked snapshot and the lock below —
+            // a sign-in or an open sign-up landing at exactly the wrong moment. Rare, and safe to
+            // retry: nothing has been written yet on a retried attempt.
+        }
+
+        throw new InvalidOperationException(
+            "Could not erase a stable set of rows for this address after several attempts.");
+    }
+
+    private async Task<ErasureResult?> TryEraseAsync(
+        Guid id, bool keepBlocked, string? userId, CancellationToken cancellationToken) =>
+        await _dbContext.ExecuteInTransactionAsync<ErasureResult?>(async () =>
+        {
+            _dbContext.ChangeTracker.Clear();
+
+            var email = await _dbContext.Subscribers
+                .Where(s => s.Id == id)
+                .Select(s => s.EmailNormalised)
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (email is null) return ErasureResult.NotFound;
+
+            // Ledger triggers (record_page_subscription_event / record_list_subscription_event)
+            // read this to tag the Removed rows the cascade delete below fires as an erasure, not
+            // an ordinary leave — see SubscriptionEventSources.
+            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT set_config('cpd.subscription_change_source', 'erasure', true)", cancellationToken);
+
+            var snapshotIds = await _dbContext.Subscribers
+                .Where(s => s.EmailNormalised == email)
+                .Select(s => s.Id)
+                .OrderBy(x => x)
+                .ToListAsync(cancellationToken);
+
+            // Global lock order: recipient rows first, then subscriber rows, both ORDER BY id.
+            await _dbContext.Database
+                .SqlQuery<Guid>($"""
+                    SELECT id FROM notification_send_recipients
+                    WHERE subscriber_id = ANY({snapshotIds.ToArray()})
+                    ORDER BY id
+                    FOR UPDATE
+                    """)
+                .ToListAsync(cancellationToken);
+
+            var lockedIds = await _dbContext.Database
+                .SqlQuery<Guid>($"""
+                    SELECT id FROM subscribers
+                    WHERE email_normalised = {email}
+                    ORDER BY id
+                    FOR UPDATE
+                    """)
+                .ToListAsync(cancellationToken);
+
+            if (!lockedIds.SequenceEqual(snapshotIds))
+            {
+                // A row appeared or vanished between the unlocked snapshot and the lock. Never
+                // erase a partial set — signal the caller to retry against the now-current rows.
+                return null;
+            }
+
+            var ids = lockedIds.ToArray();
+
+            var pendingSkipped = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE notification_send_recipients SET status = 'Skipped', skip_reason = 'Erased'
+                WHERE subscriber_id = ANY({ids}) AND status = 'Pending'
+                """, cancellationToken);
+
+            var recipientsAnonymised = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL
+                WHERE subscriber_id = ANY({ids})
+                """, cancellationToken);
+
+            var listCount = await _dbContext.ListSubscriptions
+                .CountAsync(m => ids.Contains(m.SubscriberId), cancellationToken);
+            var pageCount = await _dbContext.PageSubscriptions
+                .CountAsync(p => ids.Contains(p.SubscriberId), cancellationToken);
+            var tokenCount = await _dbContext.SubscriberTokens
+                .CountAsync(t => ids.Contains(t.SubscriberId), cancellationToken);
+
+            // Physical delete by SQL, not tracked Remove: the cascades (list_subscriptions,
+            // page_subscriptions, subscriber_tokens) and the ledger triggers fire either way, and
+            // ExecuteDelete never risks the automatic audit's own Delete handling racing this
+            // transaction's explicit Erase entry below.
+            await _dbContext.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync(cancellationToken);
+
+            await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE subscription_events SET subscriber_id = NULL WHERE subscriber_id = ANY({ids})
+                """, cancellationToken);
+
+            await _rateLimiter.ForgetAsync($"signup:addr:{email}", cancellationToken);
+
+            var now = DateTime.UtcNow;
+
+            if (keepBlocked)
+            {
+                var blockedId = Guid.NewGuid();
+                await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO subscribers
+                        (id, user_sub, email_normalised, display_name, origin, confirmed_at_utc,
+                         digest_cadence, suppressed_at_utc, suppression_reason, created_at_utc)
+                    VALUES
+                        ({blockedId}, NULL, {email}, NULL, 'Blocked', NULL,
+                         'Immediate', {now}, 'manual', {now})
+                    """, cancellationToken);
+
+                _dbContext.AuditEntries.Add(new AuditEntry
+                {
+                    EntityType = "Subscriber",
+                    EntityId = blockedId.ToString(),
+                    Action = "Suppress",
+                    NewValues = JsonSerializer.Serialize(new { reason = "manual" }),
+                    Timestamp = now,
+                    UserId = userId
+                });
+            }
+
+            _dbContext.AuditEntries.Add(new AuditEntry
+            {
+                EntityType = "Subscriber",
+                EntityId = ids[0].ToString(),
+                Action = "Erase",
+                NewValues = JsonSerializer.Serialize(new
+                {
+                    erasedSubscriberIds = ids,
+                    subscriberRows = ids.Length,
+                    pageSubscriptions = pageCount,
+                    listSubscriptions = listCount,
+                    tokens = tokenCount,
+                    sendRecipientsAnonymised = recipientsAnonymised,
+                    pendingSendsSkipped = pendingSkipped,
+                    keptBlocked = keepBlocked
+                }),
+                Timestamp = now,
+                UserId = userId
+            });
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return ErasureResult.Erased;
+        }, cancellationToken);
+}

@@ -76,6 +76,8 @@ public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repos
         "notification-stats",
         "notification-settings",
         "notification-test-email",
+        "subscribers",
+        "subscriber-erase",
     };
 
     public async Task SeedIfEmptyAsync()

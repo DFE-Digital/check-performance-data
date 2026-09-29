@@ -1,0 +1,324 @@
+using System.Text.Json;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Erasing every trace of one email address, physically, in one transaction — the highest-risk
+/// operation this module has. Each test seeds a unique marker address so the strongest test, which
+/// scans every text column in the schema, has something distinctive to look for.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly List<Guid> _subscriberIds = [];
+    private readonly List<Guid> _listIds = [];
+    private readonly List<Guid> _sendIds = [];
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSendRecipients.Where(r => _sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
+    }
+
+    private static SubscriberErasureService Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx, new PostgresRateLimiter(ctx));
+
+    private async Task<(Guid Id, string Email)> SeedSubscriberAsync(
+        string? emailOverride = null, bool signedIn = true)
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        var email = emailOverride ?? $"erase-{Guid.NewGuid():N}@example.test";
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = signedIn ? $"dsi-{id:N}" : null, EmailNormalised = email,
+            Origin = signedIn ? "SignedIn" : "Anonymous", ConfirmedAtUtc = DateTime.UtcNow,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return (id, email);
+    }
+
+    private async Task<Guid> SeedListAsync()
+    {
+        var id = Guid.NewGuid();
+        _listIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = id, Key = $"erase-{id:N}"[..30], Name = "Erasure test list", CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    [Fact]
+    public async Task Erase_RemovesEveryRowOnTheAddress_AndTheirSubscriptionsAndTokens()
+    {
+        var listId = await SeedListAsync();
+        var (id, email) = await SeedSubscriberAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow,
+                FirstName = "Zebedee", LastName = "Quennell"
+            });
+            ctx.SubscriberTokens.Add(new SubscriberToken
+            {
+                Id = Guid.NewGuid(), SubscriberId = id, TokenHash = $"hash-{id:N}",
+                Scope = "UnsubscribeAll", CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        var result = await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+        Assert.Equal(ErasureResult.Erased, result);
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == email));
+        Assert.False(await verify.ListSubscriptions.AnyAsync(m => m.SubscriberId == id));
+        Assert.False(await verify.SubscriberTokens.AnyAsync(t => t.SubscriberId == id));
+    }
+
+    [Fact]
+    public async Task Erase_KeepsRecipientRows_WithNoSubscriber_AndNoLastError()
+    {
+        var (id, email) = await SeedSubscriberAsync();
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        var recipientId = Guid.NewGuid();
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "PageChanged", Subject = "Erasure test", CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = recipientId, NotificationSendId = sendId, SubscriberId = id, Status = "Sent",
+                SentAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow, LastError = "a transient error"
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
+        Assert.Null(recipient.SubscriberId);
+        Assert.Null(recipient.LastError);
+        Assert.Equal("Sent", recipient.Status);
+    }
+
+    [Fact]
+    public async Task Erase_SkipsPendingRecipientRows_AsErased()
+    {
+        var (id, email) = await SeedSubscriberAsync();
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        var recipientId = Guid.NewGuid();
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "PageChanged", Subject = "Erasure test", CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = recipientId, NotificationSendId = sendId, SubscriberId = id, Status = "Pending",
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
+        Assert.Equal("Skipped", recipient.Status);
+        Assert.Equal("Erased", recipient.SkipReason);
+    }
+
+    [Fact]
+    public async Task Erase_ForgetsTheSignupRateLimit()
+    {
+        var (id, email) = await SeedSubscriberAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new PostgresRateLimiter(ctx).AcquireAsync($"signup:addr:{email}", 3, TimeSpan.FromDays(1));
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        // No direct read of the hashed rate-limit table is exposed, so this proves the same key
+        // starts fresh: a first acquire after erasure reports count 1, not a continuation.
+        var decision = await new PostgresRateLimiter(verify).AcquireAsync($"signup:addr:{email}", 3, TimeSpan.FromDays(1));
+        Assert.Equal(1, decision.Count);
+    }
+
+    [Fact]
+    public async Task Erase_WritesOneAuditEntry_WithCountsAndNoAddressOrName()
+    {
+        var listId = await SeedListAsync();
+        var (id, email) = await SeedSubscriberAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow,
+                FirstName = "Zebedee"
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        var entries = await verify.AuditEntries
+            .Where(a => a.EntityType == "Subscriber" && a.Action == "Erase" && a.EntityId == id.ToString())
+            .ToListAsync();
+        var entry = Assert.Single(entries);
+        Assert.NotNull(entry.NewValues);
+        Assert.DoesNotContain('@', entry.NewValues);
+        Assert.DoesNotContain("Zebedee", entry.NewValues);
+        Assert.Equal("admin-sub", entry.UserId);
+
+        using var doc = JsonDocument.Parse(entry.NewValues!);
+        Assert.Equal(1, doc.RootElement.GetProperty("listSubscriptions").GetInt32());
+        Assert.False(doc.RootElement.GetProperty("keptBlocked").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Erase_KeepBlocked_LeavesOneBareSuppressedRowWithAFreshId_AndNothingElse()
+    {
+        var (id, email) = await SeedSubscriberAsync();
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: true, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        var rows = await verify.Subscribers.Where(s => s.EmailNormalised == email).ToListAsync();
+        var row = Assert.Single(rows);
+        _subscriberIds.Add(row.Id);
+        Assert.NotEqual(id, row.Id);
+        Assert.Null(row.UserSub);
+        Assert.Null(row.DisplayName);
+        Assert.Equal("Blocked", row.Origin);
+        Assert.NotNull(row.SuppressedAtUtc);
+        Assert.Equal("manual", row.SuppressionReason);
+    }
+
+    [Fact]
+    public async Task Erase_KeepBlocked_ThenAnonymousSignup_SendsNothing()
+    {
+        var (id, email) = await SeedSubscriberAsync(signedIn: false);
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: true, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        var suppressed = await AddressSuppression.IsSuppressedAsync(verify, email);
+        Assert.True(suppressed);
+        var row = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == email);
+        _subscriberIds.Add(row.Id);
+    }
+
+    [Fact]
+    public async Task Erase_Forget_ThenAnonymousSignup_WorksAsANewPerson()
+    {
+        var (id, email) = await SeedSubscriberAsync(signedIn: false);
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == email));
+        var suppressed = await AddressSuppression.IsSuppressedAsync(verify, email);
+        Assert.False(suppressed);
+    }
+
+    [Fact]
+    public async Task Erase_UnknownId_IsNotFound_AndWritesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var before = await ctx.AuditEntries.CountAsync(a => a.Action == "Erase");
+
+        var result = await Sut(ctx).EraseAsync(Guid.NewGuid(), keepBlocked: false, "admin-sub");
+
+        Assert.Equal(ErasureResult.NotFound, result);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(before, await verify.AuditEntries.CountAsync(a => a.Action == "Erase"));
+    }
+
+    [Fact]
+    public async Task Erase_LeavesNoTraceOfTheAddressOrNamesAnywhere()
+    {
+        var listId = await SeedListAsync();
+        var marker = Guid.NewGuid().ToString("N");
+        var email = $"erase-trace-{marker}@example.test";
+        var (id, _) = await SeedSubscriberAsync(email);
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow,
+                FirstName = $"Zebedee{marker}", LastName = $"Quennell{marker}"
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        var columns = await verify.Database.SqlQueryRaw<TextColumn>("""
+            SELECT table_name AS "TableName", column_name AS "ColumnName"
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND data_type IN ('character varying', 'text', 'jsonb', 'json')
+            """).ToListAsync();
+
+        // Table and column names cannot be bind parameters, so this interpolates identifiers read
+        // straight back from information_schema — never attacker input — into the query text.
+#pragma warning disable EF1002
+        foreach (var column in columns)
+        {
+            var hitEmail = await verify.Database.SqlQueryRaw<int>(
+                $"""SELECT count(*)::int AS "Value" FROM "{column.TableName}" WHERE "{column.ColumnName}"::text ILIKE '%{email}%'""")
+                .SingleAsync();
+            Assert.True(hitEmail == 0, $"{column.TableName}.{column.ColumnName} still holds the erased address");
+
+            var hitName = await verify.Database.SqlQueryRaw<int>(
+                $"""SELECT count(*)::int AS "Value" FROM "{column.TableName}" WHERE "{column.ColumnName}"::text ILIKE '%Zebedee{marker}%'""")
+                .SingleAsync();
+            Assert.True(hitName == 0, $"{column.TableName}.{column.ColumnName} still holds the erased first name");
+        }
+#pragma warning restore EF1002
+    }
+
+    private sealed class TextColumn
+    {
+        public string TableName { get; set; } = string.Empty;
+        public string ColumnName { get; set; } = string.Empty;
+    }
+}

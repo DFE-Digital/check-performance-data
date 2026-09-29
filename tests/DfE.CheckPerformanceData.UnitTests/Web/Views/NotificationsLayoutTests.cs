@@ -44,7 +44,7 @@ public sealed class NotificationsLayoutTests
     }
 
     [Fact]
-    public void DiscoversTheNineKnownNotificationsAdminControllers()
+    public void DiscoversTheTenKnownNotificationsAdminControllers()
     {
         // Pins the discovery mechanism itself: if this count drifts, either a controller's routes
         // changed shape (and the regex needs a look) or a new notifications page arrived and
@@ -56,7 +56,7 @@ public sealed class NotificationsLayoutTests
             {
                 "EmailTemplateTestSend", "EmailTemplatesAdmin", "MailingListAdmin",
                 "NotificationRules", "NotificationSends", "NotificationStats",
-                "NotificationSuppressions", "NotifySettings", "NotifyTestEmail"
+                "NotificationSuppressions", "NotifySettings", "NotifyTestEmail", "SubscriberAdmin"
             }.OrderBy(f => f),
             folders);
     }

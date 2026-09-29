@@ -123,6 +123,67 @@ public sealed class SuppressionService : ISuppressionService
             return true;
         }, cancellationToken);
 
+    public async Task<bool> SuppressAsync(
+        Guid subscriberId, string? userId, CancellationToken cancellationToken = default) =>
+        await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            _dbContext.ChangeTracker.Clear();
+
+            var email = await _dbContext.Subscribers
+                .Where(s => s.Id == subscriberId)
+                .Select(s => s.EmailNormalised)
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (email is null) return false;
+
+            // Same lock order as UnsuppressAsync above and the reconciler's own suppression write:
+            // every row on the address, in id order, whether or not it is already suppressed.
+            var lockedIds = await _dbContext.Database
+                .SqlQuery<Guid>($"""
+                    SELECT id FROM subscribers
+                    WHERE email_normalised = {email}
+                    ORDER BY id
+                    FOR UPDATE
+                    """)
+                .ToListAsync(cancellationToken);
+
+            var now = DateTime.UtcNow;
+
+            var suppressedIds = await _dbContext.Database
+                .SqlQuery<Guid>($"""
+                    UPDATE subscribers SET suppressed_at_utc = {now}, suppression_reason = {SuppressionReasons.Manual}
+                    WHERE id = ANY({lockedIds.ToArray()}) AND suppressed_at_utc IS NULL
+                    RETURNING id
+                    """)
+                .ToListAsync(cancellationToken);
+
+            if (suppressedIds.Count == 0) return false;
+
+            var userSub = userId;
+            foreach (var id in suppressedIds)
+            {
+                _dbContext.AuditEntries.Add(new AuditEntry
+                {
+                    EntityType = "Subscriber",
+                    EntityId = id.ToString(),
+                    Action = "Suppress",
+                    NewValues = JsonSerializer.Serialize(new { reason = SuppressionReasons.Manual }),
+                    Timestamp = now,
+                    UserId = userSub
+                });
+            }
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return true;
+        }, cancellationToken);
+
+    public Task<int> CountManualAsync(CancellationToken cancellationToken = default) =>
+        _dbContext.Subscribers
+            .Where(s => s.SuppressedAtUtc != null && s.SuppressionReason == SuppressionReasons.Manual)
+            .Select(s => s.EmailNormalised)
+            .Distinct()
+            .CountAsync(cancellationToken);
+
     // Shape returned by the locking snapshot query. A record rather than the DTO because EF
     // materialises SqlQuery results by column name onto a type with settable members.
     private sealed class SuppressedRow

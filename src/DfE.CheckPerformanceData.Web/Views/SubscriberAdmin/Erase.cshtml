@@ -1,0 +1,109 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model SubscriberEraseViewModel
+@{
+    ViewData["Title"] = $"Erase all data about {Model.Email}?";
+    var hasErrors = Model.ChoiceError is not null || Model.ConfirmError is not null;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/subscribers/@Model.Id" class="govuk-back-link">Back to subscriber</a>
+}
+
+@if (hasErrors)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @if (Model.ChoiceError is not null) { <li><a href="#choice-forget">@Model.ChoiceError</a></li> }
+                    @if (Model.ConfirmError is not null) { <li><a href="#confirmed">@Model.ConfirmError</a></li> }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<h1 class="govuk-heading-l">Erase all data about @Model.Email?</h1>
+
+<div class="govuk-warning-text">
+    <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+    <strong class="govuk-warning-text__text">
+        <span class="govuk-visually-hidden">Warning</span>
+        This cannot be undone.
+    </strong>
+</div>
+
+<p class="govuk-body">We will delete:</p>
+<ul class="govuk-list govuk-list--bullet">
+    <li>@Model.AccountCount account and sign-up record@(Model.AccountCount == 1 ? "" : "s")</li>
+    <li>@Model.ListCount mailing list membership@(Model.ListCount == 1 ? "" : "s"), including any names they gave</li>
+    <li>@Model.PageCount followed page@(Model.PageCount == 1 ? "" : "s")</li>
+    <li>links in emails already sent to them, which will stop working</li>
+</ul>
+
+<p class="govuk-body">We will keep, without their email address:</p>
+<ul class="govuk-list govuk-list--bullet">
+    <li>a record of the emails we sent (@Model.SentEmailCount) and whether they were delivered</li>
+    <li>a record that you erased this data</li>
+</ul>
+
+<p class="govuk-body">
+    Files already exported from a mailing list are not changed. Delete any copies you hold.
+</p>
+
+<form method="post" action="/admin/notifications/subscribers/@Model.Id/erase">
+    @Html.AntiForgeryToken()
+
+    <div class="govuk-form-group @(Model.ChoiceError is not null ? "govuk-form-group--error" : "")">
+        <fieldset class="govuk-fieldset">
+            <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">
+                What should happen to the email address?
+            </legend>
+            @if (Model.ChoiceError is not null)
+            {
+                <p class="govuk-error-message" id="choice-error">
+                    <span class="govuk-visually-hidden">Error:</span> @Model.ChoiceError
+                </p>
+            }
+            <div class="govuk-radios" data-module="govuk-radios">
+                <div class="govuk-radios__item">
+                    <input class="govuk-radios__input" id="choice-forget" name="choice" type="radio" value="forget"
+                           checked="@(Model.Choice == "forget")" />
+                    <label class="govuk-label govuk-radios__label" for="choice-forget">Forget it completely</label>
+                    <div class="govuk-hint govuk-radios__hint">They can sign up again in future as a new subscriber.</div>
+                </div>
+                <div class="govuk-radios__item">
+                    <input class="govuk-radios__input" id="choice-keep" name="choice" type="radio" value="keep"
+                           checked="@(Model.Choice == "keep")" />
+                    <label class="govuk-label govuk-radios__label" for="choice-keep">Keep it so it is never emailed again</label>
+                    <div class="govuk-hint govuk-radios__hint">Only the email address is kept. Choose this if they asked not to be contacted again.</div>
+                </div>
+            </div>
+        </fieldset>
+    </div>
+
+    <div class="govuk-form-group @(Model.ConfirmError is not null ? "govuk-form-group--error" : "")">
+        @if (Model.ConfirmError is not null)
+        {
+            <p class="govuk-error-message" id="confirmed-error">
+                <span class="govuk-visually-hidden">Error:</span> @Model.ConfirmError
+            </p>
+        }
+        <div class="govuk-checkboxes" data-module="govuk-checkboxes">
+            <div class="govuk-checkboxes__item">
+                <input class="govuk-checkboxes__input" id="confirmed" name="confirmed" type="checkbox" value="true"
+                       checked="@Model.Confirmed" />
+                <label class="govuk-label govuk-checkboxes__label" for="confirmed">
+                    I understand this cannot be undone
+                </label>
+            </div>
+        </div>
+        <input type="hidden" name="confirmed" value="false" />
+    </div>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button govuk-button--warning" data-module="govuk-button" type="submit">Erase data</button>
+        <a class="govuk-link" href="/admin/notifications/subscribers/@Model.Id">Cancel</a>
+    </div>
+</form>

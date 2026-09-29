@@ -1,0 +1,209 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Finding a subscriber by address or name, and reading everything held about one address. Each
+/// test seeds and cleans its own rows by a unique, per-test marker in the address, because search
+/// runs over the whole table and a stray row from another test would silently change a count.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly List<Guid> _subscriberIds = [];
+    private readonly List<Guid> _listIds = [];
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.ListSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
+    }
+
+    private SubscriberDirectory Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
+
+    private async Task<Guid> SeedListAsync()
+    {
+        var id = Guid.NewGuid();
+        _listIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = id, Key = $"dir-{id:N}"[..30], Name = "Directory test list", CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> SeedSubscriberAsync(
+        string email, string? displayName = null, bool signedIn = false, bool confirmed = true,
+        bool suppressed = false, string? suppressionReason = "permanent-failure")
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = signedIn ? $"dsi-{id:N}" : null, EmailNormalised = email,
+            DisplayName = displayName, Origin = signedIn ? "SignedIn" : "Anonymous",
+            ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
+            SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
+            SuppressionReason = suppressed ? suppressionReason : null,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task JoinListAsync(Guid subscriberId, Guid listId, string? firstName = null, string? lastName = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, MailingListId = listId,
+            CreatedAtUtc = DateTime.UtcNow, FirstName = firstName, LastName = lastName
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task ExactAddress_FindsTheOnePerson()
+    {
+        var email = $"exact-{Guid.NewGuid():N}@example.test";
+        await SeedSubscriberAsync(email);
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync(email, 1, 20);
+
+        var row = Assert.Single(page.Rows);
+        Assert.Equal(email, row.Email);
+    }
+
+    [Fact]
+    public async Task PartialAddress_IsCaseInsensitive()
+    {
+        var marker = Guid.NewGuid().ToString("N");
+        var email = $"partial-{marker}@example.test";
+        await SeedSubscriberAsync(email);
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync(marker.ToUpperInvariant(), 1, 20);
+
+        var row = Assert.Single(page.Rows);
+        Assert.Equal(email, row.Email);
+    }
+
+    [Fact]
+    public async Task FirstName_LastName_AndFullName_AllMatch()
+    {
+        var listId = await SeedListAsync();
+        var email = $"names-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(email);
+        await JoinListAsync(subscriberId, listId, "Zebedee", "Quennell");
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Single((await Sut(ctx).SearchAsync("Zebedee", 1, 20)).Rows);
+        Assert.Single((await Sut(ctx).SearchAsync("Quennell", 1, 20)).Rows);
+        Assert.Single((await Sut(ctx).SearchAsync("Zebedee Quennell", 1, 20)).Rows);
+    }
+
+    [Fact]
+    public async Task TwoRowsOnOneAddress_AreOnePerson()
+    {
+        var listId = await SeedListAsync();
+        var email = $"shared-{Guid.NewGuid():N}@school.test";
+        var signedIn = await SeedSubscriberAsync(email, signedIn: true);
+        var anonymous = await SeedSubscriberAsync(email);
+        await JoinListAsync(signedIn, listId);
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync(email, 1, 20);
+
+        var row = Assert.Single(page.Rows);
+        Assert.Equal(1, row.ListCount);
+    }
+
+    [Fact]
+    public async Task LikeWildcardsInTheTerm_AreLiteral()
+    {
+        var email = $"wild-{Guid.NewGuid():N}@example.test";
+        await SeedSubscriberAsync(email);
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync("%%", 1, 20);
+
+        Assert.DoesNotContain(page.Rows, r => r.Email == email);
+    }
+
+    [Fact]
+    public async Task Status_SuppressedAddress_ReportsReason()
+    {
+        var email = $"suppressed-{Guid.NewGuid():N}@example.test";
+        await SeedSubscriberAsync(email, suppressed: true, suppressionReason: "manual");
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync(email, 1, 20);
+
+        var row = Assert.Single(page.Rows);
+        Assert.Equal(SubscriberStatus.Suppressed, row.Status);
+        Assert.Equal("manual", row.SuppressionReason);
+    }
+
+    [Fact]
+    public async Task Status_NoConfirmedRow_IsUnconfirmed()
+    {
+        var email = $"unconfirmed-{Guid.NewGuid():N}@example.test";
+        await SeedSubscriberAsync(email, confirmed: false);
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync(email, 1, 20);
+
+        Assert.Equal(SubscriberStatus.Unconfirmed, Assert.Single(page.Rows).Status);
+    }
+
+    [Fact]
+    public async Task Person_ShowsEveryRowForTheAddress()
+    {
+        var email = $"person-{Guid.NewGuid():N}@school.test";
+        var first = await SeedSubscriberAsync(email, signedIn: true);
+        await SeedSubscriberAsync(email);
+        await using var ctx = fixture.CreateContext();
+
+        var person = await Sut(ctx).GetPersonAsync(first);
+
+        Assert.NotNull(person);
+        Assert.Equal(2, person!.Accounts.Count);
+    }
+
+    [Fact]
+    public async Task Person_ListsMembershipsWithNamesGiven()
+    {
+        var listId = await SeedListAsync();
+        var email = $"person-lists-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(email);
+        await JoinListAsync(subscriberId, listId, "Ottoline", "Vasquez-Hart");
+        await using var ctx = fixture.CreateContext();
+
+        var person = await Sut(ctx).GetPersonAsync(subscriberId);
+
+        var list = Assert.Single(person!.Lists);
+        Assert.Equal("Ottoline", list.FirstName);
+        Assert.Equal("Vasquez-Hart", list.LastName);
+    }
+
+    [Fact]
+    public async Task Person_UnknownId_IsNull()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).GetPersonAsync(Guid.NewGuid()));
+    }
+}

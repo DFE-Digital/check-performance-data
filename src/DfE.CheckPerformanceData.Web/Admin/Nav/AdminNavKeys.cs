@@ -86,7 +86,7 @@ public static class AdminNavKeys
 
     // ── Notifications & mailing lists ────────────────────────────────────────
     //
-    // Eleven grantable keys plus one container. The matrix is role x section with membership
+    // Thirteen grantable keys plus one container. The matrix is role x section with membership
     // as the only state — there is no access level and no per-user grant — so finer
     // granularity can only be expressed as more keys. Two shapes already in use here are
     // reused rather than invented: a class key ANDed with an action key (content-pages +
@@ -140,4 +140,13 @@ public static class AdminNavKeys
     /// arbitrary text to arbitrary addresses — a more capable relay than a template test, so it
     /// can be withheld without a deployment.</summary>
     public const string NotificationTestEmail = "notification-test-email";
+
+    /// <summary>Class gate on the subscriber search, the person page, and turning emails to an
+    /// address off or on. Its own key rather than reuse of MailingLists: a person page spans send
+    /// history and page follows, which is broader than list membership.</summary>
+    public const string Subscribers = "subscribers";
+
+    /// <summary>ANDed with Subscribers. Gates erasing a person's data, an irreversible act, so it
+    /// can be held separately from the ordinary search-and-view grant.</summary>
+    public const string SubscriberErase = "subscriber-erase";
 }

@@ -69,6 +69,13 @@ public sealed class PostgresRateLimiter : IRateLimiter
         string key, int limit, TimeSpan window, CancellationToken cancellationToken = default) =>
         (await AcquireAsync(key, limit, window, cancellationToken)).Allowed;
 
+    public async Task ForgetAsync(string key, CancellationToken cancellationToken = default)
+    {
+        var hashed = HashKey(key);
+        await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"DELETE FROM notification_rate_limits WHERE key = {hashed}", cancellationToken);
+    }
+
     // Npgsql maps "timestamp with time zone" back with Kind Utc already, but SqlQuery<T>'s raw
     // ADO.NET mapping does not carry that through — DateTime.SpecifyKind above is what actually
     // fixes it up; this record is just the shape RETURNING is projected into.

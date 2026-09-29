@@ -1,0 +1,25 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model SubscriberSuppressionActionViewModel
+@{
+    ViewData["Title"] = $"Stop emailing {Model.Email}?";
+}
+
+@section BackLink {
+    <a href="/admin/notifications/subscribers/@Model.Id" class="govuk-back-link">Back to subscriber</a>
+}
+
+<h1 class="govuk-heading-l">Stop emailing @Model.Email?</h1>
+
+<p class="govuk-body">
+    We will not send any emails to this address. That includes page updates and mailing list
+    confirmations. Their mailing lists and followed pages are kept, so you can turn emails back on
+    later.
+</p>
+
+<form method="post" action="/admin/notifications/subscribers/@Model.Id/turn-off">
+    @Html.AntiForgeryToken()
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit">Turn off emails</button>
+        <a class="govuk-link" href="/admin/notifications/subscribers/@Model.Id">Cancel</a>
+    </div>
+</form>

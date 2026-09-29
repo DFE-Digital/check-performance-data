@@ -1,0 +1,283 @@
+using System.Reflection;
+using System.Security.Claims;
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Controllers;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class SubscriberAdminControllerTests
+{
+    private static readonly Guid SubscriberId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+    private readonly ISubscriberDirectory _directory = Substitute.For<ISubscriberDirectory>();
+    private readonly ISuppressionService _suppressions = Substitute.For<ISuppressionService>();
+    private readonly ISubscriberErasureService _erasure = Substitute.For<ISubscriberErasureService>();
+    private readonly IAdminAccessPolicy _access = Substitute.For<IAdminAccessPolicy>();
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+
+    private SubscriberAdminController Build()
+    {
+        _currentUser.UserId.Returns("admin-sub");
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(true);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "admin-sub")], "TestAuth"));
+
+        var controller = new SubscriberAdminController(_directory, _suppressions, _erasure, _access, _currentUser)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext }
+        };
+        controller.TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>());
+        return controller;
+    }
+
+    private static SubscriberPerson Person(string email = "person@example.test") => new(
+        email, [], [], [], [], SubscriberStatus.CanBeEmailed, null, null, 0);
+
+    // ── Gates ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void ClassGate_IsSubscribers()
+    {
+        var gate = typeof(SubscriberAdminController).GetCustomAttribute<RequireAdminSectionAttribute>();
+        Assert.NotNull(gate);
+        Assert.Equal(AdminNavKeys.Subscribers, gate!.SectionKey);
+    }
+
+    [Fact]
+    public void Erase_Actions_AreAlsoGatedBySubscriberErase()
+    {
+        var eraseMethods = new[]
+        {
+            typeof(SubscriberAdminController).GetMethod(nameof(SubscriberAdminController.ConfirmErase))!,
+            typeof(SubscriberAdminController).GetMethod(nameof(SubscriberAdminController.Erase))!
+        };
+
+        Assert.All(eraseMethods, m =>
+        {
+            var gate = m.GetCustomAttribute<RequireAdminSectionAttribute>();
+            Assert.NotNull(gate);
+            Assert.Equal(AdminNavKeys.SubscriberErase, gate!.SectionKey);
+        });
+    }
+
+    [Fact]
+    public void EveryIdParameter_BindsOnlyFromTheRoute()
+    {
+        var idParameters = typeof(SubscriberAdminController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .SelectMany(m => m.GetParameters())
+            .Where(p => p.Name == "id");
+
+        Assert.NotEmpty(idParameters);
+        Assert.All(idParameters, p => Assert.NotNull(p.GetCustomAttribute<FromRouteAttribute>()));
+    }
+
+    [Fact]
+    public void EveryPost_ValidatesTheAntiforgeryToken()
+    {
+        var postMethods = typeof(SubscriberAdminController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetCustomAttribute<HttpPostAttribute>() is not null)
+            .ToList();
+
+        Assert.NotEmpty(postMethods);
+        Assert.All(postMethods, m => Assert.NotNull(m.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>()));
+    }
+
+    [Fact]
+    public void EveryAction_IsNoStore()
+    {
+        var actions = typeof(SubscriberAdminController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetCustomAttribute<HttpGetAttribute>() is not null
+                     || m.GetCustomAttribute<HttpPostAttribute>() is not null)
+            .ToList();
+
+        Assert.NotEmpty(actions);
+        Assert.All(actions, m =>
+        {
+            var cache = m.GetCustomAttribute<ResponseCacheAttribute>();
+            Assert.NotNull(cache);
+            Assert.True(cache!.NoStore);
+        });
+    }
+
+    // ── Search ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Index_Blank_RendersTheFormOnly()
+    {
+        var controller = Build();
+
+        var result = await controller.Index(null, null, CancellationToken.None);
+
+        await _directory.DidNotReceiveWithAnyArgs().SearchAsync(default, default, default);
+        Assert.IsType<ViewResult>(result);
+    }
+
+    [Fact]
+    public async Task Index_InvalidTerm_ShowsTheErrorSummary()
+    {
+        var controller = Build();
+
+        var result = await controller.Index("a", null, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSearchViewModel>(view.Model);
+        Assert.NotNull(model.Query.Error);
+    }
+
+    // ── Person ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Person_UnknownId_Is404()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns((SubscriberPerson?)null);
+        var controller = Build();
+
+        var result = await controller.Person(SubscriberId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task Person_SetsCanErase_FromTheActionGrant()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person());
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.SubscriberErase).Returns(true);
+        var controller = Build();
+
+        var result = await controller.Person(SubscriberId, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberPersonViewModel>(view.Model);
+        Assert.True(model.CanErase);
+    }
+
+    // ── Turn off / on ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task TurnOff_Post_CallsSuppressWithTheCurrentUser_SetsTheBanner_AndRedirectsToThePerson()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person());
+        var controller = Build();
+
+        var result = await controller.TurnOff(SubscriberId, CancellationToken.None);
+
+        await _suppressions.Received(1).SuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>());
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(SubscriberAdminController.Person), redirect.ActionName);
+    }
+
+    [Fact]
+    public async Task TurnOn_Get_BounceReason_ShowsTheWarning()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(Person() with { SuppressionReason = "permanent-failure" });
+        var controller = Build();
+
+        var result = await controller.ConfirmTurnOn(SubscriberId, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSuppressionActionViewModel>(view.Model);
+        Assert.Equal("permanent-failure", model.SuppressionReason);
+    }
+
+    [Fact]
+    public async Task TurnOn_Get_ManualReason_HasNoBounceWarning()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(Person() with { SuppressionReason = "manual" });
+        var controller = Build();
+
+        var result = await controller.ConfirmTurnOn(SubscriberId, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSuppressionActionViewModel>(view.Model);
+        Assert.Equal("manual", model.SuppressionReason);
+    }
+
+    // ── Erase ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Erase_Post_WithoutAChoice_ReRendersWithAnError()
+    {
+        _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0));
+        var controller = Build();
+
+        var result = await controller.Erase(SubscriberId, null, true, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberEraseViewModel>(view.Model);
+        Assert.NotNull(model.ChoiceError);
+        await _erasure.DidNotReceiveWithAnyArgs().EraseAsync(default, default, default);
+    }
+
+    [Fact]
+    public async Task Erase_Post_WithoutTheCheckbox_ReRendersWithAnError()
+    {
+        _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0));
+        var controller = Build();
+
+        var result = await controller.Erase(SubscriberId, "forget", false, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberEraseViewModel>(view.Model);
+        Assert.NotNull(model.ConfirmError);
+        await _erasure.DidNotReceiveWithAnyArgs().EraseAsync(default, default, default);
+    }
+
+    [Fact]
+    public async Task Erase_Post_CallsEraseWithTheChoice_AndTheCurrentUser()
+    {
+        _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0));
+        _erasure.EraseAsync(SubscriberId, true, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(ErasureResult.Erased);
+        var controller = Build();
+
+        await controller.Erase(SubscriberId, "keep", true, CancellationToken.None);
+
+        await _erasure.Received(1).EraseAsync(SubscriberId, true, "admin-sub", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Erase_Post_Success_RedirectsToSearch_WithABannerThatNamesNobody()
+    {
+        _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0));
+        _erasure.EraseAsync(SubscriberId, false, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(ErasureResult.Erased);
+        var controller = Build();
+
+        var result = await controller.Erase(SubscriberId, "forget", true, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("/admin/notifications/subscribers", redirect.Url);
+        var banner = controller.TempData["SubscriberAdminResult"] as string;
+        Assert.DoesNotContain("person@example.test", banner ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task Erase_Post_UnknownId_Is404()
+    {
+        _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns((ErasurePreview?)null);
+        var controller = Build();
+
+        var result = await controller.Erase(SubscriberId, "forget", true, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+}

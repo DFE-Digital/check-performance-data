@@ -110,6 +110,12 @@ public static class DependencyManager
         services.AddScoped<Application.Notifications.ISuppressionService,
             Notifications.SuppressionService>();
 
+        services.AddScoped<Application.Notifications.ISubscriberDirectory,
+            Notifications.SubscriberDirectory>();
+
+        services.AddScoped<Application.Notifications.ISubscriberErasureService,
+            Notifications.SubscriberErasureService>();
+
         services.AddScoped<Application.Notifications.Statistics.INotificationStatsService,
             Notifications.NotificationStatsService>();
 

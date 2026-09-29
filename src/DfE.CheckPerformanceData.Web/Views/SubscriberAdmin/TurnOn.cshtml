@@ -1,0 +1,32 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model SubscriberSuppressionActionViewModel
+@{
+    ViewData["Title"] = $"Turn emails back on for {Model.Email}?";
+    var isBounce = Model.SuppressionReason is "permanent-failure" or "repeated-temporary-failure";
+}
+
+@section BackLink {
+    <a href="/admin/notifications/subscribers/@Model.Id" class="govuk-back-link">Back to subscriber</a>
+}
+
+<h1 class="govuk-heading-l">Turn emails back on for @Model.Email?</h1>
+
+@if (isBounce)
+{
+    <div class="govuk-warning-text">
+        <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+        <strong class="govuk-warning-text__text">
+            <span class="govuk-visually-hidden">Warning</span>
+            GOV.UK Notify told us email to this address could not be delivered. Only turn emails
+            back on if you know the address works now.
+        </strong>
+    </div>
+}
+
+<form method="post" action="/admin/notifications/subscribers/@Model.Id/turn-on">
+    @Html.AntiForgeryToken()
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit">Turn emails back on</button>
+        <a class="govuk-link" href="/admin/notifications/subscribers/@Model.Id">Cancel</a>
+    </div>
+</form>

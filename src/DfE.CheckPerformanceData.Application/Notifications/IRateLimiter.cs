@@ -32,4 +32,10 @@ public interface IRateLimiter
     /// </summary>
     Task<bool> TryAcquireAsync(
         string key, int limit, TimeSpan window, CancellationToken cancellationToken = default);
+
+    /// <summary>Removes any counter held against <paramref name="key"/>. Used by erasure, so a
+    /// forgotten address starts with a clean signup allowance rather than inheriting whatever an
+    /// earlier attempt (by the same person, or someone else who once tried this address) left
+    /// behind.</summary>
+    Task ForgetAsync(string key, CancellationToken cancellationToken = default);
 }

@@ -389,6 +389,96 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
         Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
     }
 
+    // ── SuppressAsync (a manual turn-off) ─────────────────────────────────────
+
+    private async Task<Guid> SeedMailableAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, string? email = null)
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = email ?? $"{id:N}@school.test",
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    [Fact]
+    public async Task Suppress_Manual_SuppressesEveryRowOnTheAddress_OneAuditEachNoAddress()
+    {
+        var sharedEmail = $"manual-{Guid.NewGuid():N}@school.test";
+        await using var ctx = fixture.CreateContext();
+        var first = await SeedMailableAsync(ctx, sharedEmail);
+        var second = await SeedMailableAsync(ctx, sharedEmail);
+
+        var suppressed = await Sut(ctx).SuppressAsync(first, "admin-sub");
+
+        Assert.True(suppressed);
+        await using var verify = fixture.CreateContext();
+        var firstRow = await verify.Subscribers.SingleAsync(s => s.Id == first);
+        var secondRow = await verify.Subscribers.SingleAsync(s => s.Id == second);
+        Assert.Equal("manual", firstRow.SuppressionReason);
+        Assert.Equal("manual", secondRow.SuppressionReason);
+
+        var audits = await verify.AuditEntries
+            .Where(a => a.EntityType == "Subscriber" && a.Action == "Suppress"
+                && (a.EntityId == first.ToString() || a.EntityId == second.ToString()))
+            .ToListAsync();
+        Assert.Equal(2, audits.Count);
+        Assert.All(audits, a => Assert.DoesNotContain('@', a.NewValues ?? string.Empty));
+    }
+
+    [Fact]
+    public async Task Suppress_AlreadySuppressed_WritesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var id = await SeedSuppressedAsync(ctx, reason: "manual");
+        var auditsBefore = await ctx.AuditEntries.CountAsync(a => a.Action == "Suppress");
+
+        var result = await Sut(ctx).SuppressAsync(id, "admin-sub");
+
+        Assert.False(result);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(auditsBefore, await verify.AuditEntries.CountAsync(a => a.Action == "Suppress"));
+    }
+
+    [Fact]
+    public async Task ThenUnsuppress_RestoresMailing_AndKeepsSubscriptions()
+    {
+        await using var ctx = fixture.CreateContext();
+        var id = await SeedMailableAsync(ctx);
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = id, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        await Sut(ctx).SuppressAsync(id, "admin-sub");
+        await using var ctx2 = fixture.CreateContext();
+        await Sut(ctx2).UnsuppressAsync(id, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == id)).SuppressedAtUtc);
+        Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == id));
+    }
+
+    [Fact]
+    public async Task CountManual_IsAddressLevel()
+    {
+        var sharedEmail = $"manual-count-{Guid.NewGuid():N}@school.test";
+        await using var ctx = fixture.CreateContext();
+        var first = await SeedMailableAsync(ctx, sharedEmail);
+        await SeedMailableAsync(ctx, sharedEmail);
+
+        var before = await Sut(ctx).CountManualAsync();
+        await Sut(ctx).SuppressAsync(first, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(before + 1, await Sut(verify).CountManualAsync());
+    }
+
     private sealed class RecordingClient : INotifyDeliveryStatusClient
     {
         public readonly Dictionary<string, List<NotifyMessageStatus>> Statuses = new();

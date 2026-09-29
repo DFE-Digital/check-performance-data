@@ -1,0 +1,164 @@
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DfE.CheckPerformanceData.Web.Controllers;
+
+// Finding a subscriber by address or name, seeing everything the service holds about one, and the
+// two acts that follow: turning their emails off or on, and erasing their data on request. The
+// class key (Subscribers) gates search and view; the action key (SubscriberErase), ANDed on top of
+// it, gates only the erase confirmation and its POST.
+[RequireAdminSection(AdminNavKeys.Subscribers)]
+public sealed class SubscriberAdminController(
+    ISubscriberDirectory directory,
+    ISuppressionService suppressions,
+    ISubscriberErasureService erasure,
+    IAdminAccessPolicy access,
+    ICurrentUserService currentUser) : Controller
+{
+    private const int PageSize = 20;
+    private const string ResultBannerKey = "SubscriberAdminResult";
+
+    [HttpGet("/admin/notifications/subscribers")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Index(
+        [FromQuery(Name = "q")] string? q, [FromQuery] string? page, CancellationToken cancellationToken)
+    {
+        var query = SubscriberSearchQuery.Parse(q, page);
+
+        if (!query.HasSearch)
+        {
+            return View(new SubscriberSearchViewModel { Query = query, PageSize = PageSize });
+        }
+
+        var results = await directory.SearchAsync(query.Term, query.Page, PageSize, cancellationToken);
+
+        return View(new SubscriberSearchViewModel
+        {
+            Query = query, Rows = results.Rows, Total = results.Total, Page = query.Page, PageSize = PageSize
+        });
+    }
+
+    [HttpGet("/admin/notifications/subscribers/{id:guid}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Person([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var person = await directory.GetPersonAsync(id, cancellationToken);
+        if (person is null) return NotFound();
+
+        var canErase = await access.CanAccessAsync(User, AdminNavKeys.SubscriberErase);
+        var canSeeLists = await access.CanAccessAsync(User, AdminNavKeys.MailingLists);
+        var canSeeSends = await access.CanAccessAsync(User, AdminNavKeys.NotificationSends);
+
+        return View(new SubscriberPersonViewModel
+        {
+            Id = id, Person = person, CanErase = canErase, CanSeeLists = canSeeLists,
+            CanSeeSends = canSeeSends, CanSeePages = true
+        });
+    }
+
+    [HttpGet("/admin/notifications/subscribers/{id:guid}/turn-off")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ConfirmTurnOff([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var person = await directory.GetPersonAsync(id, cancellationToken);
+        if (person is null) return NotFound();
+
+        return View("TurnOff", new SubscriberSuppressionActionViewModel { Id = id, Email = person.Email });
+    }
+
+    [HttpPost("/admin/notifications/subscribers/{id:guid}/turn-off")]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> TurnOff([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var person = await directory.GetPersonAsync(id, cancellationToken);
+        if (person is null) return NotFound();
+
+        await suppressions.SuppressAsync(id, currentUser.UserId, cancellationToken);
+
+        TempData[ResultBannerKey] = "Emails to this address have been turned off";
+        return RedirectToAction(nameof(Person), new { id });
+    }
+
+    [HttpGet("/admin/notifications/subscribers/{id:guid}/turn-on")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ConfirmTurnOn([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var person = await directory.GetPersonAsync(id, cancellationToken);
+        if (person is null) return NotFound();
+
+        return View("TurnOn", new SubscriberSuppressionActionViewModel
+        {
+            Id = id, Email = person.Email, SuppressionReason = person.SuppressionReason
+        });
+    }
+
+    [HttpPost("/admin/notifications/subscribers/{id:guid}/turn-on")]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> TurnOn([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var lifted = await suppressions.UnsuppressAsync(id, currentUser.UserId, cancellationToken);
+        if (!lifted)
+        {
+            var stillThere = await directory.GetPersonAsync(id, cancellationToken);
+            if (stillThere is null) return NotFound();
+        }
+
+        TempData[ResultBannerKey] = "Emails to this address have been turned back on";
+        return RedirectToAction(nameof(Person), new { id });
+    }
+
+    [HttpGet("/admin/notifications/subscribers/{id:guid}/erase")]
+    [RequireAdminSection(AdminNavKeys.SubscriberErase)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ConfirmErase([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var preview = await erasure.PreviewAsync(id, cancellationToken);
+        if (preview is null) return NotFound();
+
+        return View("Erase", new SubscriberEraseViewModel
+        {
+            Id = id, Email = preview.Email, AccountCount = preview.AccountCount,
+            ListCount = preview.ListCount, PageCount = preview.PageCount,
+            SentEmailCount = preview.SentEmailCount
+        });
+    }
+
+    [HttpPost("/admin/notifications/subscribers/{id:guid}/erase")]
+    [RequireAdminSection(AdminNavKeys.SubscriberErase)]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Erase(
+        [FromRoute] Guid id, [FromForm] string? choice, [FromForm] bool confirmed,
+        CancellationToken cancellationToken)
+    {
+        var preview = await erasure.PreviewAsync(id, cancellationToken);
+        if (preview is null) return NotFound();
+
+        var choiceError = choice is "forget" or "keep" ? null : "Select what should happen to the email address";
+        var confirmError = confirmed ? null : "Confirm that you understand this cannot be undone";
+
+        if (choiceError is not null || confirmError is not null)
+        {
+            return View("Erase", new SubscriberEraseViewModel
+            {
+                Id = id, Email = preview.Email, AccountCount = preview.AccountCount,
+                ListCount = preview.ListCount, PageCount = preview.PageCount,
+                SentEmailCount = preview.SentEmailCount, Choice = choice, Confirmed = confirmed,
+                ChoiceError = choiceError, ConfirmError = confirmError
+            });
+        }
+
+        var result = await erasure.EraseAsync(id, choice == "keep", currentUser.UserId, cancellationToken);
+        if (result == ErasureResult.NotFound) return NotFound();
+
+        TempData[ResultBannerKey] = "Data for that person has been erased";
+        return Redirect("/admin/notifications/subscribers");
+    }
+}

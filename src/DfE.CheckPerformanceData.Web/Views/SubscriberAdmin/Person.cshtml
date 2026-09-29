@@ -1,0 +1,239 @@
+@using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model SubscriberPersonViewModel
+@{
+    ViewData["Title"] = Model.Person.Email;
+    var flash = TempData["SubscriberAdminResult"] as string;
+    var isSuppressed = Model.Person.Status == SubscriberStatus.Suppressed;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/subscribers" class="govuk-back-link">Back to search</a>
+}
+
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="subscriber-flash-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="subscriber-flash-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@flash</p>
+            </div>
+        </div>
+    }
+}
+
+<span class="govuk-caption-l">Subscriber</span>
+<h1 class="govuk-heading-l">@Model.Person.Email</h1>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Status</dt>
+        <dd class="govuk-summary-list__value">
+            @switch (Model.Person.Status)
+            {
+                case SubscriberStatus.CanBeEmailed:
+                    <strong class="govuk-tag govuk-tag--green">Can be emailed</strong>
+                    break;
+                case SubscriberStatus.Unconfirmed:
+                    <strong class="govuk-tag govuk-tag--yellow">Not confirmed</strong>
+                    break;
+                default:
+                    <strong class="govuk-tag govuk-tag--red">
+                        @(Model.Person.SuppressionReason == "manual" ? "Emails turned off" : "Emails stopped")
+                    </strong>
+                    break;
+            }
+        </dd>
+    </div>
+    @if (isSuppressed)
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">
+                @(Model.Person.SuppressionReason == "manual" ? "Emails turned off on" : "Emails stopped on")
+            </dt>
+            <dd class="govuk-summary-list__value">@Model.Person.SuppressedAtUtc?.ToString("d MMMM yyyy")</dd>
+        </div>
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Reason</dt>
+            <dd class="govuk-summary-list__value">
+                @(Model.Person.SuppressionReason switch
+                {
+                    "manual" => "Turned off by an administrator",
+                    "permanent-failure" => "Address stopped working",
+                    "repeated-temporary-failure" => "Repeated delivery failures",
+                    _ => Model.Person.SuppressionReason
+                })
+            </dd>
+        </div>
+    }
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Links in emails that still work</dt>
+        <dd class="govuk-summary-list__value">@Model.Person.LiveTokenCount</dd>
+    </div>
+</dl>
+
+<h2 class="govuk-heading-m">Accounts and sign-ups</h2>
+@foreach (var account in Model.Person.Accounts)
+{
+    <div class="govuk-summary-card">
+        <div class="govuk-summary-card__title-wrapper">
+            <h3 class="govuk-summary-card__title">
+                @(account.Blocked ? "Kept so it is never emailed"
+                    : account.SignedIn ? "DfE Sign-in account" : "Signed up without signing in")
+            </h3>
+        </div>
+        <div class="govuk-summary-card__content">
+            <dl class="govuk-summary-list">
+                @if (!string.IsNullOrEmpty(account.DisplayName))
+                {
+                    <div class="govuk-summary-list__row">
+                        <dt class="govuk-summary-list__key">Name on DfE Sign-in</dt>
+                        <dd class="govuk-summary-list__value">@account.DisplayName</dd>
+                    </div>
+                }
+                @if (!string.IsNullOrEmpty(account.OrganisationName))
+                {
+                    <div class="govuk-summary-list__row">
+                        <dt class="govuk-summary-list__key">Organisation</dt>
+                        <dd class="govuk-summary-list__value">@account.OrganisationName</dd>
+                    </div>
+                }
+                <div class="govuk-summary-list__row">
+                    <dt class="govuk-summary-list__key">Signed up on</dt>
+                    <dd class="govuk-summary-list__value">@account.CreatedAtUtc.ToString("d MMMM yyyy")</dd>
+                </div>
+                <div class="govuk-summary-list__row">
+                    <dt class="govuk-summary-list__key">Confirmed on</dt>
+                    <dd class="govuk-summary-list__value">
+                        @(account.ConfirmedAtUtc?.ToString("d MMMM yyyy") ?? "Not confirmed")
+                    </dd>
+                </div>
+                @if (account.LastSeenAtUtc is not null)
+                {
+                    <div class="govuk-summary-list__row">
+                        <dt class="govuk-summary-list__key">Last signed in</dt>
+                        <dd class="govuk-summary-list__value">@account.LastSeenAtUtc?.ToString("d MMMM yyyy")</dd>
+                    </div>
+                }
+            </dl>
+        </div>
+    </div>
+}
+
+<h2 class="govuk-heading-m">Mailing lists</h2>
+@if (Model.Person.Lists.Count == 0)
+{
+    <p class="govuk-body">Not a member of any mailing list.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-visually-hidden">Mailing lists</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">List</th>
+                <th scope="col" class="govuk-table__header">Name given</th>
+                <th scope="col" class="govuk-table__header">Joined</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var list in Model.Person.Lists)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">@list.ListName</td>
+                    <td class="govuk-table__cell">
+                        @(string.IsNullOrEmpty($"{list.FirstName} {list.LastName}".Trim())
+                            ? "Not given" : $"{list.FirstName} {list.LastName}".Trim())
+                    </td>
+                    <td class="govuk-table__cell">@list.JoinedAtUtc.ToString("d MMMM yyyy")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h2 class="govuk-heading-m">Pages followed</h2>
+@if (Model.Person.Pages.Count == 0)
+{
+    <p class="govuk-body">Not following any pages.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-visually-hidden">Pages followed</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Page</th>
+                <th scope="col" class="govuk-table__header">Following since</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var followedPage in Model.Person.Pages)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        @followedPage.PageTitle @(followedPage.PageDeleted ? "(deleted page)" : "")
+                    </td>
+                    <td class="govuk-table__cell">@followedPage.FollowedSinceUtc.ToString("d MMMM yyyy")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h2 class="govuk-heading-m">Recent emails</h2>
+<p class="govuk-hint">The last 20 emails sent to this address.</p>
+@if (Model.Person.RecentEmails.Count == 0)
+{
+    <p class="govuk-body">No emails sent yet.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-visually-hidden">Recent emails</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Sent</th>
+                <th scope="col" class="govuk-table__header">Email</th>
+                <th scope="col" class="govuk-table__header">Result</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var email in Model.Person.RecentEmails)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        @(email.SentAtUtc?.ToString("d MMMM yyyy HH:mm") ?? "Not yet sent")
+                    </td>
+                    <td class="govuk-table__cell">@email.Subject</td>
+                    <td class="govuk-table__cell">
+                        @(email.Outcome?.ToString() ?? email.Status)
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h2 class="govuk-heading-m">What you can do</h2>
+<div class="govuk-button-group">
+    @if (isSuppressed)
+    {
+        <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
+           href="/admin/notifications/subscribers/@Model.Id/turn-on">Turn emails back on</a>
+    }
+    else
+    {
+        <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
+           href="/admin/notifications/subscribers/@Model.Id/turn-off">Turn off emails</a>
+    }
+    @if (Model.CanErase)
+    {
+        <a class="govuk-button govuk-button--warning" data-module="govuk-button"
+           href="/admin/notifications/subscribers/@Model.Id/erase">Erase this person's data</a>
+    }
+</div>

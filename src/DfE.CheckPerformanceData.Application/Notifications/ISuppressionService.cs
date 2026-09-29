@@ -30,4 +30,15 @@ public interface ISuppressionService
     /// subscriber is unknown or was not suppressed — nothing is written or audited either way.
     /// </summary>
     Task<bool> UnsuppressAsync(Guid subscriberId, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// An administrator turning emails to this address off — every subscriber row sharing it,
+    /// suppressed with reason "manual" and one audit row each carrying no address. False when the
+    /// subscriber is unknown or the address is already suppressed for any reason.
+    /// </summary>
+    Task<bool> SuppressAsync(Guid subscriberId, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Distinct addresses currently suppressed for reason "manual" — the count shown as a
+    /// hint on the suppressed-addresses tile.</summary>
+    Task<int> CountManualAsync(CancellationToken cancellationToken = default);
 }

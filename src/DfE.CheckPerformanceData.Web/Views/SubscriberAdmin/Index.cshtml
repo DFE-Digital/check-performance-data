@@ -1,0 +1,113 @@
+@using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model SubscriberSearchViewModel
+@{
+    ViewData["Title"] = "Find a subscriber";
+    var hasError = Model.Query.Error is not null;
+}
+
+@section BackLink {
+    <a href="/admin" class="govuk-back-link">Back to administration</a>
+}
+
+@if (hasError)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    <li><a href="#q">@Model.Query.Error</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">Notifications</span>
+<h1 class="govuk-heading-l">Find a subscriber</h1>
+
+<form method="get" action="/admin/notifications/subscribers">
+    <div class="govuk-form-group @(hasError ? "govuk-form-group--error" : "")">
+        <label class="govuk-label" for="q">Email address or name</label>
+        <div id="q-hint" class="govuk-hint">
+            Enter at least 2 characters. You can search for part of an address or a name.
+        </div>
+        @if (hasError)
+        {
+            <p class="govuk-error-message" id="q-error">
+                <span class="govuk-visually-hidden">Error:</span> @Model.Query.Error
+            </p>
+        }
+        <input class="govuk-input govuk-!-width-two-thirds @(hasError ? "govuk-input--error" : "")" id="q" name="q"
+               value="@Model.Query.Term" aria-describedby="q-hint@(hasError ? " q-error" : "")" />
+    </div>
+    <button class="govuk-button" data-module="govuk-button" type="submit">Search</button>
+</form>
+
+@if (Model.Query.HasSearch)
+{
+    if (Model.Total == 0)
+    {
+        <p class="govuk-body">No one matches your search. Check the spelling, or search for part of the address.</p>
+    }
+    else
+    {
+        <h2 class="govuk-heading-m">@(Model.Total == 1 ? "1 person found" : $"{Model.Total} people found")</h2>
+        <table class="govuk-table">
+            <caption class="govuk-table__caption govuk-visually-hidden">Subscribers matching your search</caption>
+            <thead class="govuk-table__head">
+                <tr class="govuk-table__row">
+                    <th scope="col" class="govuk-table__header">Email address</th>
+                    <th scope="col" class="govuk-table__header">Name</th>
+                    <th scope="col" class="govuk-table__header govuk-table__header--numeric">Mailing lists</th>
+                    <th scope="col" class="govuk-table__header govuk-table__header--numeric">Pages followed</th>
+                    <th scope="col" class="govuk-table__header">Status</th>
+                </tr>
+            </thead>
+            <tbody class="govuk-table__body">
+                @foreach (var row in Model.Rows)
+                {
+                    <tr class="govuk-table__row">
+                        <td class="govuk-table__cell">
+                            <a class="govuk-link" href="/admin/notifications/subscribers/@row.FirstId">@row.Email</a>
+                        </td>
+                        <td class="govuk-table__cell">
+                            @if (row.Names.Count > 0)
+                            {
+                                @string.Join(", ", row.Names)
+                            }
+                            else
+                            {
+                                <span class="govuk-hint">Not given</span>
+                            }
+                        </td>
+                        <td class="govuk-table__cell govuk-table__cell--numeric">@row.ListCount</td>
+                        <td class="govuk-table__cell govuk-table__cell--numeric">@row.PageCount</td>
+                        <td class="govuk-table__cell">
+                            @switch (row.Status)
+                            {
+                                case SubscriberStatus.CanBeEmailed:
+                                    <strong class="govuk-tag govuk-tag--green">Can be emailed</strong>
+                                    break;
+                                case SubscriberStatus.Unconfirmed:
+                                    <strong class="govuk-tag govuk-tag--yellow">Not confirmed</strong>
+                                    break;
+                                default:
+                                    if (row.SuppressionReason == "manual")
+                                    {
+                                        <strong class="govuk-tag govuk-tag--grey">Emails turned off</strong>
+                                    }
+                                    else
+                                    {
+                                        <strong class="govuk-tag govuk-tag--red">Emails stopped – address not working</strong>
+                                    }
+                                    break;
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}

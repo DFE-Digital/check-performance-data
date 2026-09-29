@@ -410,12 +410,18 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         await ctx.SaveChangesAsync();
         client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, now)];
 
+        // The shared audit table is append-only and never truncated between tests, so the
+        // assertion below is a before/after delta rather than a blanket "no Suppress row exists" —
+        // other tests in the same run legitimately write Suppress rows of their own.
+        var suppressAuditsBefore = await ctx.AuditEntries.CountAsync(a => a.Action == "Suppress");
+
         await Sut(ctx, client).ReconcileDueAsync(now);
 
         await using var verify = fixture.CreateContext();
         var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
         Assert.Equal(NotifyDeliveryStatus.PermanentFailure, recipient.DeliveryStatus);
-        Assert.False(await verify.AuditEntries.AnyAsync(a => a.Action == "Suppress"));
+        var suppressAuditsAfter = await verify.AuditEntries.CountAsync(a => a.Action == "Suppress");
+        Assert.Equal(suppressAuditsBefore, suppressAuditsAfter);
     }
 
     [Fact]

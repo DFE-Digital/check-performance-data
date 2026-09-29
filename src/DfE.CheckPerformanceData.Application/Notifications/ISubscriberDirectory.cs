@@ -1,0 +1,76 @@
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>Search readiness of an address, for the results table's status tag.</summary>
+public enum SubscriberStatus
+{
+    CanBeEmailed,
+    Unconfirmed,
+    Suppressed
+}
+
+/// <summary>One address found by a search — every subscriber row sharing it, collapsed into one
+/// line. <see cref="FirstId"/> is the lowest id sharing the address, used to link to the person
+/// page (any row with that address routes to the same read).</summary>
+public sealed record SubscriberSearchRow(
+    Guid FirstId,
+    string Email,
+    IReadOnlyList<string> Names,
+    int ListCount,
+    int PageCount,
+    SubscriberStatus Status,
+    string? SuppressionReason);
+
+public sealed record SubscriberSearchPage(IReadOnlyList<SubscriberSearchRow> Rows, int Total);
+
+/// <summary>One subscriber row on the person page — a DfE Sign-in account, an anonymous sign-up,
+/// or a bare row kept only to block re-subscription.</summary>
+public sealed record SubscriberAccountRow(
+    Guid Id,
+    bool SignedIn,
+    bool Blocked,
+    DateTime? ConfirmedAtUtc,
+    DateTime CreatedAtUtc,
+    DateTime? LastSeenAtUtc,
+    string? DisplayName,
+    string? OrganisationName,
+    string? Ukprn,
+    string? OrganisationUrn,
+    string? OrganisationLaestab,
+    string? OrganisationTypeId);
+
+public sealed record SubscriberListRow(string ListName, string? FirstName, string? LastName, DateTime JoinedAtUtc);
+
+public sealed record SubscriberPageRow(string PageTitle, Guid PageId, DateTime FollowedSinceUtc, bool PageDeleted);
+
+public sealed record SubscriberRecentEmailRow(
+    DateTime? SentAtUtc, string Subject, DeliveryOutcome? Outcome, string Status);
+
+/// <summary>Everything the person page shows about one address, gathered across every subscriber
+/// row that shares it.</summary>
+public sealed record SubscriberPerson(
+    string Email,
+    IReadOnlyList<SubscriberAccountRow> Accounts,
+    IReadOnlyList<SubscriberListRow> Lists,
+    IReadOnlyList<SubscriberPageRow> Pages,
+    IReadOnlyList<SubscriberRecentEmailRow> RecentEmails,
+    SubscriberStatus Status,
+    string? SuppressionReason,
+    DateTime? SuppressedAtUtc,
+    int LiveTokenCount);
+
+/// <summary>Search across every subscriber, and read everything held about one address. Search
+/// terms and results are not audited — see the module's audit design — only the acts of turning
+/// emails off or on and erasing are.</summary>
+public interface ISubscriberDirectory
+{
+    /// <summary>A blank or too-short term returns an empty page rather than an error — the search
+    /// box's own validation handles the message.</summary>
+    Task<SubscriberSearchPage> SearchAsync(
+        string? term, int page, int pageSize, CancellationToken cancellationToken = default);
+
+    /// <summary>Reads every row sharing the address that <paramref name="id"/> belongs to. Null
+    /// when the id does not exist.</summary>
+    Task<SubscriberPerson?> GetPersonAsync(Guid id, CancellationToken cancellationToken = default);
+}

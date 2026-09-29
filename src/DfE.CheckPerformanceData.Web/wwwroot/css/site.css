@@ -63,16 +63,12 @@
   contain: layout;
 }
 
-/* contain: layout on the pane above is not enough on its own once the page is reached by
-   navigating between two other pages first, rather than loading it directly: measured live,
-   .admin-main's own scrollWidth still picked up the wide table's full width in that case,
-   even though the pane's own box (and everything the reader can actually see) stayed within
-   the viewport throughout. Clipping .admin-main itself removes the only place that width had
-   left to leak through. Scoped with :has() to the pages that opt into the contained pane, so
-   admin-wide pages that render something else here (the Pipeline dashboard, Debug pipeline)
-   are unaffected. */
-.admin-main:has(.moj-scrollable-pane--contained) {
-  overflow-x: hidden;
+/* A send subject, page title or template name is free text someone else wrote, with no length
+   limit and no guarantee it contains a place to break — an unbroken token (a long URL, say) must
+   still be fully reachable at narrow widths rather than being cut off at the edge of the
+   viewport. */
+.notification-send-wrap-text {
+  overflow-wrap: anywhere;
 }
 
 .dfe-card-container{

@@ -39,7 +39,7 @@
 }
 
 <span class="govuk-caption-l">Send history</span>
-<h1 class="govuk-heading-l">@send.Subject</h1>
+<h1 class="govuk-heading-l notification-send-wrap-text">@send.Subject</h1>
 <strong class="govuk-tag @NotificationSendProgresses.TagModifier(send.Progress) govuk-!-margin-bottom-4">
     @NotificationSendProgresses.Label(send.Progress)
 </strong>
@@ -65,7 +65,7 @@
     </div>
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Page</dt>
-        <dd class="govuk-summary-list__value">
+        <dd class="govuk-summary-list__value notification-send-wrap-text">
             @if (send.PageDeleted)
             {
                 <text>@(send.PageTitle ?? "Page no longer exists") <strong class="govuk-tag govuk-tag--grey">Deleted</strong></text>
@@ -86,7 +86,7 @@
     </div>
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Email template</dt>
-        <dd class="govuk-summary-list__value">
+        <dd class="govuk-summary-list__value notification-send-wrap-text">
             @if (send.TemplateName is not null)
             {
                 if (Model.CanOpenTemplates && send.TemplateId is not null)

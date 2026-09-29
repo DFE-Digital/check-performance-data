@@ -41,6 +41,10 @@ public static class NotificationSendSeedHelper
     /// <summary>
     /// Inserts one confirmed, signed-in subscriber and a send with one <c>Sent</c> recipient row
     /// addressed to them. Returns the send id, so a caller can navigate straight to its drill-in.
+    /// The subject is <paramref name="subjectPrefix"/> followed by the send id with its dashes
+    /// stripped — a deliberate long, unbroken token (a stand-in for a URL an editor might paste
+    /// into a subject line), so a viewport test using this subject exercises text wrapping rather
+    /// than only the ordinary, space-separated case.
     /// </summary>
     public static async Task<Guid> SeedSentSendAsync(NpgsqlConnection conn, string subjectPrefix)
     {

@@ -33,6 +33,48 @@ public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixtu
     private async Task<int> ViewportWidthAsync() =>
         await Page.EvaluateAsync<int>("document.documentElement.clientWidth");
 
+    // document.documentElement.scrollWidth (checked above) is blind to an element that an
+    // ancestor clips — an ancestor with overflow-x: hidden, say — even though that element's own
+    // box still runs past the viewport and the reader still can't reach the rest of it. Walking
+    // every element's own bounding rect catches an element that is genuinely positioned or sized
+    // wider than the viewport, regardless of what any ancestor does. Elements inside a pane that
+    // is deliberately scrollable sideways (the wide tables) are excluded — that is the one place
+    // content is allowed to run wider than the viewport, because the pane itself gives a way to
+    // reach it.
+    //
+    // Neither of those catches an unbroken run of text (a long token with no space to wrap at)
+    // overflowing its own block: with the default overflow: visible, a block keeps its laid-out
+    // width and the extra text simply paints outside it, so the block's own bounding rect never
+    // grows and no ancestor's scrollWidth needs to either — the overflow is real, but invisible to
+    // both of the checks above. Only that block's own scrollWidth exceeding its clientWidth shows
+    // it, which is why the free-text elements a send's own subject, page title or template name
+    // can land in (the drill-in heading, a summary-list value, a table cell) get their own check
+    // in addition, rather than a body-wide one that would also flag ordinary sub-pixel rounding on
+    // completely unrelated elements (a button, a skip link) with no real bug behind it.
+    private async Task<string[]> ElementsExtendingPastTheViewportAsync() =>
+        await Page.EvaluateAsync<string[]>("""
+            (() => {
+                const clientWidth = document.documentElement.clientWidth;
+                const found = [];
+                document.querySelectorAll('body *').forEach(el => {
+                    if (el.closest('.moj-scrollable-pane') || el.closest('.sa-table-scroll')) return;
+                    const rect = el.getBoundingClientRect();
+                    if (rect.width > 0 && rect.right > clientWidth + 1) {
+                        found.push(el.tagName + '.' + (el.className || '') + ' (bounding rect past viewport)');
+                    }
+                });
+                document.querySelectorAll(
+                    'h1, .govuk-summary-list__value, .govuk-table__cell'
+                ).forEach(el => {
+                    if (el.closest('.moj-scrollable-pane') || el.closest('.sa-table-scroll')) return;
+                    if (el.scrollWidth > el.clientWidth + 2) {
+                        found.push(el.tagName + '.' + (el.className || '') + ' (own text overflows its box)');
+                    }
+                });
+                return found;
+            })()
+            """);
+
     [SkippableFact]
     public async Task StatsAndSendHistoryPages_HaveNoPageLevelHorizontalScroll_At375px_WithDataPresent()
     {
@@ -62,6 +104,11 @@ public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixtu
                 Assert.True(
                     scrollWidth <= viewportWidth,
                     $"{path}: page scrollWidth {scrollWidth} exceeds the {viewportWidth}px viewport.");
+
+                var overflowing = await ElementsExtendingPastTheViewportAsync();
+                Assert.True(
+                    overflowing.Length == 0,
+                    $"{path}: element(s) extend past the {viewportWidth}px viewport: {string.Join(", ", overflowing)}");
             }
         }
         finally

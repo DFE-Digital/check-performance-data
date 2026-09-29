@@ -1,0 +1,79 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+// Two 480-VERIFICATION-REPORT L11 fixes had no render test proving them, only a description in a
+// commit message: a deleted page keeps its title next to the "Deleted" tag on the send-history
+// index (rather than dropping it), and the recipients filter on the drill-in is one form group,
+// not one nested inside another.
+public sealed class NotificationSendHistoryRenderTests
+{
+    private const string IndexPath = "/Views/NotificationSends/Index.cshtml";
+    private const string DetailPath = "/Views/NotificationSends/Detail.cshtml";
+
+    private static NotificationSendSummary Summary(
+        bool pageDeleted = false, string? pageTitle = null, Guid? pageNodeId = null) => new()
+    {
+        Id = Guid.NewGuid(), QueuedAtUtc = DateTime.UtcNow, Subject = "Test subject", Kind = "PageChanged",
+        PageNodeId = pageNodeId, PageTitle = pageTitle, PageDeleted = pageDeleted, RecipientCount = 1,
+        Counts = new NotificationSendCounts(0, 0, 1, 0, 0, 0, new DeliveryBreakdown(1, 0, 0))
+    };
+
+    [Fact]
+    public async Task Index_ForADeletedPage_KeepsTheTitleAlongsideTheDeletedTag()
+    {
+        var summary = Summary(pageDeleted: true, pageTitle: "A page that was later deleted");
+        var model = new NotificationSendsIndexViewModel
+        {
+            Page = new NotificationSendPage([summary], 1),
+            CurrentPage = 1, TotalPages = 1, CanOpenPages = false, CanOpenTemplates = false
+        };
+
+        var html = await RazorPartialRenderer.RenderAsync(IndexPath, model);
+
+        Assert.Contains("A page that was later deleted", html);
+        Assert.Contains("Deleted</strong>", html);
+    }
+
+    [Fact]
+    public async Task Index_MapsThePageChangedKindToItsGdsLabel()
+    {
+        var model = new NotificationSendsIndexViewModel
+        {
+            Page = new NotificationSendPage([Summary()], 1),
+            CurrentPage = 1, TotalPages = 1, CanOpenPages = false, CanOpenTemplates = false
+        };
+
+        var html = await RazorPartialRenderer.RenderAsync(IndexPath, model);
+
+        Assert.Contains("Page changed", html);
+        Assert.DoesNotContain(">PageChanged<", html);
+    }
+
+    [Fact]
+    public async Task Detail_TheRecipientsFilterForm_IsNotANestedFormGroup()
+    {
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = Summary(),
+            Recipients = new NotificationRecipientPage([], 0),
+            Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 1, PageSize = 50,
+            CanStop = false, CanOpenPages = false, CanOpenTemplates = false,
+            CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RazorPartialRenderer.RenderAsync(DetailPath, model);
+
+        var formStart = html.IndexOf("<form method=\"get\"", StringComparison.Ordinal);
+        var formEnd = html.IndexOf("</form>", formStart, StringComparison.Ordinal);
+        Assert.True(formStart >= 0 && formEnd > formStart, "Expected to find the recipients filter form.");
+        var formBody = html[formStart..formEnd];
+
+        var formGroupCount = System.Text.RegularExpressions.Regex.Matches(formBody, "govuk-form-group").Count;
+        Assert.Equal(1, formGroupCount);
+    }
+}

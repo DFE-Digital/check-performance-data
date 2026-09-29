@@ -132,6 +132,43 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
     }
 
     [Fact]
+    public async Task Progress_AgreesWithTheStatsPagesOwnDerivation_ForTheSameSend()
+    {
+        // The send history and the stats page's recent-sends row each compute their own Waiting,
+        // InFlight and Processed counts from independent queries before handing them to the same
+        // NotificationSendProgresses.Derive — nothing stops the two counting paths drifting apart
+        // for a status or SkipReason one of them starts (or stops) treating specially. This proves
+        // they still agree for one send carrying every state Derive's inputs distinguish.
+        var baseline = DateTime.UtcNow.AddYears(5);
+        var sendId = await SeedSendAsync(baseline, "Cross-screen agreement", [
+            new SeededRow("Pending"), new SeededRow("Pending"),
+            new SeededRow("Sending"),
+            new SeededRow("Sent"), new SeededRow("Sent"), new SeededRow("Sent"),
+            new SeededRow("Failed"),
+            new SeededRow("Skipped"), new SeededRow("Skipped"),
+            new SeededRow("Skipped", SkipReason: "DuplicateAddress")
+        ]);
+
+        await using var ctx = fixture.CreateContext();
+        var summary = await Sut(ctx).GetAsync(sendId);
+        Assert.NotNull(summary);
+
+        var statsRows = await new NotificationStatsService(ctx).GetRecentSendsAsync(
+            NotificationStatsWindow.Resolve("90d", null, null, baseline.AddDays(1)), limit: 50);
+        var statsRow = Assert.Single(statsRows, r => r.SendId == sendId);
+
+        var statsProgress = NotificationSendProgresses.Derive(
+            statsRow.Cancelled ? DateTime.UtcNow : null, statsRow.Pending, statsRow.InFlight,
+            statsRow.Delivery.Attempted + statsRow.Skipped);
+
+        Assert.Equal(NotificationSendProgress.Sending, summary!.Progress);
+        Assert.Equal(summary.Progress, statsProgress);
+        Assert.Equal(summary.Counts.Waiting, statsRow.Pending);
+        Assert.Equal(summary.Counts.InFlight, statsRow.InFlight);
+        Assert.Equal(summary.Counts.Processed, statsRow.Delivery.Attempted + statsRow.Skipped);
+    }
+
+    [Fact]
     public async Task List_ProcessedExcludesDuplicateAddressRows()
     {
         // A duplicate-address row is recorded so the audit shows the address was seen, but it was

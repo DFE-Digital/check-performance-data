@@ -76,12 +76,13 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
         Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),
             "Playwright browser test Linux-only");
 
+        string? templateId = null;
         try
         {
             var adminCookie = await AuthHelpers.ImpersonateAsAdminAsync(Fixture);
             AttachCookieToContext(adminCookie);
 
-            var templateId = await FindMailingListConfirmationTemplateIdAsync();
+            templateId = await FindMailingListConfirmationTemplateIdAsync();
             await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}");
             var bodyField = Page.Locator("#Body");
             var original = await bodyField.InputValueAsync();
@@ -104,11 +105,15 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
             Assert.True(
                 results.Violations.Length == 0,
                 DescribeViolations($"/admin/notifications/templates/{templateId}/versions/.../schedule", results.Violations));
-
-            await DeleteDraftVersionAsync(templateId);
         }
         finally
         {
+            // In finally rather than only on the success path — a failed axe assertion above must
+            // not leave a stray draft on the seeded template for the next test to trip over.
+            if (templateId is not null)
+            {
+                await DeleteDraftVersionAsync(templateId);
+            }
             await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
         }
     }

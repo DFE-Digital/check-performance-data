@@ -552,6 +552,30 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task Reconcile_CollisionTieBetweenSendingAndSent_KeepsTheSendingRow()
+    {
+        // Sending and Sent tie on rank, so before this fix a plain "higher rank wins" comparison
+        // fell through to whichever side happened to be the survivor's own copy — here, deleting
+        // the absorbed row's Sending status. A worker mid-way through handing that row to Notify
+        // is the one still going to write to it, so a genuine tie is broken towards Sending
+        // regardless of which side holds it.
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var sendId = await SeedSendAsync();
+        await SendRecipientWithStatusAsync(sendId, mineId, "Sent");
+        var sendingId = await SendRecipientWithStatusAsync(sendId, anonId, "Sending");
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(sendingId, row.Id);
+        Assert.Equal(mineId, row.SubscriberId);
+        Assert.Equal("Sending", row.Status);
+    }
+
+    [Fact]
     public async Task Reconcile_ConcurrentlyWithADeliveryStatusApply_LocksInTheSameOrder_AndBothLandCorrectly()
     {
         // A genuine cross-service race: the merge and the delivery-status reconciler's ApplyAsync

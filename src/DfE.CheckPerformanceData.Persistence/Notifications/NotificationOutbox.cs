@@ -19,8 +19,11 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // rows, each set taken FOR UPDATE ORDER BY id. This class's own send-row-then-recipient-row
 // locking (see CancelAsync and MarkFailedAsync below) is the first two steps of it; the delivery
 // reconciler's ApplyAsync and SuppressAddressAsync, and the sign-in reconciler's merge, both lock
-// across the last two and both follow the same order, so neither can ever deadlock against the
-// other, or against this class, by taking the shared tables in opposite directions.
+// across the last two and both follow the same order, so none of these explicitly id-ordered paths
+// can deadlock against another by taking the shared tables in opposite directions. A few
+// multi-row scans elsewhere (CancelAsync's Pending sweep, a settle, the reconciler's expiry sweep)
+// still lock in scan order rather than id order against the merge's collision pair; Postgres
+// detects that (40P01) and both sides retry, so it is a rare retry rather than a hang.
 public sealed class NotificationOutbox : INotificationOutbox
 {
     // How long a claim holds a row before another worker may take it back. Far longer than any

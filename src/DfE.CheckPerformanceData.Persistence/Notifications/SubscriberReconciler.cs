@@ -296,7 +296,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         {
             if (existingSendRecipients.TryGetValue(recipient.NotificationSendId, out var survivorsCopy))
             {
-                if (RecipientRowRank(recipient) > RecipientRowRank(survivorsCopy))
+                if (KeepsRecipientOverSurvivorsCopy(recipient, survivorsCopy))
                 {
                     _dbContext.NotificationSendRecipients.Remove(survivorsCopy);
                     recipient.SubscriberId = survivor.Id;
@@ -383,4 +383,22 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         { Status: "Sending" or "Sent" } => 4,
         _ => 1
     };
+
+    // Rank alone ties Sending and Sent, and a plain "higher rank wins" comparison keeps whichever
+    // side happens to be passed as the survivor's copy on a tie — which can be a Sent row over one
+    // still Sending. Deleting an in-flight Sending row leaves the worker's later MarkSentAsync
+    // updating nothing, so a genuine tie is broken towards whichever row is Sending: it may already
+    // have gone out, and only it is still being actively worked by something that will write to it.
+    private static bool KeepsRecipientOverSurvivorsCopy(
+        NotificationSendRecipient recipient, NotificationSendRecipient survivorsCopy)
+    {
+        var recipientRank = RecipientRowRank(recipient);
+        var survivorsRank = RecipientRowRank(survivorsCopy);
+        if (recipientRank != survivorsRank) return recipientRank > survivorsRank;
+
+        if (recipient.Status == "Sending" && survivorsCopy.Status != "Sending") return true;
+        if (survivorsCopy.Status == "Sending" && recipient.Status != "Sending") return false;
+
+        return false;
+    }
 }

@@ -126,10 +126,12 @@ public sealed class SubscriptionService : ISubscriptionService
         // Address-level: a bounce recorded against a different row that happens to share this
         // person's address (a second DfE Sign-in account, or an anonymous row not yet merged in)
         // pauses their mail just as much as one recorded against their own row would.
-        var suppressedAtUtc = await _dbContext.Subscribers
+        var suppression = await _dbContext.Subscribers
             .Where(s => s.EmailNormalised == found.EmailNormalised && s.SuppressedAtUtc != null)
-            .Select(s => (DateTime?)s.SuppressedAtUtc)
-            .MaxAsync(cancellationToken);
+            .OrderByDescending(s => s.SuppressedAtUtc)
+            .Select(s => new { s.SuppressedAtUtc, s.SuppressionReason })
+            .FirstOrDefaultAsync(cancellationToken);
+        var suppressedAtUtc = suppression?.SuppressedAtUtc;
 
         // Two queries rather than a join, deliberately. The page side needs IgnoreQueryFilters —
         // a page an editor has since deleted must still be listed, or the person keeps a
@@ -179,7 +181,8 @@ public sealed class SubscriptionService : ISubscriptionService
             Lists = lists,
             HasAnySubscription = pages.Count > 0 || lists.Count > 0,
             SuppressedAtUtc = suppressedAtUtc,
-            SuppressedEmail = suppressedAtUtc is null ? null : found.EmailNormalised
+            SuppressedEmail = suppressedAtUtc is null ? null : found.EmailNormalised,
+            SuppressionReason = suppression?.SuppressionReason
         };
     }
 

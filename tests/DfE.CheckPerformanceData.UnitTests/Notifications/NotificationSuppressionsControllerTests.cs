@@ -47,6 +47,7 @@ public sealed class NotificationSuppressionsControllerTests
         // come from different reads and must not be assumed equal.
         _suppressions.CountRowsAsync(Arg.Any<CancellationToken>()).Returns(2);
         _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(1);
+        _suppressions.CountManualAsync(Arg.Any<CancellationToken>()).Returns(0);
         _suppressions.ListAsync(1, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([row]);
 
         var result = await Sut().Index(0, CancellationToken.None);
@@ -58,6 +59,20 @@ public sealed class NotificationSuppressionsControllerTests
         var only = Assert.Single(model.Rows);
         Assert.Equal("bounced@school.test", only.Email);
         Assert.Equal("Email address does not exist (permanent failure)", only.ReasonText);
+    }
+
+    [Fact]
+    public async Task Index_PassesTheManuallyTurnedOffCount_SeparatelyFromTheAddressCount()
+    {
+        _suppressions.CountRowsAsync(Arg.Any<CancellationToken>()).Returns(5);
+        _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(5);
+        _suppressions.CountManualAsync(Arg.Any<CancellationToken>()).Returns(3);
+        _suppressions.ListAsync(1, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await Sut().Index(0, CancellationToken.None);
+
+        var model = Assert.IsType<SuppressionsIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(3, model.ManualCount);
     }
 
     [Fact]
@@ -121,5 +136,16 @@ public sealed class NotificationSuppressionsControllerTests
             nameof(NotificationSuppressionsController.Lift));
         Assert.NotNull(method);
         Assert.NotNull(method!.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+
+    // ── Reason text ─────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(SuppressionReasons.PermanentFailure, "Email address does not exist (permanent failure)")]
+    [InlineData(SuppressionReasons.RepeatedTemporaryFailure, "Three failed deliveries in a row")]
+    [InlineData(SuppressionReasons.Manual, "Turned off by an administrator")]
+    public void SuppressionReasonText_MapsEveryKnownReason(string reason, string expected)
+    {
+        Assert.Equal(expected, SuppressionReasonText.For(reason));
     }
 }

@@ -24,6 +24,7 @@ public sealed class NotificationSuppressionsController(
         var pageNumber = page < 1 ? 1 : page;
         var totalRows = await suppressions.CountRowsAsync(cancellationToken);
         var addressCount = await suppressions.CountAsync(cancellationToken);
+        var manualCount = await suppressions.CountManualAsync(cancellationToken);
         var rows = await suppressions.ListAsync(pageNumber, PageSize, cancellationToken);
 
         return View(new SuppressionsIndexViewModel
@@ -31,6 +32,7 @@ public sealed class NotificationSuppressionsController(
             Rows = rows.Select(ToRow).ToList(),
             Total = totalRows,
             AddressCount = addressCount,
+            ManualCount = manualCount,
             Page = pageNumber,
             PageSize = PageSize
         });

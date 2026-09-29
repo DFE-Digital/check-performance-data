@@ -12,6 +12,10 @@ public sealed record SuppressionsIndexViewModel
     /// is shared across more than one subscriber row.</summary>
     public required int AddressCount { get; init; }
 
+    /// <summary>Of <see cref="AddressCount"/>, how many are suppressed because an administrator
+    /// turned them off manually rather than because of a delivery failure.</summary>
+    public required int ManualCount { get; init; }
+
     public required int Page { get; init; }
     public required int PageSize { get; init; }
 
@@ -42,6 +46,7 @@ public static class SuppressionReasonText
     {
         SuppressionReasons.PermanentFailure => "Email address does not exist (permanent failure)",
         SuppressionReasons.RepeatedTemporaryFailure => "Three failed deliveries in a row",
+        SuppressionReasons.Manual => "Turned off by an administrator",
         _ => reason
     };
 }

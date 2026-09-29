@@ -1,7 +1,9 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationPreferencesViewModel
+@using DfE.CheckPerformanceData.Application.Notifications
 @{
     ViewData["Title"] = "Your email notifications";
     var banner = TempData["NotificationBanner"] as string;
+    var isManualTurnOff = Model.Preferences.SuppressionReason == SuppressionReasons.Manual;
 }
 
 @if (!string.IsNullOrEmpty(banner))
@@ -27,8 +29,16 @@
                 <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
                 <strong class="govuk-warning-text__text">
                     <span class="govuk-visually-hidden">Warning</span>
-                    We could not deliver email to @Model.Preferences.SuppressedEmail. Your email notifications are paused.
-                    <a href="/contact" class="govuk-link">Contact us</a> if your email address is working again.
+                    @if (isManualTurnOff)
+                    {
+                        <text>An administrator has turned off email notifications for @Model.Preferences.SuppressedEmail.
+                        <a href="/contact" class="govuk-link">Contact us</a> if you think this was done in error.</text>
+                    }
+                    else
+                    {
+                        <text>We could not deliver email to @Model.Preferences.SuppressedEmail. Your email notifications are paused.
+                        <a href="/contact" class="govuk-link">Contact us</a> if your email address is working again.</text>
+                    }
                 </strong>
             </div>
         }

@@ -19,6 +19,11 @@ public sealed record SubscriptionPreferences
     /// </summary>
     public string? SuppressedEmail { get; init; }
 
+    /// <summary>Why the address is suppressed — drives which of two very different messages the
+    /// preferences page shows: a bounce ("we could not deliver") or an administrator's manual
+    /// turn-off, which is not evidence of a bad address.</summary>
+    public string? SuppressionReason { get; init; }
+
     public bool IsSuppressed => SuppressedAtUtc is not null;
 }
 

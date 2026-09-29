@@ -39,7 +39,12 @@
 else
 {
     <p class="govuk-body">
-        @Model.AddressCount.ToString("N0") address@(Model.AddressCount == 1 ? "" : "es") suppressed.
+        @Model.AddressCount.ToString("N0") address@(Model.AddressCount == 1 ? "" : "es") suppressed
+        @if (Model.ManualCount > 0)
+        {
+            <text>(@Model.ManualCount.ToString("N0") turned off manually)</text>
+        }
+        .
     </p>
     <table class="govuk-table">
         <caption class="govuk-table__caption govuk-visually-hidden">Suppressed addresses</caption>

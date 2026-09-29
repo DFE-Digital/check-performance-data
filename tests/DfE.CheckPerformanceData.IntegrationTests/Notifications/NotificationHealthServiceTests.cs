@@ -463,4 +463,117 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
         await ctx.SaveChangesAsync();
         return sendId;
     }
+
+    // ── Template gaps ─────────────────────────────────────────────────────────
+
+    private static async Task<Guid> TemplateAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now,
+        params (int VersionId, DateTime? From, DateTime? To)[] versions)
+    {
+        var templateId = Guid.NewGuid();
+        ctx.EmailTemplates.Add(new EmailTemplate
+        {
+            Id = templateId, Key = $"gap-{templateId:N}", Name = "Gap test",
+            CreatedAtUtc = now, UpdatedAtUtc = now
+        });
+        foreach (var (versionId, from, to) in versions)
+        {
+            ctx.EmailTemplateVersions.Add(new EmailTemplateVersion
+            {
+                Id = Guid.NewGuid(), EmailTemplateId = templateId, VersionId = versionId,
+                PublishFromUtc = from, PublishToUtc = to, Subject = "s", Body = "b", CreatedAtUtc = now
+            });
+        }
+        await ctx.SaveChangesAsync();
+        return templateId;
+    }
+
+    private static async Task<Guid> TemplateAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now, string key,
+        params (int VersionId, DateTime? From, DateTime? To)[] versions)
+    {
+        var templateId = Guid.NewGuid();
+        ctx.EmailTemplates.Add(new EmailTemplate
+        {
+            Id = templateId, Key = key, Name = "Gap test", CreatedAtUtc = now, UpdatedAtUtc = now
+        });
+        foreach (var (versionId, from, to) in versions)
+        {
+            ctx.EmailTemplateVersions.Add(new EmailTemplateVersion
+            {
+                Id = Guid.NewGuid(), EmailTemplateId = templateId, VersionId = versionId,
+                PublishFromUtc = from, PublishToUtc = to, Subject = "s", Body = "b", CreatedAtUtc = now
+            });
+        }
+        await ctx.SaveChangesAsync();
+        return templateId;
+    }
+
+    [Fact]
+    public async Task ARequiredTemplateWithNothingLive_IsAGap()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        // The system-template key itself makes it "required" — no enabled rule is needed.
+        await TemplateAsync(ctx, now, IPagePublishNotifier.PageChangedTemplateKey, (1, null, null));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        var gap = Assert.Single(report.TemplateGaps, g => g.Key == IPagePublishNotifier.PageChangedTemplateKey);
+        Assert.True(gap.IsRequired);
+        Assert.Null(gap.LiveVersion);
+    }
+
+    [Fact]
+    public async Task ATemplateWhoseLiveVersionEndsWithinAWeekWithNothingToFollow_IsAGap()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var templateId = await TemplateAsync(ctx, now, (1, now.AddDays(-30), now.AddDays(3)));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        var gap = Assert.Single(report.TemplateGaps, g => g.LiveVersion != null);
+        Assert.Equal(1, gap.LiveVersion);
+        Assert.False(gap.IsRequired);
+    }
+
+    [Fact]
+    public async Task ATemplateWhoseLiveVersionEndsButAnEarlierOneReturns_IsNotAGap()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        // v1 open-ended from a month ago; v2 a temporary replacement ending in 3 days — when it
+        // ends, v1 is still open and takes back over, so this is not a gap.
+        await TemplateAsync(
+            ctx, now, (1, now.AddDays(-30), null), (2, now.AddDays(-1), now.AddDays(3)));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Empty(report.TemplateGaps);
+    }
+
+    [Fact]
+    public async Task ATemplateWhoseLiveVersionEndsInAMonth_IsNotAGap()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        await TemplateAsync(ctx, now, (1, now.AddDays(-1), now.AddDays(30)));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Empty(report.TemplateGaps);
+    }
+
+    [Fact]
+    public async Task ATemplateWithAScheduledVersionAndNoDraft_IsNotReportedAsHavingUnpublishedChanges()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        await TemplateAsync(ctx, now, (1, now.AddDays(-1), null), (2, now.AddDays(3), null));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Empty(report.TemplateDrafts);
+    }
 }

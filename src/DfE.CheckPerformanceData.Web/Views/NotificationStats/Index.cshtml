@@ -84,6 +84,27 @@
         </dd>
     </div>
     <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Templates with no version in use</dt>
+        <dd class="govuk-summary-list__value">
+            @if (health.TemplateGaps.Count == 0)
+            {
+                <text>Every template has a version in use.</text>
+            }
+            else
+            {
+                var needsAttention = health.TemplateGaps.Any(g => g.IsRequired);
+                <text>@N(health.TemplateGaps.Count) template(s) have no version in use, or will soon have none with nothing to follow.</text>
+                <strong class="govuk-tag @(needsAttention ? "govuk-tag--red" : "govuk-tag--blue")">@(needsAttention ? "Needs attention" : "Information")</strong>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions">
+            @if (Model.CanOpenTemplates)
+            {
+                <a class="govuk-link" href="/admin/notifications/templates">Email templates</a>
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Suppressed subscribers</dt>
         <dd class="govuk-summary-list__value">
             @N(health.Suppressed) address(es) are not being emailed after delivery failures.

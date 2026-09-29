@@ -721,4 +721,42 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         Assert.Contains(context.MarkdownWarnings, w => w.Contains("bold", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task Context_SaysWhetherTheVersionIsTheOneBeingSentNow()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var published = await sut.GetContextAsync(_templateId, 1);
+        var draft = await sut.GetContextAsync(_templateId, 2);
+
+        Assert.NotNull(published);
+        Assert.True(published!.IsLive);
+        Assert.NotNull(draft);
+        Assert.False(draft!.IsLive);
+    }
+
+    // ── Deletion ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ADeletedVersion_CannotBeTestSent()
+    {
+        await using var ctx = _fixture.CreateContext();
+        var deleteOutcome = await new EmailTemplateService(ctx).DeleteVersionAsync(_templateId, 2, "admin");
+        Assert.Equal(TemplateVersionDeleteStatus.Deleted, deleteOutcome.Status);
+
+        var sut = Sut(ctx);
+        var selfResult = await sut.SendToSelfAsync(_templateId, 2, Sender());
+        Assert.Equal(TemplateTestSendStatus.NoSuchVersion, selfResult.Status);
+
+        var batchResult = await sut.SendToAddressesAsync(_templateId, 2, Sender(), "someone@school.test");
+        Assert.Equal(TemplateTestSendStatus.NoSuchVersion, batchResult.Status);
+
+        // Neither send spent a rate-limiter slot nor left an audit trail: a deleted version is not
+        // a send attempt at all, as far as either bookkeeping is concerned.
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default);
+        Assert.Empty(await ctx.AuditEntries
+            .Where(a => a.EntityId == _draftVersionRowId.ToString() && a.EntityType == "EmailTemplateTest")
+            .ToListAsync());
+    }
 }

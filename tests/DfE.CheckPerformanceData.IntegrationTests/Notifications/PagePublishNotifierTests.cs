@@ -950,6 +950,61 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task PublishAndNotify_WhenTheVersionWasDeletedAfterTheConfirmPage_ReturnsNoTemplate_AndPublishesNothing()
+    {
+        // Forces the exact race the FOR SHARE check exists for: the version is deleted (bypassing
+        // the service's own "not while live" guard the same way a genuine concurrent transaction
+        // would have to) in the narrow window inside PublishAndNotifyAsync itself, between it
+        // resolving the rule and it taking the lock. A plain "delete it first, then call the
+        // notifier" cannot reach this branch: the rule resolution the notifier redoes from
+        // scratch would simply stop seeing the version at all and refuse earlier, as RuleChanged.
+        await AddWatchersAsync(1);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var approved = await Sut(ctx).PreviewAsync(_pageId);
+        var versionId = approved!.TemplateVersionId!.Value;
+
+        await using var holder = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await holder.OpenAsync();
+        await using var holderTx = await holder.BeginTransactionAsync();
+        await using (var lockCommand = new Npgsql.NpgsqlCommand(
+            "LOCK TABLE notification_sends IN ACCESS EXCLUSIVE MODE", holder, holderTx))
+        {
+            await lockCommand.ExecuteNonQueryAsync();
+        }
+
+        var notifyTask = Task.Run(async () =>
+        {
+            await using var ctxB = fixture.CreateContext();
+            return await Sut(ctxB).PublishAndNotifyAsync(
+                _pageId, approved.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");
+        });
+
+        // The notifier's own trailing-sends read for the volume guard is the only query it issues
+        // against this table before the transaction that takes the version lock, so it is what
+        // blocks behind the held lock above.
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        Assert.False(notifyTask.IsCompleted);
+
+        await using (var deleteConn = new Npgsql.NpgsqlConnection(fixture.ConnectionString))
+        {
+            await deleteConn.OpenAsync();
+            await using var deleteCommand = new Npgsql.NpgsqlCommand(
+                "UPDATE email_template_versions SET deleted_at_utc = now() WHERE id = @id", deleteConn);
+            deleteCommand.Parameters.AddWithValue("id", versionId);
+            await deleteCommand.ExecuteNonQueryAsync();
+        }
+
+        await holderTx.CommitAsync();
+        var result = await notifyTask;
+
+        Assert.Equal(PublishAndNotifyResult.NoTemplate, result);
+        await _pageNodes.DidNotReceive().PublishDraftAsync(Arg.Any<Guid>(), Arg.Any<string?>());
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
     public async Task PublishAndNotify_WhenTheTemplatesWindowHasEnded_ReturnsNoRule()
     {
         await AddWatchersAsync(1);

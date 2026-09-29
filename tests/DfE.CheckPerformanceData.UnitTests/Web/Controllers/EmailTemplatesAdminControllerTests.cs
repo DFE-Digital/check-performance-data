@@ -137,6 +137,38 @@ public sealed class EmailTemplatesAdminControllerTests
     }
 
     [Fact]
+    public async Task WithoutThePublishGrant_ScheduleAndDeleteAre404()
+    {
+        var policy = Substitute.For<IAdminAccessPolicy>();
+        policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplates).Returns(true);
+        policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplatePublish).Returns(false);
+
+        var classGate = typeof(EmailTemplatesAdminController).GetCustomAttribute<RequireAdminSectionAttribute>()!;
+
+        async Task<IActionResult?> RunActionGateAsync(string actionName)
+        {
+            var gate = typeof(EmailTemplatesAdminController)
+                .GetMethod(actionName)!
+                .GetCustomAttribute<RequireAdminSectionAttribute>()!;
+            var context = BuildAuthContext(policy);
+            await classGate.OnAuthorizationAsync(context);
+            if (context.Result is null) await gate.OnAuthorizationAsync(context);
+            return context.Result;
+        }
+
+        Assert.IsType<NotFoundResult>(
+            await RunActionGateAsync(nameof(EmailTemplatesAdminController.Schedule)));
+        Assert.IsType<NotFoundResult>(
+            await RunActionGateAsync(nameof(EmailTemplatesAdminController.SaveSchedule)));
+        Assert.IsType<NotFoundResult>(
+            await RunActionGateAsync(nameof(EmailTemplatesAdminController.CancelSchedule)));
+        Assert.IsType<NotFoundResult>(
+            await RunActionGateAsync(nameof(EmailTemplatesAdminController.ConfirmDelete)));
+        Assert.IsType<NotFoundResult>(
+            await RunActionGateAsync(nameof(EmailTemplatesAdminController.Delete)));
+    }
+
+    [Fact]
     public async Task WithoutTheTemplatesGrant_EveryActionIs404()
     {
         var policy = Substitute.For<IAdminAccessPolicy>();
@@ -681,6 +713,40 @@ public sealed class EmailTemplatesAdminControllerTests
 
         var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Null(model.Form.StartOption);
+    }
+
+    [Fact]
+    public async Task Schedule_ForTheLiveVersion_OnlyOffersTheEnd()
+    {
+        var id = Guid.NewGuid();
+        var live = Published(versionId: 1);
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(live);
+        _templates.GetVersionsAsync(id, Arg.Any<CancellationToken>()).Returns((IReadOnlyList<EmailTemplateVersionDto>)[live]);
+
+        var result = await Sut().Schedule(id, 1, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.IsLive);
+        // No start option is offered for the version already in use: only its end can change.
+        Assert.Null(model.Form.StartOption);
+        Assert.Null(model.Form.StartAt);
+    }
+
+    [Fact]
+    public async Task Schedule_WarnsWhenNothingWouldFollowTheLiveVersion()
+    {
+        var id = Guid.NewGuid();
+        var endUtc = DateTime.UtcNow.AddDays(1);
+        var live = Published(versionId: 1) with { PublishToUtc = endUtc };
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(live);
+        _templates.GetVersionsAsync(id, Arg.Any<CancellationToken>()).Returns((IReadOnlyList<EmailTemplateVersionDto>)[live]);
+
+        var result = await Sut().Schedule(id, 1, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Contains("No other version will be used after this one stops", model.NoSuccessorWarning);
     }
 
     [Fact]

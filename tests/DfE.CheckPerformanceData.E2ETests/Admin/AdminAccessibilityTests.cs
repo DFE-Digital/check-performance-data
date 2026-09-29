@@ -66,6 +66,120 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
         }
     }
 
+    // The Schedule page's radios and start-date field only render for a version that is not
+    // currently live, so scanning it needs a real draft rather than a fixed path. This creates a
+    // throwaway draft on the seeded mailing-list confirmation template, scans its Schedule page,
+    // then deletes the draft again so no other test is left with an extra version.
+    [SkippableFact]
+    public async Task SchedulePage_ForADraftVersion_HasNoWcagViolations()
+    {
+        Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),
+            "Playwright browser test Linux-only");
+
+        try
+        {
+            var adminCookie = await AuthHelpers.ImpersonateAsAdminAsync(Fixture);
+            AttachCookieToContext(adminCookie);
+
+            var templateId = await FindMailingListConfirmationTemplateIdAsync();
+            await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}");
+            var bodyField = Page.Locator("#Body");
+            var original = await bodyField.InputValueAsync();
+            await bodyField.FillAsync(original + $"\n\ne2e-{Guid.NewGuid():N}"[..40]);
+            await Page.Locator("form[action$='/save'] button[formaction$='/save-and-schedule']").ClickAsync();
+            await Page.WaitForURLAsync("**/schedule");
+
+            await Page.Locator("#main-content").First.WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+            var results = await Page.RunAxe(new AxeRunOptions
+            {
+                RunOnly = new RunOnlyOptions
+                {
+                    Type = "tag",
+                    Values = new List<string> { "wcag2a", "wcag2aa", "wcag21a", "wcag21aa" },
+                },
+            });
+
+            Assert.True(
+                results.Violations.Length == 0,
+                DescribeViolations($"/admin/notifications/templates/{templateId}/versions/.../schedule", results.Violations));
+
+            await DeleteDraftVersionAsync(templateId);
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
+        }
+    }
+
+    // The delete-confirmation page's refused-GET rendering (an inset only, no error summary) is
+    // exercised here against the seeded live version, which every fresh stack has without needing
+    // any state this test would have to clean up afterwards.
+    [SkippableFact]
+    public async Task ConfirmDeletePage_ForTheLiveVersion_HasNoWcagViolations()
+    {
+        Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),
+            "Playwright browser test Linux-only");
+
+        try
+        {
+            var adminCookie = await AuthHelpers.ImpersonateAsAdminAsync(Fixture);
+            AttachCookieToContext(adminCookie);
+
+            var templateId = await FindMailingListConfirmationTemplateIdAsync();
+            var path = $"/admin/notifications/templates/{templateId}/versions/1/delete";
+            var response = await Page.GotoAsync($"{Fixture.BaseUrl}{path}");
+            Assert.NotNull(response);
+            Assert.Equal(200, response!.Status);
+
+            await Page.Locator("#main-content").First.WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+            var results = await Page.RunAxe(new AxeRunOptions
+            {
+                RunOnly = new RunOnlyOptions
+                {
+                    Type = "tag",
+                    Values = new List<string> { "wcag2a", "wcag2aa", "wcag21a", "wcag21aa" },
+                },
+            });
+
+            Assert.True(results.Violations.Length == 0, DescribeViolations(path, results.Violations));
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
+        }
+    }
+
+    private async Task<string> FindMailingListConfirmationTemplateIdAsync()
+    {
+        var response = await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates");
+        Assert.NotNull(response);
+        var body = await response!.TextAsync();
+
+        var marker = "Mailing list confirmation</a>";
+        var titleIndex = body.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(titleIndex > 0, "Expected a 'Mailing list confirmation' row in the index.");
+        var beforeTitle = body[..titleIndex];
+        var hrefIndex = beforeTitle.LastIndexOf("href=\"", StringComparison.Ordinal);
+        var start = hrefIndex + "href=\"".Length;
+        var end = beforeTitle.IndexOf('"', start);
+        return beforeTitle[start..end].TrimEnd('/').Split('/').Last();
+    }
+
+    private async Task DeleteDraftVersionAsync(string templateId)
+    {
+        await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions");
+        var draftRow = Page.Locator("tr", new PageLocatorOptions { HasTextString = "Draft" }).First;
+        if (await draftRow.CountAsync() == 0) return;
+
+        await draftRow.Locator("a:has-text('Delete')").ClickAsync();
+        await Page.Locator("button:has-text('Yes, delete')").ClickAsync();
+        await Page.WaitForURLAsync("**/versions");
+    }
+
     private static string DescribeViolations(string path, AxeResultItem[] violations)
     {
         var sb = new StringBuilder();

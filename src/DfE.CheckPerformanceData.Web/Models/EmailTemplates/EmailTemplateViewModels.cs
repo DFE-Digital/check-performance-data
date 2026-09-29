@@ -82,6 +82,13 @@ public sealed record EmailTemplateVersionsViewModel
     // once version 1's own window lapses.
     public bool IsDraft(EmailTemplateVersionDto version) =>
         Versions.Count > 0 && version.PublishFromUtc is null && version.VersionId == Versions.Max(v => v.VersionId);
+
+    // A stored "saved by" or "dates set by" value is a DfE Sign-in subject id — a GUID with nothing
+    // readable in it — and this admin area has no directory lookup to turn one into a name. Showing
+    // it as-is would put a meaningless string in front of an administrator, so this shows a clear
+    // label instead.
+    public static string DisplayUser(string? userId) =>
+        string.IsNullOrEmpty(userId) ? "—" : "An administrator";
 }
 
 public sealed record EmailTemplatePreviewViewModel

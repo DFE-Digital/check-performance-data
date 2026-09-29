@@ -47,4 +47,19 @@ public sealed class EmailTemplateVersionsViewModelTests
 
         Assert.False(model.IsDraft(Version(1, publishFromUtc: null)));
     }
+
+    // No directory lookup turns a stored DfE Sign-in subject id back into a name, so the version
+    // history shows a clear label rather than the raw, meaningless GUID.
+    [Fact]
+    public void DisplayUser_ForAStoredId_IsAClearLabelNotTheRawId()
+    {
+        Assert.Equal("An administrator", EmailTemplateVersionsViewModel.DisplayUser("f3b9c1c2-7f6a-4a3d-9c1a-2f9b6a1e4d21"));
+    }
+
+    [Fact]
+    public void DisplayUser_ForNoId_IsADash()
+    {
+        Assert.Equal("—", EmailTemplateVersionsViewModel.DisplayUser(null));
+        Assert.Equal("—", EmailTemplateVersionsViewModel.DisplayUser(""));
+    }
 }

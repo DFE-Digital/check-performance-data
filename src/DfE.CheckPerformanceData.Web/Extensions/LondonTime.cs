@@ -65,6 +65,35 @@ public static class LondonTime
                $"{london.ToString("h:mmtt", CultureInfo.InvariantCulture).ToLowerInvariant()}";
     }
 
+    /// <summary>
+    /// Interprets a wall-clock value an administrator typed for a template publish window as London
+    /// local time. Unlike <see cref="LondonToUtc"/>, this never throws: it returns false for the
+    /// spring-forward gap (a value that does not exist), and for the autumn repeat — where one local
+    /// hour maps to two UTC instants — it deliberately resolves to the <b>first</b> occurrence (BST,
+    /// the earlier instant, the larger UTC offset), rather than depending on whichever the runtime's
+    /// own default disambiguation would otherwise pick.
+    /// </summary>
+    public static bool TryLondonToUtc(DateTime wallClock, out DateTime utc)
+    {
+        var unspecified = DateTime.SpecifyKind(wallClock, DateTimeKind.Unspecified);
+
+        if (Zone.IsInvalidTime(unspecified))
+        {
+            utc = default;
+            return false;
+        }
+
+        if (Zone.IsAmbiguousTime(unspecified))
+        {
+            var bstOffset = Zone.GetAmbiguousTimeOffsets(unspecified).Max();
+            utc = DateTime.SpecifyKind(unspecified - bstOffset, DateTimeKind.Utc);
+            return true;
+        }
+
+        utc = TimeZoneInfo.ConvertTimeToUtc(unspecified, Zone);
+        return true;
+    }
+
     /// <summary>Converts to London and formats with the invariant culture.</summary>
     public static string ToLondonString(this DateTime instant, string format) =>
         ToLondon(instant).ToString(format, CultureInfo.InvariantCulture);

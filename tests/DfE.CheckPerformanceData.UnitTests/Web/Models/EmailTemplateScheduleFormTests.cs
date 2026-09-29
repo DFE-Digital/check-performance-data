@@ -1,0 +1,82 @@
+using DfE.CheckPerformanceData.Web.Extensions;
+using DfE.CheckPerformanceData.Web.Models.EmailTemplates;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Web.Models;
+
+public sealed class EmailTemplateScheduleFormTests
+{
+    [Fact]
+    public void ParsesTheDateTimeLocalFormat()
+    {
+        var future = NextGmtDate();
+        var input = $"{future:yyyy-MM-dd}T09:00";
+
+        var ok = EmailTemplateScheduleForm.TryParseLondon(input, out var utc, out var error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Equal(new DateTime(future.Year, future.Month, future.Day, 9, 0, 0, DateTimeKind.Unspecified),
+            DateTime.SpecifyKind(utc, DateTimeKind.Unspecified));
+    }
+
+    [Fact]
+    public void ParsesATypedDayMonthYearTime()
+    {
+        var future = NextGmtDate();
+        var input = $"{future.Day}/{future.Month}/{future.Year} 09:00";
+
+        var ok = EmailTemplateScheduleForm.TryParseLondon(input, out var utc, out var error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Equal(new DateTime(future.Year, future.Month, future.Day, 9, 0, 0, DateTimeKind.Unspecified),
+            DateTime.SpecifyKind(utc, DateTimeKind.Unspecified));
+    }
+
+    [Fact]
+    public void RejectsText_WithTheExampleMessage()
+    {
+        var ok = EmailTemplateScheduleForm.TryParseLondon("not a date", out _, out var error);
+
+        Assert.False(ok);
+        Assert.Equal("Enter a date and time, for example 25/12/2026 09:00", error);
+    }
+
+    [Fact]
+    public void ANonExistentUkTime_GetsTheClocksGoForwardMessage()
+    {
+        var gap = NextSpringForwardGap();
+        var input = $"{gap:yyyy-MM-dd}T{gap:HH:mm}";
+
+        var ok = EmailTemplateScheduleForm.TryParseLondon(input, out _, out var error);
+
+        Assert.False(ok);
+        Assert.Equal(
+            "Enter a time that exists in UK time. The clocks go forward that night, so times from 1am to 1:59am do not exist",
+            error);
+    }
+
+    [Fact]
+    public void DateTimeLocalValue_ShowsUkTime()
+    {
+        var utc = new DateTime(2026, 6, 24, 12, 0, 0, DateTimeKind.Utc); // BST: 13:00 local
+
+        Assert.Equal("2026-06-24T13:00", EmailTemplateScheduleForm.DateTimeLocalValue(utc));
+    }
+
+    [Fact]
+    public void DateTimeLocalValue_IsEmpty_ForNull()
+    {
+        Assert.Equal(string.Empty, EmailTemplateScheduleForm.DateTimeLocalValue(null));
+    }
+
+    private static DateTime NextGmtDate() =>
+        Enumerable.Range(1, 400)
+            .Select(offset => DateTime.UtcNow.Date.AddDays(offset))
+            .First(d => !LondonTime.Zone.IsDaylightSavingTime(d.AddHours(9)));
+
+    private static DateTime NextSpringForwardGap() =>
+        Enumerable.Range(0, 400)
+            .Select(offset => DateTime.UtcNow.Date.AddDays(offset).AddHours(1).AddMinutes(30))
+            .First(d => LondonTime.Zone.IsInvalidTime(DateTime.SpecifyKind(d, DateTimeKind.Unspecified)));
+}

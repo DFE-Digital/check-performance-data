@@ -9,15 +9,12 @@ namespace DfE.CheckPerformanceData.Application.Notify;
 /// </summary>
 public static class NotifyModeResolver
 {
-    /// <summary>Marks a config value that failed NotifyApiKeyFormat/GUID parsing — never the
-    /// value itself, only which field.</summary>
-    internal const string AdminApiKeyUnreadableWarning = "AdminApiKeyUnreadable";
-
     public static NotifyRuntimeState Resolve(NotifyResolverInputs inputs)
     {
         var warnings = new List<string>();
 
-        var (keySource, keyName, keyLast4, keyUnreadableNoFallback) = ResolveKey(inputs, warnings);
+        var (keySource, keyName, keyLast4, keyUnreadableNoFallback, adminKeyUnreadable) =
+            ResolveKey(inputs, warnings);
         var (templateId, templateSource) = ResolveGuidValue(
             inputs.AdminTemplateId, inputs.ConfiguredTemplateId, nameof(inputs.ConfiguredTemplateId), warnings);
         var (replyToId, replyToSource) = ResolveGuidValue(
@@ -51,35 +48,36 @@ public static class NotifyModeResolver
             ServiceLabel: serviceLabel,
             ConfiguredValueWarnings: warnings,
             DirectSends: directSends,
-            Outbox: outbox);
+            Outbox: outbox,
+            LinkBaseValid: linkBaseValid,
+            AdminKeyUnreadable: adminKeyUnreadable);
     }
 
-    private static (ValueSource Source, string? Name, string? Last4, bool UnreadableNoFallback) ResolveKey(
-        NotifyResolverInputs inputs, List<string> warnings)
+    private static (ValueSource Source, string? Name, string? Last4, bool UnreadableNoFallback, bool AdminKeyUnreadable)
+        ResolveKey(NotifyResolverInputs inputs, List<string> warnings)
     {
         if (inputs.AdminKeyState == AdminKeyState.Readable && inputs.AdminKeyParts is { } parts)
         {
-            return (ValueSource.Admin, parts.Name, parts.Last4, false);
+            return (ValueSource.Admin, parts.Name, parts.Last4, false, false);
         }
 
         // An unreadable admin key is worth surfacing even when a configuration fallback covers
         // for it — an admin who never looks past the "it's still sending" banner would otherwise
-        // never learn the stored key needs re-entering.
-        if (inputs.AdminKeyState == AdminKeyState.Unreadable)
-        {
-            warnings.Add(AdminApiKeyUnreadableWarning);
-        }
+        // never learn the stored key needs re-entering. Carried as its own flag, not a
+        // configuration-format warning: the admin-entered key is what's unreadable, and there is
+        // nothing wrong with the environment's configuration.
+        var adminKeyUnreadable = inputs.AdminKeyState == AdminKeyState.Unreadable;
 
         // The configuration fallback only applies when this environment isn't already using the
         // fake client — UseFake means "configuration provides no real Notify identity here".
         if (!inputs.UseFake && NotifyApiKeyFormat.TryParse(inputs.ConfiguredApiKey, out var configuredParts))
         {
-            return (ValueSource.Configuration, configuredParts!.Name, configuredParts.Last4, false);
+            return (ValueSource.Configuration, configuredParts!.Name, configuredParts.Last4, false, adminKeyUnreadable);
         }
 
         if (inputs.AdminKeyState == AdminKeyState.Unreadable)
         {
-            return (ValueSource.None, null, null, true);
+            return (ValueSource.None, null, null, true, adminKeyUnreadable);
         }
 
         if (!inputs.UseFake && !string.IsNullOrWhiteSpace(inputs.ConfiguredApiKey) &&
@@ -88,7 +86,7 @@ public static class NotifyModeResolver
             warnings.Add(nameof(inputs.ConfiguredApiKey));
         }
 
-        return (ValueSource.None, null, null, false);
+        return (ValueSource.None, null, null, false, adminKeyUnreadable);
     }
 
     private static (string? Value, ValueSource Source) ResolveGuidValue(

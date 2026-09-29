@@ -10,11 +10,9 @@ using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Web.ViewComponents;
 
-// Replaces the interim @inject _NotifyIdentity partial with one async source of truth
-// for "what's the state of outbound email right now". Banner mode has to name every applicable
-// reason at once (plan: "it can show both 'no key' and 'sending off' at once"), not only the
-// single resolved Mode, because the resolver's precedence order picks one winner even when
-// several conditions are simultaneously true.
+// Banner mode has to name every applicable reason at once — for example both "no key" and
+// "sending off" — not only the single resolved Mode, because the resolver's precedence order
+// picks one winner even when several conditions are simultaneously true.
 public sealed class NotifyStatusViewComponentTests
 {
     private readonly INotifyRuntime _runtime = Substitute.For<INotifyRuntime>();
@@ -44,12 +42,13 @@ public sealed class NotifyStatusViewComponentTests
 
     private static NotifyRuntimeState State(
         NotifyMode mode, ValueSource keySource, ValueSource templateSource = ValueSource.Admin,
-        bool sendingEnabled = true, string serviceLabel = "my-service") => new(
+        bool sendingEnabled = true, string serviceLabel = "my-service", bool linkBaseValid = true) => new(
         Mode: mode, KeySource: keySource, KeyName: null, KeyLast4: null,
         TemplateId: null, TemplateIdSource: templateSource,
         ReplyToId: null, ReplyToIdSource: ValueSource.None,
         SendingEnabled: sendingEnabled, ServiceLabel: serviceLabel,
-        ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold);
+        ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold,
+        LinkBaseValid: linkBaseValid);
 
     // ── ServiceLine ────────────────────────────────────────────────────────
 
@@ -133,7 +132,9 @@ public sealed class NotifyStatusViewComponentTests
     public async Task Banner_NoLinkBase_ReportsNoLinkBaseOnly()
     {
         _runtime.GetStateAsync(Arg.Any<CancellationToken>())
-            .Returns(State(NotifyMode.NoLinkBase, ValueSource.Admin, templateSource: ValueSource.Admin));
+            .Returns(State(
+                NotifyMode.NoLinkBase, ValueSource.Admin, templateSource: ValueSource.Admin,
+                linkBaseValid: false));
 
         var model = ModelOf(await Sut().InvokeAsync(NotifyStatusDisplay.Banner));
 
@@ -157,13 +158,40 @@ public sealed class NotifyStatusViewComponentTests
     public async Task Banner_SendingOffAndNoKey_ReportsBoth()
     {
         // The precedence-resolved Mode is SendingOff (it wins over NoKey), but the banner must
-        // still name the missing key too — the example given in the plan.
+        // still name the missing key too.
         _runtime.GetStateAsync(Arg.Any<CancellationToken>())
             .Returns(State(NotifyMode.SendingOff, ValueSource.None, sendingEnabled: false));
 
         var model = ModelOf(await Sut().InvokeAsync(NotifyStatusDisplay.Banner));
 
         Assert.Equal([NotifyMockReason.SendingOff, NotifyMockReason.NoKey], model.Reasons);
+    }
+
+    [Fact]
+    public async Task Banner_SendingOffAndNoLinkBase_ReportsBoth()
+    {
+        // NoLinkBase is only the resolved Mode when nothing else is wrong; here SendingOff wins,
+        // but a broken link base still needs fixing, so the banner names both.
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.SendingOff, ValueSource.Admin, sendingEnabled: false, linkBaseValid: false));
+
+        var model = ModelOf(await Sut().InvokeAsync(NotifyStatusDisplay.Banner));
+
+        Assert.Equal([NotifyMockReason.SendingOff, NotifyMockReason.NoLinkBase], model.Reasons);
+    }
+
+    [Fact]
+    public async Task Banner_NoKeyAndNoTemplate_ReportsBoth()
+    {
+        // The missing key and the missing template are independent facts about the state, so an
+        // admin who fixes the key sees the template warning immediately rather than on a
+        // follow-up page load.
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.NoKey, ValueSource.None, templateSource: ValueSource.None));
+
+        var model = ModelOf(await Sut().InvokeAsync(NotifyStatusDisplay.Banner));
+
+        Assert.Equal([NotifyMockReason.NoKey, NotifyMockReason.NoTemplate], model.Reasons);
     }
 
     // ── Banner: the "…" change link gate ─────────────────────────────────

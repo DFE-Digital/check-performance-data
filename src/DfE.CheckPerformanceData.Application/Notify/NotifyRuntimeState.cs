@@ -73,7 +73,9 @@ public sealed record NotifyRuntimeState(
     string ServiceLabel,
     IReadOnlyList<string> ConfiguredValueWarnings,
     DirectSendBehaviour DirectSends,
-    OutboxBehaviour Outbox)
+    OutboxBehaviour Outbox,
+    bool LinkBaseValid = true,
+    bool AdminKeyUnreadable = false)
 {
     public const string UnlabelledLiveLabel = "Unlabelled GOV.UK Notify service";
     public const string UnlabelledNotSendingLabel = "No GOV.UK Notify service";

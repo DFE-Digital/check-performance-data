@@ -170,7 +170,7 @@ public sealed class NotifyModeResolverTests
     }
 
     [Fact]
-    public void UnreadableAdminKeyWithConfiguredFallback_UsesConfigured_AndWarns()
+    public void UnreadableAdminKeyWithConfiguredFallback_UsesConfigured_AndFlagsAdminKeyUnreadable()
     {
         var configuredKey = $"configured-{Guid.NewGuid()}-{Guid.NewGuid()}";
 
@@ -182,7 +182,31 @@ public sealed class NotifyModeResolverTests
 
         Assert.Equal(ValueSource.Configuration, state.KeySource);
         Assert.NotEqual(NotifyMode.KeyUnreadable, state.Mode);
-        Assert.Contains("AdminApiKeyUnreadable", state.ConfiguredValueWarnings);
+        // AdminKeyUnreadable is a dedicated flag, not a generic "configuration has a
+        // malformed value" warning — it's the admin-entered key that's unreadable, and
+        // configuration has nothing wrong with it here.
+        Assert.True(state.AdminKeyUnreadable);
+        Assert.DoesNotContain("AdminApiKeyUnreadable", state.ConfiguredValueWarnings);
+    }
+
+    [Fact]
+    public void UnreadableAdminKeyWithNoFallback_FlagsAdminKeyUnreadable()
+    {
+        var state = NotifyModeResolver.Resolve(Defaults() with
+        {
+            AdminKeyState = AdminKeyState.Unreadable, AdminKeyParts = null, ConfiguredApiKey = null
+        });
+
+        Assert.Equal(NotifyMode.KeyUnreadable, state.Mode);
+        Assert.True(state.AdminKeyUnreadable);
+    }
+
+    [Fact]
+    public void ReadableAdminKey_DoesNotFlagAdminKeyUnreadable()
+    {
+        var state = NotifyModeResolver.Resolve(Defaults());
+
+        Assert.False(state.AdminKeyUnreadable);
     }
 
     [Fact]
@@ -214,6 +238,26 @@ public sealed class NotifyModeResolverTests
 
         Assert.NotEqual(NotifyMode.Live, state.Mode);
         Assert.Equal(NotifyMode.NoLinkBase, state.Mode);
+    }
+
+    [Fact]
+    public void LinkBaseValid_IsTrackedIndependentlyOfWhichModeWins()
+    {
+        var sendingOffWithBadLinkBase = NotifyModeResolver.Resolve(Defaults() with
+        {
+            SendingEnabled = false, ConfiguredLinkBaseUrl = "not a url"
+        });
+
+        Assert.Equal(NotifyMode.SendingOff, sendingOffWithBadLinkBase.Mode);
+        Assert.False(sendingOffWithBadLinkBase.LinkBaseValid);
+    }
+
+    [Fact]
+    public void LinkBaseValid_IsTrueWhenTheConfiguredLinkBaseIsUsable()
+    {
+        var state = NotifyModeResolver.Resolve(Defaults() with { SendingEnabled = false });
+
+        Assert.True(state.LinkBaseValid);
     }
 
     [Fact]

@@ -9,11 +9,10 @@ namespace DfE.CheckPerformanceData.Web.ViewComponents;
 /// <summary>Which of the two renderings of the Notify status the caller wants.</summary>
 public enum NotifyStatusDisplay { Banner, ServiceLine }
 
-// Single async source of truth for "what's the state of outbound email right now", replacing
-// the interim @inject _NotifyIdentity partial. Banner
-// mode is the GDS important notification banner named in _NotificationsAdminLayout; ServiceLine
-// mode is the one-line "GOV.UK Notify service: {label}" strip the old partial rendered, reused
-// on the three pages that used to @await Html.PartialAsync("_NotifyIdentity").
+// Single async source of truth for "what's the state of outbound email right now". Banner mode is
+// the GDS important notification banner named in _NotificationsAdminLayout; ServiceLine mode is
+// the one-line "GOV.UK Notify service: {label}" strip shown on the pages that don't carry the
+// full banner.
 public sealed class NotifyStatusViewComponent(
     INotifyRuntime notifyRuntime,
     IAdminAccessPolicy adminAccessPolicy) : ViewComponent
@@ -36,8 +35,8 @@ public sealed class NotifyStatusViewComponent(
         if (state.IsLive)
         {
             // The layout invokes this component unconditionally on every notifications admin
-            // page unconditionally, so a Live render still has to produce a (here, empty) Banner view
-            // rather than the call site branching on IsLive itself.
+            // page, so a Live render still has to produce a (here, empty) Banner view rather
+            // than the call site branching on IsLive itself.
             return View("Banner", new NotifyStatusViewModel
             {
                 IsLive = true,
@@ -48,8 +47,7 @@ public sealed class NotifyStatusViewComponent(
         }
 
         // The "…" change link in each reason's body is gated to holders of notification-settings
-        // gated to holders of notification-settings — someone without that grant sees the same
-        // warning with no link to a page they
+        // access — someone without that grant sees the same warning with no link to a page they
         // can't reach.
         var canManage = await adminAccessPolicy.CanAccessAsync(
             HttpContext.User, AdminNavKeys.NotificationSettings);
@@ -63,14 +61,17 @@ public sealed class NotifyStatusViewComponent(
     }
 
     // The resolved Mode collapses several simultaneously-true conditions into the one precedence
-    // picks (SendingOff beats NoKey beats KeyUnreadable beats NoTemplate beats NoLinkBase),
-    // but the banner has to name every applicable reason at once — e.g. both "no key" and
-    // "sending off" together, the example the plan itself gives. NotifyRuntimeState doesn't carry
-    // the raw AdminKeyState the resolver saw (only the winning Mode), so when SendingOff or
-    // another reason wins over a masked KeyUnreadable, this reports the key problem as NoKey
-    // rather than the more specific KeyUnreadable — both leave KeySource at None, the guidance is
-    // the same ("add the key again"), and telling them apart in that masked case would mean
-    // extending NotifyModeResolver's inputs. Recorded as a deliberate, minimal approximation.
+    // picks (SendingOff beats NoKey beats KeyUnreadable beats NoTemplate beats NoLinkBase), but
+    // the banner has to name every applicable reason at once — e.g. both "no key" and "sending
+    // off" together. Each check below is independent of the others and of which Mode won, using
+    // the fields NotifyRuntimeState carries for exactly that (KeySource, TemplateIdSource,
+    // LinkBaseValid, SendingEnabled), so fixing one reason reveals the next rather than jumping
+    // straight to Live. The one exception is KeyUnreadable vs. NoKey: NotifyRuntimeState doesn't
+    // carry the raw AdminKeyState the resolver saw (only the winning Mode), so when another
+    // reason wins over a masked KeyUnreadable, this reports the key problem as NoKey rather than
+    // the more specific KeyUnreadable — both leave KeySource at None, the guidance is the same
+    // ("add the key again"), and telling them apart in that masked case would mean extending
+    // NotifyModeResolver's inputs. Recorded as a deliberate, minimal approximation.
     internal static IReadOnlyList<NotifyMockReason> ApplicableReasons(NotifyRuntimeState state)
     {
         var reasons = new List<NotifyMockReason>();
@@ -86,12 +87,13 @@ public sealed class NotifyStatusViewComponent(
                 ? NotifyMockReason.KeyUnreadable
                 : NotifyMockReason.NoKey);
         }
-        else if (state.TemplateIdSource == ValueSource.None)
+
+        if (state.TemplateIdSource == ValueSource.None)
         {
             reasons.Add(NotifyMockReason.NoTemplate);
         }
 
-        if (state.Mode == NotifyMode.NoLinkBase)
+        if (!state.LinkBaseValid)
         {
             reasons.Add(NotifyMockReason.NoLinkBase);
         }

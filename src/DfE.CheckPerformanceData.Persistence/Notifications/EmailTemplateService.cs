@@ -35,7 +35,13 @@ public sealed class EmailTemplateService : IEmailTemplateService
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    private DateTime Now => _timeProvider.GetUtcNow().UtcDateTime;
+    // Truncated to Postgres's microsecond precision so a value this class sets and then compares
+    // against a row a lock caller re-reads from the database (LockVersionAsync's reload) can never
+    // disagree over ticks finer than the column itself can store.
+    private DateTime Now => TruncateToMicroseconds(_timeProvider.GetUtcNow().UtcDateTime);
+
+    private static DateTime TruncateToMicroseconds(DateTime value) =>
+        new(value.Ticks - (value.Ticks % (TimeSpan.TicksPerMillisecond / 1000)), value.Kind);
 
     public async Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(
         CancellationToken cancellationToken = default)
@@ -139,8 +145,15 @@ public sealed class EmailTemplateService : IEmailTemplateService
         return Map(version, isLive);
     }
 
-    public async Task<EmailTemplateVersionDto?> GetOrCreateDraftAsync(
-        Guid templateId, string? userId, CancellationToken cancellationToken = default)
+    public Task<EmailTemplateVersionDto?> GetOrCreateDraftAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken = default) =>
+        GetOrCreateDraftAsync(templateId, userId, cancellationToken, beforeSave: null);
+
+    // Internal overload so the race between two editors, both starting a draft on the same
+    // template at once, can be forced deterministically in a test rather than left to chance —
+    // the same shape as EnsureSystemTemplatesAsync's own beforeSave seam.
+    internal async Task<EmailTemplateVersionDto?> GetOrCreateDraftAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken, Func<Task>? beforeSave)
     {
         if (!await _dbContext.EmailTemplates.AnyAsync(t => t.Id == templateId, cancellationToken))
             return null;
@@ -175,7 +188,25 @@ public sealed class EmailTemplateService : IEmailTemplateService
         };
 
         _dbContext.EmailTemplateVersions.Add(created);
-        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        if (beforeSave is not null) await beforeSave();
+
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation
+        })
+        {
+            // Another save reached the same "no draft yet" moment first and has already committed
+            // the same next version number. That row is the one to hand back and edit — not a 500.
+            _dbContext.ChangeTracker.Clear();
+            var existing = await CurrentDraftAsync(templateId, cancellationToken);
+            return existing is null ? null : Map(existing, isLive: false);
+        }
+
         return Map(created, isLive: false);
     }
 
@@ -249,6 +280,15 @@ public sealed class EmailTemplateService : IEmailTemplateService
             var isLive = await IsLiveAsync(templateId, versionId, cancellationToken);
             var startIsNow = fromUtc is null;
             var from = fromUtc ?? now;
+
+            if (isLive && startIsNow && toUtc == version.PublishToUtc)
+            {
+                // Already live with nothing asked to change: two clicks on Publish now, or two
+                // administrators publishing the same draft at once, must both land here rather
+                // than one of them failing the "you cannot move an already-live start" check
+                // against a start value computed moments after the other request's.
+                return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.NoChange };
+            }
 
             var windowErrors = EmailTemplateWindowRules.Validate(
                 from, toUtc, now, isLive, version.PublishFromUtc, startIsNow);
@@ -640,8 +680,20 @@ public sealed class EmailTemplateService : IEmailTemplateService
             .SingleOrDefaultAsync(cancellationToken);
         if (found == 0) return null;
 
-        return await _dbContext.EmailTemplateVersions
+        var version = await _dbContext.EmailTemplateVersions
             .SingleOrDefaultAsync(v => v.EmailTemplateId == templateId && v.VersionId == versionId, cancellationToken);
+
+        // The FOR UPDATE above may have waited behind another transaction's commit. If this
+        // context already tracked the row from an earlier read in the same request (GetDetailAsync
+        // or CurrentDraftAsync, both queried before the lock was taken), EF's identity map would
+        // otherwise hand back that pre-lock instance untouched rather than what just became true.
+        if (version is not null)
+        {
+            await _dbContext.ChangeTracker.Entries<EmailTemplateVersion>()
+                .Single(e => e.Entity.Id == version.Id).ReloadAsync(cancellationToken);
+        }
+
+        return version;
     }
 
     private async Task<string> UniqueKeyAsync(string baseSlug, CancellationToken cancellationToken)

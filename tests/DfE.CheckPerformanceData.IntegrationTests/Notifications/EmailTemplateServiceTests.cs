@@ -209,6 +209,63 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task PublishDraft_TwoConcurrentPublishesOfTheSameDraft_BothSucceedWithNoError()
+    {
+        // Two browser tabs (or two administrators), each with their own DbContext, both press
+        // Publish now on the same never-published draft at once. Neither may see the false "you
+        // cannot change when the version in use now started" error the other's write can provoke.
+        await using var setup = fixture.CreateContext();
+        var sut0 = Sut(setup);
+        await sut0.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut0.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+
+        await using var ctx1 = fixture.CreateContext();
+        await using var ctx2 = fixture.CreateContext();
+
+        var results = await Task.WhenAll(
+            Sut(ctx1).PublishDraftAsync(_templateId, "admin"),
+            Sut(ctx2).PublishDraftAsync(_templateId, "admin"));
+
+        Assert.All(results, r => Assert.NotEqual(TemplatePublishStatus.Invalid, r.Status));
+        Assert.Contains(results, r => r.Status == TemplatePublishStatus.Published);
+
+        await using var verify = fixture.CreateContext();
+        var live = await Sut(verify).GetVersionsAsync(_templateId);
+        Assert.Single(live, v => v.IsLive);
+    }
+
+    [Fact]
+    public async Task GetOrCreateDraft_TwoConcurrentCallsWithNoExistingDraft_TheLoserIsHandedTheWinnersDraft()
+    {
+        // A template with nothing to edit yet (its newest version is already published): two
+        // concurrent saves both reach GetOrCreateDraftAsync, both compute the same next version
+        // number, and the loser must be handed back the winner's row rather than a 500 from the
+        // unique constraint on (template, version). Forces the race deterministically, the same
+        // way EnsureSystemTemplatesAsync's own seeding race is forced elsewhere in this suite: a
+        // second caller inserts and commits the same next version between this call reading "no
+        // draft exists" and this call's own save.
+        await using var setup = fixture.CreateContext();
+        var sut0 = Sut(setup);
+        await sut0.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut0.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut0.PublishDraftAsync(_templateId, "admin");
+
+        await using var ctx1 = fixture.CreateContext();
+        await using var ctx2 = fixture.CreateContext();
+
+        var result = await Sut(ctx1).GetOrCreateDraftAsync(
+            _templateId, "admin", CancellationToken.None,
+            beforeSave: () => Sut(ctx2).GetOrCreateDraftAsync(_templateId, "admin"));
+
+        Assert.NotNull(result);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(2, await verify.EmailTemplateVersions.CountAsync(v => v.EmailTemplateId == _templateId));
+        var draftRow = await verify.EmailTemplateVersions
+            .SingleAsync(v => v.EmailTemplateId == _templateId && v.PublishFromUtc == null);
+        Assert.Equal(draftRow.VersionId, result!.VersionId);
+    }
+
+    [Fact]
     public async Task AnEndBeforeTheStart_IsRejectedByTheDatabase()
     {
         // Overlapping windows are allowed (unlike the old one-published-row model), but an inverted

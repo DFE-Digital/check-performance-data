@@ -231,9 +231,9 @@
                 formaction="/admin/notifications/templates/@Model.Id/save-and-preview">Save and preview</button>
         @if (Model.CanPublish)
         {
-            <button class="govuk-button" data-module="govuk-button" type="submit"
+            <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true"
                     formaction="/admin/notifications/templates/@Model.Id/publish">Publish now</button>
-            <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit"
+            <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit" data-prevent-double-click="true"
                     formaction="/admin/notifications/templates/@Model.Id/save-and-schedule">Schedule</button>
         }
     </div>

@@ -80,7 +80,7 @@ public sealed record TemplatePublishOutcome
     public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
 }
 
-public enum TemplateScheduleStatus { Scheduled, NotFound, Invalid }
+public enum TemplateScheduleStatus { Scheduled, NoChange, NotFound, Invalid }
 
 /// <summary>What scheduling or cancelling a version's dates produced.</summary>
 public sealed record TemplateScheduleOutcome

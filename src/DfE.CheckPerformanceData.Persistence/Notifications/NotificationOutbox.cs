@@ -28,6 +28,20 @@ public sealed class NotificationOutbox : INotificationOutbox
     // a dead worker's row be told apart from a slow but living one.
     internal static readonly TimeSpan SendingLease = TimeSpan.FromMinutes(10);
 
+    // Every recipient row's INSERT takes a KEY SHARE lock on its subscriber row via the
+    // foreign-key check, in whatever order the caller adds them — so kept and duplicate rows are
+    // merged and sorted by subscriber id here, rather than added as two separate groups. Every
+    // other path that locks more than one subscriber row (erasure, the merge, suppression)
+    // already takes them in id order; adding the kept group first would let this be the one path
+    // that does not, and so the one path a same-address erasure or merge running concurrently
+    // could deadlock against.
+    internal static List<(AudienceMember Member, string Status, string? SkipReason)> OrderForInsert(
+        IReadOnlyList<AudienceMember> keep, IReadOnlyList<AudienceMember> duplicates) =>
+        keep.Select(m => (Member: m, Status: "Pending", SkipReason: (string?)null))
+            .Concat(duplicates.Select(m => (Member: m, Status: "Skipped", SkipReason: (string?)"DuplicateAddress")))
+            .OrderBy(x => x.Member.SubscriberId)
+            .ToList();
+
     private readonly IPortalDbContext _dbContext;
     private readonly TimeProvider _clock;
 
@@ -74,29 +88,15 @@ public sealed class NotificationOutbox : INotificationOutbox
             RecipientCount = keep.Count
         });
 
-        foreach (var member in keep)
+        foreach (var (member, status, skipReason) in OrderForInsert(keep, duplicates))
         {
             _dbContext.NotificationSendRecipients.Add(new NotificationSendRecipient
             {
                 Id = Guid.NewGuid(),
                 NotificationSendId = sendId,
                 SubscriberId = member.SubscriberId,
-                Status = "Pending",
-                CreatedAtUtc = now
-            });
-        }
-
-        // Recorded rather than silently dropped, so the audit and the send history both show that
-        // a second row on this address existed and was not mailed twice.
-        foreach (var member in duplicates)
-        {
-            _dbContext.NotificationSendRecipients.Add(new NotificationSendRecipient
-            {
-                Id = Guid.NewGuid(),
-                NotificationSendId = sendId,
-                SubscriberId = member.SubscriberId,
-                Status = "Skipped",
-                SkipReason = "DuplicateAddress",
+                Status = status,
+                SkipReason = skipReason,
                 CreatedAtUtc = now
             });
         }

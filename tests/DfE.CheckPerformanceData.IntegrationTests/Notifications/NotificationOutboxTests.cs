@@ -279,6 +279,30 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
+    public void OrderForInsert_MergesKeptAndDuplicateRows_InAscendingIdOrder()
+    {
+        // Direct test of the ordering NotificationOutbox.OrderForInsert applies before any row is
+        // added to the change tracker — the property the class comment's lock order needs (every
+        // path that locks more than one subscriber row does so in id order) depends only on this
+        // list's order, not on anything EF or Postgres does afterwards. The lower id is put in
+        // "duplicates" and the higher one in "keep", so a merge that still groups keep-then-
+        // duplicate (the bug) fails this, while one that sorts across both groups passes.
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() }.OrderBy(id => id).ToArray();
+        var (lower, higher) = (ids[0], ids[1]);
+
+        var keep = new List<AudienceMember> { new(higher, "higher@school.test", true, DateTime.UtcNow) };
+        var duplicates = new List<AudienceMember> { new(lower, "lower@school.test", true, DateTime.UtcNow) };
+
+        var ordered = NotificationOutbox.OrderForInsert(keep, duplicates);
+
+        Assert.Equal([lower, higher], ordered.Select(x => x.Member.SubscriberId));
+        Assert.Equal("Skipped", ordered[0].Status);
+        Assert.Equal("DuplicateAddress", ordered[0].SkipReason);
+        Assert.Equal("Pending", ordered[1].Status);
+        Assert.Null(ordered[1].SkipReason);
+    }
+
+    [Fact]
     public async Task AOnlyDuplicateAudience_StillWritesTheSend()
     {
         var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";

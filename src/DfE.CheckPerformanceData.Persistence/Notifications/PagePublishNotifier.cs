@@ -190,6 +190,14 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         var versionStillUsable = true;
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
+            // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault,
+            // including a deadlock (40P01) from the enqueue's own subscriber-row locking racing a
+            // concurrent erasure or merge. Without clearing, a prior attempt's Added NotificationSend
+            // and recipient rows would still be tracked, and the retry's own Add calls would save a
+            // second set alongside them — or fail with a 23503 if the earlier attempt's subscriber
+            // has since been deleted from under it.
+            _dbContext.ChangeTracker.Clear();
+
             var found = await _dbContext.Database
                 .SqlQuery<int>($"""
                     SELECT 1 AS "Value" FROM email_template_versions

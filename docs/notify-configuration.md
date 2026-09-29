@@ -15,8 +15,19 @@ on the next request or outbox pass, on every replica, in both the web app and th
 An API key entered in the admin area always wins over the environment's configured key. The email
 template id and reply-to id each win independently — you can, for example, enter a template id in
 the admin area while still relying on the environment's configured key. Sending on/off has no
-environment-level equivalent at all: it is purely an admin setting, defaulting to on, and it takes
-precedence over every other reason emails might not be going out for real.
+environment-level equivalent at all: it is purely an admin setting, **defaulting to off**, and it
+takes precedence over every other reason emails might not be going out for real. This means a
+freshly deployed environment holds every page-change email and logs every confirmation and test
+email until an administrator turns sending on from the settings page.
+
+The sending switch, and every other setting on this page, covers sign-up confirmations, page-change
+emails and test emails only. Submission confirmation emails (the journey's own transactional mail)
+are configured separately and are never mocked or held by anything here.
+
+If the Data Protection key ring that protects the stored API key is lost or rotated away — for
+example after an environment is rebuilt without preserving it — the stored key becomes unreadable
+rather than disappearing outright. The settings page reports this plainly and lets the key be
+removed; either way, the fix is to enter the API key again.
 
 The settings page shows, for each value, whether it came from the admin area or from the
 environment's configuration, and a "Check the API key works" button makes one read-only call to
@@ -39,8 +50,17 @@ publishing a page while sending is off, or while there's no key, sees a warning 
 screen before they publish, and the notification statistics page's stuck-sends panel explains why
 a send looks stuck rather than reporting it as a fault.
 
-A held or logged send never claims to have delivered anything: the statistics and send-history
-pages only ever count what genuinely went out.
+The "No usable key" row is different on a host with `Notify:UseFake` set (the console fake, the
+default for local work and any environment without its own Notify identity): with no usable key
+there, page-change emails are simulated rather than held — marked sent and delivered without
+anything actually going out. On a real host (`Notify:UseFake=false`), the same situation holds them
+as the table says.
+
+A logged confirmation or test email never claims to have delivered anything. A held page-change
+email doesn't either, while it's held. A simulated one, on a `Notify:UseFake` host, does: the
+statistics and send-history pages count it as sent and delivered, because nothing on the host can
+tell a simulated outcome from a real one. On a real host, those pages only ever count what
+genuinely went out.
 
 ## Sending a test without a real subscriber
 
@@ -71,7 +91,7 @@ configuration a brand new environment needs before an administrator has visited 
 | `Notify:GenericEmailTemplateId` | `terraform/application/config/<env>.yml`; `${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID}` locally | No |
 | `Notify:ReplyToId` | `terraform/application/config/<env>.yml`; `${NOTIFY_REPLY_TO_ID}` locally | No — blank means the service's default reply-to applies |
 | `Notify:ServiceLabel` | `terraform/application/config/<env>.yml`; `${NOTIFY_SERVICE_LABEL}` locally | No — a missing label falls back to a generic display value |
-| `Notify:LinkBaseUrl` | `terraform/application/config/<env>.yml`, already set per deployed environment | No — links simply can't be built until it's a full web address |
+| `Notify:LinkBaseUrl` | `terraform/application/config/<env>.yml` per deployed environment; `docker-compose.yaml` defaults it to `http://localhost:8080` locally, overridable with `${NOTIFY_LINK_BASE_URL}` | No — links simply can't be built until it's a full web address |
 
 None of these stop either host from starting: a missing or malformed value here is one of the
 reasons the effective configuration isn't ready to send for real, reported the same way an

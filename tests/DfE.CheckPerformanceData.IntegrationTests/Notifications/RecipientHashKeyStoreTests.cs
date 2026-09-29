@@ -152,6 +152,38 @@ public sealed class RecipientHashKeyStoreTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task NonBase64Row_IsReplacedJustLikeAnUndecryptableOne()
+    {
+        // Convert.FromBase64String throws FormatException, not CryptographicException — a
+        // different failure from a value that decodes fine but won't decrypt, and one this store
+        // must recover from the same way (DB corruption, not attacker input).
+        var purpose = FreshPurpose();
+
+        await using (var seedCtx = fixture.CreateContext())
+        {
+            seedCtx.ProtectedKeys.Add(new DfE.CheckPerformanceData.Persistence.Entities.ProtectedKey
+            {
+                Purpose = purpose,
+                ProtectedValue = "not-base64-at-all!!!",
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await seedCtx.SaveChangesAsync();
+        }
+
+        using var provider = BuildProvider();
+        var store = Store(provider, purpose);
+
+        var key = await store.GetAsync(CancellationToken.None);
+        Assert.Equal(32, key.Length);
+
+        await using var ctx = fixture.CreateContext();
+        var audits = await ctx.AuditEntries
+            .Where(a => a.EntityType == "RecipientHashKey" && a.EntityId == purpose && a.Action == "Replaced")
+            .ToListAsync();
+        Assert.Single(audits);
+    }
+
+    [Fact]
     public async Task ConcurrentReplacementOfAnUnreadableRow_Converges()
     {
         var purpose = FreshPurpose();

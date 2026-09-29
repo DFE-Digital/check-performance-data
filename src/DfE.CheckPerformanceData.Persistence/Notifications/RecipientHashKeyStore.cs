@@ -99,7 +99,10 @@ public sealed class RecipientHashKeyStore : IRecipientHashKeyStore
                 _cached = protector.Unprotect(Convert.FromBase64String(row.ProtectedValue));
                 return _cached;
             }
-            catch (CryptographicException ex)
+            // FormatException means the stored text isn't even valid Base64 (row-level
+            // corruption); CryptographicException means it decoded but won't decrypt. Both mean
+            // the same thing to a caller: generate a replacement rather than fail every send.
+            catch (Exception ex) when (ex is CryptographicException or FormatException)
             {
                 row = await ReplaceUnreadableAsync(db, protector, row.ProtectedValue, ex, cancellationToken);
                 _cached = protector.Unprotect(Convert.FromBase64String(row.ProtectedValue));
@@ -140,7 +143,7 @@ public sealed class RecipientHashKeyStore : IRecipientHashKeyStore
     }
 
     private async Task<ProtectedKey> ReplaceUnreadableAsync(
-        IPortalDbContext db, IDataProtector protector, string unreadableValue, CryptographicException cause,
+        IPortalDbContext db, IDataProtector protector, string unreadableValue, Exception cause,
         CancellationToken cancellationToken)
     {
         _logger.LogError(cause,

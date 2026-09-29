@@ -140,7 +140,8 @@ public sealed class NotifyServiceSettingsStoreTests(PostgresFixture fixture) : I
         using var _ = provider;
         var afterSet = await store.SetApiKeyAsync(ValidKey(), expectedVersion: 0, userId: "admin-1");
 
-        var result = await store.RemoveApiKeyAsync(afterSet.NewVersion, userId: "admin-2");
+        var result = await store.RemoveApiKeyAsync(
+            afterSet.NewVersion, userId: "admin-2", fallsBackToConfiguration: true);
         Assert.False(result.ConcurrencyConflict);
 
         var snapshot = await store.GetAsync();
@@ -152,6 +153,23 @@ public sealed class NotifyServiceSettingsStoreTests(PostgresFixture fixture) : I
         await using var ctx = fixture.CreateContext();
         Assert.True(await ctx.AuditEntries.AnyAsync(a =>
             a.EntityType == "NotifyServiceSettings" && a.Action == "ApiKeyRemoved"));
+    }
+
+    [Fact]
+    public async Task RemoveApiKey_AuditsTheCallerSSuppliedFallbackState_NotAlwaysTrue()
+    {
+        var store = BuildStore(out var provider);
+        using var _ = provider;
+        var afterSet = await store.SetApiKeyAsync(ValidKey(), expectedVersion: 0, userId: "admin-1");
+
+        var result = await store.RemoveApiKeyAsync(
+            afterSet.NewVersion, userId: "admin-2", fallsBackToConfiguration: false);
+        Assert.False(result.ConcurrencyConflict);
+
+        await using var ctx = fixture.CreateContext();
+        var audit = await ctx.AuditEntries.SingleAsync(a =>
+            a.EntityType == "NotifyServiceSettings" && a.Action == "ApiKeyRemoved");
+        Assert.Contains("\"fallsBackToConfiguration\":false", audit.NewValues);
     }
 
     [Fact]

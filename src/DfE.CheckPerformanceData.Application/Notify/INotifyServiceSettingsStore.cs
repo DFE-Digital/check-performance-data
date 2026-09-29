@@ -43,8 +43,13 @@ public interface INotifyServiceSettingsStore
     Task<NotifySettingsSaveResult> SetApiKeyAsync(
         string rawApiKey, int expectedVersion, string userId, CancellationToken cancellationToken = default);
 
+    /// <summary><paramref name="fallsBackToConfiguration"/> is the caller's own answer to "will
+    /// this environment's configuration provide a usable key once the admin one is gone" —
+    /// audited as told, never recomputed here, since the store has no configuration to check it
+    /// against.</summary>
     Task<NotifySettingsSaveResult> RemoveApiKeyAsync(
-        int expectedVersion, string userId, CancellationToken cancellationToken = default);
+        int expectedVersion, string userId, bool fallsBackToConfiguration,
+        CancellationToken cancellationToken = default);
 
     Task<NotifySettingsSaveResult> SetIdsAsync(
         string? genericEmailTemplateId, string? replyToId, int expectedVersion, string userId,

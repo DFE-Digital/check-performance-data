@@ -78,7 +78,8 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
     }
 
     public async Task<NotifySettingsSaveResult> RemoveApiKeyAsync(
-        int expectedVersion, string userId, CancellationToken cancellationToken = default)
+        int expectedVersion, string userId, bool fallsBackToConfiguration,
+        CancellationToken cancellationToken = default)
     {
         var row = await RowAsync(cancellationToken);
         if (row.Version != expectedVersion) return NotifySettingsSaveResult.Conflict(row.Version);
@@ -93,7 +94,7 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
         row.ApiKeySetBy = null;
 
         return await SaveAsync(row, userId, now, "ApiKeyRemoved",
-            JsonSerializer.Serialize(new { removedLast4, fallsBackToConfiguration = true }),
+            JsonSerializer.Serialize(new { removedLast4, fallsBackToConfiguration }),
             cancellationToken);
     }
 

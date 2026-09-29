@@ -166,7 +166,14 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         // new one is not known-bad, so this row's own pause is lifted rather than carried onto an
         // address that never bounced. Audited the same way an admin's own lift is — no address in
         // it — with the person's own subject as the actor, since nobody else took this action.
-        if (subscriber.SuppressedAtUtc is not null && subscriber.EmailNormalised != email)
+        //
+        // Reason-aware: a manual turn-off is not evidence about any address, old or new — someone
+        // asked not to be emailed, and that asks stays true regardless of what address they sign
+        // in with next. Only the two bounce-derived reasons are lifted by an address move.
+        var isBounceReason = subscriber.SuppressionReason is
+            SuppressionReasons.PermanentFailure or SuppressionReasons.RepeatedTemporaryFailure;
+
+        if (subscriber.SuppressedAtUtc is not null && subscriber.EmailNormalised != email && isBounceReason)
         {
             var now = DateTime.UtcNow;
             _dbContext.AuditEntries.Add(new AuditEntry

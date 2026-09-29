@@ -26,7 +26,7 @@ public sealed class NotificationRecipientStatesTests
 
     [Theory]
     [InlineData("SendCancelled", "The send was stopped")]
-    [InlineData("Suppressed", "Address suppressed after failed deliveries")]
+    [InlineData("Suppressed", "Emails to this address are turned off")]
     [InlineData("PageRemoved", "The page was deleted before this was sent")]
     [InlineData("NoTemplate", "No email template to send")]
     [InlineData("TemplateMissing", "No email template to send")]
@@ -36,6 +36,15 @@ public sealed class NotificationRecipientStatesTests
     [InlineData(null, null)]
     public void SkipReasonText_CoversEveryReason(string? reason, string? expected) =>
         Assert.Equal(expected, NotificationRecipientStates.SkipReasonText(reason));
+
+    [Fact]
+    public void SkipReasonText_Suppressed_DoesNotClaimABounce()
+    {
+        // The literal carries no reason of its own, and a manual turn-off is not a failed
+        // delivery, so the text must not say "failed deliveries" for every suppressed row.
+        Assert.DoesNotContain("failed", NotificationRecipientStates.SkipReasonText("Suppressed"));
+        Assert.DoesNotContain("bounce", NotificationRecipientStates.SkipReasonText("Suppressed"));
+    }
 
     [Fact]
     public void EverySkipReasonTheBranchWrites_HasPlainEnglishText()

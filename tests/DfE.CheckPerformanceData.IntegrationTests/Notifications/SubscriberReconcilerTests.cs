@@ -63,7 +63,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
             Id = id, UserSub = null, EmailNormalised = _email, Origin = "Anonymous",
             ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
             SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
-            SuppressionReason = suppressed ? "HardBounce" : null,
+            SuppressionReason = suppressed ? SuppressionReasons.PermanentFailure : null,
             SuppressionClearedAtUtc = suppressionClearedAtUtc,
             CreatedAtUtc = DateTime.UtcNow
         });
@@ -101,7 +101,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
             {
                 Id = id, UserSub = _sub, EmailNormalised = oldEmail, Origin = "SignedIn",
                 ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
-                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "HardBounce"
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = SuppressionReasons.PermanentFailure
             });
             await seed.SaveChangesAsync();
         }
@@ -123,6 +123,59 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task SignInAddressChange_KeepsAManualTurnOff()
+    {
+        // A manual turn-off is not evidence about either address — someone asked not to be
+        // emailed, and a sign-in moving the row must not silently restore their mail.
+        var id = Guid.NewGuid();
+        var oldEmail = $"old-{Guid.NewGuid():N}@school.test";
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = _sub, EmailNormalised = oldEmail, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = SuppressionReasons.Manual
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.Subscribers.SingleAsync(s => s.Id == id);
+        Assert.Equal(_email, row.EmailNormalised);
+        Assert.NotNull(row.SuppressedAtUtc);
+        Assert.Equal(SuppressionReasons.Manual, row.SuppressionReason);
+    }
+
+    [Fact]
+    public async Task SignInAddressChange_StillClearsABounceSuppression()
+    {
+        var id = Guid.NewGuid();
+        var oldEmail = $"old-{Guid.NewGuid():N}@school.test";
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = _sub, EmailNormalised = oldEmail, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = SuppressionReasons.RepeatedTemporaryFailure
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.Subscribers.SingleAsync(s => s.Id == id);
+        Assert.Null(row.SuppressedAtUtc);
+        Assert.Null(row.SuppressionReason);
+    }
+
+    [Fact]
     public async Task Reconcile_WhenTheAddressDoesNotChange_LeavesAnExistingSuppressionAlone()
     {
         var id = Guid.NewGuid();
@@ -132,7 +185,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
             {
                 Id = id, UserSub = _sub, EmailNormalised = _email, Origin = "SignedIn",
                 ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
-                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "HardBounce"
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = SuppressionReasons.PermanentFailure
             });
             await seed.SaveChangesAsync();
         }
@@ -143,7 +196,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         await using var verify = fixture.CreateContext();
         var row = await verify.Subscribers.SingleAsync(s => s.Id == id);
         Assert.NotNull(row.SuppressedAtUtc);
-        Assert.Equal("HardBounce", row.SuppressionReason);
+        Assert.Equal(SuppressionReasons.PermanentFailure, row.SuppressionReason);
     }
 
     [Fact]
@@ -162,7 +215,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
             {
                 Id = id, UserSub = _sub, EmailNormalised = oldEmail, Origin = "SignedIn",
                 ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
-                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "HardBounce"
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = SuppressionReasons.PermanentFailure
             });
             await seed.SaveChangesAsync();
         }
@@ -606,7 +659,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
 
         var survivor = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == _email);
         Assert.NotNull(survivor.SuppressedAtUtc);
-        Assert.Equal("HardBounce", survivor.SuppressionReason);
+        Assert.Equal(SuppressionReasons.PermanentFailure, survivor.SuppressionReason);
     }
 
     [Fact]

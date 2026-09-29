@@ -44,7 +44,7 @@ public static class NotificationRecipientStates
     {
         null => null,
         "SendCancelled" => "The send was stopped",
-        "Suppressed" => "Address suppressed after failed deliveries",
+        "Suppressed" => "Emails to this address are turned off",
         "PageRemoved" => "The page was deleted before this was sent",
         "NoTemplate" => "No email template to send",
         "TemplateMissing" => "No email template to send",

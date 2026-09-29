@@ -669,6 +669,21 @@ public sealed class EmailTemplatesAdminControllerTests
     }
 
     [Fact]
+    public async Task Schedule_ForANonLiveVersion_StartsWithNeitherRadioSelected()
+    {
+        // GDS says not to preselect a radio. A fresh GET must not default to "at a date and time"
+        // (or any other option) before the administrator has chosen one.
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1));
+
+        var result = await Sut().Schedule(id, 1, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.Form.StartOption);
+    }
+
+    [Fact]
     public async Task SaveSchedule_ConvertsUkTimeToUtc_BeforeCallingTheService()
     {
         var id = Guid.NewGuid();
@@ -784,6 +799,8 @@ public sealed class EmailTemplatesAdminControllerTests
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<EmailTemplateDeleteViewModel>(view.Model);
         Assert.Equal(TemplateVersionDeleteBlock.IsLive, model.Check.Block);
+        // The GET shows the refusal as an inset only — the error summary is for a refused POST.
+        Assert.False(model.Posted);
     }
 
     [Fact]
@@ -803,6 +820,8 @@ public sealed class EmailTemplatesAdminControllerTests
         var model = Assert.IsType<EmailTemplateDeleteViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(TemplateVersionDeleteBlock.UsedBySends, model.Check.Block);
         Assert.Equal(2, model.Check.SendCount);
+        // A refused POST shows the error summary, unlike the GET.
+        Assert.True(model.Posted);
     }
 
     [Fact]

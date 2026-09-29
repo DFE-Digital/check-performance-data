@@ -4,9 +4,9 @@
 @{
     ViewData["Title"] = $"When to send version {Model.VersionId}";
     ViewData["HasError"] = Model.Errors.Count > 0;
-    var startError = Model.Errors.FirstOrDefault(e => e.Field == "StartOption" || e.Field == "StartAt");
+    var startOptionError = Model.Errors.FirstOrDefault(e => e.Field == "StartOption");
+    var startAtError = Model.Errors.FirstOrDefault(e => e.Field == "StartAt");
     var endError = Model.Errors.FirstOrDefault(e => e.Field == "EndAt");
-    var startAtVisible = Model.Form.StartOption != "now";
 }
 
 @section BackLink {
@@ -84,18 +84,18 @@
 
     @if (!Model.IsLive)
     {
-        <div class="govuk-form-group @(startError is not null ? "govuk-form-group--error" : "")">
-            <fieldset class="govuk-fieldset">
+        <div class="govuk-form-group @(startOptionError is not null ? "govuk-form-group--error" : "")">
+            <fieldset class="govuk-fieldset" aria-describedby="@(startOptionError is not null ? "StartOption-error" : null)">
                 <legend class="govuk-fieldset__legend govuk-fieldset__legend--m">
                     When should this version come into use?
                 </legend>
-                @if (startError is not null)
+                @if (startOptionError is not null)
                 {
                     <p class="govuk-error-message" id="StartOption-error">
-                        <span class="govuk-visually-hidden">Error:</span> @startError.Message
+                        <span class="govuk-visually-hidden">Error:</span> @startOptionError.Message
                     </p>
                 }
-                <div class="govuk-radios" data-module="govuk-radios">
+                <div class="govuk-radios">
                     <div class="govuk-radios__item">
                         <input class="govuk-radios__input" id="StartOption" name="StartOption" type="radio"
                                value="now" @(Model.Form.StartOption == "now" ? "checked" : "") />
@@ -106,26 +106,27 @@
                     </div>
                     <div class="govuk-radios__item">
                         <input class="govuk-radios__input" id="StartOption-2" name="StartOption" type="radio"
-                               value="at" data-aria-controls="StartAt-conditional"
-                               @(startAtVisible ? "checked" : "") />
+                               value="at" @(Model.Form.StartOption == "at" ? "checked" : "") />
                         <label class="govuk-label govuk-radios__label" for="StartOption-2">At a date and time</label>
                         <div class="govuk-hint govuk-radios__hint">Use UK time.</div>
                     </div>
-                    @* No-JS fallback: this conditional block has no hidden default state, so without
-                       JavaScript to collapse it, the field is simply always visible and always posted —
-                       exactly what a browser with no script needs. *@
-                    <div class="govuk-radios__conditional @(startAtVisible ? "" : "govuk-radios__conditional--hidden")"
-                         id="StartAt-conditional">
-                        <div class="govuk-form-group @(Model.Errors.Any(e => e.Field == "StartAt") ? "govuk-form-group--error" : "")">
-                            <label class="govuk-label" for="StartAt">Start</label>
-                            <div class="govuk-hint" id="StartAt-hint">For example, 25/12/2026 09:00</div>
-                            <input class="govuk-input govuk-input--width-20" id="StartAt" name="StartAt"
-                                   type="datetime-local" aria-describedby="StartAt-hint"
-                                   value="@Model.Form.StartAt" />
-                        </div>
-                    </div>
                 </div>
             </fieldset>
+        </div>
+
+        <div class="govuk-form-group @(startAtError is not null ? "govuk-form-group--error" : "")">
+            <label class="govuk-label" for="StartAt">Start date and time</label>
+            <div class="govuk-hint" id="StartAt-hint">Only needed if you choose ‘At a date and time’. Use UK time.</div>
+            @if (startAtError is not null)
+            {
+                <p class="govuk-error-message" id="StartAt-error">
+                    <span class="govuk-visually-hidden">Error:</span> @startAtError.Message
+                </p>
+            }
+            <input class="govuk-input govuk-input--width-20 @(startAtError is not null ? "govuk-input--error" : "")"
+                   id="StartAt" name="StartAt" type="datetime-local"
+                   aria-describedby="StartAt-hint@(startAtError is not null ? " StartAt-error" : "")"
+                   value="@Model.Form.StartAt" />
         </div>
     }
     else
@@ -161,7 +162,7 @@
     }
 
     <div class="govuk-button-group">
-        <button type="submit" class="govuk-button" data-module="govuk-button">Save dates</button>
+        <button type="submit" class="govuk-button" data-module="govuk-button" data-prevent-double-click="true">Save dates</button>
         <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions">Cancel</a>
     </div>
 </form>

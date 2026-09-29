@@ -381,7 +381,7 @@ public sealed class EmailTemplatesAdminController(
 
             return View("ConfirmDelete", new EmailTemplateDeleteViewModel
             {
-                Id = id, Name = detail.Summary.Name, Version = versionDto, Check = outcome
+                Id = id, Name = detail.Summary.Name, Version = versionDto, Check = outcome, Posted = true
             });
         }
 
@@ -484,7 +484,9 @@ public sealed class EmailTemplatesAdminController(
             CanCancel = canCancel,
             Form = form ?? new EmailTemplateScheduleForm
             {
-                StartOption = versionDto.IsLive ? null : "at",
+                // No option preselected: GDS radios must start with nothing ticked rather than
+                // guessing which of "now" or "at a date and time" the administrator means.
+                StartOption = null,
                 StartAt = versionDto.IsLive ? null : EmailTemplateScheduleForm.DateTimeLocalValue(versionDto.PublishFromUtc),
                 EndAt = EmailTemplateScheduleForm.DateTimeLocalValue(versionDto.PublishToUtc)
             },

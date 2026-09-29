@@ -16,6 +16,10 @@ public sealed record EmailTemplateScheduleForm
     // What a native datetime-local control posts.
     private const string DateTimeLocalFormat = "yyyy-MM-ddTHH:mm";
 
+    // What a datetime-local control posts when its step attribute allows seconds — not set on this
+    // form's inputs, but accepted rather than refused if a browser or a crafted POST sends it.
+    private const string DateTimeLocalWithSecondsFormat = "yyyy-MM-ddTHH:mm:ss";
+
     // What someone types into the text fallback a browser with no datetime-local support shows.
     private const string TypedFormat = "d/M/yyyy H:mm";
 
@@ -33,9 +37,8 @@ public sealed record EmailTemplateScheduleForm
         }
 
         if (!DateTime.TryParseExact(
-                trimmed, DateTimeLocalFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var wallClock) &&
-            !DateTime.TryParseExact(
-                trimmed, TypedFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out wallClock))
+                trimmed, [DateTimeLocalFormat, DateTimeLocalWithSecondsFormat, TypedFormat],
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var wallClock))
         {
             error = "Enter a date and time, for example 25/12/2026 09:00";
             return false;

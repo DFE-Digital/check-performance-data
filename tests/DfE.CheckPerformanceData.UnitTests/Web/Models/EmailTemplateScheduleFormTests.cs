@@ -34,6 +34,23 @@ public sealed class EmailTemplateScheduleFormTests
     }
 
     [Fact]
+    public void ParsesTheDateTimeLocalFormat_WithSeconds()
+    {
+        // A datetime-local input only posts seconds when its step attribute allows them (this form's
+        // inputs don't set one), but a value that includes them must still be accepted rather than
+        // refused with "Enter a date and time".
+        var future = NextGmtDate();
+        var input = $"{future:yyyy-MM-dd}T09:00:30";
+
+        var ok = EmailTemplateScheduleForm.TryParseLondon(input, out var utc, out var error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Equal(new DateTime(future.Year, future.Month, future.Day, 9, 0, 30, DateTimeKind.Unspecified),
+            DateTime.SpecifyKind(utc, DateTimeKind.Unspecified));
+    }
+
+    [Fact]
     public void RejectsText_WithTheExampleMessage()
     {
         var ok = EmailTemplateScheduleForm.TryParseLondon("not a date", out _, out var error);

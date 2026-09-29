@@ -27,7 +27,7 @@
     <a href="/admin/notifications/templates/@Model.Id/versions" class="govuk-back-link">Version history</a>
 }
 
-@if (!allowed)
+@if (!allowed && Model.Posted)
 {
     <div class="govuk-error-summary" data-module="govuk-error-summary">
         <div role="alert">
@@ -89,6 +89,12 @@
 else
 {
     <div class="govuk-inset-text">@RefusalMessage()</div>
+    @if (Model.Check.Block == TemplateVersionDeleteBlock.IsScheduled)
+    {
+        <p class="govuk-body">
+            <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/schedule">Cancel the schedule</a>
+        </p>
+    }
     <p class="govuk-body">
         <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions">Back to version history</a>
     </p>

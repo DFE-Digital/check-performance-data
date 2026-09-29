@@ -452,8 +452,8 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     [Fact]
     public async Task Claim_ASendingRowWithNoTimestamp_IsStampedRatherThanReclaimedAtOnce()
     {
-        // A row can reach Sending with no claimed_at_utc on a rolling deploy: an old pod claimed it
-        // before this column existed and may still be holding it. Reclaiming it immediately would
+        // A row can reach Sending with no claimed_at_utc — for example a worker that predates the
+        // claim timestamp claiming it and possibly still holding it. Reclaiming it immediately would
         // hand the same email to a second worker while the first is still sending it. The settle
         // sweep stamps the row instead, so it gets one full lease before anything can take it back.
         await FollowerAsync();

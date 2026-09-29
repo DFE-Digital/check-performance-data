@@ -7,9 +7,9 @@ namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
 // NotifyClientCache holds one (key hash, client) pair for the whole process, rebuilding the SDK
 // client only when the effective key actually changes. These tests pin the memoisation contract
-// and the specific race the cache used to be able to lose: a fast-path reader must never observe
-// one key's hash paired with another key's client, which is why the pair is held as one atomic
-// reference rather than as two separately-written fields.
+// and a race a fast-path reader must never lose: it must never observe one key's hash paired with
+// another key's client, which is why the pair is held as one atomic reference rather than as two
+// separately-written fields.
 public sealed class NotifyClientCacheTests
 {
     [Fact]
@@ -49,13 +49,13 @@ public sealed class NotifyClientCacheTests
     [Fact]
     public void GetOrCreate_UnderConcurrentAlternatingKeys_NeverPairsOneKeysHashWithAnotherKeysClient()
     {
-        // Best-effort concurrency proof rather than a deterministic reproduction: the bug this
-        // guards (the hash and the client written and read as two separate non-atomic fields,
-        // rather than one atomic pair) is a nanosecond-scale interleaving that cannot be forced
-        // on demand. Many threads hammering two alternating keys gives every run a real chance of
-        // observing a torn pair against the old implementation; it is deterministic in the other
-        // direction — the fix makes a torn pair structurally impossible, so this never flakes red
-        // once fixed.
+        // Best-effort concurrency proof rather than a deterministic reproduction: a torn pair (the
+        // hash and the client observed from two separate non-atomic fields, rather than one atomic
+        // pair) would be a nanosecond-scale interleaving that cannot be forced on demand. Many
+        // threads hammering two alternating keys gives every run a real chance of observing one if
+        // the pair were ever split across two fields; holding it as one atomic reference makes a
+        // torn pair structurally impossible, so this is deterministic in the other direction and
+        // never flakes red.
         var factory = Substitute.For<INotifyClientFactory>();
         var cache = new NotifyClientCache(factory);
         var builtFor = new ConcurrentDictionary<IAsyncNotificationClient, string>();

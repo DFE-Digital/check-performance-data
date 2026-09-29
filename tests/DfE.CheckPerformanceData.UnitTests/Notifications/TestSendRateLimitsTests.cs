@@ -4,11 +4,10 @@ using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
-// The limit logic extracted from TemplateTestSendService.CheckLimitsAsync, now shared by the
-// template-test-send form and the admin test-email form so the two share one allowance and
-// nobody can double theirs by switching forms. IRateLimiter is a thin key/limit/window counter,
-// so a substitute is enough to pin the order and the keys this checks against without a real
-// Postgres-backed limiter.
+// The limit logic shared by the template-test-send form and the admin test-email form, so the two
+// share one allowance and nobody can double theirs by switching forms. IRateLimiter is a thin
+// key/limit/window counter, so a substitute is enough to pin the order and the keys this checks
+// against without a real Postgres-backed limiter.
 public sealed class TestSendRateLimitsTests
 {
     private readonly IRateLimiter _rateLimiter = Substitute.For<IRateLimiter>();

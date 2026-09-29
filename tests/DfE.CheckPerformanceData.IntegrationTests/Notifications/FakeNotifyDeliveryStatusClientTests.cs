@@ -66,7 +66,7 @@ public sealed class FakeNotifyDeliveryStatusClientTests(PostgresFixture fixture)
                 Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
                 Status = "Sent", CreatedAtUtc = DateTime.UtcNow, SentAtUtc = sentAtUtc,
                 NotifyMessageId = hasMessageId ? Guid.NewGuid().ToString() : null,
-                // This client now only reports mocked rows (see RoutingNotifyDeliveryStatusClient,
+                // This client only reports mocked rows (see RoutingNotifyDeliveryStatusClient,
                 // which is what actually decides real vs. fake for a genuinely mixed send).
                 Mocked = true
             });

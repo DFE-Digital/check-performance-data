@@ -187,9 +187,9 @@ public sealed class NotificationOutbox : INotificationOutbox
             //
             // A Sending row with no claimed_at_utc is not treated as expired here — SettleAsync
             // stamps it first, so it starts a full lease from that point rather than being reclaimed
-            // on the very next pass. That matters on a rolling deploy: an old pod can be mid-send on
-            // a row it claimed before this column existed, and immediately reclaiming that row would
-            // hand it to a second worker while the first is still holding it, sending it twice.
+            // on the very next pass. That matters for a row left Sending with no claim time (for
+            // example by a worker that predates the claim timestamp): immediately reclaiming it
+            // would hand it to a second worker while the first is still holding it, sending it twice.
             // A worker that dies after Notify accepted a message but before the row was marked
             // Sent leaves it Sending; once its lease expires the claim takes it back and that
             // recipient can get the email twice. The module is at-least-once, not exactly-once,
@@ -424,7 +424,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             // Only Pending rows. A row already claimed by a worker is mid-flight, and one already
             // Sent cannot be recalled — the point of cancelling is to stop the remainder. A row
             // re-queued to Pending after this statement has already run is caught by the same lock
-            // the re-queue itself now takes on the send row above, not by this sweep running twice.
+            // the re-queue takes on the send row above, not by this sweep running twice.
             var stopped = await _dbContext.NotificationSendRecipients
                 .Where(r => r.NotificationSendId == sendId && r.Status == "Pending")
                 .ExecuteUpdateAsync(set => set

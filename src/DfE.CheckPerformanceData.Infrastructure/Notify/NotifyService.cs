@@ -173,8 +173,8 @@ public class NotifyService : INotifyService
         if (_resiliencePipeline is not null)
         {
             await _resiliencePipeline.ExecuteAsync(
-                // Braces, not an expression body: SendEmailAsync now returns a result, and letting
-                // the lambda infer ValueTask<NotifySendResult> would bind the generic ExecuteAsync
+                // Braces, not an expression body: SendEmailAsync returns a result, and letting the
+                // lambda infer ValueTask<NotifySendResult> would bind the generic ExecuteAsync
                 // overload for a value nothing here consumes.
                 async ct => { await _client.SendEmailAsync(toEmail, templateId, personalisation); },
                 CancellationToken.None);

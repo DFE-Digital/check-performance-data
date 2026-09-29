@@ -10,8 +10,8 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 /// mode in effect right now — the two can disagree if a key was added or removed on a UseFake
 /// host partway through a send.
 ///
-/// A send whose sent rows are all mocked is resolved by the database-backed fake, which now
-/// filters to mocked rows itself. Otherwise the real client is used, from INotifyRuntime's Status
+/// A send whose sent rows are all mocked is resolved by the database-backed fake, which filters to
+/// mocked rows itself. Otherwise the real client is used, from INotifyRuntime's Status
 /// channel — which ignores the sending switch, because a status poll sends nothing. With no key
 /// currently available to poll real rows with, this throws NotifyStatusUnavailableException
 /// rather than silently reporting nothing: the reconciler's own per-send catch already leaves a

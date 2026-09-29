@@ -182,9 +182,27 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
 
         // Publish first, queue second, both in one transaction: a page must never be announced
         // without actually being live, and a failure to queue must not leave it published and
-        // silently unannounced.
+        // silently unannounced. The version lock is taken first, inside the same transaction and
+        // before anything that locks a send or recipient row — the one row lock this module ever
+        // takes on a template version (see the lock-order comment on NotificationOutbox) — so a
+        // delete that is mid-flight on the same version can never race this enqueue: whichever
+        // commits first is the one the other sees.
+        var versionStillUsable = true;
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
+            var found = await _dbContext.Database
+                .SqlQuery<int>($"""
+                    SELECT 1 AS "Value" FROM email_template_versions
+                    WHERE id = {preview.TemplateVersionId} AND deleted_at_utc IS NULL
+                    FOR SHARE
+                    """)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (found == 0)
+            {
+                versionStillUsable = false;
+                return;
+            }
+
             await _pageNodes.PublishDraftAsync(pageNodeId, userId);
 
             await _outbox.EnqueuePageChangeAsync(
@@ -192,6 +210,8 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                 recipientCeilingConfirmed: verdict.ExceedsCeiling && overrideCeiling,
                 cancellationToken: cancellationToken);
         }, cancellationToken);
+
+        if (!versionStillUsable) return PublishAndNotifyResult.NoTemplate;
 
         return PublishAndNotifyResult.Published;
     }

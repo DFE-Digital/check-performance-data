@@ -803,4 +803,52 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
 
         Assert.Equal(TimeSpan.FromMilliseconds(10), interval);
     }
+
+    [Fact]
+    public async Task ASendKeepsItsWords_WhenTheTemplatesWindowEndsPartWayThrough()
+    {
+        await using var ctx = fixture.CreateContext();
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(_templateId, "admin");
+        await templates.SaveDraftAsync(_templateId, "V1 subject", "V1 body {{UnsubscribeUrl}}", "admin");
+        await templates.PublishDraftAsync(_templateId, "admin");
+        var v1 = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+
+        var subscriberId = Guid.NewGuid();
+        _subscriberIds.Add(subscriberId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = subscriberId, UserSub = $"dsi-{subscriberId:N}", EmailNormalised = $"{subscriberId:N}@school.test",
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        var sendId = (await new NotificationOutbox(ctx).EnqueuePageChangeAsync(
+            _pageId, "Exclusions guidance has changed", v1.Id, "editor", "page-change"))!.Value;
+
+        // End v1's window and publish v2 before the drain runs — the recipient row already records
+        // v1.Id, and that must be what gets rendered whatever the window says by drain time.
+        await templates.ScheduleVersionAsync(
+            _templateId, v1.VersionId, v1.PublishFromUtc, DateTime.UtcNow.AddMilliseconds(200), "admin");
+        await Task.Delay(TimeSpan.FromMilliseconds(400));
+        await templates.GetOrCreateDraftAsync(_templateId, "admin");
+        await templates.SaveDraftAsync(_templateId, "V2 subject", "V2 body {{UnsubscribeUrl}}", "admin");
+        await templates.PublishDraftAsync(_templateId, "admin");
+
+        await using var services = BuildServices();
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(1, processed);
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Is<string>(body => body.Contains("V1 body")),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal("Sent", (await verify.NotificationSendRecipients
+            .SingleAsync(r => r.NotificationSendId == sendId)).Status);
+    }
 }

@@ -41,8 +41,21 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
 
     private EmailTemplateService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
 
+    private EmailTemplateService Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, TimeProvider clock) =>
+        new(ctx, notifySettings: null, clock);
+
     private static Dictionary<string, string?> Values(params (string Key, string? Value)[] pairs) =>
         pairs.ToDictionary(p => p.Key, p => p.Value);
+
+    // A clock that can be moved forward mid-test, following the pattern used elsewhere in this
+    // codebase (AdminRequestsServiceTests.FakeTimeProvider).
+    private sealed class FakeTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        private DateTimeOffset _now = now;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Set(DateTimeOffset now) => _now = now;
+    }
 
     // ── Draft and publish ───────────────────────────────────────────────────
 
@@ -355,5 +368,539 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         Assert.NotEmpty(outcome.Errors);
         Assert.Equal(0, await ctx.EmailTemplateVersions
             .CountAsync(v => v.EmailTemplateId == _templateId && v.PublishFromUtc != null));
+    }
+
+    // ── Resolving which version is live, as the clock moves ─────────────────
+
+    [Fact]
+    public async Task AVersionScheduledForLater_IsNotSentBeforeItStarts()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var clock = new FakeTimeProvider(now);
+        var sut = Sut(ctx, clock);
+
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V2", "V2 body" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 2, now.AddHours(1), null, "admin");
+
+        var live = await sut.RenderPublishedAsync(_key, Values());
+        Assert.Equal("V1", live!.Subject);
+        var summary = await sut.GetByKeyAsync(_key);
+        Assert.Equal(1, summary!.PublishedVersion);
+    }
+
+    [Fact]
+    public async Task AScheduledVersion_IsSentOnceItsStartPasses()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var clock = new FakeTimeProvider(now);
+        var sut = Sut(ctx, clock);
+
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V2", "V2 body" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 2, now.AddHours(1), null, "admin");
+
+        clock.Set(now.AddHours(2));
+
+        var live = await sut.RenderPublishedAsync(_key, Values());
+        Assert.Equal("V2", live!.Subject);
+    }
+
+    [Fact]
+    public async Task AVersionWithAnEndDate_StopsBeingSentWhenItEnds_AndTheEarlierVersionReturns()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        // The schedule rules refuse an explicit start in the past (only "now" or a future date), so
+        // v1's already-open window is set up the way it would really happen: published while the
+        // clock was a day behind where the rest of the test runs.
+        var clock = new FakeTimeProvider(now.AddDays(-1));
+        var sut = Sut(ctx, clock);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        clock.Set(now);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V2", "V2 body" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 2, now.AddHours(1), now.AddHours(3), "admin");
+
+        clock.Set(now.AddHours(2));
+        Assert.Equal("V2", (await sut.RenderPublishedAsync(_key, Values()))!.Subject);
+
+        clock.Set(now.AddHours(4));
+        Assert.Equal("V1", (await sut.RenderPublishedAsync(_key, Values()))!.Subject);
+    }
+
+    [Fact]
+    public async Task WhenTheOnlyWindowHasEnded_NothingIsSent()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var clock = new FakeTimeProvider(now);
+        var sut = Sut(ctx, clock);
+
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 1, now.AddHours(-2), now.AddHours(-1), "admin");
+
+        Assert.Null(await sut.RenderPublishedAsync(_key, Values()));
+        var summary = await sut.GetByKeyAsync(_key);
+        Assert.Null(summary!.PublishedVersion);
+    }
+
+    [Fact]
+    public async Task ADeletedVersion_IsNeverSent_EvenIfItsWindowIsOpen()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var row = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        row.DeletedAtUtc = now;
+        row.DeletedBy = "admin";
+        await ctx.SaveChangesAsync();
+
+        Assert.Null(await sut.RenderPublishedAsync(_key, Values()));
+    }
+
+    [Fact]
+    public async Task RenderVersionById_StillRendersAVersionWhoseWindowHasEnded()
+    {
+        // The invariant the outbox depends on: a send records the version it rendered, and that
+        // version must keep rendering whatever happens to its window afterwards.
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 1, now.AddHours(-2), now.AddHours(-1), "admin");
+
+        var row = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        var rendered = await sut.RenderVersionByIdAsync(row.Id, Values());
+
+        Assert.Equal("V1", rendered!.Subject);
+    }
+
+    [Fact]
+    public async Task TheDraft_IsTheNewestVersionWithNoDates()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var draft = await sut.GetOrCreateDraftAsync(_templateId, "admin");
+
+        Assert.Equal(2, draft!.VersionId);
+        var summary = await sut.GetByKeyAsync(_key);
+        Assert.Equal(2, summary!.DraftVersion);
+    }
+
+    [Fact]
+    public async Task ANewVersionNumber_IsNeverReused_AfterADeletion()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var draft = await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        Assert.Equal(1, draft!.VersionId);
+        await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        var next = await sut.GetOrCreateDraftAsync(_templateId, "admin");
+
+        Assert.Equal(2, next!.VersionId);
+    }
+
+    [Fact]
+    public async Task Summary_ReportsTheNextScheduledVersionAndWhenItStarts()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        var from = now.AddDays(3);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 1, from, null, "admin");
+
+        var summary = await sut.GetByKeyAsync(_key);
+
+        Assert.Equal(1, summary!.NextScheduledVersion);
+        // Postgres timestamptz rounds to microseconds, so a tick-precision literal never survives a
+        // round trip exactly — same tolerance every other date-round-trip assertion in this suite uses.
+        Assert.True((from - summary.NextScheduledFromUtc!.Value).Duration() < TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
+    public async Task GetVersions_HidesDeletedVersions()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.DeleteVersionAsync(_templateId, 1, "admin");
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+
+        var versions = await sut.GetVersionsAsync(_templateId);
+
+        Assert.Single(versions);
+        Assert.Equal(2, versions[0].VersionId);
+    }
+
+    // ── Scheduling ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ScheduleVersion_WithAFutureStart_LeavesTheCurrentVersionLiveUntilThen()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V2", "V2 body" + UnsubscribeSuffix, "admin");
+
+        var outcome = await sut.ScheduleVersionAsync(_templateId, 2, now.AddDays(1), null, "admin");
+
+        Assert.Equal(TemplateScheduleStatus.Scheduled, outcome.Status);
+        var summary = await sut.GetByKeyAsync(_key);
+        Assert.Equal(1, summary!.PublishedVersion);
+    }
+
+    [Fact]
+    public async Task ScheduleVersion_RefusesInvalidWords()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "{{Nope}}", "admin");
+
+        var outcome = await sut.ScheduleVersionAsync(_templateId, 1, now.AddDays(1), null, "admin");
+
+        Assert.Equal(TemplateScheduleStatus.Invalid, outcome.Status);
+        var reloaded = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        Assert.Null(reloaded.PublishFromUtc);
+        Assert.Null(reloaded.PublishToUtc);
+    }
+
+    [Fact]
+    public async Task ScheduleVersion_RefusesAnEndBeforeTheStart()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+
+        var outcome = await sut.ScheduleVersionAsync(_templateId, 1, now.AddDays(2), now.AddDays(1), "admin");
+
+        Assert.Equal(TemplateScheduleStatus.Invalid, outcome.Status);
+        Assert.Contains(outcome.Errors, e => e.Field == "EndAt");
+    }
+
+    [Fact]
+    public async Task ScheduleVersion_CannotMoveTheStartOfTheLiveVersion()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var outcome = await sut.ScheduleVersionAsync(_templateId, 1, now.AddDays(-2), null, "admin");
+
+        Assert.Equal(TemplateScheduleStatus.Invalid, outcome.Status);
+        Assert.Contains(outcome.Errors, e => e.Field == "StartAt");
+    }
+
+    [Fact]
+    public async Task ScheduleVersion_CanEndTheLiveVersion()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+        var current = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+
+        var outcome = await sut.ScheduleVersionAsync(
+            _templateId, 1, current.PublishFromUtc, now.AddDays(1), "admin");
+
+        Assert.Equal(TemplateScheduleStatus.Scheduled, outcome.Status);
+    }
+
+    [Fact]
+    public async Task ScheduleVersion_OnAPastVersion_SendsItsWordsAgain()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var clock = new FakeTimeProvider(now);
+        var sut = Sut(ctx, clock);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 1, now.AddHours(-2), now.AddHours(-1), "admin");
+
+        var outcome = await sut.ScheduleVersionAsync(_templateId, 1, now.AddHours(1), null, "admin");
+
+        Assert.Equal(TemplateScheduleStatus.Scheduled, outcome.Status);
+    }
+
+    [Fact]
+    public async Task ScheduleVersion_RecordsWhoSetTheDates()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+
+        await sut.ScheduleVersionAsync(_templateId, 1, now.AddDays(1), null, "scheduler");
+
+        var reloaded = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        Assert.Equal("scheduler", reloaded.PublishedBy);
+        Assert.NotNull(reloaded.PublishedAtUtc);
+    }
+
+    [Fact]
+    public async Task ScheduleVersion_OnADeletedVersion_IsNotFound()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        var outcome = await sut.ScheduleVersionAsync(_templateId, 1, now.AddDays(1), null, "admin");
+
+        Assert.Equal(TemplateScheduleStatus.NotFound, outcome.Status);
+    }
+
+    [Fact]
+    public async Task CancelSchedule_TurnsAScheduledVersionBackIntoOneWithNoDates()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 1, now.AddDays(1), null, "admin");
+
+        var outcome = await sut.CancelScheduleAsync(_templateId, 1, "admin");
+
+        Assert.Equal(TemplateScheduleStatus.Scheduled, outcome.Status);
+        var reloaded = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        Assert.Null(reloaded.PublishFromUtc);
+        Assert.Null(reloaded.PublishToUtc);
+    }
+
+    [Fact]
+    public async Task CancelSchedule_RefusesAVersionThatHasStarted()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var outcome = await sut.CancelScheduleAsync(_templateId, 1, "admin");
+
+        Assert.Equal(TemplateScheduleStatus.Invalid, outcome.Status);
+        var reloaded = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        Assert.NotNull(reloaded.PublishFromUtc);
+    }
+
+    [Fact]
+    public async Task SchedulingAVersion_WritesAnAuditEntry()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+
+        await sut.ScheduleVersionAsync(_templateId, 1, now.AddDays(1), null, "admin");
+
+        var audited = await ctx.AuditEntries
+            .Where(a => a.EntityType == nameof(EmailTemplateVersion))
+            .OrderByDescending(a => a.Timestamp)
+            .FirstOrDefaultAsync();
+        Assert.NotNull(audited);
+        Assert.Contains("PublishFromUtc", audited!.ChangedColumns ?? string.Empty);
+    }
+
+    // ── Deleting versions ─────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ADraft_CanBeDeleted_AndDisappearsFromTheHistory()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+
+        var outcome = await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        Assert.Equal(TemplateVersionDeleteStatus.Deleted, outcome.Status);
+        Assert.Empty(await sut.GetVersionsAsync(_templateId));
+    }
+
+    [Fact]
+    public async Task TheLiveVersion_CannotBeDeleted()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var outcome = await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        Assert.Equal(TemplateVersionDeleteStatus.Refused, outcome.Status);
+        Assert.Equal(TemplateVersionDeleteBlock.IsLive, outcome.Block);
+    }
+
+    [Fact]
+    public async Task AScheduledVersion_CannotBeDeleted_UntilItsScheduleIsCancelled()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.ScheduleVersionAsync(_templateId, 1, now.AddDays(1), null, "admin");
+
+        var blocked = await sut.DeleteVersionAsync(_templateId, 1, "admin");
+        Assert.Equal(TemplateVersionDeleteBlock.IsScheduled, blocked.Block);
+
+        await sut.CancelScheduleAsync(_templateId, 1, "admin");
+        var allowed = await sut.DeleteVersionAsync(_templateId, 1, "admin");
+        Assert.Equal(TemplateVersionDeleteStatus.Deleted, allowed.Status);
+    }
+
+    [Fact]
+    public async Task AVersionUsedByASend_CannotBeDeleted_AndTheCountIsReported()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+        var version = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+
+        // End the window first so the version is neither live nor scheduled — isolating the
+        // used-by-send refusal from the live-version refusal.
+        await sut.ScheduleVersionAsync(_templateId, 1, version.PublishFromUtc, DateTime.UtcNow.AddSeconds(1), "admin");
+        await Task.Delay(TimeSpan.FromSeconds(1.2));
+
+        var sendId = Guid.NewGuid();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", Subject = "s", EmailTemplateVersionId = version.Id,
+            CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+        });
+        await ctx.SaveChangesAsync();
+
+        var outcome = await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        Assert.Equal(TemplateVersionDeleteStatus.Refused, outcome.Status);
+        Assert.Equal(TemplateVersionDeleteBlock.UsedBySends, outcome.Block);
+        Assert.Equal(1, outcome.SendCount);
+
+        await ctx.NotificationSends.Where(s => s.Id == sendId).ExecuteDeleteAsync();
+    }
+
+    [Fact]
+    public async Task DeletingAVersion_KeepsTheRowAndRecordsWhoDeletedIt()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+
+        await sut.DeleteVersionAsync(_templateId, 1, "deleter");
+
+        var reloaded = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        Assert.NotNull(reloaded.DeletedAtUtc);
+        Assert.Equal("deleter", reloaded.DeletedBy);
+    }
+
+    [Fact]
+    public async Task DeletingAVersion_WritesAnAuditEntry()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+
+        await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        var audited = await ctx.AuditEntries
+            .Where(a => a.EntityType == nameof(EmailTemplateVersion) && a.Action == "Update")
+            .OrderByDescending(a => a.Timestamp)
+            .FirstOrDefaultAsync();
+        Assert.NotNull(audited);
+        Assert.Contains("DeletedAtUtc", audited!.ChangedColumns ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task DeletingAVersionTwice_IsNotFoundTheSecondTime()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        var second = await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        Assert.Equal(TemplateVersionDeleteStatus.NotFound, second.Status);
+    }
+
+    [Fact]
+    public async Task CheckDelete_ReportsTheSameReasonAsDelete_WithoutChangingAnything()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+
+        var checkResult = await sut.CheckDeleteAsync(_templateId, 1);
+
+        Assert.Equal(TemplateVersionDeleteStatus.Refused, checkResult.Status);
+        Assert.Equal(TemplateVersionDeleteBlock.IsLive, checkResult.Block);
+        var reloaded = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        Assert.Null(reloaded.DeletedAtUtc);
+    }
+
+    [Fact]
+    public async Task GetVersions_OnlyOffersDeleteWhereItIsAllowed()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+        await sut.GetOrCreateDraftAsync(_templateId, "admin"); // a fresh, deletable draft
+
+        var versions = await sut.GetVersionsAsync(_templateId);
+
+        var live = versions.Single(v => v.VersionId == 1);
+        var draft = versions.Single(v => v.VersionId == 2);
+        Assert.False(live.CanDelete);
+        Assert.Equal(TemplateVersionDeleteBlock.IsLive, live.DeleteBlockedBy);
+        Assert.True(draft.CanDelete);
+        Assert.Null(draft.DeleteBlockedBy);
     }
 }

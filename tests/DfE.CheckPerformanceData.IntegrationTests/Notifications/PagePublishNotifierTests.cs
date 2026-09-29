@@ -913,4 +913,60 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
 
         Assert.False(await Sut(ctx).CanNotifyAsync(Guid.NewGuid()));
     }
+
+    // ── Publish windows ──────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task PublishAndNotify_WhenAScheduledVersionStartsBetweenConfirmAndSend_IsRefusedAsRuleChanged()
+    {
+        await AddWatchersAsync(1);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var approved = await Sut(ctx).PreviewAsync(_pageId);
+
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(_templateId, "admin");
+        await templates.SaveDraftAsync(
+            _templateId, "Newer subject {{PageTitle}}", "Newer body {{UnsubscribeUrl}}", "admin");
+        await templates.ScheduleVersionAsync(_templateId, 2, DateTime.UtcNow.AddMinutes(5), null, "admin");
+
+        // The moment between the confirm page loading and the button being pressed, simulated
+        // directly: the version's own schedule cannot be back-dated through the service (only "now"
+        // or a future date is ever accepted), but the clock passing it is exactly this.
+        await using (var raw = fixture.CreateContext())
+        {
+            var v2 = await raw.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId && v.VersionId == 2);
+            // Simply "now": real wall-clock time has already moved on from v1's own publish moment
+            // earlier in this test, so this is later than v1's window without needing an offset.
+            v2.PublishFromUtc = DateTime.UtcNow;
+            await raw.SaveChangesAsync();
+        }
+
+        var result = await Sut(ctx).PublishAndNotifyAsync(
+            _pageId, approved!.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_WhenTheTemplatesWindowHasEnded_ReturnsNoRule()
+    {
+        await AddWatchersAsync(1);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var approved = await Sut(ctx).PreviewAsync(_pageId);
+
+        var templates = new EmailTemplateService(ctx);
+        var version = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
+        await templates.ScheduleVersionAsync(
+            _templateId, version.VersionId, version.PublishFromUtc, DateTime.UtcNow.AddMilliseconds(200), "admin");
+        await Task.Delay(TimeSpan.FromMilliseconds(400));
+
+        var result = await Sut(ctx).PublishAndNotifyAsync(
+            _pageId, approved!.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.NoRule, result);
+        Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
 }

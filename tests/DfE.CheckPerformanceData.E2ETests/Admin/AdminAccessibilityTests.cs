@@ -85,7 +85,7 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
             await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}");
             var bodyField = Page.Locator("#Body");
             var original = await bodyField.InputValueAsync();
-            await bodyField.FillAsync(original + $"\n\ne2e-{Guid.NewGuid():N}"[..40]);
+            await bodyField.FillAsync(original + $"\n\ne2e-{Guid.NewGuid():N}");
             await Page.Locator("form[action$='/save'] button[formaction$='/save-and-schedule']").ClickAsync();
             await Page.WaitForURLAsync("**/schedule");
 

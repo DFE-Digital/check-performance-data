@@ -300,7 +300,9 @@ public sealed class MailingListAdminService : IMailingListAdminService
             query = query.Where(s =>
                 s.Subscriber.EmailNormalised.Contains(term) ||
                 (s.Subscriber.OrganisationName != null &&
-                 s.Subscriber.OrganisationName.ToLower().Contains(term)));
+                 s.Subscriber.OrganisationName.ToLower().Contains(term)) ||
+                (s.FirstName != null && s.FirstName.ToLower().Contains(term)) ||
+                (s.LastName != null && s.LastName.ToLower().Contains(term)));
         }
 
         if (filter.JoinedFrom is { } from)
@@ -349,6 +351,8 @@ public sealed class MailingListAdminService : IMailingListAdminService
         query.Select(s => new MailingListMember
         {
             Email = s.Subscriber.EmailNormalised,
+            FirstName = s.FirstName,
+            LastName = s.LastName,
             DisplayName = s.Subscriber.DisplayName,
             OrganisationName = s.Subscriber.OrganisationName,
             Ukprn = s.Subscriber.Ukprn,

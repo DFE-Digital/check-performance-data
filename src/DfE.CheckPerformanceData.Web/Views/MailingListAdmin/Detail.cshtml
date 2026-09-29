@@ -278,7 +278,20 @@
                 {
                     <tr class="govuk-table__row">
                         <td class="govuk-table__cell">@member.Email</td>
-                        <td class="govuk-table__cell">@member.DisplayName</td>
+                        <td class="govuk-table__cell">
+                            @if (!string.IsNullOrEmpty(member.FirstName) || !string.IsNullOrEmpty(member.LastName))
+                            {
+                                @($"{member.FirstName} {member.LastName}".Trim())
+                            }
+                            else if (!string.IsNullOrEmpty(member.DisplayName))
+                            {
+                                @member.DisplayName <span class="govuk-hint govuk-!-font-size-14">(DfE Sign-in)</span>
+                            }
+                            else
+                            {
+                                <span class="govuk-hint">Not given</span>
+                            }
+                        </td>
                         <td class="govuk-table__cell">
                             @member.OrganisationName
                             @if (!string.IsNullOrEmpty(member.OrganisationUrn))

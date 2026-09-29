@@ -30,6 +30,11 @@ public sealed record MailingListSummary
 public sealed record MailingListMember
 {
     public required string Email { get; init; }
+
+    /// <summary>The name given when joining THIS list, if any. Not the sign-in name.</summary>
+    public string? FirstName { get; init; }
+    public string? LastName { get; init; }
+
     public string? DisplayName { get; init; }
     public string? OrganisationName { get; init; }
     public string? Ukprn { get; init; }

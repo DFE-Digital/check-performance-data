@@ -12,13 +12,15 @@ public static class MailingListCsv
 {
     public static readonly string[] Header =
     [
-        "Email", "Name", "Organisation", "URN", "LAESTAB", "Organisation type", "UKPRN",
-        "Joined", "Last signed in", "Confirmed", "Suppressed"
+        "Email", "First name", "Last name", "Sign-in name", "Organisation", "URN", "LAESTAB",
+        "Organisation type", "UKPRN", "Joined", "Last signed in", "Confirmed", "Suppressed"
     ];
 
     public static string?[] Fields(MailingListMember member) =>
     [
         member.Email,
+        member.FirstName,
+        member.LastName,
         member.DisplayName,
         member.OrganisationName,
         member.OrganisationUrn,

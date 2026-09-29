@@ -43,14 +43,26 @@ public class MailingListCsvTests
     }
 
     [Fact]
-    public void Header_IsInTheDocumentedOrder() =>
+    public void Header_IncludesFirstAndLastName_AfterEmail() =>
         Assert.Equal(
             new[]
             {
-                "Email", "Name", "Organisation", "URN", "LAESTAB", "Organisation type", "UKPRN",
-                "Joined", "Last signed in", "Confirmed", "Suppressed"
+                "Email", "First name", "Last name", "Sign-in name", "Organisation", "URN", "LAESTAB",
+                "Organisation type", "UKPRN", "Joined", "Last signed in", "Confirmed", "Suppressed"
             },
             MailingListCsv.Header);
+
+    [Fact]
+    public async Task NamesGoThroughTheFormulaGuard()
+    {
+        var writer = new StringWriter();
+
+        await MailingListCsv.WriteAsync(
+            writer, AsyncOf(Member() with { FirstName = "=cmd" }), CancellationToken.None);
+
+        var output = writer.ToString();
+        Assert.Contains("'=cmd", output);
+    }
 
     [Fact]
     public void Fields_FormatsDatesAsIsoAndFlagsAsYesNo()
@@ -62,10 +74,10 @@ public class MailingListCsvTests
 
         var fields = MailingListCsv.Fields(member);
 
-        Assert.Equal("2026-03-04", fields[7]);
-        Assert.Equal("2026-06-01", fields[8]);
-        Assert.Equal("Yes", fields[9]);
-        Assert.Equal("Yes", fields[10]);
+        Assert.Equal("2026-03-04", fields[9]);
+        Assert.Equal("2026-06-01", fields[10]);
+        Assert.Equal("Yes", fields[11]);
+        Assert.Equal("Yes", fields[12]);
     }
 
     [Fact]
@@ -73,7 +85,7 @@ public class MailingListCsvTests
     {
         var fields = MailingListCsv.Fields(Member(lastSeenAtUtc: null));
 
-        Assert.Null(fields[8]);
+        Assert.Null(fields[10]);
     }
 
     [Fact]
@@ -104,7 +116,7 @@ public class MailingListCsvTests
         csv.ReadHeader();
         await csv.ReadAsync();
 
-        Assert.Equal(original, csv.GetField(2));
+        Assert.Equal(original, csv.GetField(4));
     }
 
     [Fact]

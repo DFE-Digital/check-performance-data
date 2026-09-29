@@ -43,7 +43,8 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     private async Task<Guid> AddMemberAsync(
         Guid listId, string? organisation = "Test School", bool confirmed = true, bool suppressed = false,
         string? laestab = null, string? typeId = null, string? urn = null,
-        DateTime? joinedAtUtc = null, DateTime? lastSeenAtUtc = null, string? email = null)
+        DateTime? joinedAtUtc = null, DateTime? lastSeenAtUtc = null, string? email = null,
+        string? firstName = null, string? lastName = null)
     {
         var id = Guid.NewGuid();
         _subscriberIds.Add(id);
@@ -61,7 +62,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         ctx.ListSubscriptions.Add(new ListSubscription
         {
             Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId,
-            CreatedAtUtc = joinedAtUtc ?? DateTime.UtcNow
+            CreatedAtUtc = joinedAtUtc ?? DateTime.UtcNow, FirstName = firstName, LastName = lastName
         });
         await ctx.SaveChangesAsync();
         return id;
@@ -249,7 +250,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         var csv = Encoding.UTF8.GetString(await Sut(ctx).ExportCsvAsync(listId, new MailingListMemberFilter()));
         var lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
 
-        Assert.StartsWith("Email,Name,Organisation", lines[0].TrimStart('﻿'));
+        Assert.StartsWith("Email,First name,Last name,Sign-in name,Organisation", lines[0].TrimStart('﻿'));
         Assert.Equal(3, lines.Length);
     }
 
@@ -694,6 +695,35 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
 
         var stillNamed = await ctx2.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriberId);
         Assert.Equal("Zebedee", stillNamed.FirstName);
+    }
+
+    [Fact]
+    public async Task Members_CarryTheNamesGivenForThisList()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, firstName: "Zebedee", lastName: "Quennell");
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All });
+
+        var member = Assert.Single(members);
+        Assert.Equal("Zebedee", member.FirstName);
+        Assert.Equal("Quennell", member.LastName);
+    }
+
+    [Fact]
+    public async Task Search_MatchesAFirstOrLastName()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, firstName: "Ottoline", lastName: "Vasquez-Hart");
+        await AddMemberAsync(listId, firstName: "Someone", lastName: "Else");
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(
+            listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All, Search = "vasquez" });
+
+        var member = Assert.Single(members);
+        Assert.Equal("Ottoline", member.FirstName);
     }
 
     [Fact]

@@ -249,4 +249,57 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
             await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
         }
     }
+
+    [Fact]
+    public async Task DeletingWithJavaScriptOff_Works()
+    {
+        // The delete confirmation is a plain form, not a JavaScript dialogue — this proves it works
+        // with none of the client-side enhancement any of the other admin pages rely on.
+        try
+        {
+            await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
+            var editPath = await FindMailingListConfirmationEditUrlAsync();
+            var templateId = editPath.TrimEnd('/').Split('/').Last();
+
+            await using var context = await Browser.NewContextAsync(new BrowserNewContextOptions
+            {
+                JavaScriptEnabled = false,
+            });
+            var impersonation = TestHttpClients.ImpersonationCookieHeader;
+            if (!string.IsNullOrEmpty(impersonation))
+            {
+                var equalsIndex = impersonation.IndexOf('=');
+                await context.AddCookiesAsync([new Microsoft.Playwright.Cookie
+                {
+                    Name = impersonation[..equalsIndex],
+                    Value = impersonation[(equalsIndex + 1)..],
+                    Url = _fixture.BaseUrl,
+                }]);
+            }
+
+            var page = await context.NewPageAsync();
+
+            // A throwaway draft, created with a plain form submit rather than any JS-driven button.
+            await page.GotoAsync($"{_fixture.BaseUrl}{editPath}");
+            var bodyField = page.Locator("#Body");
+            var original = await bodyField.InputValueAsync();
+            var marker = $"e2e-nojs-{Guid.NewGuid():N}"[..16];
+            await bodyField.FillAsync(original + $"\n\n{marker}");
+            await page.Locator("form[action$='/save'] button[type=submit]").First.ClickAsync();
+
+            await page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions");
+            var draftRow = page.Locator("tr", new PageLocatorOptions { HasTextString = "Draft" }).First;
+            await draftRow.Locator("a:has-text('Delete')").ClickAsync();
+
+            await Expect(page.Locator("h1")).ToContainTextAsync("Delete version");
+            await page.Locator("button:has-text('Yes, delete')").ClickAsync();
+
+            await page.WaitForURLAsync("**/versions");
+            Assert.Contains("deleted version", await page.Locator("body").InnerTextAsync());
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
 }

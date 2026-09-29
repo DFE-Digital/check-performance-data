@@ -38,6 +38,29 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
     }
 
     [Fact]
+    public async Task Templates_AsAdmin_BothSystemTemplatesAreLive()
+    {
+        // A fresh stack seeds both required templates published as version 1 — this is what
+        // "works out of the box" means in practice.
+        try
+        {
+            await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
+            var response = await TestHttpClients.SendAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+
+            var liveTagCount = System.Text.RegularExpressions.Regex.Matches(
+                body, "govuk-tag--green\">In use").Count;
+            Assert.True(liveTagCount >= 2, $"Expected at least 2 'In use' tags, found {liveTagCount}.");
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
     public async Task Templates_AsEditor_Is404()
     {
         // Editors get the send capability and the two read-only notification surfaces by
@@ -127,6 +150,99 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
 
             var iframeOrInset = Page.Locator("iframe.app-email-preview, .govuk-inset-text");
             Assert.True(await iframeOrInset.CountAsync() > 0);
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    private async Task LogInAsAdminInBrowserAsync()
+    {
+        await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
+        var cookie = TestHttpClients.ImpersonationCookieHeader;
+        if (!string.IsNullOrEmpty(cookie))
+        {
+            var parts = cookie.Split('=', 2);
+            await Page.Context.AddCookiesAsync([new Microsoft.Playwright.Cookie { Name = parts[0], Value = parts[1], Url = _fixture.BaseUrl }]);
+        }
+    }
+
+    [Fact]
+    public async Task TheLiveVersionOffersNoDeleteLink()
+    {
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            var editPath = await FindMailingListConfirmationEditUrlAsync();
+            var templateId = editPath.TrimEnd('/').Split('/').Last();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions");
+            var deleteLinks = Page.Locator("a:has-text('Delete')");
+            var count = await deleteLinks.CountAsync();
+            for (var i = 0; i < count; i++)
+            {
+                var href = await deleteLinks.Nth(i).GetAttributeAsync("href");
+                Assert.False(href is not null && href.EndsWith("/versions/1/delete"), "The live version must not offer a Delete link.");
+            }
+
+            // A direct GET still shows the reason, with no button, rather than 404 or a crash.
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/delete");
+            await Expect(Page.Locator("h1")).ToContainTextAsync("Delete version 1");
+            Assert.Equal(0, await Page.Locator("button:has-text('Yes, delete')").CountAsync());
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task SchedulingADraftForLater_ShowsItAsScheduled_AndThenItCanBeCancelledAndDeleted()
+    {
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            var editPath = await FindMailingListConfirmationEditUrlAsync();
+            var templateId = editPath.TrimEnd('/').Split('/').Last();
+
+            // Edit and save a throwaway draft.
+            await Page.GotoAsync($"{_fixture.BaseUrl}{editPath}");
+            var bodyField = Page.Locator("#Body");
+            var original = await bodyField.InputValueAsync();
+            var marker = $"e2e-{Guid.NewGuid():N}"[..12];
+            await bodyField.FillAsync(original + $"\n\n{marker}");
+            await Page.Locator("form[action$='/save'] button[formaction$='/save-and-schedule']").ClickAsync();
+
+            await Page.WaitForURLAsync("**/schedule");
+
+            var future = DateTime.UtcNow.AddDays(30);
+            var londonZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+            var ukTime = TimeZoneInfo.ConvertTimeFromUtc(future, londonZone);
+            var typed = ukTime.ToString("yyyy-MM-ddTHH:mm");
+
+            await Page.Locator("#StartOption-2").CheckAsync();
+            await Page.Locator("#StartAt").FillAsync(typed);
+            await Page.Locator("button:has-text('Save dates')").ClickAsync();
+
+            await Page.WaitForURLAsync("**/versions");
+            await Expect(Page.Locator("body")).ToContainTextAsync("Scheduled");
+
+            // Open Change dates for the new version and cancel the schedule.
+            var scheduledRow = Page.Locator("tr", new PageLocatorOptions { HasTextString = "Scheduled" }).First;
+            await scheduledRow.Locator("a:has-text('Change dates')").ClickAsync();
+            await Page.Locator("button:has-text('Cancel the schedule')").ClickAsync();
+
+            await Page.WaitForURLAsync("**/versions");
+            await Expect(Page.Locator("body")).ToContainTextAsync("cancelled");
+
+            // Delete that throwaway version, leaving the template exactly as it was.
+            var deleteRow = Page.Locator("tr", new PageLocatorOptions { HasTextString = "Draft" }).First;
+            await deleteRow.Locator("a:has-text('Delete')").ClickAsync();
+            await Page.Locator("button:has-text('Yes, delete')").ClickAsync();
+
+            await Page.WaitForURLAsync("**/versions");
+            await Expect(Page.Locator("body")).ToContainTextAsync("deleted version");
         }
         finally
         {

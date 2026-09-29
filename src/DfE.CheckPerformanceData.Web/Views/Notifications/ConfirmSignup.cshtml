@@ -1,0 +1,82 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.ConfirmSignupViewModel
+@using DfE.CheckPerformanceData.Application.Notifications
+@{
+    ViewData["Title"] = Model.Valid ? "Confirm your email address" : "This link is no longer valid";
+    var firstNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "FirstName")?.Message;
+    var lastNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "LastName")?.Message;
+}
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        @if (!Model.Valid)
+        {
+            @* Unknown, expired, revoked and already-used all land here. Telling them apart would
+               make this endpoint an oracle for guessing valid tokens. *@
+            <h1 class="govuk-heading-xl">This link is no longer valid</h1>
+            <p class="govuk-body">
+                Confirmation links expire, and can only be used once. Sign up again to get a new one.
+            </p>
+        }
+        else
+        {
+            @if (firstNameError is not null || lastNameError is not null)
+            {
+                <div class="govuk-error-summary" data-module="govuk-error-summary">
+                    <div role="alert">
+                        <h2 class="govuk-error-summary__title">There is a problem</h2>
+                        <div class="govuk-error-summary__body">
+                            <ul class="govuk-list govuk-error-summary__list">
+                                @if (firstNameError is not null) { <li><a href="#firstName">@firstNameError</a></li> }
+                                @if (lastNameError is not null) { <li><a href="#lastName">@lastNameError</a></li> }
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            }
+
+            <h1 class="govuk-heading-xl">Confirm your email address</h1>
+            @if (Model.ListName is not null)
+            {
+                <p class="govuk-body">You are about to join: <strong>@Model.ListName</strong></p>
+            }
+
+            <form method="post" action="/notifications/confirm/@Model.Token">
+                @Html.AntiForgeryToken()
+                @if (Model.NameCollection != NameCollection.None)
+                {
+                    <p class="govuk-body">
+                        You can change or remove the name below before it is stored.
+                    </p>
+                    <div class="govuk-form-group @(firstNameError is not null ? "govuk-form-group--error" : null)">
+                        <label class="govuk-label" for="firstName">First name (optional)</label>
+                        @if (firstNameError is not null)
+                        {
+                            <p id="firstName-error" class="govuk-error-message">
+                                <span class="govuk-visually-hidden">Error:</span> @firstNameError
+                            </p>
+                        }
+                        <input class="govuk-input @(firstNameError is not null ? "govuk-input--error" : null)"
+                               id="firstName" name="firstName" type="text" spellcheck="false"
+                               autocomplete="given-name" value="@Model.FirstName"
+                               aria-describedby="@(firstNameError is not null ? "firstName-error" : null)" />
+                    </div>
+                    <div class="govuk-form-group @(lastNameError is not null ? "govuk-form-group--error" : null)">
+                        <label class="govuk-label" for="lastName">Last name (optional)</label>
+                        @if (lastNameError is not null)
+                        {
+                            <p id="lastName-error" class="govuk-error-message">
+                                <span class="govuk-visually-hidden">Error:</span> @lastNameError
+                            </p>
+                        }
+                        <input class="govuk-input @(lastNameError is not null ? "govuk-input--error" : null)"
+                               id="lastName" name="lastName" type="text" spellcheck="false"
+                               autocomplete="family-name" value="@Model.LastName"
+                               aria-describedby="@(lastNameError is not null ? "lastName-error" : null)" />
+                    </div>
+                }
+                <button type="submit" class="govuk-button" data-module="govuk-button">
+                    Confirm
+                </button>
+            </form>
+        }
+    </div>
+</div>

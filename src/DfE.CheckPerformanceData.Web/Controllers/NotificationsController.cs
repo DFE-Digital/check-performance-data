@@ -320,22 +320,58 @@ public sealed class NotificationsController : Controller
         });
     }
 
+    /// <summary>
+    /// Where a confirmation link lands. A GET that only reads: nothing is stored until the person
+    /// reviews the page and posts the form below, which is also their chance to edit or clear
+    /// whatever name they typed at signup before it is ever stored against the membership.
+    /// </summary>
     [HttpGet("confirm/{token}")]
     [AllowAnonymous]
     public async Task<IActionResult> ConfirmSignup(string token, CancellationToken cancellationToken)
     {
-        // A GET that mutates, which the unsubscribe flow deliberately avoids. It is warranted here:
-        // the token is single-use and short-lived, the person has just been asked by email to click
-        // exactly this, and requiring a further button turns a two-step opt-in into a three-step one
-        // that measurably loses people. A prefetch costs at most a confirmed subscription the person
-        // asked for and can undo from the same email.
-        var list = await _openSignup.ConfirmAsync(token, cancellationToken);
+        var preview = await _openSignup.PreviewConfirmAsync(token, cancellationToken);
+
+        return View("~/Views/Notifications/ConfirmSignup.cshtml", new ConfirmSignupViewModel
+        {
+            Token = token,
+            Valid = preview is not null,
+            ListName = preview?.ListName,
+            NameCollection = preview?.NameCollection ?? NameCollection.None,
+            FirstName = preview?.FirstName,
+            LastName = preview?.LastName
+        });
+    }
+
+    [HttpPost("confirm/{token}")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DoConfirmSignup(
+        string token, string? firstName, string? lastName, CancellationToken cancellationToken)
+    {
+        var outcome = await _openSignup.ConfirmAsync(token, firstName, lastName, cancellationToken);
+
+        if (outcome.Result == ConfirmSignupResult.InvalidName)
+        {
+            // The token is still live — re-show the same page with the entered values and the
+            // field errors, rather than losing the link over a typo.
+            var preview = await _openSignup.PreviewConfirmAsync(token, cancellationToken);
+            return View("~/Views/Notifications/ConfirmSignup.cshtml", new ConfirmSignupViewModel
+            {
+                Token = token,
+                Valid = preview is not null,
+                ListName = preview?.ListName,
+                NameCollection = preview?.NameCollection ?? NameCollection.None,
+                FirstName = firstName,
+                LastName = lastName,
+                NameErrors = outcome.NameErrors
+            });
+        }
 
         return View("~/Views/Notifications/SignupConfirmed.cshtml", new JoinListViewModel
         {
             ListKey = string.Empty,
-            ListName = list?.Name,
-            Confirmed = list is not null
+            ListName = outcome.List?.Name,
+            Confirmed = outcome.Result == ConfirmSignupResult.Confirmed
         });
     }
 

@@ -31,6 +31,34 @@ public enum OpenSignupOutcome
 }
 
 /// <summary>
+/// What a confirmation link resolves to before anything is written — enough to render an editable
+/// page, and nothing else. Looking this up never marks the token used.
+/// </summary>
+public sealed record ConfirmSignupPreview(
+    string ListKey, string ListName, NameCollection NameCollection,
+    string? FirstName, string? LastName);
+
+/// <summary>Whether a confirm POST succeeded, and why not when it did not.</summary>
+public enum ConfirmSignupResult
+{
+    /// <summary>The address is confirmed and the list joined, with whichever names were submitted.</summary>
+    Confirmed,
+
+    /// <summary>The token is unknown, expired, revoked, already used, or scoped to something else.</summary>
+    LinkInvalid,
+
+    /// <summary>The token is still live, but a submitted name failed <see cref="SubscriberNameRules"/>.</summary>
+    InvalidName
+}
+
+/// <summary>Result of a confirm POST.</summary>
+public sealed record ConfirmSignupOutcome(
+    ConfirmSignupResult Result, MailingListDto? List, IReadOnlyList<NameFieldError> NameErrors)
+{
+    public static readonly ConfirmSignupOutcome Invalid = new(ConfirmSignupResult.LinkInvalid, null, []);
+}
+
+/// <summary>
 /// Mailing-list signup for somebody who is not signed in.
 ///
 /// Page watching is not offered this way — see the schema trigger — but a mailing list is a
@@ -50,8 +78,17 @@ public interface IOpenSignupService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Completes a signup. Returns the list joined, or null when the token is unknown, expired,
-    /// revoked or already used — all of which the caller renders identically.
+    /// Resolves a confirmation link for display, without changing anything. Null for a token that
+    /// is unknown, expired, revoked, already used or scoped to something else — the caller renders
+    /// one page for all of them, so a guess cannot be told apart from a genuine expired link.
     /// </summary>
-    Task<MailingListDto?> ConfirmAsync(string token, CancellationToken cancellationToken = default);
+    Task<ConfirmSignupPreview?> PreviewConfirmAsync(string token, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Completes a signup with the names as submitted on the confirmation page — which may differ
+    /// from whatever was parked on the token, because the page lets the owner edit or clear them
+    /// before anything is stored. Single-use: a token already spent resolves to <see cref="ConfirmSignupResult.LinkInvalid"/>.
+    /// </summary>
+    Task<ConfirmSignupOutcome> ConfirmAsync(
+        string token, string? firstName, string? lastName, CancellationToken cancellationToken = default);
 }

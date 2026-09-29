@@ -108,10 +108,10 @@ public sealed class OpenSignupService : IOpenSignupService
             await ParkPendingNamesAsync(token, validatedNames, cancellationToken);
         }
 
-        // Coordinator decision: an anonymous request's confirmation email never renders the name
-        // it was typed with — the mailbox owner has not proved anything yet, so a stranger cannot
-        // put a rude (or simply wrong) name in someone else's inbox. The name is only trusted once
-        // the click confirms control of the address, at which point it moves onto the membership.
+        // An anonymous request's confirmation email never renders the name it was typed with — the
+        // mailbox owner has not proved anything yet, so a stranger cannot put a rude (or simply
+        // wrong) name in someone else's inbox. The confirm page shows the name for the owner to
+        // approve, edit or clear before it is ever stored against the membership.
         var sent = await _mailer.SendListConfirmationAsync(
             normalised, list.Name, BuildConfirmUrl(token), SubscriberNames.None, cancellationToken);
 
@@ -129,8 +129,76 @@ public sealed class OpenSignupService : IOpenSignupService
         return OpenSignupOutcome.Accepted;
     }
 
-    public async Task<MailingListDto?> ConfirmAsync(
+    public async Task<ConfirmSignupPreview?> PreviewConfirmAsync(
         string token, CancellationToken cancellationToken = default)
+    {
+        var resolved = await ResolveTokenAsync(token, cancellationToken);
+        if (resolved is not { } found) return null;
+
+        return new ConfirmSignupPreview(
+            found.List.Key, found.List.Name, found.List.NameCollection,
+            found.Row.PendingFirstName, found.Row.PendingLastName);
+    }
+
+    public async Task<ConfirmSignupOutcome> ConfirmAsync(
+        string token, string? firstName, string? lastName, CancellationToken cancellationToken = default)
+    {
+        var resolved = await ResolveTokenAsync(token, cancellationToken);
+        if (resolved is not { } found) return ConfirmSignupOutcome.Invalid;
+        var (row, list) = found;
+
+        // The page lets the owner edit or clear whatever was parked at request time, so what is
+        // stored is validated as typed here, not trusted from the token — format only, never
+        // required, because refusing to confirm an address over a blank name would be a worse
+        // outcome than an address with no name recorded against it.
+        var nameValidation = SubscriberNameRules.Validate(NameCollection.Optional, firstName, lastName);
+        if (!nameValidation.IsValid)
+        {
+            return new ConfirmSignupOutcome(ConfirmSignupResult.InvalidName, null, nameValidation.Errors);
+        }
+        var names = nameValidation.Names ?? SubscriberNames.None;
+
+        var subscriber = await _dbContext.Subscribers
+            .SingleAsync(s => s.Id == row.SubscriberId, cancellationToken);
+
+        // The click is the proof of control over the address, so this is the moment the row becomes
+        // usable — and the moment it may be emailed.
+        subscriber.ConfirmedAtUtc ??= DateTime.UtcNow;
+
+        if (!await _dbContext.ListSubscriptions.AnyAsync(
+                s => s.SubscriberId == subscriber.Id && s.MailingListId == list.Id, cancellationToken))
+        {
+            _dbContext.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(),
+                SubscriberId = subscriber.Id,
+                MailingListId = list.Id,
+                CreatedAtUtc = DateTime.UtcNow,
+                FirstName = names.First,
+                LastName = names.Last
+            });
+        }
+
+        // Single-use, unlike the unsubscribe tokens. This one grants joining something, so a
+        // leaked or replayed link is worth having; an unsubscribe link only ever takes away.
+        row.UsedAtUtc = DateTime.UtcNow;
+        row.PendingFirstName = null;
+        row.PendingLastName = null;
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        return new ConfirmSignupOutcome(
+            ConfirmSignupResult.Confirmed,
+            new MailingListDto
+            {
+                Id = list.Id, Key = list.Key, Name = list.Name,
+                Description = list.Description, IsActive = list.IsActive, NameCollection = list.NameCollection
+            },
+            []);
+    }
+
+    private async Task<(SubscriberToken Row, MailingList List)?> ResolveTokenAsync(
+        string token, CancellationToken cancellationToken)
     {
         var hash = SubscriberTokenService.HashForLookup(token);
         if (hash is null) return null;
@@ -153,42 +221,7 @@ public sealed class OpenSignupService : IOpenSignupService
 
         var list = await _dbContext.MailingLists
             .SingleOrDefaultAsync(l => l.Id == listId, cancellationToken);
-        if (list is null) return null;
-
-        var subscriber = await _dbContext.Subscribers
-            .SingleAsync(s => s.Id == row.SubscriberId, cancellationToken);
-
-        // The click is the proof of control over the address, so this is the moment the row becomes
-        // usable — and the moment it may be emailed.
-        subscriber.ConfirmedAtUtc ??= DateTime.UtcNow;
-
-        if (!await _dbContext.ListSubscriptions.AnyAsync(
-                s => s.SubscriberId == subscriber.Id && s.MailingListId == listId, cancellationToken))
-        {
-            _dbContext.ListSubscriptions.Add(new ListSubscription
-            {
-                Id = Guid.NewGuid(),
-                SubscriberId = subscriber.Id,
-                MailingListId = listId,
-                CreatedAtUtc = DateTime.UtcNow,
-                FirstName = row.PendingFirstName,
-                LastName = row.PendingLastName
-            });
-        }
-
-        // Single-use, unlike the unsubscribe tokens. This one grants joining something, so a
-        // leaked or replayed link is worth having; an unsubscribe link only ever takes away.
-        row.UsedAtUtc = DateTime.UtcNow;
-        row.PendingFirstName = null;
-        row.PendingLastName = null;
-
-        await _dbContext.SaveChangesAsync(cancellationToken);
-
-        return new MailingListDto
-        {
-            Id = list.Id, Key = list.Key, Name = list.Name,
-            Description = list.Description, IsActive = list.IsActive
-        };
+        return list is null ? null : (row, list);
     }
 
     // ── Internals ───────────────────────────────────────────────────────────

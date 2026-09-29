@@ -103,10 +103,10 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var sut = Sut(ctx);
         await sut.RequestAsync(address, _listKey, "client-1");
 
-        var list = await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)));
+        var outcome = await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null);
 
-        Assert.NotNull(list);
-        Assert.Equal("KS4 updates", list!.Name);
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        Assert.Equal("KS4 updates", outcome.List!.Name);
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
         Assert.NotNull(subscriber.ConfirmedAtUtc);
         Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
@@ -123,8 +123,8 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await sut.RequestAsync(address, _listKey, "client-1");
         var token = TokenFrom(CapturedUrl(_mailer));
 
-        Assert.NotNull(await sut.ConfirmAsync(token));
-        Assert.Null(await sut.ConfirmAsync(token));
+        Assert.Equal(ConfirmSignupResult.Confirmed, (await sut.ConfirmAsync(token, null, null)).Result);
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await sut.ConfirmAsync(token, null, null)).Result);
     }
 
     [Fact]
@@ -138,7 +138,9 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         });
         await sut.RequestAsync(address, _listKey, "client-1");
 
-        Assert.Null(await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer))));
+        Assert.Equal(
+            ConfirmSignupResult.LinkInvalid,
+            (await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null)).Result);
     }
 
     [Fact]
@@ -155,7 +157,120 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var unsubscribeToken = await new SubscriberTokenService(ctx)
             .MintAsync(subscriber.Id, SubscriberTokenScope.UnsubscribeAll);
 
-        Assert.Null(await sut.ConfirmAsync(unsubscribeToken));
+        Assert.Equal(
+            ConfirmSignupResult.LinkInvalid,
+            (await sut.ConfirmAsync(unsubscribeToken, null, null)).Result);
+    }
+
+    [Fact]
+    public async Task PreviewConfirmAsync_ReturnsThePendingNames_WithoutConsumingTheToken()
+    {
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var address = NewAddress();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).RequestAsync(
+                address, _listKey, Guid.NewGuid().ToString("N"), new SubscriberNames("Zebedee", "Quennell"));
+        }
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        await using var ctx2 = fixture.CreateContext();
+        var preview = await Sut(ctx2).PreviewConfirmAsync(token);
+
+        Assert.NotNull(preview);
+        Assert.Equal("KS4 updates", preview!.ListName);
+        Assert.Equal("Zebedee", preview.FirstName);
+        Assert.Equal("Quennell", preview.LastName);
+
+        // Looking, not clicking: the token is still unused and the subscriber is still unconfirmed.
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.Null(subscriber.ConfirmedAtUtc);
+        var tokenRow = await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == subscriber.Id);
+        Assert.Null(tokenRow.UsedAtUtc);
+    }
+
+    [Fact]
+    public async Task PreviewConfirmAsync_ReturnsNull_ForAnUnknownToken()
+    {
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx).PreviewConfirmAsync("not-a-real-token"));
+    }
+
+    [Fact]
+    public async Task Confirm_StoresTheNamesAsSubmitted_NotWhateverWasParked()
+    {
+        // Models what the confirm page actually does: it prefills from the parked name, but the
+        // owner can change it before the POST, and it is the POST's values that get stored.
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var address = NewAddress();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).RequestAsync(
+                address, _listKey, Guid.NewGuid().ToString("N"), new SubscriberNames("Zebedee", "Quennell"));
+        }
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            var outcome = await Sut(ctx).ConfirmAsync(token, "Florence", "Nightingale");
+            Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        }
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var membership = await verify.ListSubscriptions.SingleAsync(m => m.SubscriberId == subscriber.Id);
+        Assert.Equal("Florence", membership.FirstName);
+        Assert.Equal("Nightingale", membership.LastName);
+    }
+
+    [Fact]
+    public async Task Confirm_WithNamesCleared_StoresNoNames()
+    {
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var address = NewAddress();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).RequestAsync(
+                address, _listKey, Guid.NewGuid().ToString("N"), new SubscriberNames("Zebedee", "Quennell"));
+        }
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            var outcome = await Sut(ctx).ConfirmAsync(token, null, null);
+            Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        }
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var membership = await verify.ListSubscriptions.SingleAsync(m => m.SubscriberId == subscriber.Id);
+        Assert.Null(membership.FirstName);
+        Assert.Null(membership.LastName);
+    }
+
+    [Fact]
+    public async Task Confirm_WithAnInvalidName_RefusesAndLeavesTheTokenLive()
+    {
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var address = NewAddress();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).RequestAsync(address, _listKey, Guid.NewGuid().ToString("N"));
+        }
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            var outcome = await Sut(ctx).ConfirmAsync(token, "<script>", null);
+            Assert.Equal(ConfirmSignupResult.InvalidName, outcome.Result);
+            Assert.Contains(outcome.NameErrors, e => e.Field == "FirstName");
+        }
+
+        // The token was not consumed by the refused attempt, so a corrected resubmission still works.
+        await using var retry = fixture.CreateContext();
+        var again = await Sut(retry).ConfirmAsync(token, "Florence", null);
+        Assert.Equal(ConfirmSignupResult.Confirmed, again.Result);
     }
 
     // ── The response never reveals whether an address is known ──────────────
@@ -167,7 +282,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.RequestAsync(address, _listKey, "client-1");
-        await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)));
+        await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null);
         _mailer.ClearReceivedCalls();
 
         var outcome = await sut.RequestAsync(address, _listKey, "client-2");
@@ -289,8 +404,9 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     [Fact]
-    public async Task Confirm_CopiesTheNamesToTheMembership_AndClearsThemFromTheToken()
+    public async Task Confirm_WithThePreviewedNamesUnchanged_CopiesThemToTheMembership_AndClearsTheToken()
     {
+        // Models the real page: preview to prefill the form, then confirm with those same values.
         await SetNameCollectionAsync(NameCollection.Optional);
         var address = NewAddress();
         await using (var ctx = fixture.CreateContext())
@@ -303,8 +419,9 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
 
         await using (var ctx = fixture.CreateContext())
         {
-            var confirmed = await Sut(ctx).ConfirmAsync(token);
-            Assert.NotNull(confirmed);
+            var preview = await Sut(ctx).PreviewConfirmAsync(token);
+            var outcome = await Sut(ctx).ConfirmAsync(token, preview!.FirstName, preview.LastName);
+            Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
         }
 
         await using var verify = fixture.CreateContext();

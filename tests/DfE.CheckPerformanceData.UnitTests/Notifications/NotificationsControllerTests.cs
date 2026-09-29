@@ -485,10 +485,92 @@ public class NotificationsControllerTests
     [InlineData(nameof(NotificationsController.JoinList))]
     [InlineData(nameof(NotificationsController.LeaveList))]
     [InlineData(nameof(NotificationsController.StopAll))]
+    [InlineData(nameof(NotificationsController.DoConfirmSignup))]
     public void EveryMutatingPost_ValidatesTheAntiforgeryToken(string actionName)
     {
         var method = typeof(NotificationsController).GetMethod(actionName);
         Assert.NotNull(method);
         Assert.NotNull(method!.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+
+    // ── Confirming a mailing-list signup ────────────────────────────────────
+
+    [Fact]
+    public async Task ConfirmSignup_Get_NeverCallsConfirm_OnlyPreview()
+    {
+        _openSignup.PreviewConfirmAsync("tok", Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupPreview("ks4", "KS4 updates", NameCollection.Optional, "Zebedee", "Quennell"));
+
+        var result = await Sut(signedIn: false).ConfirmSignup("tok", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<ConfirmSignupViewModel>(view.Model);
+        Assert.True(model.Valid);
+        Assert.Equal("KS4 updates", model.ListName);
+        Assert.Equal("Zebedee", model.FirstName);
+        Assert.Equal("Quennell", model.LastName);
+        await _openSignup.DidNotReceiveWithAnyArgs().ConfirmAsync(default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task ConfirmSignup_Get_ForAnUnknownToken_RendersTheInvalidPage_WithoutCallingConfirm()
+    {
+        _openSignup.PreviewConfirmAsync("tok", Arg.Any<CancellationToken>())
+            .Returns((ConfirmSignupPreview?)null);
+
+        var result = await Sut(signedIn: false).ConfirmSignup("tok", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<ConfirmSignupViewModel>(view.Model);
+        Assert.False(model.Valid);
+        await _openSignup.DidNotReceiveWithAnyArgs().ConfirmAsync(default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task DoConfirmSignup_Post_OnSuccess_RendersTheConfirmedPage()
+    {
+        _openSignup.ConfirmAsync("tok", "Florence", "Nightingale", Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupOutcome(
+                ConfirmSignupResult.Confirmed,
+                new MailingListDto { Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true },
+                []));
+
+        var result = await Sut(signedIn: false).DoConfirmSignup("tok", "Florence", "Nightingale", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.True(model.Confirmed);
+        Assert.Equal("KS4 updates", model.ListName);
+    }
+
+    [Fact]
+    public async Task DoConfirmSignup_Post_WithAnInvalidName_ReRendersTheEditableForm_WithTheEnteredValues()
+    {
+        var errors = new List<NameFieldError> { new("FirstName", "First name must only include letters") };
+        _openSignup.ConfirmAsync("tok", "<script>", null, Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupOutcome(ConfirmSignupResult.InvalidName, null, errors));
+        _openSignup.PreviewConfirmAsync("tok", Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupPreview("ks4", "KS4 updates", NameCollection.Optional, "Zebedee", "Quennell"));
+
+        var result = await Sut(signedIn: false).DoConfirmSignup("tok", "<script>", null, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<ConfirmSignupViewModel>(view.Model);
+        Assert.True(model.Valid);
+        Assert.Equal("<script>", model.FirstName);
+        Assert.Single(model.NameErrors);
+    }
+
+    [Fact]
+    public async Task DoConfirmSignup_Post_ForALinkAlreadyUsed_RendersTheInvalidPage()
+    {
+        _openSignup.ConfirmAsync("tok", null, null, Arg.Any<CancellationToken>())
+            .Returns(ConfirmSignupOutcome.Invalid);
+
+        var result = await Sut(signedIn: false).DoConfirmSignup("tok", null, null, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.False(model.Confirmed);
     }
 }

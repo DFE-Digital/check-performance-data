@@ -14,10 +14,15 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 /// </summary>
 public sealed class NotifyClientCache
 {
+    // The hash and the client it belongs to, held as one immutable pair so a reader can never see
+    // one key's hash next to another key's client — which two separately-written fields could,
+    // for the instant between the writer updating one and updating the other. Replaced clients
+    // are not disposed: an in-flight caller may still be holding one when it's swapped out.
+    private sealed record Entry(string KeyHash, NotifyEmailClient Client);
+
     private readonly INotifyClientFactory _factory;
     private readonly Lock _gate = new();
-    private string? _currentKeyHash;
-    private NotifyEmailClient? _currentClient;
+    private volatile Entry? _current;
 
     public NotifyClientCache(INotifyClientFactory factory)
     {
@@ -29,16 +34,17 @@ public sealed class NotifyClientCache
         var hash = Hash(apiKey);
 
         // Fast path: no lock needed when nothing has changed, which is every call after the first
-        // on a process whose key never changes.
-        if (_currentKeyHash == hash && _currentClient is { } cached) return cached;
+        // on a process whose key never changes. Reading _current once and matching against that
+        // one reference is what keeps this atomic — there is no second field whose write can lag
+        // behind the first.
+        if (_current is { } cached && cached.KeyHash == hash) return cached.Client;
 
         lock (_gate)
         {
-            if (_currentKeyHash == hash && _currentClient is { } cachedAfterLock) return cachedAfterLock;
+            if (_current is { } cachedAfterLock && cachedAfterLock.KeyHash == hash) return cachedAfterLock.Client;
 
             var client = new NotifyEmailClient(_factory.Create(apiKey));
-            _currentClient = client;
-            _currentKeyHash = hash;
+            _current = new Entry(hash, client);
             return client;
         }
     }

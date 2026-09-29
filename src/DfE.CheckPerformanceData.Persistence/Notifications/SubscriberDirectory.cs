@@ -33,10 +33,33 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             return new SubscriberSearchPage([], 0);
         }
 
-        var matchedEmails = MatchedEmailsAsync(trimmed);
+        // A term that normalises to a full address is tried first as an indexed exact match — the
+        // common case (someone pastes an address they were given) never needs the sequential scan
+        // below at all.
+        List<string> matched;
+        if (EmailAddressNormaliser.TryNormalise(trimmed, out var exact))
+        {
+            matched = await _dbContext.Subscribers
+                .Where(s => s.EmailNormalised == exact)
+                .Select(s => s.EmailNormalised)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+        }
+        else
+        {
+            matched = [];
+        }
 
-        var distinct = matchedEmails.Distinct();
-        var total = await distinct.CountAsync(cancellationToken);
+        if (matched.Count == 0)
+        {
+            // Materialised once, not re-executed for the count and again for the page: two
+            // sequential scans of the match query cost roughly twice one, and the corpus a search
+            // matches is never large enough for holding it in memory to matter.
+            matched = await MatchedEmailsAsync(trimmed).Distinct().ToListAsync(cancellationToken);
+        }
+
+        matched.Sort(StringComparer.Ordinal);
+        var total = matched.Count;
 
         var safePageSize = Math.Max(1, pageSize);
         var skip = (long)(Math.Max(1, page) - 1) * safePageSize;
@@ -46,37 +69,74 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             return new SubscriberSearchPage([], total);
         }
 
-        var pagedEmails = await distinct
-            .OrderBy(e => e)
-            .Skip((int)Math.Min(skip, int.MaxValue))
-            .Take(safePageSize)
+        var pagedEmails = matched.Skip((int)Math.Min(skip, int.MaxValue)).Take(safePageSize).ToList();
+
+        // Everything below is batched across the whole page, not per row: one round trip each for
+        // the subscriber rows, the list-membership counts, the page-follow counts and the names,
+        // rather than four per result. The first cut of this method did it per row and measured
+        // p95 well over budget at 100k subscribers — this is the "fix the query first" D11 asks
+        // for before ever reaching for an index.
+        var subscribersForPage = await _dbContext.Subscribers
+            .Where(s => pagedEmails.Contains(s.EmailNormalised))
+            .Select(s => new
+            {
+                s.Id, s.EmailNormalised, s.SuppressedAtUtc, s.SuppressionReason, s.ConfirmedAtUtc
+            })
             .ToListAsync(cancellationToken);
+
+        var idsByEmail = subscribersForPage
+            .GroupBy(s => s.EmailNormalised, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(s => s.Id).ToList(), StringComparer.Ordinal);
+
+        var allIds = subscribersForPage.Select(s => s.Id).ToList();
+
+        var listCountsById = await _dbContext.ListSubscriptions
+            .Where(m => allIds.Contains(m.SubscriberId))
+            .GroupBy(m => m.SubscriberId)
+            .Select(g => new { SubscriberId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.SubscriberId, g => g.Count, cancellationToken);
+
+        var pageCountsById = await _dbContext.PageSubscriptions
+            .Where(p => allIds.Contains(p.SubscriberId))
+            .GroupBy(p => p.SubscriberId)
+            .Select(g => new { SubscriberId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.SubscriberId, g => g.Count, cancellationToken);
+
+        var namesById = await _dbContext.ListSubscriptions
+            .Where(m => allIds.Contains(m.SubscriberId) && (m.FirstName != null || m.LastName != null))
+            .Select(m => new { m.SubscriberId, Name = (m.FirstName + " " + m.LastName).Trim() })
+            .ToListAsync(cancellationToken);
+        var namesLookup = namesById.ToLookup(n => n.SubscriberId, n => n.Name);
 
         var rows = new List<SubscriberSearchRow>(pagedEmails.Count);
         foreach (var email in pagedEmails)
         {
-            var subscribers = await _dbContext.Subscribers
-                .Where(s => s.EmailNormalised == email)
-                .ToListAsync(cancellationToken);
+            if (!idsByEmail.TryGetValue(email, out var ids) || ids.Count == 0) continue;
 
-            if (subscribers.Count == 0) continue;
+            var firstId = ids.Min();
+            var listCount = ids.Sum(id => listCountsById.GetValueOrDefault(id));
+            var pageCount = ids.Sum(id => pageCountsById.GetValueOrDefault(id));
+            var names = ids.SelectMany(id => namesLookup[id]).Distinct(StringComparer.Ordinal).Take(3).ToList();
 
-            var ids = subscribers.Select(s => s.Id).ToList();
-            var firstId = ids.OrderBy(i => i).First();
+            var rowsForAddress = subscribersForPage.Where(s => s.EmailNormalised == email).ToList();
+            var suppressed = rowsForAddress
+                .Where(s => s.SuppressedAtUtc != null)
+                .OrderByDescending(s => s.SuppressedAtUtc)
+                .FirstOrDefault();
 
-            var listCount = await _dbContext.ListSubscriptions
-                .CountAsync(m => ids.Contains(m.SubscriberId), cancellationToken);
-            var pageCount = await _dbContext.PageSubscriptions
-                .CountAsync(p => ids.Contains(p.SubscriberId), cancellationToken);
-
-            var names = await _dbContext.ListSubscriptions
-                .Where(m => ids.Contains(m.SubscriberId) && (m.FirstName != null || m.LastName != null))
-                .Select(m => (m.FirstName + " " + m.LastName).Trim())
-                .Distinct()
-                .Take(3)
-                .ToListAsync(cancellationToken);
-
-            var (status, reason) = StatusFor(subscribers);
+            SubscriberStatus status;
+            string? reason = null;
+            if (suppressed is not null)
+            {
+                status = SubscriberStatus.Suppressed;
+                reason = suppressed.SuppressionReason;
+            }
+            else
+            {
+                status = rowsForAddress.Any(s => s.ConfirmedAtUtc != null)
+                    ? SubscriberStatus.CanBeEmailed
+                    : SubscriberStatus.Unconfirmed;
+            }
 
             rows.Add(new SubscriberSearchRow(firstId, email, names, listCount, pageCount, status, reason));
         }

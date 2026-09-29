@@ -29,6 +29,11 @@ services:
       - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
       - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
       - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
+      # Deployed environments set this in terraform/application/config/<env>.yml. Local compose
+      # has no equivalent, so without this a real Notify key entered locally could never build a
+      # working link (mode NoLinkBase) — localhost:8080 is where the compose stack actually
+      # publishes the web app.
+      - Notify__LinkBaseUrl=${NOTIFY_LINK_BASE_URL:-http://localhost:8080}
       # The console fake logs its summary at Information and the personalisation values
       # (confirmation tokens, unsubscribe links) at Debug, so a confirmation or unsubscribe
       # link can still be followed locally without those values shipping at a deployed
@@ -76,14 +81,14 @@ services:
     image: cypd_rules_engine:latest
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
-      # Must follow the same flag as the web app: the outbox drain here needs INotifyEmailClient
-      # exactly as much as the web app's request handlers do, and the two used to disagree when only
-      # the web service set this (see docs/notify-configuration.md).
+      # Must follow the same flag as the web app: the outbox drain here resolves a Notify channel
+      # per send exactly as the web app's request handlers do (see docs/notify-configuration.md).
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
       - Notify__ApiKey=${NOTIFY_API_KEY:-}
       - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
       - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
       - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
+      - Notify__LinkBaseUrl=${NOTIFY_LINK_BASE_URL:-http://localhost:8080}
       # See the matching comment on the web service: keeps personalisation values (tokens,
       # unsubscribe links) followable locally without shipping at Information level. This has
       # to be a Serilog override, not Logging:LogLevel, for the same reason.

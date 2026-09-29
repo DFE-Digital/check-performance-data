@@ -312,6 +312,23 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
     }
 
     [Fact]
+    public async Task TheHealthPanelShowsTemplatesWithNothingBeingSent()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var templates = new EmailTemplateService(ctx);
+        var id = await templates.CreateAsync(
+            $"Never published {Guid.NewGuid():N}", null, EmailTemplateTriggers.PagePublished, "admin");
+        await templates.GetOrCreateDraftAsync(id, "admin");
+        await templates.SaveDraftAsync(id, "Draft only", "Draft only", "admin");
+
+        var html = await RenderAsync(ctx, now);
+
+        Assert.Contains("template(s) have no version in use", html);
+        Assert.DoesNotContain("Every template has a version in use.", html);
+    }
+
+    [Fact]
     public async Task EveryScrollableTableWrapper_IsAKeyboardReachableRegion()
     {
         // Every sa-table-scroll and moj-scrollable-pane wrapper on this page must carry

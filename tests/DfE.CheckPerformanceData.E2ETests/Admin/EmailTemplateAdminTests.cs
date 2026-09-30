@@ -297,8 +297,11 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
 
             await page.WaitForURLAsync("**/versions");
             // The exact success banner, not a substring of the page: the versions page also says
-            // "N deleted versions not shown" once any version has ever been deleted.
-            await Expect(page.Locator(".govuk-notification-banner__heading"))
+            // "N deleted versions not shown" once any version has ever been deleted. Scoped to the
+            // success banner because the layout also shows an "Emails are not being sent" banner
+            // whenever sending is not live (for example when no Notify API key is configured).
+            await Expect(page.Locator(
+                    ".govuk-notification-banner--success .govuk-notification-banner__heading"))
                 .ToHaveTextAsync(new Regex(@"^\s*Version \d+ deleted\.\s*$"));
         }
         finally

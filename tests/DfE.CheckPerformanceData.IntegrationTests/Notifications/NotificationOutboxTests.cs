@@ -281,12 +281,11 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     [Fact]
     public void OrderForInsert_MergesKeptAndDuplicateRows_InAscendingIdOrder()
     {
-        // Direct test of the ordering NotificationOutbox.OrderForInsert applies before any row is
-        // added to the change tracker — the property the class comment's lock order needs (every
-        // path that locks more than one subscriber row does so in id order) depends only on this
-        // list's order, not on anything EF or Postgres does afterwards. The lower id is put in
-        // "duplicates" and the higher one in "keep", so a merge that still groups keep-then-
-        // duplicate (the bug) fails this, while one that sorts across both groups passes.
+        // Rows are ordered by subscriber id across both groups, kept and duplicate alike. This only
+        // fixes the order rows are added to the change tracker; the lock order itself is taken
+        // explicitly by the enqueue (see the pg_locks test below), because EF does not promise to
+        // emit inserts in the order they were added. The lower id is put in "duplicates" and the
+        // higher one in "keep", so grouping keep-then-duplicate fails this.
         var ids = new[] { Guid.NewGuid(), Guid.NewGuid() }.OrderBy(id => id).ToArray();
         var (lower, higher) = (ids[0], ids[1]);
 
@@ -300,6 +299,107 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal("DuplicateAddress", ordered[0].SkipReason);
         Assert.Equal("Pending", ordered[1].Status);
         Assert.Null(ordered[1].SkipReason);
+    }
+
+    [Fact]
+    public async Task Enqueue_LocksSubscriberRowsInIdOrder_SoABlockedLowestRowLeavesEveryHigherRowFree()
+    {
+        // The enqueue locks every recipient's subscriber row in ascending id order before it writes
+        // anything, so the lock order does not depend on the order EF emits the inserts in. Forced
+        // directly: a raw connection holds the lowest subscriber row, the enqueue is left blocked on
+        // it, and a third connection then checks with NOWAIT that every higher row is still free. A
+        // path that takes any higher row first (by FK check or otherwise) would already hold it,
+        // and the NOWAIT select would throw. The audience is well past the size at which a sort is
+        // stable, and the shared-address duplicates are interleaved with the kept rows, so the
+        // insert commands have every chance to come out of order.
+        var ids = new List<Guid>();
+        for (var i = 0; i < 24; i++)
+        {
+            ids.Add(await FollowerAsync());
+            var shared = $"shared-{Guid.NewGuid():N}@school.test";
+            ids.Add(await FollowerAsync(email: shared));
+            ids.Add(await FollowerAsync(email: shared));
+        }
+        var ordered = ids.OrderBy(id => id).ToArray();
+        var lowest = ordered[0];
+        var higher = ordered[1..];
+
+        await using var holdConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await holdConnection.OpenAsync();
+        await using var holdTx = await holdConnection.BeginTransactionAsync();
+        await using (var holdCommand = new Npgsql.NpgsqlCommand(
+            "SELECT id FROM subscribers WHERE id = @id FOR UPDATE", holdConnection, holdTx))
+        {
+            holdCommand.Parameters.AddWithValue("id", lowest);
+            await using var reader = await holdCommand.ExecuteReaderAsync();
+        }
+        await using var pidCommand = new Npgsql.NpgsqlCommand("SELECT pg_backend_pid()", holdConnection, holdTx);
+        var holderPid = (int)(await pidCommand.ExecuteScalarAsync())!;
+
+        await using var ctx = fixture.CreateContext();
+        var enqueue = Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+
+        try
+        {
+            var enqueuePid = await WaitUntilBlockedByAsync(holderPid);
+
+            // Every subscriber lock is taken before any recipient row is written, so the order EF
+            // writes them in cannot decide the lock order. While blocked, the enqueue holds no
+            // lock on the recipients table at all.
+            await using (var locksConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString))
+            {
+                await locksConnection.OpenAsync();
+                await using var locksCommand = new Npgsql.NpgsqlCommand(
+                    "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation " +
+                    "WHERE l.pid = @pid AND c.relname = 'notification_send_recipients'", locksConnection);
+                locksCommand.Parameters.AddWithValue("pid", enqueuePid);
+                Assert.Equal(0L, (long)(await locksCommand.ExecuteScalarAsync())!);
+            }
+
+            await using var probeConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await probeConnection.OpenAsync();
+            await using var probeTx = await probeConnection.BeginTransactionAsync();
+            await using var probeCommand = new Npgsql.NpgsqlCommand(
+                "SELECT id FROM subscribers WHERE id = ANY(@ids) FOR UPDATE NOWAIT", probeConnection, probeTx);
+            probeCommand.Parameters.AddWithValue("ids", higher);
+            var probed = new List<Guid>();
+            await using (var probeReader = await probeCommand.ExecuteReaderAsync())
+            {
+                while (await probeReader.ReadAsync()) probed.Add(probeReader.GetGuid(0));
+            }
+            Assert.Equal(higher.Length, probed.Count);
+            await probeTx.RollbackAsync();
+        }
+        finally
+        {
+            await holdTx.CommitAsync();
+        }
+
+        var sendId = await enqueue;
+        Assert.NotNull(sendId);
+        await using var verify = Fresh();
+        Assert.Equal(ids.Count, await verify.NotificationSendRecipients.CountAsync(r => r.NotificationSendId == sendId));
+    }
+
+    // Polls until some other backend is waiting on a lock the given backend holds, and returns
+    // that backend's pid. Matches on pg_blocking_pids rather than query text, because a wait
+    // inside an FK check reports the statement that triggered it, not the lock it is waiting for.
+    // Bounded so a regression fails the test instead of hanging it.
+    private async Task<int> WaitUntilBlockedByAsync(int holderPid)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            await using var pollConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await pollConnection.OpenAsync();
+            await using var poll = new Npgsql.NpgsqlCommand(
+                "SELECT pid FROM pg_stat_activity WHERE @holder = ANY(pg_blocking_pids(pid)) LIMIT 1",
+                pollConnection);
+            poll.Parameters.AddWithValue("holder", holderPid);
+            if (await poll.ExecuteScalarAsync() is int blockedPid) return blockedPid;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.Fail($"Timed out waiting for a backend blocked by pid {holderPid}");
+        return 0;
     }
 
     [Fact]

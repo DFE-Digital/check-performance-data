@@ -31,13 +31,11 @@ public sealed class NotificationOutbox : INotificationOutbox
     // a dead worker's row be told apart from a slow but living one.
     internal static readonly TimeSpan SendingLease = TimeSpan.FromMinutes(10);
 
-    // Every recipient row's INSERT takes a KEY SHARE lock on its subscriber row via the
-    // foreign-key check, in whatever order the caller adds them — so kept and duplicate rows are
-    // merged and sorted by subscriber id here, rather than added as two separate groups. Every
-    // other path that locks more than one subscriber row (erasure, the merge, suppression)
-    // already takes them in id order; adding the kept group first would let this be the one path
-    // that does not, and so the one path a same-address erasure or merge running concurrently
-    // could deadlock against.
+    // Kept and duplicate rows are merged and sorted by subscriber id, rather than added as two
+    // separate groups, so the rows are tracked in the same order the enqueue locks their
+    // subscribers in. The lock order itself does not rest on this: EF does not promise to emit
+    // inserts in the order they were added, so the enqueue takes every subscriber row's KEY SHARE
+    // lock explicitly, in id order, before anything is written (see LockSubscribersAsync).
     internal static List<(AudienceMember Member, string Status, string? SkipReason)> OrderForInsert(
         IReadOnlyList<AudienceMember> keep, IReadOnlyList<AudienceMember> duplicates) =>
         keep.Select(m => (Member: m, Status: "Pending", SkipReason: (string?)null))
@@ -131,9 +129,31 @@ public sealed class NotificationOutbox : INotificationOutbox
             UserId = userId
         });
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        var subscriberIds = keep.Concat(duplicates).Select(m => m.SubscriberId).Distinct().ToArray();
+        await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            await LockSubscribersAsync(subscriberIds, cancellationToken);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }, cancellationToken);
         return sendId;
     }
+
+    // Every recipient row's INSERT takes a KEY SHARE lock on its subscriber row through the
+    // foreign-key check, in whatever order EF happens to emit the inserts. Every other path that
+    // locks more than one subscriber row (erasure, the sign-in merge, suppression) takes them in
+    // id order, so the same locks are taken here first, explicitly and in id order, inside the
+    // transaction the inserts commit in. The FK checks then find them already held, and a
+    // concurrent erasure or merge on a shared address meets this path in the same order rather
+    // than the opposite one.
+    private async Task LockSubscribersAsync(Guid[] subscriberIds, CancellationToken cancellationToken) =>
+        await _dbContext.Database
+            .SqlQuery<Guid>($"""
+                SELECT id AS "Value" FROM subscribers
+                WHERE id = ANY({subscriberIds})
+                ORDER BY id
+                FOR KEY SHARE
+                """)
+            .ToListAsync(cancellationToken);
 
     // The budget lock is a single fixed key, shared by every claim: there is one outbox, so one
     // lock is enough to serialise "how much budget is left" across both replicas. An ASCII-derived

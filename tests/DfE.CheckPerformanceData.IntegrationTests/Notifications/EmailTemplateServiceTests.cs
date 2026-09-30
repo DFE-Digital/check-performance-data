@@ -214,29 +214,134 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
-    public async Task PublishDraft_TwoConcurrentPublishesOfTheSameDraft_BothSucceedWithNoError()
+    public async Task PublishDraft_ASecondPublishCommitsBetweenReadingTheDraftAndLockingIt_NeitherSeesAnError()
     {
         // Two browser tabs (or two administrators), each with their own DbContext, both press
-        // Publish now on the same never-published draft at once. Neither may see the false "you
-        // cannot change when the version in use now started" error the other's write can provoke.
+        // Publish now on the same never-published draft at once. Forces the one interleaving that
+        // can provoke the false "you cannot change when the version in use now started" error:
+        // this call reads the draft, then the other publish commits before this call takes the row
+        // lock. The other request's clock reads a second earlier, as it would in a real race, so
+        // the two computed start times genuinely differ.
+        var otherClock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var clock = new FakeTimeProvider(otherClock.GetUtcNow().AddSeconds(1));
         await using var setup = fixture.CreateContext();
-        var sut0 = Sut(setup);
+        var sut0 = Sut(setup, otherClock);
         await sut0.GetOrCreateDraftAsync(_templateId, "admin");
         await sut0.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
 
         await using var ctx1 = fixture.CreateContext();
         await using var ctx2 = fixture.CreateContext();
+        TemplatePublishOutcome? other = null;
 
-        var results = await Task.WhenAll(
-            Sut(ctx1).PublishDraftAsync(_templateId, "admin"),
-            Sut(ctx2).PublishDraftAsync(_templateId, "admin"));
+        var result = await Sut(ctx1, clock).PublishDraftAsync(
+            _templateId, "admin", CancellationToken.None,
+            beforeLock: async () => other = await Sut(ctx2, otherClock).PublishDraftAsync(_templateId, "admin2"));
 
-        Assert.All(results, r => Assert.NotEqual(TemplatePublishStatus.Invalid, r.Status));
-        Assert.Contains(results, r => r.Status == TemplatePublishStatus.Published);
+        Assert.Equal(TemplatePublishStatus.Published, other!.Status);
+        Assert.NotEqual(TemplatePublishStatus.Invalid, result.Status);
 
         await using var verify = fixture.CreateContext();
-        var live = await Sut(verify).GetVersionsAsync(_templateId);
-        Assert.Single(live, v => v.IsLive);
+        var versions = await Sut(verify, clock).GetVersionsAsync(_templateId);
+        var live = Assert.Single(versions, v => v.IsLive);
+        Assert.Equal(otherClock.GetUtcNow().UtcDateTime, live.PublishFromUtc!.Value, TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
+    public async Task DeleteVersion_WhenAnotherAdministratorSchedulesItAfterThisRequestLoadedIt_IsRefusedAsScheduled()
+    {
+        // This request loads the version (so its context tracks a copy with no dates), then another
+        // administrator schedules it and commits, then this request deletes it. The delete must
+        // judge the row as it is once locked, not the stale copy loaded before the lock.
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var setup = fixture.CreateContext();
+        var sut0 = Sut(setup, clock);
+        await sut0.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut0.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
+
+        await using var ctx1 = fixture.CreateContext();
+        var sut = Sut(ctx1, clock);
+        var loaded = await sut.GetVersionAsync(_templateId, 1);
+        Assert.Null(loaded!.PublishFromUtc);
+
+        await using var ctx2 = fixture.CreateContext();
+        var scheduled = await Sut(ctx2, clock).ScheduleVersionAsync(
+            _templateId, 1, clock.GetUtcNow().UtcDateTime.AddDays(1), toUtc: null, "admin2");
+        Assert.Equal(TemplateScheduleStatus.Scheduled, scheduled.Status);
+
+        var outcome = await sut.DeleteVersionAsync(_templateId, 1, "admin");
+
+        Assert.Equal(TemplateVersionDeleteStatus.Refused, outcome.Status);
+        Assert.Equal(TemplateVersionDeleteBlock.IsScheduled, outcome.Block);
+    }
+
+    [Fact]
+    public async Task SaveDraft_WhenTheDraftIsPublishedBeforeTheSaveLands_TheWordsGoIntoANewDraftNotTheLiveVersion()
+    {
+        // One administrator presses Publish now while another presses Save on the same draft. The
+        // save must not rewrite what has just gone live: the live words are the ones the publisher
+        // approved and validated for sending, and the late edit becomes the next draft instead.
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var setup = fixture.CreateContext();
+        var sut0 = Sut(setup, clock);
+        await sut0.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut0.SaveDraftAsync(_templateId, "Approved", "Approved body" + UnsubscribeSuffix, "admin");
+
+        await using var ctx1 = fixture.CreateContext();
+        await using var ctx2 = fixture.CreateContext();
+
+        await Sut(ctx1, clock).SaveDraftAsync(
+            _templateId, "Late edit", "Late body", "editor", CancellationToken.None,
+            beforeLock: async () => await Sut(ctx2, clock).PublishDraftAsync(_templateId, "publisher"));
+
+        await using var verify = fixture.CreateContext();
+        var rows = await verify.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == _templateId).OrderBy(v => v.VersionId).ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("Approved", rows[0].Subject);
+        Assert.NotNull(rows[0].PublishFromUtc);
+        Assert.Equal("Late edit", rows[1].Subject);
+        Assert.Equal("Late body", rows[1].Body);
+        Assert.Null(rows[1].PublishFromUtc);
+
+        var live = await Sut(verify, clock).RenderPublishedAsync(_key, Values());
+        Assert.Equal("Approved", live!.Subject);
+    }
+
+    [Fact]
+    public async Task GetOrCreateDraft_WhenTheRaceWinnerHasAlreadyPublishedItsDraft_TheLoserStartsAFreshDraft()
+    {
+        // Both callers compute the same next version number; the winner commits it and publishes it
+        // straight away, so by the time the loser hits the unique constraint there is no draft to be
+        // handed. The loser must still come back with a draft to write into, or the save calling it
+        // is silently dropped.
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var setup = fixture.CreateContext();
+        var sut0 = Sut(setup, clock);
+        await sut0.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut0.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut0.PublishDraftAsync(_templateId, "admin");
+
+        await using var ctx1 = fixture.CreateContext();
+        await using var ctx2 = fixture.CreateContext();
+
+        var result = await Sut(ctx1, clock).GetOrCreateDraftAsync(
+            _templateId, "admin", CancellationToken.None,
+            beforeSave: async () =>
+            {
+                clock.Set(clock.GetUtcNow().AddMinutes(1));
+                var winner = Sut(ctx2, clock);
+                await winner.GetOrCreateDraftAsync(_templateId, "winner");
+                await winner.SaveDraftAsync(_templateId, "V2", "V2 body" + UnsubscribeSuffix, "winner");
+                await winner.PublishDraftAsync(_templateId, "winner");
+            });
+
+        Assert.NotNull(result);
+        Assert.Equal(3, result!.VersionId);
+        await using var verify = fixture.CreateContext();
+        var draftRow = await verify.EmailTemplateVersions
+            .SingleAsync(v => v.EmailTemplateId == _templateId && v.VersionId == 3);
+        Assert.Null(draftRow.PublishFromUtc);
+        Assert.Equal("V2", draftRow.Subject);
     }
 
     [Fact]
@@ -863,12 +968,14 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         // Distinct from ADraft_CanBeDeleted: this version was genuinely live at one point and has
         // since been superseded, not merely never published — the deletion guard's "not live right
         // now" check has to hold for both shapes.
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         await using var ctx = fixture.CreateContext();
-        var sut = Sut(ctx);
+        var sut = Sut(ctx, clock);
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
         await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
+        clock.Set(clock.GetUtcNow().AddMinutes(1));
         await sut.GetOrCreateDraftAsync(_templateId, "admin");
         await sut.SaveDraftAsync(_templateId, "V2", "V2 body" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");

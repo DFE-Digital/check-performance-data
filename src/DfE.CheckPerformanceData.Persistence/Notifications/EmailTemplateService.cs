@@ -201,48 +201,83 @@ public sealed class EmailTemplateService : IEmailTemplateService
         })
         {
             // Another save reached the same "no draft yet" moment first and has already committed
-            // the same next version number. That row is the one to hand back and edit — not a 500.
+            // the same next version number. Start again from the top: that row is normally the
+            // draft to hand back and edit (not a 500), but if its owner has already published it
+            // there is no draft left, and a new one is started from the words now live instead of
+            // handing the caller nothing to write into.
             _dbContext.ChangeTracker.Clear();
-            var existing = await CurrentDraftAsync(templateId, cancellationToken);
-            return existing is null ? null : Map(existing, isLive: false);
+            return await GetOrCreateDraftAsync(templateId, userId, cancellationToken, beforeSave: null);
         }
 
         return Map(created, isLive: false);
     }
 
-    public async Task SaveDraftAsync(
+    public Task SaveDraftAsync(
         Guid templateId, string subject, string body, string? userId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SaveDraftAsync(templateId, subject, body, userId, cancellationToken, beforeLock: null);
+
+    // Internal overload so a test can hold this call between finding the draft and locking it,
+    // forcing the interleaving where another administrator publishes that draft in the gap.
+    internal async Task SaveDraftAsync(
+        Guid templateId, string subject, string body, string? userId,
+        CancellationToken cancellationToken, Func<Task>? beforeLock)
     {
-        var draft = await CurrentDraftAsync(templateId, cancellationToken);
-        if (draft is null)
+        while (true)
         {
-            await GetOrCreateDraftAsync(templateId, userId, cancellationToken);
-            draft = await CurrentDraftAsync(templateId, cancellationToken);
+            var draft = await GetOrCreateDraftAsync(templateId, userId, cancellationToken, beforeSave: null);
             if (draft is null) return;
+
+            if (beforeLock is not null)
+            {
+                await beforeLock();
+                beforeLock = null;
+            }
+
+            // The draft found above may have been published or deleted by another request since.
+            // Writing into it then would change words that are already live (and were only ever
+            // validated as a draft), so the write happens under the version's row lock and only
+            // while the row is still a draft. If it is not, go round again: the next draft is
+            // started from the newly live words and these edits land there instead.
+            var saved = await _dbContext.ExecuteInTransactionAsync(async () =>
+            {
+                var locked = await LockVersionAsync(templateId, draft.VersionId, cancellationToken);
+                if (locked is not { PublishFromUtc: null, DeletedAtUtc: null }) return false;
+
+                locked.Subject = subject ?? string.Empty;
+                locked.Body = body ?? string.Empty;
+                // CreatedBy stays whoever started this version; UpdatedBy records the most recent saver.
+                locked.MinorVersion += 1;
+                locked.UpdatedAtUtc = Now;
+                locked.UpdatedBy = userId;
+
+                var template = await _dbContext.EmailTemplates.SingleAsync(t => t.Id == templateId, cancellationToken);
+                template.UpdatedAtUtc = Now;
+                template.UpdatedBy = userId;
+
+                await _dbContext.SaveChangesAsync(cancellationToken);
+                return true;
+            }, cancellationToken);
+
+            if (saved) return;
         }
-
-        draft.Subject = subject ?? string.Empty;
-        draft.Body = body ?? string.Empty;
-        // CreatedBy stays whoever started this version; UpdatedBy records the most recent saver.
-        draft.MinorVersion += 1;
-        draft.UpdatedAtUtc = Now;
-        draft.UpdatedBy = userId;
-
-        var template = await _dbContext.EmailTemplates.SingleAsync(t => t.Id == templateId, cancellationToken);
-        template.UpdatedAtUtc = Now;
-        template.UpdatedBy = userId;
-
-        await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<TemplatePublishOutcome> PublishDraftAsync(
-        Guid templateId, string? userId, CancellationToken cancellationToken = default)
+    public Task<TemplatePublishOutcome> PublishDraftAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken = default) =>
+        PublishDraftAsync(templateId, userId, cancellationToken, beforeLock: null);
+
+    // Internal overload so a test can hold this call between reading the draft and locking it,
+    // forcing the interleaving where a second publish of the same draft commits in that gap.
+    internal async Task<TemplatePublishOutcome> PublishDraftAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken, Func<Task>? beforeLock)
     {
         var draft = await CurrentDraftAsync(templateId, cancellationToken);
         // Nothing to publish is not an error: two clicks on the button, or two administrators
         // pressing it at once, should leave the same state as one.
         if (draft is null) return new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish };
+
+        if (beforeLock is not null) await beforeLock();
 
         var outcome = await ScheduleVersionAsync(
             templateId, draft.VersionId, fromUtc: null, toUtc: null, userId, cancellationToken);

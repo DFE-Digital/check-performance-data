@@ -40,6 +40,18 @@ public sealed class QueryRedactionTests
     public void IsFullyRedactedPath_MatchesTheAdminNotificationsPrefixOnly(string? path, bool expected)
         => Assert.Equal(expected, QueryRedaction.IsFullyRedactedPath(path));
 
+    [Theory]
+    [InlineData("/admin/notifications/subscribers", true)]
+    [InlineData("/notifications/confirm/abc123", true)]
+    [InlineData("/Notifications/Confirm/abc123", true)]
+    [InlineData("/notifications/confirm/", true)]
+    [InlineData("/notifications", false)]
+    [InlineData("/notifications/unsubscribe/abc123", false)]
+    [InlineData("/admin/pages", false)]
+    [InlineData(null, false)]
+    public void SuppressesThirdPartyAnalytics_CoversAdminNotificationsAndTheConfirmPage(string? path, bool expected)
+        => Assert.Equal(expected, QueryRedaction.SuppressesThirdPartyAnalytics(path));
+
     [Fact]
     public void Redact_MaskAll_MasksEveryQueryValue()
         => Assert.Equal(

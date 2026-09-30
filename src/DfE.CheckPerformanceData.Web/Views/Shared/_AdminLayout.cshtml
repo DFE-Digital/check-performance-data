@@ -130,7 +130,7 @@
     // a tag manager and a session-recording script run in the browser and see the rendered page
     // and the live URL regardless of what the server sends — so neither loads here at all, rather
     // than being trusted to mask what it captures.
-    var suppressThirdPartyAnalytics = QueryRedaction.IsFullyRedactedPath(Context.Request.Path.Value);
+    var suppressThirdPartyAnalytics = QueryRedaction.SuppressesThirdPartyAnalytics(Context.Request.Path.Value);
 }
 @* Head content goes through the page template's Head section. Writing a head element here
    does nothing: _GovUkPageTemplate owns the document head, and anything outside a section

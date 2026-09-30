@@ -37,6 +37,21 @@ public static class QueryRedaction
     public static bool IsFullyRedactedPath(string? path) =>
         path is not null && path.StartsWith(FullyRedactedPathPrefix, StringComparison.OrdinalIgnoreCase);
 
+    // The one public page carrying a live, single-use token that can complete a mailing-list
+    // sign-up on the address owner's behalf, plus whatever name a stranger typed about them. Its
+    // exposure is the same shape as the admin routes above — nothing third party should see it —
+    // even though it sits outside /admin entirely.
+    private const string ConfirmSignupPathPrefix = "/notifications/confirm/";
+
+    /// <summary>
+    /// Whether third-party analytics (tag manager, session recording) must not run on a request to
+    /// <paramref name="path"/>, and the referrer sent when leaving it must be suppressed. True for
+    /// every fully-redacted admin path and the public confirmation-token page.
+    /// </summary>
+    public static bool SuppressesThirdPartyAnalytics(string? path) =>
+        IsFullyRedactedPath(path)
+        || (path is not null && path.StartsWith(ConfirmSignupPathPrefix, StringComparison.OrdinalIgnoreCase));
+
     public static string? Redact(string? query, bool maskAll = false)
     {
         if (string.IsNullOrEmpty(query))

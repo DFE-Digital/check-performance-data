@@ -66,7 +66,10 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
         });
         await ctx.SaveChangesAsync();
 
-        var templates = new EmailTemplateService(ctx);
+        // Published a minute in the past, so the version is unambiguously live when the rule
+        // service (on the real clock) checks it moments later, even if the host clock steps back.
+        var templates = new EmailTemplateService(
+            ctx, notifySettings: null, new SteppableTimeProvider(DateTimeOffset.UtcNow.AddMinutes(-1)));
         await templates.GetOrCreateDraftAsync(id, "admin");
         await templates.SaveDraftAsync(id, subject, body, "admin");
         await templates.PublishDraftAsync(id, "admin");

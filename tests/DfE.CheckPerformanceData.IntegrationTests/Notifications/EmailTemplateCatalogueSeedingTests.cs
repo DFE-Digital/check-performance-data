@@ -46,8 +46,10 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
     [Fact]
     public async Task EnsureSystemTemplates_CreatesEachMissingTemplateAsAPublishedVersionOne()
     {
+        // One fixed clock for the seeding write and the live-version reads after it, so a host
+        // clock stepping backwards in between cannot make version 1 look not yet started.
         await using var ctx = fixture.CreateContext();
-        var sut = new EmailTemplateService(ctx);
+        var sut = new EmailTemplateService(ctx, notifySettings: null, new SteppableTimeProvider(DateTimeOffset.UtcNow));
         var key = UniqueKey("seed");
 
         var created = await sut.EnsureSystemTemplatesAsync(new[] { SystemTemplate(key) });

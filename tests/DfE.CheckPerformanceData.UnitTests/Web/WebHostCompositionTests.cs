@@ -1,3 +1,4 @@
+using Azure.Storage.Blobs;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -31,7 +32,9 @@ namespace DfE.CheckPerformanceData.UnitTests.Web;
 // instead of calling Azure while the graph is being built (Azurite-backed coverage of that
 // path belongs to the blob-storage integration tests), and Egress:UseDevOutbox is true so
 // AddCpdEgress takes the dev-outbox branch instead of requiring a live ZendeskSettings
-// host. Nothing else here is faked.
+// host. Because that connection string is unset, the shared BlobServiceClient is replaced
+// with one pointed at development storage — constructing it makes no network call — so the
+// blob-backed hosted services can still be resolved. Nothing else here is faked.
 public sealed class WebHostCompositionTests
 {
     [Fact]
@@ -101,6 +104,7 @@ public sealed class WebHostCompositionTests
         Assert.Single(hostedServices.OfType<SearchEventWriter>());
         Assert.Single(hostedServices.OfType<QualificationReferenceSeedingService>());
         Assert.Single(hostedServices.OfType<DatabaseLogWriter>());
+        Assert.Single(hostedServices.OfType<NotOnRollCollegeListService>());
         // Only present because the synthetic config below sets Notify:UseFake=true, matching every
         // local and test environment default.
         Assert.Single(hostedServices.OfType<NotifyJourneyFallbackWarning>());
@@ -135,6 +139,10 @@ public sealed class WebHostCompositionTests
         });
 
         builder.AddCpdWebHostServices();
+
+        // Registered last so it wins over AddCpdBlobStorage's client, which cannot be built from
+        // the unset connection string (see the class comment).
+        builder.Services.AddSingleton(new BlobServiceClient("UseDevelopmentStorage=true"));
 
         return builder.Build();
     }

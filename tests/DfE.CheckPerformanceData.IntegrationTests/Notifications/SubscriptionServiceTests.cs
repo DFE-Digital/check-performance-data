@@ -463,6 +463,30 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.Equal(sharedEmail, preferences.SuppressedEmail);
     }
 
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("permanent-failure")]
+    [InlineData("repeated-temporary-failure")]
+    public async Task GetPreferences_ReportsWhyTheAddressIsSuppressed(string reason)
+    {
+        // The preferences page words a manual turn-off differently from a bounce, so the reason
+        // has to reach it intact.
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.FollowPageAsync(Identity(), pageId);
+
+        var row = await ctx.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        row.SuppressedAtUtc = DateTime.UtcNow;
+        row.SuppressionReason = reason;
+        await ctx.SaveChangesAsync();
+
+        var preferences = await sut.GetPreferencesAsync(_userSub);
+
+        Assert.True(preferences.IsSuppressed);
+        Assert.Equal(reason, preferences.SuppressionReason);
+    }
+
     [Fact]
     public async Task GetPreferences_ForAMailableSubscriber_IsNotSuppressed()
     {

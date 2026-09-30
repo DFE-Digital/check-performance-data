@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -18,18 +19,25 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
     private readonly List<Guid> _subscriberIds = [];
     private readonly List<Guid> _listIds = [];
     private readonly List<Guid> _sendIds = [];
+    private readonly List<Guid> _pageIds = [];
 
     public Task InitializeAsync() => Task.CompletedTask;
 
     public async Task DisposeAsync()
     {
         await using var ctx = fixture.CreateContext();
+        await ctx.SubscriptionEvents
+            .Where(e => (e.MailingListId != null && _listIds.Contains(e.MailingListId.Value))
+                || (e.PageNodeId != null && _pageIds.Contains(e.PageNodeId.Value)))
+            .ExecuteDeleteAsync();
+        await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.NotificationSendRecipients.Where(r => _sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.ListSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageIds.Contains(p.Id)).ExecuteDeleteAsync();
     }
 
     private static SubscriberErasureService Sut(
@@ -63,6 +71,72 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
         });
         await ctx.SaveChangesAsync();
         return id;
+    }
+
+    private async Task<Guid> SeedPageAsync()
+    {
+        var id = Guid.NewGuid();
+        _pageIds.Add(id);
+        var slug = id.ToString("N")[..12];
+        await using var ctx = fixture.CreateContext();
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = id, Segment = slug, Path = $"erase-{slug}", Title = "Erasure test page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> SeedSendWithRecipientAsync(Guid subscriberId, string status = "Sent")
+    {
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        var recipientId = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", Subject = "Erasure test", CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = recipientId, NotificationSendId = sendId, SubscriberId = subscriberId, Status = status,
+            SentAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return recipientId;
+    }
+
+    private async Task<NpgsqlConnection> OpenHolderAsync()
+    {
+        var holder = new NpgsqlConnection(fixture.ConnectionString);
+        await holder.OpenAsync();
+        return holder;
+    }
+
+    // Waits until some backend in this database is parked on a row lock, so a test knows the
+    // operation under test has reached the lock the holder is sitting on.
+    private async Task WaitUntilABackendIsBlockedAsync()
+    {
+        await using var probe = await OpenHolderAsync();
+        for (var i = 0; i < 100; i++)
+        {
+            await using var cmd = probe.CreateCommand();
+            cmd.CommandText = """
+                SELECT count(*) FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                """;
+            if ((long)(await cmd.ExecuteScalarAsync())! > 0) return;
+            await Task.Delay(100);
+        }
+
+        throw new Xunit.Sdk.XunitException("Nothing ever blocked on a row lock.");
+    }
+
+    private async Task<ErasureResult> EraseOnAnotherContextAsync(Guid id)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await Sut(ctx).EraseAsync(id, keepBlocked: false, "admin-sub");
     }
 
     [Fact]
@@ -356,5 +430,203 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
         Assert.Null(recipient.SubscriberId);
         Assert.Equal(expectedStatus, recipient.Status);
         Assert.Equal(expectedReason, recipient.SkipReason);
+    }
+
+    [Fact]
+    public async Task Erase_TagsLedgerRemovalsAsErasure_AndDetachesAllTheirLedgerRows()
+    {
+        var listId = await SeedListAsync();
+        var pageId = await SeedPageAsync();
+        var (id, _) = await SeedSubscriberAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = id, PageNodeId = pageId, CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using (var runCtx = fixture.CreateContext())
+        {
+            await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+        }
+
+        await using var verify = fixture.CreateContext();
+        var events = await verify.SubscriptionEvents
+            .Where(e => e.MailingListId == listId || e.PageNodeId == pageId)
+            .ToListAsync();
+
+        var removed = events.Where(e => e.Kind == "Removed").ToList();
+        Assert.Equal(2, removed.Count);
+        Assert.All(removed, e => Assert.Equal(SubscriptionEventSources.Erasure, e.Source));
+        Assert.Equal(4, events.Count);
+        Assert.All(events, e => Assert.Null(e.SubscriberId));
+        Assert.False(await verify.SubscriptionEvents.AnyAsync(e => e.SubscriberId == id));
+    }
+
+    [Fact]
+    public async Task Erase_ConcurrentWithAnEnqueueOnTheSameAddress_DoesNotDeadlock()
+    {
+        // Two rows on one address, both following a page. Erasure locks the address's subscriber
+        // rows lowest id first. The enqueue's recipient inserts take a share lock on each subscriber
+        // row as well, so the enqueue must take its own in that same order: while something holds
+        // the lowest-id row, the enqueue has to wait there without already holding the higher one,
+        // or an erasure that wants the higher one next would wait on it in a cycle.
+        var pageId = await SeedPageAsync();
+        var email = $"erase-enqueue-{Guid.NewGuid():N}@example.test";
+        var ordered = new[] { Guid.NewGuid(), Guid.NewGuid() }.Order().ToArray();
+        var (low, high) = (ordered[0], ordered[1]);
+
+        // Higher id inserted first, so a scan that ignored ORDER BY would meet it first.
+        foreach (var subscriberId in new[] { high, low })
+        {
+            _subscriberIds.Add(subscriberId);
+            await using var ctx = fixture.CreateContext();
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = subscriberId, UserSub = $"dsi-{subscriberId:N}", EmailNormalised = email, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = pageId, CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var holder = await OpenHolderAsync();
+        await using var holderTx = await holder.BeginTransactionAsync();
+        await using (var lockLow = holder.CreateCommand())
+        {
+            lockLow.Transaction = holderTx;
+            lockLow.CommandText = "SELECT id FROM subscribers WHERE id = @id FOR UPDATE";
+            lockLow.Parameters.AddWithValue("id", low);
+            await lockLow.ExecuteNonQueryAsync();
+        }
+
+        Task<Guid?> enqueue = Task.Run(async () =>
+        {
+            await using var ctx = fixture.CreateContext();
+            return await new NotificationOutbox(ctx)
+                .EnqueuePageChangeAsync(pageId, "Page updated", null, "editor", null);
+        });
+
+        try
+        {
+            await WaitUntilABackendIsBlockedAsync();
+
+            // NOWAIT fails at once if the enqueue already holds a share lock on the higher row.
+            await using var tryHigh = holder.CreateCommand();
+            tryHigh.Transaction = holderTx;
+            tryHigh.CommandText = "SELECT id FROM subscribers WHERE id = @id FOR UPDATE NOWAIT";
+            tryHigh.Parameters.AddWithValue("id", high);
+            await tryHigh.ExecuteNonQueryAsync();
+        }
+        finally
+        {
+            await holderTx.RollbackAsync();
+        }
+
+        Assert.NotNull(await enqueue);
+
+        // With the holder gone, an erasure of the address completes against the finished send.
+        Assert.Equal(ErasureResult.Erased, await EraseOnAnotherContextAsync(low));
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == email));
+    }
+
+    [Fact]
+    public async Task Erase_ConcurrentWithTheReconcilerOnTheSameRecipient_DoesNotDeadlock()
+    {
+        // Erasure takes the address's recipient rows before its subscriber rows, the same order
+        // the delivery reconciler and the sign-in merge use. A holder standing in for one of those
+        // keeps a recipient row locked; erasure must wait for it without yet holding the subscriber row the
+        // holder wants next, and then finish cleanly once it lets go.
+        var (id, email) = await SeedSubscriberAsync();
+        var recipientId = await SeedSendWithRecipientAsync(id);
+
+        await using var holder = await OpenHolderAsync();
+        await using var holderTx = await holder.BeginTransactionAsync();
+        await using (var lockCmd = holder.CreateCommand())
+        {
+            lockCmd.Transaction = holderTx;
+            lockCmd.CommandText = "SELECT id FROM notification_send_recipients WHERE id = @id FOR UPDATE";
+            lockCmd.Parameters.AddWithValue("id", recipientId);
+            await lockCmd.ExecuteNonQueryAsync();
+        }
+
+        var erase = Task.Run(() => EraseOnAnotherContextAsync(id));
+        try
+        {
+            await WaitUntilABackendIsBlockedAsync();
+            Assert.False(erase.IsCompleted);
+
+            // The reconciler's next step is the subscriber row. Erasure, still waiting on the
+            // recipient row, must not hold it yet: NOWAIT fails at once if it does, which is the
+            // other half of a lock cycle.
+            await using var trySubscriber = holder.CreateCommand();
+            trySubscriber.Transaction = holderTx;
+            trySubscriber.CommandText = "SELECT id FROM subscribers WHERE id = @id FOR UPDATE NOWAIT";
+            trySubscriber.Parameters.AddWithValue("id", id);
+            await trySubscriber.ExecuteNonQueryAsync();
+        }
+        finally
+        {
+            await holderTx.RollbackAsync();
+        }
+
+        Assert.Equal(ErasureResult.Erased, await erase);
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == email));
+        Assert.Null((await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId)).SubscriberId);
+    }
+
+    [Fact]
+    public async Task Erase_AddressGainsARowBetweenSnapshotAndLock_RetriesAndErasesIt()
+    {
+        // Erasure reads the address's rows, then locks them. A row that lands in between (an open
+        // sign-up, a sign-in) must not be left behind: the set is re-read and erased in full.
+        var (id, email) = await SeedSubscriberAsync();
+        var recipientId = await SeedSendWithRecipientAsync(id);
+
+        await using var holder = await OpenHolderAsync();
+        await using var holderTx = await holder.BeginTransactionAsync();
+        await using (var lockCmd = holder.CreateCommand())
+        {
+            lockCmd.Transaction = holderTx;
+            lockCmd.CommandText = "SELECT id FROM notification_send_recipients WHERE id = @id FOR UPDATE";
+            lockCmd.Parameters.AddWithValue("id", recipientId);
+            await lockCmd.ExecuteNonQueryAsync();
+        }
+
+        var erase = Task.Run(() => EraseOnAnotherContextAsync(id));
+        Guid lateArrival;
+        try
+        {
+            // Erasure has taken its snapshot and is waiting on the recipient lock: add a row now.
+            await WaitUntilABackendIsBlockedAsync();
+            (lateArrival, _) = await SeedSubscriberAsync(email, signedIn: false);
+        }
+        finally
+        {
+            await holderTx.RollbackAsync();
+        }
+
+        Assert.Equal(ErasureResult.Erased, await erase);
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == email));
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.Id == lateArrival));
+        var audit = await verify.AuditEntries.SingleAsync(
+            a => a.EntityType == "Subscriber" && a.Action == "Erase"
+                && a.EntityId == (id.CompareTo(lateArrival) < 0 ? id : lateArrival).ToString());
+        Assert.Contains(id.ToString(), audit.NewValues!);
+        Assert.Contains(lateArrival.ToString(), audit.NewValues!);
     }
 }

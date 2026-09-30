@@ -410,6 +410,32 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task MergedSubscriberDelete_AuditHasNoAddress()
+    {
+        // The absorbed row is deleted by the merge; the automatic audit sees that Delete and must
+        // not write the row's address or name into an entry nothing can ever remove.
+        await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        await using (var seed = fixture.CreateContext())
+        {
+            await seed.Subscribers.Where(s => s.Id == anonId)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.DisplayName, "Zebedee Quennell"));
+        }
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Equal(ReconcileOutcome.Merged, await Sut(ctx).ReconcileAsync(Identity()));
+
+        await using var verify = fixture.CreateContext();
+        var audit = await verify.AuditEntries.SingleAsync(
+            a => a.EntityType == "Subscriber" && a.EntityId == anonId.ToString() && a.Action == "Delete");
+        var stored = (audit.OldValues ?? string.Empty) + (audit.NewValues ?? string.Empty);
+        Assert.NotEmpty(stored);
+        Assert.DoesNotContain('@', stored);
+        Assert.DoesNotContain("Zebedee", stored);
+        Assert.DoesNotContain(_email, stored, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task MergingRePointsTokensInsteadOfRevokingThem()
     {
         var mineId = await SignedInAsync();

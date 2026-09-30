@@ -104,4 +104,34 @@ public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
         Assert.Equal(Enumerable.Range(1, 10), results.Select(r => r.Count).OrderBy(c => c));
         Assert.Equal(4, results.Count(r => r.Allowed));
     }
+
+    [Fact]
+    public async Task Forget_RemovesTheHashedKey_SoTheNextAttemptStartsAFreshWindow()
+    {
+        var key = UniqueKey();
+        var window = TimeSpan.FromMinutes(30);
+        var sut = Sut();
+        await sut.AcquireAsync(key, limit: 5, window);
+        await sut.AcquireAsync(key, limit: 5, window);
+
+        var hashedKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        await using (var ctx = fixture.CreateContext())
+        {
+            Assert.Equal(1, await ctx.Database
+                .SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM notification_rate_limits WHERE key = {hashedKey}")
+                .SingleAsync());
+        }
+
+        await sut.ForgetAsync(key);
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            Assert.Equal(0, await ctx.Database
+                .SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM notification_rate_limits WHERE key = {hashedKey}")
+                .SingleAsync());
+        }
+
+        var next = await sut.AcquireAsync(key, limit: 5, window);
+        Assert.Equal(1, next.Count);
+    }
 }

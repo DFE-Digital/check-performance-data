@@ -416,6 +416,27 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task EmailsSent_CountsAnonymisedRecipients()
+    {
+        // Erasing a subscriber nulls the recipient's subscriber_id; the email still went out, so
+        // the volume chart must keep counting it.
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddDays(-5));
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+        await RecipientAsync(ctx, send, sub, "Sent", "delivered", now.AddDays(-5));
+        await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == send)
+            .ExecuteUpdateAsync(u => u.SetProperty(r => r.SubscriberId, (Guid?)null));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var buckets = await Sut(ctx, now).GetEmailsSentAsync(window);
+
+        Assert.Equal(1, buckets.Sum(b => b.SearchCount));
+    }
+
+    [Fact]
     public async Task DeliveryOutcomes_BucketBySendCreation_AndClassify()
     {
         var now = DateTime.UtcNow;

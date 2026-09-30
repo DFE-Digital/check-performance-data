@@ -536,6 +536,59 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
     }
 
+    [Fact]
+    public async Task Reconcile_ExaminesClaimedSendsOldestFirst_WhateverOrderTheRowsAreStoredIn()
+    {
+        // A pass examines the sends it claims oldest first, so a delivery that resolved between two
+        // temporary failures is on record before the newer failure is evaluated. That order has to
+        // come from the query, not from where rows happen to sit in the table. Two things a busy
+        // table does on its own are reproduced here: rewriting send2's row stores it after send3
+        // and send4, and a few hundred settled sends plus fresh statistics make the planner join
+        // the claim by scanning the table rather than walking the claimed ids in order. Examined
+        // in storage order, send4 would be evaluated against TF, TF, TF with send2 not yet
+        // resolved, and the address would be suppressed although a delivery broke its run.
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (send1, msg1) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-4));
+        var (send2, msg2) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-3));
+        var (send3, msg3) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-2));
+        var (send4, msg4) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        await ctx.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE notification_sends SET subject = subject WHERE id = {send2}");
+
+        for (var i = 0; i < 300; i++)
+        {
+            var settledId = Guid.NewGuid();
+            _sendIds.Add(settledId);
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = settledId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Subject",
+                CreatedAtUtc = now.AddDays(-1), RecipientCount = 0, DeliveryReconciledAtUtc = now
+            });
+        }
+        await ctx.SaveChangesAsync();
+        await ctx.Database.ExecuteSqlRawAsync("ANALYZE notification_sends");
+
+        var client = new RecordingStatusClient
+        {
+            Statuses =
+            {
+                [send1.ToString()] = [new NotifyMessageStatus(msg1, NotifyDeliveryStatus.TemporaryFailure, now)],
+                [send2.ToString()] = [new NotifyMessageStatus(msg2, NotifyDeliveryStatus.Delivered, now)],
+                [send3.ToString()] = [new NotifyMessageStatus(msg3, NotifyDeliveryStatus.TemporaryFailure, now)],
+                [send4.ToString()] = [new NotifyMessageStatus(msg4, NotifyDeliveryStatus.TemporaryFailure, now)]
+            }
+        };
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+        var mine = new[] { send1, send2, send3, send4 }.Select(id => id.ToString()).ToList();
+        Assert.Equal(mine, client.Calls.Select(c => c.Reference).Where(mine.Contains).ToList());
+    }
+
     // Simulates a second replica that has written (but not yet committed) a temporary-failure
     // resolution for send2 while this reconciler resolves send3 for the same address. Under plain
     // READ COMMITTED reads, an uncommitted write from another session is invisible regardless of any

@@ -116,6 +116,11 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
     // ── Claiming ────────────────────────────────────────────────────────────
 
+    // The claimed sends come back oldest first, and the pass examines them in that order, so a
+    // status that resolved between two others for the same address is recorded before the newer
+    // one is evaluated against it. UPDATE ... RETURNING does not keep the order of the CTE it
+    // joins to: once the table is large enough for the planner to hash-join the claimed ids
+    // against a scan, rows come back in storage order, so the order is applied to the result.
     private async Task<List<ClaimedSendRow>> ClaimDueSendsAsync(DateTime nowUtc, CancellationToken cancellationToken)
     {
         var lease = nowUtc.Add(Lease);
@@ -129,11 +134,15 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                     ORDER BY created_at_utc
                     LIMIT {MaxSendsPerPass}
                     FOR UPDATE SKIP LOCKED
+                ),
+                claimed AS (
+                    UPDATE notification_sends s
+                    SET delivery_next_check_at_utc = {lease}
+                    FROM due WHERE s.id = due.id
+                    RETURNING s.id, s.created_at_utc
                 )
-                UPDATE notification_sends s
-                SET delivery_next_check_at_utc = {lease}
-                FROM due WHERE s.id = due.id
-                RETURNING s.id AS "SendId"
+                SELECT id AS "SendId" FROM claimed
+                ORDER BY created_at_utc, id
                 """)
             .ToListAsync(cancellationToken);
     }

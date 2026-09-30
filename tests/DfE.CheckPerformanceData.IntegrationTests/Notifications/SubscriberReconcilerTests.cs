@@ -554,11 +554,9 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     [Fact]
     public async Task Reconcile_CollisionTieBetweenSendingAndSent_KeepsTheSendingRow()
     {
-        // Sending and Sent tie on rank, so before this fix a plain "higher rank wins" comparison
-        // fell through to whichever side happened to be the survivor's own copy — here, deleting
-        // the absorbed row's Sending status. A worker mid-way through handing that row to Notify
-        // is the one still going to write to it, so a genuine tie is broken towards Sending
-        // regardless of which side holds it.
+        // Sending and Sent tie on rank. A worker mid-way through handing a row to Notify is the one
+        // still going to write to it, so a genuine tie between the two is broken towards Sending
+        // regardless of which side — the survivor's own row or the absorbed one — holds it.
         var mineId = await SignedInAsync();
         var anonId = await AnonymousAsync();
         var sendId = await SeedSendAsync();
@@ -576,13 +574,103 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
-    public async Task Reconcile_ConcurrentlyWithADeliveryStatusApply_LocksInTheSameOrder_AndBothLandCorrectly()
+    public async Task Reconcile_LocksRecipientRowsBeforeSubscriberRows_AgainstAGenuinelyBlockedRecipientRow()
+    {
+        // Forces the fixed lock order directly, rather than trusting two tasks to interleave: a raw
+        // connection holds the survivor's recipient row, so the merge can only be part-way through
+        // (blocked on that row) when a third connection checks whether the subscriber rows are
+        // still free. On the old code, which locked subscriber rows first, that NOWAIT select would
+        // fail immediately instead of succeeding.
+        //
+        // The rank shape also matters: the absorbed row is Failed (rank 3), the survivor's own row
+        // is left Pending (rank 1), so the merge must delete the survivor's row and keep the
+        // absorbed one — the collision this class exists to get right, not a case where nothing
+        // needs deleting.
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var sendId = await SeedSendAsync();
+        var survivorRecipientId = await SendRecipientWithStatusAsync(sendId, mineId, "Pending");
+        var absorbedRecipientId = await SendRecipientWithStatusAsync(sendId, anonId, "Failed");
+
+        await using var holdConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await holdConnection.OpenAsync();
+        await using var holdTx = await holdConnection.BeginTransactionAsync();
+        await using (var holdCommand = new Npgsql.NpgsqlCommand(
+            "SELECT id FROM notification_send_recipients WHERE id = @id FOR UPDATE", holdConnection, holdTx))
+        {
+            holdCommand.Parameters.AddWithValue("id", survivorRecipientId);
+            await using var reader = await holdCommand.ExecuteReaderAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var mergeTask = Sut(ctx).ReconcileAsync(Identity());
+
+        try
+        {
+            await WaitUntilWaitingOnAsync("notification_send_recipients", expectedWaiters: 1);
+
+            // Red on the old lock order: with subscriber rows taken first, this NOWAIT select would
+            // itself hit a lock and throw, rather than returning cleanly while the merge still waits
+            // on the recipient row above.
+            await using var probeConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await probeConnection.OpenAsync();
+            await using var probeCommand = new Npgsql.NpgsqlCommand(
+                "SELECT id FROM subscribers WHERE user_sub = @sub OR email_normalised = @email FOR UPDATE NOWAIT",
+                probeConnection);
+            probeCommand.Parameters.AddWithValue("sub", _sub);
+            probeCommand.Parameters.AddWithValue("email", _email);
+            await using var probeReader = await probeCommand.ExecuteReaderAsync();
+            var probedIds = new List<Guid>();
+            while (await probeReader.ReadAsync()) probedIds.Add(probeReader.GetGuid(0));
+            Assert.Equal(2, probedIds.Count);
+        }
+        finally
+        {
+            await holdTx.CommitAsync();
+        }
+
+        var outcome = await mergeTask;
+
+        Assert.Equal(ReconcileOutcome.Merged, outcome);
+        await using var verify = fixture.CreateContext();
+        var recipients = await verify.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).ToListAsync();
+        var survivor = Assert.Single(recipients);
+        Assert.Equal(absorbedRecipientId, survivor.Id);
+        Assert.Equal(mineId, survivor.SubscriberId);
+        Assert.Equal("Failed", survivor.Status);
+        Assert.False(await verify.NotificationSendRecipients.AnyAsync(r => r.Id == survivorRecipientId));
+    }
+
+    [Fact]
+    public async Task Reconcile_CollisionWhereTheAbsorbedRowIsGenuinelySkipped_BeatsASurvivorsPendingRow()
+    {
+        // A genuine Skipped (a send-wide or address-wide refusal — suppressed, cancelled, no
+        // template) is settled evidence that nothing was sent, same as a Failed attempt, and so
+        // outranks a row that is still waiting to be picked up.
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var sendId = await SeedSendAsync();
+        await SendRecipientWithStatusAsync(sendId, mineId, "Pending");
+        var skippedId = await SendRecipientWithStatusAsync(sendId, anonId, "Skipped", skipReason: "Suppressed");
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(skippedId, row.Id);
+        Assert.Equal(mineId, row.SubscriberId);
+        Assert.Equal("Skipped", row.Status);
+    }
+
+    [Fact]
+    public async Task Reconcile_ConcurrentlyWithADeliveryStatusApply_BothLandCorrectly()
     {
         // A genuine cross-service race: the merge and the delivery-status reconciler's ApplyAsync
         // (by way of SuppressAddressAsync) both lock recipient rows and then subscriber rows on the
-        // same address. Run concurrently for real, rather than asserted from the lock order alone,
-        // so a regression that puts either path's locks back in the wrong order would show up here
-        // as a deadlock instead of only in a code review.
+        // same address. Run concurrently for real — the deterministic lock-order proof above is the
+        // one that would catch a regression reliably; this is the end-to-end shape on top of it.
         var mineId = await SignedInAsync();
         var anonId = await AnonymousAsync();
         var sendId = await SeedSendAsync();
@@ -824,5 +912,25 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.Null(row2.OrganisationLaestab);
         Assert.Null(row2.OrganisationTypeId);
         Assert.Null(row2.Ukprn);
+    }
+
+    // Polls pg_stat_activity for at least the given number of backends genuinely blocked waiting
+    // for a lock whose query text names the given table, rather than trusting a fixed delay to mean
+    // a task has reached that point. Bounded so a real regression fails the test instead of hanging
+    // it.
+    private async Task WaitUntilWaitingOnAsync(string table, int expectedWaiters)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            await using var pollConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await pollConnection.OpenAsync();
+            await using var poll = new Npgsql.NpgsqlCommand(
+                $"SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%{table}%'",
+                pollConnection);
+            var waiting = (long)(await poll.ExecuteScalarAsync())!;
+            if (waiting >= expectedWaiters) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.Fail($"Timed out waiting for {expectedWaiters} backend(s) blocked on {table}");
     }
 }

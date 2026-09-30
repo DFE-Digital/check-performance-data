@@ -130,6 +130,56 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
     }
 
     [Fact]
+    public async Task SubscriberInsert_AuditHasNoOrganisationSnapshot()
+    {
+        // The school a person works at, stored against their row id, can identify them as surely as
+        // a name in a small setting, and the audit table cannot have rows removed.
+        var listId = Guid.NewGuid();
+        _listIds.Add(listId);
+        var listKey = $"redact-{listId:N}"[..30];
+        await using (var seedCtx = fixture.CreateContext())
+        {
+            seedCtx.MailingLists.Add(new MailingList
+            {
+                Id = listId, Key = listKey, Name = "KS4 updates", IsActive = true, CreatedAtUtc = DateTime.UtcNow
+            });
+            await seedCtx.SaveChangesAsync();
+        }
+
+        var userSub = $"sub-{Guid.NewGuid():N}";
+        var identity = new SubscriberIdentity
+        {
+            UserSub = userSub, Email = $"redact-{Guid.NewGuid():N}@example.test", DisplayName = "Head Teacher",
+            OrganisationName = "Quennell Hollow Primary", Ukprn = "10098765",
+            OrganisationUrn = "123456", OrganisationLaestab = "9876543"
+        };
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new SubscriptionService(ctx).JoinListAsync(identity, listKey);
+        }
+
+        await using var readCtx = fixture.CreateContext();
+        var subscriberId = await readCtx.Subscribers.Where(s => s.UserSub == userSub)
+            .Select(s => s.Id).SingleAsync();
+        _subscriberIds.Add(subscriberId);
+
+        var entry = await readCtx.AuditEntries
+            .Where(a => a.EntityType == "Subscriber" && a.Action == "Insert" && a.EntityId == subscriberId.ToString())
+            .SingleAsync();
+
+        Assert.NotNull(entry.NewValues);
+        Assert.DoesNotContain("Quennell Hollow", entry.NewValues);
+        Assert.DoesNotContain("10098765", entry.NewValues);
+        Assert.DoesNotContain("123456", entry.NewValues);
+        Assert.DoesNotContain("9876543", entry.NewValues);
+        Assert.Contains("\"OrganisationName\":\"[personal data]\"", entry.NewValues);
+        Assert.Contains("\"Ukprn\":\"[personal data]\"", entry.NewValues);
+        Assert.Contains("\"OrganisationUrn\":\"[personal data]\"", entry.NewValues);
+        Assert.Contains("\"OrganisationLaestab\":\"[personal data]\"", entry.NewValues);
+    }
+
+    [Fact]
     public async Task AnonymousSignupInsert_AuditHasNoAddress()
     {
         var listId = Guid.NewGuid();

@@ -60,6 +60,17 @@ Entity id,Checking window,Output types,Status`. No cap; rows stream straight to 
 - `OldValues`/`NewValues`/`ChangedColumns` are **never rendered or exported**: the generic capture
   stores pupil-bearing entities (`ChangeRequest`) in them. The query projects `NewValues` only for
   `EgressRun` rows, and `AuditLogRow` has no payload member.
+- Subscriber rows are audited without their personal data: the address, display name, sign-in
+  subject id, names given on a mailing list, and the organisation snapshot (name, URN, UKPRN,
+  LAESTAB) are replaced by a fixed marker in `OldValues`/`NewValues`, while `ChangedColumns` still
+  names which column changed. The audit trail is immutable, so erasing a subscriber cannot remove
+  anything from it.
+- Two traces of a subscriber remain after erasure and are accepted: the erased rows' ids, which
+  stay in audit entries and in the request path of logged requests; and, where email sending is
+  mocked or faked, the recipient's **domain** in the log line `To: ***@<domain>`. Log inserts are
+  themselves audited, so that domain reaches `AuditEntries`. A domain on its own can identify a
+  person (a small organisation or a personal domain), so this belongs in the service's data
+  protection impact assessment and record of processing.
 
 ## Known limits
 

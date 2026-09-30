@@ -15,7 +15,9 @@ internal sealed class SubscriberConfiguration : IEntityTypeConfiguration<Subscri
 
         // Marked IsPersonalData(), not excluded outright: the row is still worth auditing (who
         // created or changed a subscriber, and when), but the automatic audit must never hold the
-        // value of any of the three. See AutoAuditAnnotations and PortalDbContext.CollectAuditEntries.
+        // value of any of them. That includes the organisation snapshot below: a school or trust
+        // stored against a row id can identify one person in a small setting, and the audit table
+        // cannot have rows removed. See AutoAuditAnnotations and PortalDbContext.CollectAuditEntries.
         builder.Property(x => x.UserSub).HasColumnName("user_sub").HasMaxLength(200).IsPersonalData();
         builder.Property(x => x.EmailNormalised)
             .HasColumnName("email_normalised").IsRequired().HasMaxLength(320).IsPersonalData();
@@ -32,10 +34,10 @@ internal sealed class SubscriberConfiguration : IEntityTypeConfiguration<Subscri
         builder.Property(x => x.SuppressionClearedAtUtc)
             .HasColumnName("suppression_cleared_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.OrganisationName)
-            .HasColumnName("organisation_name").HasMaxLength(200);
-        builder.Property(x => x.Ukprn).HasColumnName("ukprn").HasMaxLength(20);
-        builder.Property(x => x.OrganisationUrn).HasColumnName("organisation_urn").HasMaxLength(20);
-        builder.Property(x => x.OrganisationLaestab).HasColumnName("organisation_laestab").HasMaxLength(20);
+            .HasColumnName("organisation_name").HasMaxLength(200).IsPersonalData();
+        builder.Property(x => x.Ukprn).HasColumnName("ukprn").HasMaxLength(20).IsPersonalData();
+        builder.Property(x => x.OrganisationUrn).HasColumnName("organisation_urn").HasMaxLength(20).IsPersonalData();
+        builder.Property(x => x.OrganisationLaestab).HasColumnName("organisation_laestab").HasMaxLength(20).IsPersonalData();
         builder.Property(x => x.OrganisationTypeId).HasColumnName("organisation_type_id").HasMaxLength(20);
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");

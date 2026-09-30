@@ -2402,12 +2402,14 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<string>("OrganisationLaestab")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
-                        .HasColumnName("organisation_laestab");
+                        .HasColumnName("organisation_laestab")
+                        .HasAnnotation("Cpd:PersonalData", true);
 
                     b.Property<string>("OrganisationName")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
-                        .HasColumnName("organisation_name");
+                        .HasColumnName("organisation_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
 
                     b.Property<string>("OrganisationTypeId")
                         .HasMaxLength(20)
@@ -2417,7 +2419,8 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<string>("OrganisationUrn")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
-                        .HasColumnName("organisation_urn");
+                        .HasColumnName("organisation_urn")
+                        .HasAnnotation("Cpd:PersonalData", true);
 
                     b.Property<string>("Origin")
                         .IsRequired()
@@ -2441,7 +2444,8 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<string>("Ukprn")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
-                        .HasColumnName("ukprn");
+                        .HasColumnName("ukprn")
+                        .HasAnnotation("Cpd:PersonalData", true);
 
                     b.Property<string>("UserSub")
                         .HasMaxLength(200)

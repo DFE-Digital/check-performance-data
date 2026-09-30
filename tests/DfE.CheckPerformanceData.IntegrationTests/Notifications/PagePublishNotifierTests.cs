@@ -178,6 +178,26 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         return templateId;
     }
 
+    // Polls pg_stat_activity until a backend is genuinely waiting on a lock over notification_sends,
+    // rather than trusting a fixed delay to mean the notifier has reached its blocked read. Bounded,
+    // and gives up early if the notifier finishes without blocking, so a regression fails the test
+    // instead of hanging it.
+    private async Task WaitUntilBlockedOnSendsTableAsync(Task notifier)
+    {
+        for (var i = 0; i < 200 && !notifier.IsCompleted; i++)
+        {
+            await using var pollConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await pollConnection.OpenAsync();
+            await using var poll = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%notification_sends%'",
+                pollConnection);
+            if ((long)(await poll.ExecuteScalarAsync())! > 0) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+
+        Assert.Fail("The notifier never blocked on notification_sends");
+    }
+
     private async Task AddWatchersAsync(int count)
     {
         await using var ctx = fixture.CreateContext();
@@ -983,7 +1003,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         // The notifier's own trailing-sends read for the volume guard is the only query it issues
         // against this table before the transaction that takes the version lock, so it is what
         // blocks behind the held lock above.
-        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        await WaitUntilBlockedOnSendsTableAsync(notifyTask);
         Assert.False(notifyTask.IsCompleted);
 
         await using (var deleteConn = new Npgsql.NpgsqlConnection(fixture.ConnectionString))

@@ -158,6 +158,114 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
         }
     }
 
+    // The same pages in the states the clean scans above do not reach. A draft's Schedule page with
+    // nothing chosen shows the field-level error markup; its delete confirmation is the deletable
+    // state with the warning and the submit button; and a delete POST for the live version is
+    // refused, which renders the error summary. Each scan runs on a throwaway draft that is removed
+    // again in the finally block.
+    [SkippableFact]
+    public async Task SchedulePage_WithNothingChosen_HasNoWcagViolations()
+    {
+        Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),
+            "Playwright browser test Linux-only");
+
+        string? templateId = null;
+        try
+        {
+            var adminCookie = await AuthHelpers.ImpersonateAsAdminAsync(Fixture);
+            AttachCookieToContext(adminCookie);
+
+            templateId = await FindMailingListConfirmationTemplateIdAsync();
+            await CreateDraftAndOpenItsSchedulePageAsync(templateId);
+
+            await Page.Locator("form button[type=submit]:has-text('Save dates')").ClickAsync();
+            await Page.Locator(".govuk-error-summary").WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+            await AssertNoViolationsAsync("the schedule page with nothing chosen");
+        }
+        finally
+        {
+            if (templateId is not null)
+            {
+                await DeleteDraftVersionAsync(templateId);
+            }
+            await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
+        }
+    }
+
+    [SkippableFact]
+    public async Task ConfirmDeletePage_ForADraftVersion_AndItsRefusedPost_HaveNoWcagViolations()
+    {
+        Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),
+            "Playwright browser test Linux-only");
+
+        string? templateId = null;
+        try
+        {
+            var adminCookie = await AuthHelpers.ImpersonateAsAdminAsync(Fixture);
+            AttachCookieToContext(adminCookie);
+
+            templateId = await FindMailingListConfirmationTemplateIdAsync();
+            var draftVersion = await CreateDraftAndOpenItsSchedulePageAsync(templateId);
+
+            await Page.GotoAsync(
+                $"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/{draftVersion}/delete");
+            await Page.Locator("button:has-text('Yes, delete')").WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+            await AssertNoViolationsAsync("the delete confirmation for a draft version");
+
+            // Re-aim the form at the live version so the POST is refused and the page comes back
+            // with the error summary, which is the state worth scanning.
+            await Page.Locator("form[action$='/delete']").EvaluateAsync(
+                $"form => form.setAttribute('action', '/admin/notifications/templates/{templateId}/versions/1/delete')");
+            await Page.Locator("button:has-text('Yes, delete')").ClickAsync();
+            await Page.Locator(".govuk-error-summary").WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+            await AssertNoViolationsAsync("the refused delete confirmation");
+        }
+        finally
+        {
+            if (templateId is not null)
+            {
+                await DeleteDraftVersionAsync(templateId);
+            }
+            await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
+        }
+    }
+
+    // Saves a throwaway draft on the template through the edit form's save-and-schedule button and
+    // returns its version number, read from the schedule page URL it lands on.
+    private async Task<string> CreateDraftAndOpenItsSchedulePageAsync(string templateId)
+    {
+        await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}");
+        var bodyField = Page.Locator("#Body");
+        var original = await bodyField.InputValueAsync();
+        await bodyField.FillAsync(original + $"\n\ne2e-{Guid.NewGuid():N}");
+        await Page.Locator("form[action$='/save'] button[formaction$='/save-and-schedule']").ClickAsync();
+        await Page.WaitForURLAsync("**/schedule");
+        await Page.Locator("#main-content").First.WaitForAsync(
+            new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+        var segments = new Uri(Page.Url).AbsolutePath.TrimEnd('/').Split('/');
+        return segments[^2];
+    }
+
+    private async Task AssertNoViolationsAsync(string description)
+    {
+        var results = await Page.RunAxe(new AxeRunOptions
+        {
+            RunOnly = new RunOnlyOptions
+            {
+                Type = "tag",
+                Values = new List<string> { "wcag2a", "wcag2aa", "wcag21a", "wcag21aa" },
+            },
+        });
+
+        Assert.True(results.Violations.Length == 0, DescribeViolations(description, results.Violations));
+    }
+
     private async Task<string> FindMailingListConfirmationTemplateIdAsync()
     {
         var response = await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates");

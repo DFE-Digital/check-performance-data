@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using DfE.CheckPerformanceData.E2ETests.Fixtures;
 using DfE.CheckPerformanceData.E2ETests.Helpers;
 using Microsoft.Playwright;
@@ -295,7 +296,10 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
             await page.Locator("button:has-text('Yes, delete')").ClickAsync();
 
             await page.WaitForURLAsync("**/versions");
-            Assert.Contains("deleted version", await page.Locator("body").InnerTextAsync());
+            // The exact success banner, not a substring of the page: the versions page also says
+            // "N deleted versions not shown" once any version has ever been deleted.
+            await Expect(page.Locator(".govuk-notification-banner__heading"))
+                .ToHaveTextAsync(new Regex(@"^\s*Version \d+ deleted\.\s*$"));
         }
         finally
         {

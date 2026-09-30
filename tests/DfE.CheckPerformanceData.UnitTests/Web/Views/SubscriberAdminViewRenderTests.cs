@@ -46,4 +46,21 @@ public sealed class SubscriberAdminViewRenderTests
         Assert.DoesNotContain("Model.Email", titleLine);
         Assert.DoesNotContain("Model.Person.Email", titleLine);
     }
+
+    [Fact]
+    public void Index_PagesTheResultsWithGovukPagination_AndKeepsTheTableInsideAScrollableRegion()
+    {
+        var index = ReadView("Index.cshtml");
+
+        Assert.Contains("<govuk-pagination>", index);
+        Assert.Contains("<govuk-pagination-next", index);
+        Assert.Contains("<govuk-pagination-previous", index);
+        Assert.Contains("Model.Total", index);
+
+        // A wide table must scroll inside its own keyboard-reachable region rather than push the
+        // whole page sideways on a phone.
+        Assert.Contains("app-table-scroll", index);
+        Assert.Contains("tabindex=\"0\"", index);
+        Assert.Contains("role=\"region\"", index);
+    }
 }

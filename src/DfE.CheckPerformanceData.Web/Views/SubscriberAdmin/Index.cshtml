@@ -5,6 +5,10 @@
     ViewData["Title"] = "Find a subscriber";
     var hasError = Model.Query.Error is not null;
     var flash = TempData["SubscriberAdminResult"] as string;
+    var totalPages = Model.PageSize > 0 ? (int)Math.Ceiling(Model.Total / (double)Model.PageSize) : 1;
+    string PageUrl(int page) =>
+        $"/admin/notifications/subscribers?q={Uri.EscapeDataString(Model.Query.Term ?? "")}" +
+        (page > 1 ? $"&page={page}" : "");
 }
 
 @section BackLink {
@@ -70,6 +74,7 @@
     else
     {
         <h2 class="govuk-heading-m">@(Model.Total == 1 ? "1 person found" : $"{Model.Total} people found")</h2>
+        <div class="app-table-scroll" role="region" tabindex="0" aria-label="Subscribers matching your search">
         <table class="govuk-table">
             <caption class="govuk-table__caption govuk-visually-hidden">Subscribers matching your search</caption>
             <thead class="govuk-table__head">
@@ -125,5 +130,24 @@
                 }
             </tbody>
         </table>
+        </div>
+
+        @if (totalPages > 1)
+        {
+            <govuk-pagination>
+                @if (Model.Page > 1)
+                {
+                    <govuk-pagination-previous href="@PageUrl(Model.Page - 1)" />
+                }
+                @for (var i = 1; i <= totalPages; i++)
+                {
+                    <govuk-pagination-item href="@PageUrl(i)" current="@(i == Model.Page)">@i</govuk-pagination-item>
+                }
+                @if (Model.Page < totalPages)
+                {
+                    <govuk-pagination-next href="@PageUrl(Model.Page + 1)" />
+                }
+            </govuk-pagination>
+        }
     }
 }

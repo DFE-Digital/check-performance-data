@@ -2131,3 +2131,9 @@ dialog.seed-progress-modal {
   color: #0b0c0c;
   white-space: pre;
 }
+
+/* A wide table scrolls inside its own region instead of pushing the page sideways on a phone. */
+.app-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}

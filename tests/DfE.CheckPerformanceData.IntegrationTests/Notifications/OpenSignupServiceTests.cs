@@ -439,6 +439,32 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     [Fact]
+    public async Task Request_ForAManuallyTurnedOffAddress_SendsNothing_AndLooksAccepted()
+    {
+        // An administrator turning an address off must hold against the open form too: the visitor
+        // gets the same answer as anyone else, but no email goes out and no token is written.
+        var address = NewAddress();
+        await using (var seedCtx = fixture.CreateContext())
+        {
+            seedCtx.Subscribers.Add(new Subscriber
+            {
+                Id = Guid.NewGuid(), UserSub = null, EmailNormalised = address, Origin = "Anonymous",
+                CreatedAtUtc = DateTime.UtcNow, SuppressedAtUtc = DateTime.UtcNow,
+                SuppressionReason = SuppressionReasons.Manual
+            });
+            await seedCtx.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.SubscriberTokens.AnyAsync(t => t.Subscriber.EmailNormalised == address));
+    }
+
+    [Fact]
     public async Task Request_ForAnAddressSuppressedOnlyOnAnotherRow_SendsNoConfirmation()
     {
         // FindOrCreateAnonymousAsync prefers a signed-in row for the address, so the row this

@@ -321,4 +321,40 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
         public string TableName { get; set; } = string.Empty;
         public string ColumnName { get; set; } = string.Empty;
     }
+
+    [Theory]
+    [InlineData(30, "Skipped", "Erased")]
+    [InlineData(1, "Sending", null)]
+    public async Task Erase_SettlesASendingRow_OnlyOncePastItsLease(int claimedMinutesAgo, string expectedStatus, string? expectedReason)
+    {
+        // Erasing nulls the recipient's subscriber_id, and the outbox claim never picks up a row
+        // with no subscriber — so a Sending row whose worker has died would stay Sending forever.
+        // A row still inside its lease belongs to a live worker and is left alone.
+        var (id, _) = await SeedSubscriberAsync();
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        var recipientId = Guid.NewGuid();
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "PageChanged", Subject = "Erasure test", CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = recipientId, NotificationSendId = sendId, SubscriberId = id, Status = "Sending",
+                ClaimedAtUtc = DateTime.UtcNow.AddMinutes(-claimedMinutesAgo), CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
+        Assert.Null(recipient.SubscriberId);
+        Assert.Equal(expectedStatus, recipient.Status);
+        Assert.Equal(expectedReason, recipient.SkipReason);
+    }
 }

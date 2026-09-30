@@ -131,6 +131,16 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                 WHERE subscriber_id = ANY({ids}) AND status = 'Pending'
                 """, cancellationToken);
 
+            // A row still Sending once the subscriber is gone can never be claimed again (the claim
+            // skips rows with no subscriber), so one whose worker has died would stay Sending for
+            // ever. Past the same lease the claim uses, it is settled here; a row inside its lease
+            // belongs to a live worker and is left to finish.
+            var leaseExpiry = DateTime.UtcNow.Subtract(NotificationOutbox.SendingLease);
+            pendingSkipped += await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE notification_send_recipients SET status = 'Skipped', skip_reason = 'Erased'
+                WHERE subscriber_id = ANY({ids}) AND status = 'Sending' AND claimed_at_utc <= {leaseExpiry}
+                """, cancellationToken);
+
             var recipientsAnonymised = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL
                 WHERE subscriber_id = ANY({ids})

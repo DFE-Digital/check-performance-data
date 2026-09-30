@@ -74,6 +74,11 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         return (string)call.GetArguments()[2]!;
     }
 
+    // Every request in this class draws on one per-client sign-up budget in a shared database, so a
+    // literal key shared across tests would let whichever ran first exhaust it for the rest. Tests
+    // that exercise the limit itself pick their own key deliberately.
+    private static string NewClient() => $"client-{Guid.NewGuid():N}";
+
     private static string TokenFrom(string confirmUrl) => confirmUrl.Split('/').Last();
 
     // ── Nothing joins before the link is clicked ────────────────────────────
@@ -84,7 +89,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var address = NewAddress();
         await using var ctx = fixture.CreateContext();
 
-        var outcome = await Sut(ctx).RequestAsync(address, _listKey, "client-1");
+        var outcome = await Sut(ctx).RequestAsync(address, _listKey, NewClient());
 
         Assert.Equal(OpenSignupOutcome.Accepted, outcome);
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
@@ -101,7 +106,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var address = NewAddress();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.RequestAsync(address, _listKey, "client-1");
+        await sut.RequestAsync(address, _listKey, NewClient());
 
         var outcome = await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null);
 
@@ -120,11 +125,126 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var address = NewAddress();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.RequestAsync(address, _listKey, "client-1");
+        await sut.RequestAsync(address, _listKey, NewClient());
         var token = TokenFrom(CapturedUrl(_mailer));
 
         Assert.Equal(ConfirmSignupResult.Confirmed, (await sut.ConfirmAsync(token, null, null)).Result);
         Assert.Equal(ConfirmSignupResult.LinkInvalid, (await sut.ConfirmAsync(token, null, null)).Result);
+    }
+
+    [Fact]
+    public async Task Confirm_SubmittedTwiceAtOnce_BothReportConfirmed_ButOnlyOneMembershipRow()
+    {
+        // A double click, or a browser retrying a slow response, can fire the same POST twice
+        // before either has committed. Both read the token as still live and the membership as not
+        // yet existing; only one insert can win the unique index.
+        var address = NewAddress();
+        await using var seed = fixture.CreateContext();
+        var seedSut = Sut(seed);
+        await seedSut.RequestAsync(address, _listKey, NewClient());
+        var token = TokenFrom(CapturedUrl(_mailer));
+        var subscriberId = (await seed.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
+
+        // Holding FOR UPDATE on the subscriber row forces both calls' SaveChangesAsync to queue
+        // behind this connection before either commits — the membership insert's foreign-key check
+        // needs a share lock on the same row — proven by polling for two blocked backends, not
+        // assumed from a fixed delay.
+        await using var lockConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await lockConnection.OpenAsync();
+        await using var lockTx = await lockConnection.BeginTransactionAsync();
+        await using (var lockCommand = new Npgsql.NpgsqlCommand(
+            "SELECT id FROM subscribers WHERE id = @id FOR UPDATE", lockConnection, lockTx))
+        {
+            lockCommand.Parameters.AddWithValue("id", subscriberId);
+            await using var reader = await lockCommand.ExecuteReaderAsync();
+        }
+
+        await using var ctxA = fixture.CreateContext();
+        await using var ctxB = fixture.CreateContext();
+        var taskA = Sut(ctxA).ConfirmAsync(token, null, null);
+        var taskB = Sut(ctxB).ConfirmAsync(token, null, null);
+
+        // Whatever happens below, the lock must be released and both calls drained before ctxA/ctxB
+        // are disposed — disposing a context while its own in-flight query is still blocked on this
+        // connection's lock corrupts the connection rather than reporting a clean assertion failure.
+        try
+        {
+            await WaitUntilBlockedAsync(expectedWaiters: 2);
+        }
+        finally
+        {
+            await lockTx.CommitAsync();
+
+            // Drained here, not just below, so a failed wait still lets both calls finish before
+            // the contexts are disposed; WhenAny observes completion without rethrowing, leaving
+            // the wait's own exception as the one reported.
+            await Task.WhenAll(Task.WhenAny(taskA), Task.WhenAny(taskB))
+                .WaitAsync(TimeSpan.FromSeconds(30));
+        }
+
+        var outcomeA = await taskA;
+        var outcomeB = await taskB;
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcomeA.Result);
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcomeB.Result);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.ListSubscriptions.CountAsync(s => s.SubscriberId == subscriberId));
+    }
+
+    // Counts every blocked backend in this database, whichever statement each is on and whoever it
+    // waits for: the first call to reach the held row waits on this test's lock, and the second
+    // can instead queue behind the first's uncommitted membership insert — both still blocked
+    // before either has committed, which is the state this needs.
+    private async Task WaitUntilBlockedAsync(int expectedWaiters)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            await using var pollConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await pollConnection.OpenAsync();
+            await using var poll = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity " +
+                "WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0",
+                pollConnection);
+            var waiting = (long)(await poll.ExecuteScalarAsync())!;
+            if (waiting >= expectedWaiters) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+
+        await using var dumpConnection = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await dumpConnection.OpenAsync();
+        await using var dump = new Npgsql.NpgsqlCommand(
+            "SELECT pid, state, wait_event_type, wait_event, query FROM pg_stat_activity WHERE datname = current_database()",
+            dumpConnection);
+        await using var reader = await dump.ExecuteReaderAsync();
+        var rows = new List<string>();
+        while (await reader.ReadAsync())
+        {
+            rows.Add($"pid={reader.GetInt32(0)} state={reader.GetString(1)} " +
+                $"wait_event_type={(reader.IsDBNull(2) ? "-" : reader.GetString(2))} " +
+                $"wait_event={(reader.IsDBNull(3) ? "-" : reader.GetString(3))} " +
+                $"query={(reader.IsDBNull(4) ? "-" : reader.GetString(4))}");
+        }
+        Assert.Fail($"Timed out waiting for {expectedWaiters} blocked backend(s):\n" +
+            string.Join('\n', rows));
+    }
+
+    [Fact]
+    public async Task Request_TwiceForTheSameListAndAddress_ClearsTheEarlierTokensParkedName()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        await sut.RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Rude", "Name"));
+        var firstToken = TokenFrom(CapturedUrl(_mailer));
+
+        await sut.RequestAsync(address, _listKey, NewClient(), null);
+
+        var firstPreview = await Sut(ctx).PreviewConfirmAsync(firstToken);
+        Assert.NotNull(firstPreview);
+        Assert.Null(firstPreview!.FirstName);
+        Assert.Null(firstPreview.LastName);
     }
 
     [Fact]
@@ -136,7 +256,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         {
             ConfirmationLifetime = TimeSpan.FromMilliseconds(-1)
         });
-        await sut.RequestAsync(address, _listKey, "client-1");
+        await sut.RequestAsync(address, _listKey, NewClient());
 
         Assert.Equal(
             ConfirmSignupResult.LinkInvalid,
@@ -151,7 +271,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var address = NewAddress();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.RequestAsync(address, _listKey, "client-1");
+        await sut.RequestAsync(address, _listKey, NewClient());
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
 
         var unsubscribeToken = await new SubscriberTokenService(ctx)
@@ -281,11 +401,11 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var address = NewAddress();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.RequestAsync(address, _listKey, "client-1");
+        await sut.RequestAsync(address, _listKey, NewClient());
         await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null);
         _mailer.ClearReceivedCalls();
 
-        var outcome = await sut.RequestAsync(address, _listKey, "client-2");
+        var outcome = await sut.RequestAsync(address, _listKey, NewClient());
 
         // Same answer the caller gets for a brand-new address...
         Assert.Equal(OpenSignupOutcome.Accepted, outcome);
@@ -309,7 +429,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         }
         await using var ctx = fixture.CreateContext();
 
-        var outcome = await Sut(ctx).RequestAsync(address, _listKey, "client-1");
+        var outcome = await Sut(ctx).RequestAsync(address, _listKey, NewClient());
 
         Assert.Equal(OpenSignupOutcome.Accepted, outcome);
         Assert.Empty(_mailer.ReceivedCalls());
@@ -342,7 +462,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         }
         await using var ctx = fixture.CreateContext();
 
-        var outcome = await Sut(ctx).RequestAsync(address, _listKey, "client-1");
+        var outcome = await Sut(ctx).RequestAsync(address, _listKey, NewClient());
 
         Assert.Equal(OpenSignupOutcome.Accepted, outcome);
         Assert.Empty(_mailer.ReceivedCalls());
@@ -357,7 +477,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     {
         await using var ctx = fixture.CreateContext();
 
-        var outcome = await Sut(ctx).RequestAsync(rubbish, _listKey, "client-1");
+        var outcome = await Sut(ctx).RequestAsync(rubbish, _listKey, NewClient());
 
         Assert.Equal(OpenSignupOutcome.InvalidAddress, outcome);
         Assert.Empty(_mailer.ReceivedCalls());
@@ -372,7 +492,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await ctx.SaveChangesAsync();
 
         Assert.Equal(OpenSignupOutcome.NoSuchList,
-            await Sut(ctx).RequestAsync(NewAddress(), _listKey, "client-1"));
+            await Sut(ctx).RequestAsync(NewAddress(), _listKey, NewClient()));
     }
 
     // ── Names ───────────────────────────────────────────────────────────────
@@ -490,8 +610,8 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
 
-        await sut.RequestAsync(address.ToUpperInvariant(), _listKey, "client-1");
-        await sut.RequestAsync(address, _listKey, "client-2");
+        await sut.RequestAsync(address.ToUpperInvariant(), _listKey, NewClient());
+        await sut.RequestAsync(address, _listKey, NewClient());
 
         Assert.Equal(1, await ctx.Subscribers.CountAsync(s => s.EmailNormalised == address));
     }
@@ -536,6 +656,6 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await using var ctx = fixture.CreateContext();
 
         Assert.Equal(OpenSignupOutcome.Accepted,
-            await Sut(ctx).RequestAsync(NewAddress(), _listKey, "client-1"));
+            await Sut(ctx).RequestAsync(NewAddress(), _listKey, NewClient()));
     }
 }

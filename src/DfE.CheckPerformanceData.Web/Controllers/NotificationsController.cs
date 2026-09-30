@@ -416,11 +416,26 @@ public sealed class NotificationsController : Controller
             });
         }
 
+        // A redirect rather than rendering directly: this POST has just spent a single-use token,
+        // so a refresh of the response page must not replay it. TempData survives exactly the one
+        // redirect that follows.
+        TempData["ConfirmedListName"] = outcome.List?.Name;
+        TempData["ConfirmedSuccess"] = outcome.Result == ConfirmSignupResult.Confirmed;
+        return RedirectToAction(nameof(SignupConfirmed));
+    }
+
+    [HttpGet("confirmed")]
+    [AllowAnonymous]
+    public IActionResult SignupConfirmed()
+    {
+        // Reached only by the redirect above; TempData carries nothing for a direct visit, which
+        // renders the same "no longer valid" state as a spent or unknown token — nobody without a
+        // real outcome to show is telling this page apart from any other refused link.
         return View("~/Views/Notifications/SignupConfirmed.cshtml", new JoinListViewModel
         {
             ListKey = string.Empty,
-            ListName = outcome.List?.Name,
-            Confirmed = outcome.Result == ConfirmSignupResult.Confirmed
+            ListName = TempData["ConfirmedListName"] as string,
+            Confirmed = TempData["ConfirmedSuccess"] as bool? ?? false
         });
     }
 

@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
@@ -97,6 +98,11 @@ public sealed class OpenSignupService : IOpenSignupService
         if (alreadyOn && subscriber.ConfirmedAtUtc is not null)
             return OpenSignupOutcome.Accepted;
 
+        // A repeat request for the same subscriber and list leaves the earlier token's parked name
+        // behind otherwise — a stranger-typed name that may be about a different person than the
+        // one now signing up, with nothing to ever clear it. The fresh token supersedes it.
+        await ClearSupersededPendingNamesAsync(subscriber.Id, list.Id, cancellationToken);
+
         var token = await _tokens.MintAsync(
             subscriber.Id, SubscriberTokenScope.ConfirmAddress,
             mailingListId: list.Id, cancellationToken: cancellationToken);
@@ -185,7 +191,22 @@ public sealed class OpenSignupService : IOpenSignupService
         row.PendingFirstName = null;
         row.PendingLastName = null;
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation
+        })
+        {
+            // Two near-simultaneous POSTs of the same link — a double click, or a browser retry —
+            // can both pass the membership-exists check above and both try to insert. The loser's
+            // insert is the one the unique index refuses; the address ends up on the list either
+            // way, which is the outcome that was asked for, so this reports success rather than a
+            // 500 that would leave the person unsure whether they are signed up.
+            _dbContext.ChangeTracker.Clear();
+        }
 
         return new ConfirmSignupOutcome(
             ConfirmSignupResult.Confirmed,
@@ -269,6 +290,30 @@ public sealed class OpenSignupService : IOpenSignupService
         var row = await _dbContext.SubscriberTokens
             .SingleAsync(t => t.TokenHash == hash, cancellationToken);
         row.ExpiresAtUtc = DateTime.UtcNow.Add(_abuse.ConfirmationLifetime);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    // Every earlier ConfirmAddress token for this subscriber and list — live or not — loses
+    // whichever name was parked on it. Nothing else ever clears these off a token that goes
+    // unused, so without this a stranger's typed name would sit in the database indefinitely.
+    private async Task ClearSupersededPendingNamesAsync(
+        Guid subscriberId, Guid mailingListId, CancellationToken cancellationToken)
+    {
+        var scope = SubscriberTokenScope.ConfirmAddress.ToString();
+        var earlier = await _dbContext.SubscriberTokens
+            .Where(t => t.SubscriberId == subscriberId && t.MailingListId == mailingListId
+                && t.Scope == scope
+                && (t.PendingFirstName != null || t.PendingLastName != null))
+            .ToListAsync(cancellationToken);
+
+        if (earlier.Count == 0) return;
+
+        foreach (var row in earlier)
+        {
+            row.PendingFirstName = null;
+            row.PendingLastName = null;
+        }
+
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 

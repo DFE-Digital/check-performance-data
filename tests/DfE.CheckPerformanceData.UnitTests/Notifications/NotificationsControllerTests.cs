@@ -620,20 +620,47 @@ public class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task DoConfirmSignup_Post_OnSuccess_RendersTheConfirmedPage()
+    public async Task DoConfirmSignup_Post_OnSuccess_RedirectsToTheConfirmedPage_CarryingTheOutcome()
     {
         _openSignup.ConfirmAsync("tok", "Florence", "Nightingale", Arg.Any<CancellationToken>())
             .Returns(new ConfirmSignupOutcome(
                 ConfirmSignupResult.Confirmed,
                 new MailingListDto { Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true },
                 []));
+        var sut = Sut(signedIn: false);
 
-        var result = await Sut(signedIn: false).DoConfirmSignup("tok", "Florence", "Nightingale", CancellationToken.None);
+        var result = await sut.DoConfirmSignup("tok", "Florence", "Nightingale", CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(NotificationsController.SignupConfirmed), redirect.ActionName);
+        Assert.Equal("KS4 updates", sut.TempData["ConfirmedListName"]);
+        Assert.Equal(true, sut.TempData["ConfirmedSuccess"]);
+    }
+
+    [Fact]
+    public void SignupConfirmed_AfterASuccessfulConfirm_RendersTheConfirmedPage()
+    {
+        var sut = Sut(signedIn: false);
+        sut.TempData["ConfirmedListName"] = "KS4 updates";
+        sut.TempData["ConfirmedSuccess"] = true;
+
+        var result = sut.SignupConfirmed();
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<JoinListViewModel>(view.Model);
         Assert.True(model.Confirmed);
         Assert.Equal("KS4 updates", model.ListName);
+    }
+
+    [Fact]
+    public void SignupConfirmed_VisitedDirectly_RendersTheNoLongerValidState()
+    {
+        var result = Sut(signedIn: false).SignupConfirmed();
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.False(model.Confirmed);
+        Assert.Null(model.ListName);
     }
 
     [Fact]
@@ -655,15 +682,16 @@ public class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task DoConfirmSignup_Post_ForALinkAlreadyUsed_RendersTheInvalidPage()
+    public async Task DoConfirmSignup_Post_ForALinkAlreadyUsed_RedirectsWithAnUnconfirmedOutcome()
     {
         _openSignup.ConfirmAsync("tok", null, null, Arg.Any<CancellationToken>())
             .Returns(ConfirmSignupOutcome.Invalid);
+        var sut = Sut(signedIn: false);
 
-        var result = await Sut(signedIn: false).DoConfirmSignup("tok", null, null, CancellationToken.None);
+        var result = await sut.DoConfirmSignup("tok", null, null, CancellationToken.None);
 
-        var view = Assert.IsType<ViewResult>(result);
-        var model = Assert.IsType<JoinListViewModel>(view.Model);
-        Assert.False(model.Confirmed);
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(NotificationsController.SignupConfirmed), redirect.ActionName);
+        Assert.Equal(false, sut.TempData["ConfirmedSuccess"]);
     }
 }

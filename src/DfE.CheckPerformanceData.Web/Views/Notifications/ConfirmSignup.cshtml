@@ -38,6 +38,9 @@
             {
                 <p class="govuk-body">You are about to join: <strong>@Model.ListName</strong></p>
             }
+            <p class="govuk-body">
+                You have not joined yet. Select Confirm to join.
+            </p>
 
             <form method="post" action="/notifications/confirm/@Model.Token">
                 @Html.AntiForgeryToken()
@@ -73,7 +76,8 @@
                                aria-describedby="@(lastNameError is not null ? "lastName-error" : null)" />
                     </div>
                 }
-                <button type="submit" class="govuk-button" data-module="govuk-button">
+                <button type="submit" class="govuk-button" data-module="govuk-button"
+                        data-prevent-double-click="true">
                     Confirm
                 </button>
             </form>

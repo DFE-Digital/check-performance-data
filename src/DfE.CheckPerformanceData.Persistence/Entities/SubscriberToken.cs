@@ -46,9 +46,10 @@ public sealed class SubscriberToken
     public DateTime? ExpiresAtUtc { get; set; }
 
     // Names typed on an open (anonymous) sign-up form ride here, not on the subscriber row, until
-    // the confirmation link is clicked — only used by a ConfirmAddress-scoped token. ConfirmAsync
-    // copies them onto the new membership and clears them from this row in the same save, so a
-    // name only ever exists in one place at a time.
+    // the confirmation link is clicked — only used by a ConfirmAddress-scoped token. The link lands
+    // on a page that shows these back for review; ConfirmAsync stores whatever the confirmation
+    // form submits, not necessarily what is parked here, and clears this row's copy in the same
+    // save either way, so a stranger's typed name never lands on a membership unseen.
     public string? PendingFirstName { get; set; }
     public string? PendingLastName { get; set; }
 }

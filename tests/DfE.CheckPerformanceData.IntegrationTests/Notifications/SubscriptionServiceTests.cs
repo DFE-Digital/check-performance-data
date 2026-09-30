@@ -552,4 +552,21 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
 
         Assert.Equal(1, await ctx.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId));
     }
+
+    [Fact]
+    public async Task SignedInJoin_WithANameClaimWhoseLastCharacterStraddlesTheLimit_DoesNotSplitIt()
+    {
+        // A character outside the basic plane takes two UTF-16 units; cutting between them leaves
+        // a lone surrogate, which Postgres refuses to store.
+        var key = await SeedListAsync(nameCollection: DfE.CheckPerformanceData.Application.Notifications.NameCollection.Required);
+        var straddling = new string('Z', 49) + "😀" + "tail";
+        var identity = Identity() with { FirstName = straddling, LastName = straddling };
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(identity, key);
+
+        var membership = await ctx.ListSubscriptions.SingleAsync(s => s.MailingList.Key == key);
+        Assert.Equal(new string('Z', 49), membership.FirstName);
+        Assert.Equal(new string('Z', 49), membership.LastName);
+    }
 }

@@ -305,9 +305,15 @@ public sealed class SubscriptionService : ISubscriptionService
     private static string? ClampName(string? value)
     {
         var trimmed = Blank(value);
-        return trimmed is null
-            ? null
-            : trimmed[..Math.Min(trimmed.Length, Application.Notifications.SubscriberNameRules.MaxLength)];
+        if (trimmed is null) return null;
+
+        var max = Application.Notifications.SubscriberNameRules.MaxLength;
+        if (trimmed.Length <= max) return trimmed;
+
+        // Step back rather than cut between the two halves of a surrogate pair, which would leave
+        // a lone surrogate that Postgres refuses to store.
+        var length = char.IsHighSurrogate(trimmed[max - 1]) ? max - 1 : max;
+        return trimmed[..length];
     }
 
     private static string? NormaliseLaestab(string? laestab)

@@ -116,6 +116,12 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
     // ── Claiming ────────────────────────────────────────────────────────────
 
+    // Which sends a pass takes: never-checked sends first, then those whose next check fell due
+    // longest ago, then the oldest. Ordering by age alone would let a full pass's worth of old
+    // sends that keep falling due again (held sends, or ones Notify has nothing on yet) take every
+    // slot on every pass ahead of newer sends that have never been looked at; ordering by when
+    // each fell due rotates them.
+    //
     // The claimed sends come back oldest first, and the pass examines them in that order, so a
     // status that resolved between two others for the same address is recorded before the newer
     // one is evaluated against it. UPDATE ... RETURNING does not keep the order of the CTE it
@@ -131,7 +137,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                     SELECT id FROM notification_sends
                     WHERE delivery_reconciled_at_utc IS NULL
                       AND (delivery_next_check_at_utc IS NULL OR delivery_next_check_at_utc <= {nowUtc})
-                    ORDER BY created_at_utc
+                    ORDER BY delivery_next_check_at_utc NULLS FIRST, created_at_utc
                     LIMIT {MaxSendsPerPass}
                     FOR UPDATE SKIP LOCKED
                 ),
@@ -270,7 +276,8 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             // Held with nothing outstanding to ask Notify about: claiming this send again on the
             // very next pass would spend one of the fixed per-pass claim slots for no Notify call
             // at all, for as long as it stays held. Pushed out well past the claim lease so a held
-            // send stops competing with genuinely due ones every pass.
+            // send stops competing with genuinely due ones every pass. The cost is that once its
+            // held rows do go out, their delivery status may not be polled for up to an hour.
             await _dbContext.NotificationSends.Where(s => s.Id == sendId)
                 .ExecuteUpdateAsync(
                     set => set.SetProperty(s => s.DeliveryNextCheckAtUtc, nowUtc.AddHours(1)), cancellationToken);

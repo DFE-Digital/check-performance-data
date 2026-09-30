@@ -1054,6 +1054,39 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
             $"Expected DeliveryNextCheckAtUtc well past {now.AddMinutes(15):O}, was {send.DeliveryNextCheckAtUtc:O}.");
     }
 
+    [Fact]
+    public async Task Reconcile_ANeverCheckedSend_IsClaimedAheadOfOlderSendsAlreadyCheckedBefore()
+    {
+        // The claim takes sends that have never been checked first, then those whose next check
+        // fell due longest ago, and only then breaks ties by age. A full pass's worth of old sends
+        // that keep coming back due (held sends, or ones Notify has nothing on yet) therefore
+        // cannot keep a newly drained send out of every pass just by being older.
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var recheckIds = new List<Guid>();
+        for (var i = 0; i < 20; i++)
+        {
+            var (sendId, _) = await SeedSendAsync(ctx, subscriberId, now.AddDays(-2).AddMinutes(i));
+            recheckIds.Add(sendId);
+        }
+        await ctx.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE notification_sends SET delivery_next_check_at_utc = {now.AddMinutes(-5)} WHERE id = ANY({recheckIds.ToArray()})");
+        var (freshSend, freshMsg) = await SeedSendAsync(ctx, await SeedSubscriberAsync(ctx), now.AddMinutes(-30));
+
+        var client = new RecordingStatusClient
+        {
+            Statuses =
+            {
+                [freshSend.ToString()] = [new NotifyMessageStatus(freshMsg, NotifyDeliveryStatus.Delivered, now)]
+            }
+        };
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.Contains(client.Calls, c => c.Reference == freshSend.ToString());
+    }
+
     // A send held for longer than the finalise window (sending off, or no usable key) must not be
     // finalised while it's still draining — created_at_utc alone is not evidence the send is done,
     // only that nobody has sent it yet. Finalising here would stop this send ever being claimed

@@ -350,6 +350,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
     private IQueryable<MailingListMember> Project(IQueryable<ListSubscription> query) =>
         query.Select(s => new MailingListMember
         {
+            SubscriberId = s.SubscriberId,
             Email = s.Subscriber.EmailNormalised,
             FirstName = s.FirstName,
             LastName = s.LastName,

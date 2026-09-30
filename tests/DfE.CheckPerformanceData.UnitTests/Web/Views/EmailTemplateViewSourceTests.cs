@@ -202,4 +202,12 @@ public sealed class EmailTemplateViewSourceTests
         Assert.Contains("Change dates", view);
         Assert.Contains("/delete\">", view);
     }
+
+    [Fact]
+    public void TheEditScreenExplainsHowToGiveAPlaceholderAFallback()
+    {
+        var view = ReadView("Edit.cshtml");
+
+        Assert.Contains("{{FirstName|there}}", view);
+    }
 }

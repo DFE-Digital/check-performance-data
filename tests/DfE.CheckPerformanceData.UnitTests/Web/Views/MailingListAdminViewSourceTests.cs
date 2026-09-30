@@ -25,4 +25,12 @@ public sealed class MailingListAdminViewSourceTests
         // email template admin views.
         Assert.Contains("ViewData[\"HasError\"] = Model.Errors.Count > 0;", view);
     }
+
+    [Fact]
+    public void TheDetailScreenLinksEachMemberAddressToTheirSubscriberPage()
+    {
+        var view = ReadView("Detail.cshtml");
+
+        Assert.Contains("/admin/notifications/subscribers/@member.SubscriberId", view);
+    }
 }

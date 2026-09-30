@@ -173,7 +173,9 @@
     <div class="govuk-form-group @(bodyError is not null ? "govuk-form-group--error" : "")">
         <label class="govuk-label govuk-label--s" for="Body">Email</label>
         <div id="Body-hint" class="govuk-hint">
-            Written in GOV.UK Notify formatting. Placeholders in double curly brackets are filled in for each person.
+            Written in GOV.UK Notify formatting. Placeholders in double curly brackets are filled in for each person. To say something else when a
+            person has no value for a placeholder, add it after a vertical bar, for example
+            <code>{{FirstName|there}}</code>.
         </div>
         @if (bodyError is not null)
         {

@@ -29,6 +29,7 @@ public sealed record MailingListSummary
 /// <summary>One row of a membership listing or an export.</summary>
 public sealed record MailingListMember
 {
+    public Guid SubscriberId { get; init; }
     public required string Email { get; init; }
 
     /// <summary>The name given when joining THIS list, if any. Not the sign-in name.</summary>

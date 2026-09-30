@@ -277,7 +277,9 @@
                 @foreach (var member in Model.Members)
                 {
                     <tr class="govuk-table__row">
-                        <td class="govuk-table__cell">@member.Email</td>
+                        <td class="govuk-table__cell">
+                            <a class="govuk-link" href="/admin/notifications/subscribers/@member.SubscriberId">@member.Email</a>
+                        </td>
                         <td class="govuk-table__cell">
                             @if (!string.IsNullOrEmpty(member.FirstName) || !string.IsNullOrEmpty(member.LastName))
                             {

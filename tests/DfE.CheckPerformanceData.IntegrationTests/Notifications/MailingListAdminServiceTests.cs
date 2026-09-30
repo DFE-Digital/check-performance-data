@@ -740,4 +740,16 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
             .FirstAsync();
         Assert.Contains("IsActive", entry.ChangedColumns);
     }
+
+    [Fact]
+    public async Task Members_CarryTheSubscriberIdSoTheScreenCanLinkToThePerson()
+    {
+        var listId = await NewListAsync();
+        var subscriberId = await AddMemberAsync(listId);
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter());
+
+        Assert.Equal(subscriberId, Assert.Single(members).SubscriberId);
+    }
 }

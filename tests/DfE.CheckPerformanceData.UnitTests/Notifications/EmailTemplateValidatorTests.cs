@@ -205,4 +205,15 @@ public sealed class EmailTemplateValidatorTests
             }
         }
     }
+
+    [Theory]
+    [InlineData("FirstName")]
+    [InlineData("LastName")]
+    public void TheNamePlaceholders_SayTheyCanBeBlank_AndPointAtTheFallbackSyntax(string name)
+    {
+        var trigger = EmailTemplateCatalogue.ForTrigger(EmailTemplateTriggers.ListSignupConfirmation)!;
+        var placeholder = Assert.Single(trigger.Placeholders, p => p.Name == name);
+
+        Assert.Contains("{{" + name + "|", placeholder.Description);
+    }
 }

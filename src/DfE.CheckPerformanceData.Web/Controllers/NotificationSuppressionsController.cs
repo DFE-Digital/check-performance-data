@@ -57,14 +57,18 @@ public sealed class NotificationSuppressionsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Lift(Guid subscriberId, CancellationToken cancellationToken)
     {
-        // Read before lifting, so the success banner can still name the address once it is no
-        // longer suppressed.
-        var email = (await suppressions.GetAsync(subscriberId, cancellationToken))?.Email;
+        var result = await suppressions.UnsuppressAsync(subscriberId, currentUser.UserId, cancellationToken);
 
-        var lifted = await suppressions.UnsuppressAsync(subscriberId, currentUser.UserId, cancellationToken);
-        if (!lifted) return NotFound();
+        if (result.Outcome == UnsuppressOutcome.RefusedBlocked)
+        {
+            TempData[ResultBannerKey] =
+                $"{result.Email} asked never to be contacted again. Erase their data to allow email once more.";
+            return RedirectToAction(nameof(Index));
+        }
 
-        TempData[ResultBannerKey] = $"Suppression lifted for {email}. They will be included in the next send.";
+        if (result.Outcome == UnsuppressOutcome.NothingToLift) return NotFound();
+
+        TempData[ResultBannerKey] = $"Suppression lifted for {result.Email}. They will be included in the next send.";
         return RedirectToAction(nameof(Index));
     }
 

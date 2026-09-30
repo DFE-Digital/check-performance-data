@@ -210,7 +210,8 @@ public sealed class SubscriberAdminControllerTests
     [Fact]
     public async Task TurnOn_Post_WhenLifted_SetsTheBanner_AndRedirectsToThePerson()
     {
-        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>()).Returns(true);
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.Lifted, "person@example.test"));
         var controller = Build();
 
         var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
@@ -227,7 +228,8 @@ public sealed class SubscriberAdminControllerTests
     {
         // A partly-suppressed address routed to the person's non-suppressed row would otherwise
         // report success while doing nothing — the caller must be able to tell the two apart.
-        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>()).Returns(false);
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.NothingToLift, "person@example.test"));
         _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person());
         var controller = Build();
 
@@ -241,13 +243,49 @@ public sealed class SubscriberAdminControllerTests
     [Fact]
     public async Task TurnOn_Post_WhenNothingWasLifted_AndThePersonIsGone_Is404()
     {
-        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>()).Returns(false);
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.NothingToLift, null));
         _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns((SubscriberPerson?)null);
         var controller = Build();
 
         var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task TurnOn_Post_RefusedBlocked_ReRendersTheWarning_SetsNoBanner_AndLeavesTheAddressSuppressed()
+    {
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.RefusedBlocked, "person@example.test"));
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(Person() with { SuppressionReason = "manual" });
+        var controller = Build();
+
+        var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("TurnOn", view.ViewName);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSuppressionActionViewModel>(view.Model);
+        Assert.True(model.Blocked);
+        Assert.Null(controller.TempData["SubscriberAdminResult"]);
+    }
+
+    [Fact]
+    public async Task TurnOn_Get_BlockedAddress_SetsTheWarningFlag()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person() with
+        {
+            Accounts = [new SubscriberAccountRow(
+                Guid.NewGuid(), false, true, null, DateTime.UtcNow, null, null, null, null, null, null, null)]
+        });
+        var controller = Build();
+
+        var result = await controller.ConfirmTurnOn(SubscriberId, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSuppressionActionViewModel>(view.Model);
+        Assert.True(model.Blocked);
     }
 
     // ── Erase ───────────────────────────────────────────────────────────────

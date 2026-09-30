@@ -12,22 +12,39 @@
 
 <h1 class="govuk-heading-l">Turn emails back on for @Model.Email?</h1>
 
-@if (isBounce)
+@if (Model.Blocked)
 {
     <div class="govuk-warning-text">
         <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
         <strong class="govuk-warning-text__text">
             <span class="govuk-visually-hidden">Warning</span>
-            GOV.UK Notify told us email to this address could not be delivered. Only turn emails
-            back on if you know the address works now.
+            This person asked never to be contacted again. Their data has to be erased before this
+            address can be emailed once more — turning emails back on here is not possible.
         </strong>
     </div>
+    <p class="govuk-body">
+        <a class="govuk-link" href="/admin/notifications/subscribers/@Model.Id">Back to subscriber</a>
+    </p>
 }
+else
+{
+    @if (isBounce)
+    {
+        <div class="govuk-warning-text">
+            <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+            <strong class="govuk-warning-text__text">
+                <span class="govuk-visually-hidden">Warning</span>
+                GOV.UK Notify told us email to this address could not be delivered. Only turn emails
+                back on if you know the address works now.
+            </strong>
+        </div>
+    }
 
-<form method="post" action="/admin/notifications/subscribers/@Model.Id/turn-on">
-    @Html.AntiForgeryToken()
-    <div class="govuk-button-group">
-        <button class="govuk-button" data-module="govuk-button" type="submit">Turn emails back on</button>
-        <a class="govuk-link" href="/admin/notifications/subscribers/@Model.Id">Cancel</a>
-    </div>
-</form>
+    <form method="post" action="/admin/notifications/subscribers/@Model.Id/turn-on">
+        @Html.AntiForgeryToken()
+        <div class="govuk-button-group">
+            <button class="govuk-button" data-module="govuk-button" type="submit">Turn emails back on</button>
+            <a class="govuk-link" href="/admin/notifications/subscribers/@Model.Id">Cancel</a>
+        </div>
+    </form>
+}

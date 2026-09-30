@@ -94,7 +94,8 @@ public sealed class SubscriberAdminController(
 
         return View("TurnOn", new SubscriberSuppressionActionViewModel
         {
-            Id = id, Email = person.Email, SuppressionReason = person.SuppressionReason
+            Id = id, Email = person.Email, SuppressionReason = person.SuppressionReason,
+            Blocked = person.Accounts.Any(a => a.Blocked)
         });
     }
 
@@ -103,8 +104,21 @@ public sealed class SubscriberAdminController(
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> TurnOn([FromRoute] Guid id, CancellationToken cancellationToken)
     {
-        var lifted = await suppressions.UnsuppressAsync(id, currentUser.UserId, cancellationToken);
-        if (!lifted)
+        var result = await suppressions.UnsuppressAsync(id, currentUser.UserId, cancellationToken);
+
+        if (result.Outcome == UnsuppressOutcome.RefusedBlocked)
+        {
+            // Re-show the confirmation page rather than acting: it already carries the explanation,
+            // and the person asked never to be contacted, not for this click to be quietly ignored.
+            var person = await directory.GetPersonAsync(id, cancellationToken);
+            if (person is null) return NotFound();
+            return View("TurnOn", new SubscriberSuppressionActionViewModel
+            {
+                Id = id, Email = person.Email, SuppressionReason = person.SuppressionReason, Blocked = true
+            });
+        }
+
+        if (result.Outcome == UnsuppressOutcome.NothingToLift)
         {
             var stillThere = await directory.GetPersonAsync(id, cancellationToken);
             if (stillThere is null) return NotFound();

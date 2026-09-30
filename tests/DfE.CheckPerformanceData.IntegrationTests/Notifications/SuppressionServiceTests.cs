@@ -132,7 +132,7 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
 
         var result = await Sut(ctx).UnsuppressAsync(rowA, "admin-sub");
 
-        Assert.True(result);
+        Assert.Equal(UnsuppressOutcome.Lifted, result.Outcome);
         await using var verify = fixture.CreateContext();
         var a = await verify.Subscribers.SingleAsync(s => s.Id == rowA);
         var b = await verify.Subscribers.SingleAsync(s => s.Id == rowB);
@@ -165,7 +165,7 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
 
         var result = await Sut(ctx).UnsuppressAsync(notSuppressedId, "admin-sub");
 
-        Assert.True(result);
+        Assert.Equal(UnsuppressOutcome.Lifted, result.Outcome);
         await using var verify = fixture.CreateContext();
         var lifted = await verify.Subscribers.SingleAsync(s => s.Id == suppressedRow);
         Assert.Null(lifted.SuppressedAtUtc);
@@ -253,7 +253,8 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
 
         // Exactly one of the two overlapping calls does the actual lift; the other, once it gets the
         // lock, finds nothing left suppressed for the address and writes nothing.
-        Assert.NotEqual(resultA, resultB);
+        Assert.Equal(1, new[] { resultA.Outcome, resultB.Outcome }.Count(o => o == UnsuppressOutcome.Lifted));
+        Assert.Equal(1, new[] { resultA.Outcome, resultB.Outcome }.Count(o => o == UnsuppressOutcome.NothingToLift));
 
         await using var verify = fixture.CreateContext();
         Assert.Equal(1, await verify.AuditEntries.CountAsync(
@@ -306,7 +307,7 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
 
         await holdTx.CommitAsync();
 
-        Assert.True(await liftTask);
+        Assert.Equal(UnsuppressOutcome.Lifted, (await liftTask).Outcome);
     }
 
     // Polls pg_stat_activity for at least the given number of backends genuinely blocked waiting
@@ -333,7 +334,8 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
     {
         await using var ctx = fixture.CreateContext();
 
-        Assert.False(await Sut(ctx).UnsuppressAsync(Guid.NewGuid(), "admin-sub"));
+        Assert.Equal(UnsuppressOutcome.NothingToLift,
+            (await Sut(ctx).UnsuppressAsync(Guid.NewGuid(), "admin-sub")).Outcome);
 
         var mailableId = Guid.NewGuid();
         _subscriberIds.Add(mailableId);
@@ -344,9 +346,47 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
         });
         await ctx.SaveChangesAsync();
 
-        Assert.False(await Sut(ctx).UnsuppressAsync(mailableId, "admin-sub"));
+        Assert.Equal(UnsuppressOutcome.NothingToLift,
+            (await Sut(ctx).UnsuppressAsync(mailableId, "admin-sub")).Outcome);
         Assert.False(await ctx.AuditEntries.AnyAsync(
             a => a.EntityId == mailableId.ToString() && a.Action == "Unsuppress"));
+    }
+
+    [Fact]
+    public async Task Unsuppress_AnyRowOnTheAddressIsBlocked_RefusesAndLiftsNothing()
+    {
+        // The blocked row itself carries no bounce, so it would never appear as the row an admin
+        // clicked "turn back on" from — but it shares the address with one that does, the shape an
+        // erase-keep followed by a fresh sign-in leaves behind.
+        var email = $"blocked-refuse-{Guid.NewGuid():N}@school.test";
+        await using var ctx = fixture.CreateContext();
+        var blockedId = Guid.NewGuid();
+        _subscriberIds.Add(blockedId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = blockedId, UserSub = null, EmailNormalised = email, Origin = "Blocked",
+            ConfirmedAtUtc = null, CreatedAtUtc = DateTime.UtcNow,
+            SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "manual"
+        });
+        var signedInId = Guid.NewGuid();
+        _subscriberIds.Add(signedInId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = signedInId, UserSub = $"dsi-{signedInId:N}", EmailNormalised = email, Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+        });
+        await ctx.SaveChangesAsync();
+        var auditsBefore = await ctx.AuditEntries.CountAsync(a => a.Action == "Unsuppress");
+
+        var result = await Sut(ctx).UnsuppressAsync(signedInId, "admin-sub");
+
+        Assert.Equal(UnsuppressOutcome.RefusedBlocked, result.Outcome);
+        Assert.Equal(email, result.Email);
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.Subscribers.SingleAsync(s => s.Id == blockedId)).SuppressedAtUtc);
+        Assert.NotNull((await verify.Subscribers.SingleAsync(s => s.Id == signedInId)).SuppressedAtUtc);
+        Assert.Equal(auditsBefore, await verify.AuditEntries.CountAsync(a => a.Action == "Unsuppress"));
     }
 
     // Confirms the reconciler's un-suppress boundary end to end: three temporary failures before a

@@ -104,9 +104,8 @@ public sealed class NotificationSuppressionsControllerTests
     public async Task Lift_Post_CallsUnsuppressWithTheCurrentUser_SetsTheBanner_AndRedirects()
     {
         var id = Guid.NewGuid();
-        var row = Row(id, email: "lifted@school.test");
-        _suppressions.GetAsync(id, Arg.Any<CancellationToken>()).Returns(row);
-        _suppressions.UnsuppressAsync(id, "admin-sub", Arg.Any<CancellationToken>()).Returns(true);
+        _suppressions.UnsuppressAsync(id, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.Lifted, "lifted@school.test"));
 
         var controller = Sut();
         var result = await controller.Lift(id, CancellationToken.None);
@@ -121,12 +120,27 @@ public sealed class NotificationSuppressionsControllerTests
     public async Task Lift_Post_WhenNothingToLift_Returns404()
     {
         var id = Guid.NewGuid();
-        _suppressions.GetAsync(id, Arg.Any<CancellationToken>()).Returns((SuppressedSubscriber?)null);
-        _suppressions.UnsuppressAsync(id, Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(false);
+        _suppressions.UnsuppressAsync(id, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.NothingToLift, null));
 
         var result = await Sut().Lift(id, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task Lift_Post_WhenBlocked_SetsARefusalBanner_AndDoesNot404()
+    {
+        var id = Guid.NewGuid();
+        _suppressions.UnsuppressAsync(id, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.RefusedBlocked, "blocked@school.test"));
+
+        var controller = Sut();
+        var result = await controller.Lift(id, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(NotificationSuppressionsController.Index), redirect.ActionName);
+        Assert.Contains("never to be contacted", (string)controller.TempData["SuppressionsResult"]!);
     }
 
     [Fact]

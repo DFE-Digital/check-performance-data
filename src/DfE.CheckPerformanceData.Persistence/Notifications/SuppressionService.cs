@@ -52,7 +52,7 @@ public sealed class SuppressionService : ISuppressionService
                 s.UserSub != null, s.SuppressionClearedAtUtc))
             .SingleOrDefaultAsync(cancellationToken);
 
-    public async Task<bool> UnsuppressAsync(
+    public async Task<UnsuppressResult> UnsuppressAsync(
         Guid subscriberId, string? userId, CancellationToken cancellationToken = default) =>
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
@@ -70,7 +70,7 @@ public sealed class SuppressionService : ISuppressionService
                 .Select(s => s.EmailNormalised)
                 .SingleOrDefaultAsync(cancellationToken);
 
-            if (email is null) return false;
+            if (email is null) return new UnsuppressResult(UnsuppressOutcome.NothingToLift, null);
 
             // Locked and snapshotted in one statement, inside the transaction: a second admin
             // lifting the same address, or the reconciler suppressing another row for it, is
@@ -84,7 +84,7 @@ public sealed class SuppressionService : ISuppressionService
             // unblocked sees the rows this call already cleared and finds nothing left to lift.
             var rows = await _dbContext.Database
                 .SqlQuery<SuppressedRow>($"""
-                    SELECT id AS "Id", suppression_reason AS "SuppressionReason",
+                    SELECT id AS "Id", origin AS "Origin", suppression_reason AS "SuppressionReason",
                            suppressed_at_utc AS "SuppressedAtUtc"
                     FROM subscribers
                     WHERE email_normalised = {email}
@@ -93,8 +93,17 @@ public sealed class SuppressionService : ISuppressionService
                     """)
                 .ToListAsync(cancellationToken);
 
+            // A "Blocked" row is left by an erasure request that chose to keep the address blocked
+            // rather than forgotten — the person explicitly asked never to be contacted again.
+            // Lifting suppression here would silently undo that request; the only way back is to
+            // erase the address, not to click "turn back on".
+            if (rows.Any(r => r.Origin == "Blocked"))
+            {
+                return new UnsuppressResult(UnsuppressOutcome.RefusedBlocked, email);
+            }
+
             var suppressedRows = rows.Where(r => r.SuppressedAtUtc is not null).ToList();
-            if (suppressedRows.Count == 0) return false;
+            if (suppressedRows.Count == 0) return new UnsuppressResult(UnsuppressOutcome.NothingToLift, email);
 
             var now = DateTime.UtcNow;
             var ids = suppressedRows.Select(r => r.Id).ToList();
@@ -124,7 +133,7 @@ public sealed class SuppressionService : ISuppressionService
             }
 
             await _dbContext.SaveChangesAsync(cancellationToken);
-            return true;
+            return new UnsuppressResult(UnsuppressOutcome.Lifted, email);
         }, cancellationToken);
 
     public async Task<bool> SuppressAsync(
@@ -162,6 +171,7 @@ public sealed class SuppressionService : ISuppressionService
     private sealed class SuppressedRow
     {
         public Guid Id { get; set; }
+        public string? Origin { get; set; }
         public string? SuppressionReason { get; set; }
         public DateTime? SuppressedAtUtc { get; set; }
     }

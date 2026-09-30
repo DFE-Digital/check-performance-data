@@ -820,6 +820,46 @@ public sealed class EmailTemplatesAdminControllerTests
         await _templates.Received(1).ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("not a date")]
+    [InlineData("2031-02-30T09:00")]
+    public async Task SaveSchedule_StartNow_IgnoresALeftoverOrUnparseableStartAt(string leftover)
+    {
+        // The date box stays visible whichever radio is chosen, so "now" can arrive with whatever
+        // was typed there earlier. It must not produce an error or leak into the start time.
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
+
+        var result = await Sut().SaveSchedule(
+            id, 1, new EmailTemplateScheduleForm { StartOption = "now", StartAt = leftover }, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        await _templates.Received(1).ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("later")]
+    public async Task SaveSchedule_WithNoValidStartOption_GivesOnlyTheStartOptionError(string? option)
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+
+        var result = await Sut().SaveSchedule(
+            id, 1, new EmailTemplateScheduleForm { StartOption = option, StartAt = "" }, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
+        var error = Assert.Single(model.Errors);
+        Assert.Equal("StartOption", error.Field);
+        await _templates.DidNotReceiveWithAnyArgs().ScheduleVersionAsync(default, default, default, default, default, default);
+    }
+
     [Fact]
     public async Task SaveSchedule_NoChange_RedirectsWithTheInUseBanner_LikeScheduled()
     {

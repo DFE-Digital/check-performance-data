@@ -98,17 +98,19 @@
                 <div class="govuk-radios">
                     <div class="govuk-radios__item">
                         <input class="govuk-radios__input" id="StartOption" name="StartOption" type="radio"
+                               aria-describedby="StartOption-item-hint"
                                value="now" @(Model.Form.StartOption == "now" ? "checked" : "") />
                         <label class="govuk-label govuk-radios__label" for="StartOption">Now</label>
-                        <div class="govuk-hint govuk-radios__hint">
+                        <div class="govuk-hint govuk-radios__hint" id="StartOption-item-hint">
                             It replaces the version in use now, straight away.
                         </div>
                     </div>
                     <div class="govuk-radios__item">
                         <input class="govuk-radios__input" id="StartOption-2" name="StartOption" type="radio"
+                               aria-describedby="StartOption-2-item-hint"
                                value="at" @(Model.Form.StartOption == "at" ? "checked" : "") />
                         <label class="govuk-label govuk-radios__label" for="StartOption-2">At a date and time</label>
-                        <div class="govuk-hint govuk-radios__hint">Use UK time.</div>
+                        <div class="govuk-hint govuk-radios__hint" id="StartOption-2-item-hint">Use UK time.</div>
                     </div>
                 </div>
             </fieldset>
@@ -146,7 +148,7 @@
         {
             <p class="govuk-error-message" id="EndAt-error"><span class="govuk-visually-hidden">Error:</span> @endError.Message</p>
         }
-        <input class="govuk-input govuk-input--width-20" id="EndAt" name="EndAt" type="datetime-local"
+        <input class="govuk-input govuk-input--width-20 @(endError is not null ? "govuk-input--error" : "")" id="EndAt" name="EndAt" type="datetime-local"
                aria-describedby="EndAt-hint@(endError is not null ? " EndAt-error" : "")" value="@Model.Form.EndAt" />
     </div>
 

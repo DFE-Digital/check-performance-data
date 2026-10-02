@@ -3,6 +3,7 @@ using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
+using DfE.CheckPerformanceData.Application.SiteAssets;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Settings;
 using GovUk.Frontend.AspNetCore;
@@ -74,6 +75,12 @@ public static class AdminPageRenderer
                         SendingEnabled: true, ServiceLabel: "Test service", ConfiguredValueWarnings: [],
                         DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
                     services.AddSingleton(runtime);
+
+                    // The admin layout links the site-wide custom CSS and JavaScript through a view
+                    // component; none is saved here, so it renders nothing.
+                    var siteAssets = Substitute.For<ISiteAssetService>();
+                    siteAssets.GetAsync().Returns(new SiteAssetContent("", "", CssEnabled: false, JsEnabled: false));
+                    services.AddSingleton(siteAssets);
                 });
                 web.Configure(_ => { });
             })

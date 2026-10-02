@@ -79,8 +79,8 @@ public sealed class AdminNavRegistryGroupingTests
 		// tile (AB#294553) and its Egress runs tile (AB#294590) and the Audit log root tile (AB#294592);
 		// plus the Notifications group, its Email templates tile, its Mailing lists tile, its
 		// Subscribers tile, its Email rules tile, its Statistics tile, its Send history tile and
-		// its Email settings tile.
-		Assert.Equal(42, keys.Count);
+		// its Email settings tile; plus the Site CSS and JavaScript tile under System administration.
+		Assert.Equal(43, keys.Count);
 		Assert.Equal(keys.Count, keys.Distinct().Count());
 	}
 

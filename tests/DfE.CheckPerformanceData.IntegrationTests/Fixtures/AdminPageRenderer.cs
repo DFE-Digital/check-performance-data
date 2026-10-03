@@ -33,7 +33,8 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 public static class AdminPageRenderer
 {
     public static async Task<string> RenderAsync<TModel>(
-        string viewPath, TModel model, string requestPath, bool analyticsConsentGranted = true)
+        string viewPath, TModel model, string requestPath, bool analyticsConsentGranted = true,
+        SiteAssetContent? siteAssetContent = null)
     {
         using var host = await new HostBuilder()
             .ConfigureWebHost(web =>
@@ -77,9 +78,9 @@ public static class AdminPageRenderer
                     services.AddSingleton(runtime);
 
                     // The admin layout links the site-wide custom CSS and JavaScript through a view
-                    // component; none is saved here, so it renders nothing.
+                    // component; none is saved here unless a test passes some, so by default it renders nothing.
                     var siteAssets = Substitute.For<ISiteAssetService>();
-                    siteAssets.GetAsync().Returns(new SiteAssetContent("", "", CssEnabled: false, JsEnabled: false));
+                    siteAssets.GetAsync().Returns(siteAssetContent ?? new SiteAssetContent("", "", CssEnabled: false, JsEnabled: false));
                     services.AddSingleton(siteAssets);
                 });
                 web.Configure(_ => { });

@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.SiteAssets;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Web.Controllers.ViewModels;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
@@ -64,5 +65,32 @@ public sealed class AdminThirdPartyAnalyticsRenderTests
 
         Assert.DoesNotContain("window.loadGtm();", html);
         Assert.DoesNotContain("window.loadClarity();", html);
+    }
+
+    private static readonly SiteAssetContent SiteAssetsOn =
+        new("h1{color:red}", "console.log(1)", true, true, "20260930153012", "20260930153012");
+
+    [Theory]
+    [InlineData("/admin/notifications/subscribers")]
+    [InlineData("/admin/notifications/lists")]
+    public async Task NotificationPages_LinkTheCustomCss_ButNotTheCustomJavaScript(string path)
+    {
+        var html = await AdminPageRenderer.RenderAsync(
+            "/Views/SubscriberAdmin/Index.cshtml",
+            new SubscriberSearchViewModel { Query = new SubscriberSearchQuery() },
+            path, siteAssetContent: SiteAssetsOn);
+
+        Assert.Contains("/cms/custom.css", html);
+        Assert.DoesNotContain("/cms/custom.js", html);
+    }
+
+    [Fact]
+    public async Task AdminLandingPage_LinksBothCustomAssets()
+    {
+        var html = await AdminPageRenderer.RenderAsync(
+            "/Views/Admin/Index.cshtml", new AdminLandingViewModel(), "/admin", siteAssetContent: SiteAssetsOn);
+
+        Assert.Contains("/cms/custom.css", html);
+        Assert.Contains("/cms/custom.js", html);
     }
 }

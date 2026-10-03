@@ -551,7 +551,7 @@ To change the CSS or JavaScript:
 2. Tick or clear **Apply the custom CSS to the site** or **Apply the custom JavaScript to the site**.
 3. Select **Save**. The service confirms with *Site CSS and JavaScript saved.*
 
-The CSS is added after the service's own styles, so its rules can override them. The JavaScript runs once each page has loaded.
+The CSS is added after the service's own styles, so its rules can override them. The JavaScript runs once each page has loaded. Custom JavaScript does not run on the notification pages (the ones under `/admin/notifications`), because they show subscribers' personal data; the CSS still applies there.
 
 > **Warning** JavaScript added here runs for every user, administrators included. Test it carefully before you switch it on.
 

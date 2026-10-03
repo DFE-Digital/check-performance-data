@@ -32,6 +32,20 @@ public sealed class SiteAssetLinksTests
         Assert.NotNull(links.JsUrl);
     }
 
+    // Where the analytics scripts are kept off because the page shows personal data, custom
+    // JavaScript is kept off too (same path rule); custom CSS cannot read the page and still loads.
+    [Theory]
+    [InlineData("/admin/notifications/subscribers")]
+    [InlineData("/Admin/Notifications/Lists")]
+    [InlineData("/notifications/confirm/abc")]
+    public void PersonalDataPages_GetTheCssButNotTheJavaScript(string path)
+    {
+        var links = SiteAssetLinks.For(Both, new PathString(path), Query());
+
+        Assert.Equal("/cms/custom.css?v=20260930153012", links.CssUrl);
+        Assert.Null(links.JsUrl);
+    }
+
     [Theory]
     [InlineData("?siteAssets=off")]
     [InlineData("?x=1&siteAssets=OFF")]

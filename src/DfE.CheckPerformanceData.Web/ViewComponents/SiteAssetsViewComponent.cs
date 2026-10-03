@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.SiteAssets;
+using DfE.CheckPerformanceData.Web.Analytics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -23,9 +24,14 @@ public sealed record SiteAssetLinks(string? CssUrl, string? JsUrl)
             && string.Equals(mode.ToString(), "off", StringComparison.OrdinalIgnoreCase))
             return None;
 
+        // Custom JavaScript can read everything on the page, so it stays off wherever the tag manager
+        // and session recording are kept off because the page shows personal data. The same rule
+        // decides both, so they cannot drift. Custom CSS cannot read the page and still loads.
+        var runsScripts = !QueryRedaction.SuppressesThirdPartyAnalytics(path.Value);
+
         return new SiteAssetLinks(
             content.ServesCss ? Url("/cms/custom.css", content.CssVersion) : null,
-            content.ServesJs ? Url("/cms/custom.js", content.JsVersion) : null);
+            content.ServesJs && runsScripts ? Url("/cms/custom.js", content.JsVersion) : null);
     }
 
     // Content saved before save times were kept has no version, so it is linked without one and

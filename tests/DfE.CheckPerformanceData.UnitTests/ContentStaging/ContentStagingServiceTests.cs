@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
 using DfE.CheckPerformanceData.Application.ContentStaging;
+using DfE.CheckPerformanceData.Application.HomeBanners;
 using DfE.CheckPerformanceData.Application.PageTree;
 using NSubstitute;
 using NSubstitute.ReturnsExtensions;
@@ -11,6 +12,7 @@ public class ContentStagingServiceTests
 {
     private readonly IPageNodeRepository _pages = Substitute.For<IPageNodeRepository>();
     private readonly IContentBlockRepository _blockRepo = Substitute.For<IContentBlockRepository>();
+    private readonly IHomeBannerRepository _bannerRepo = Substitute.For<IHomeBannerRepository>();
     private readonly IHtmlRenderingService _html = Substitute.For<IHtmlRenderingService>();
     private readonly ContentStagingService _sut;
 
@@ -21,11 +23,15 @@ public class ContentStagingServiceTests
 
     public ContentStagingServiceTests()
     {
-        _sut = new ContentStagingService(_pages, _blockRepo, _html);
+        _sut = new ContentStagingService(_pages, _blockRepo, _bannerRepo, _html);
         _pages.GetTreeAsync().Returns([]);
         _pages.GetVersionsAsync(Arg.Any<Guid>()).Returns([]);
         _blockRepo.GetAllAsync().Returns([]);
         _blockRepo.ExecuteInTransactionAsync(Arg.Any<Func<Task>>())
+            .Returns(ci => ((Func<Task>)ci[0])());
+        _bannerRepo.GetAllAsync().Returns([]);
+        _bannerRepo.GetVersionsAsync(Arg.Any<int>()).Returns([]);
+        _bannerRepo.ExecuteInTransactionAsync(Arg.Any<Func<Task>>())
             .Returns(ci => ((Func<Task>)ci[0])());
         // Page creation runs its node + versions writes inside a transaction, so the substitute
         // has to invoke the delegate or the work inside it silently never happens.
@@ -37,7 +43,7 @@ public class ContentStagingServiceTests
 
     private static PageNodeTreeItemDto Node(
         Guid id, Guid? parentId, string segment, string title, string pageType = "content",
-        int sortOrder = 0, bool hasLive = true, string? path = null) =>
+        int sortOrder = 0, bool hasLive = true, string? path = null, bool showInMenu = true) =>
         new()
         {
             Id = id,
@@ -48,6 +54,7 @@ public class ContentStagingServiceTests
             Title = title,
             PageType = pageType,
             HasLiveVersion = hasLive,
+            ShowInMenu = showInMenu,
             CreatedDate = new DateTime(2026, 1, 1)
         };
 
@@ -596,6 +603,79 @@ public class ContentStagingServiceTests
             Arg.Any<Guid>(), Arg.Any<IReadOnlyList<PageNodeVersionDto>>(), Arg.Any<string?>());
     }
 
+    // ---- menu visibility ---------------------------------------------------------------------
+
+    // A page hidden from the menus in one environment has to arrive hidden in the next, or a
+    // container nobody was meant to see turns up as a section of the site.
+    [Fact]
+    public async Task ExportAsync_CarriesWhetherAPageIsInTheMenus()
+    {
+        _pages.GetTreeAsync().Returns(
+        [
+            Node(GuidA, null, "shown", "Shown", pageType: "folder", sortOrder: 0),
+            Node(GuidB, null, "hidden", "Hidden", pageType: "folder", sortOrder: 1, showInMenu: false),
+        ]);
+
+        var bundle = await _sut.ExportAsync();
+
+        Assert.True(bundle.PageNodes.Single(p => p.Id == GuidA).ShowInMenu);
+        Assert.False(bundle.PageNodes.Single(p => p.Id == GuidB).ShowInMenu);
+    }
+
+    [Fact]
+    public async Task ImportAsync_NewPageTheBundleHides_IsCreatedHiddenFromTheMenus()
+    {
+        _pages.GetByIdAsync(GuidA).ReturnsNull();
+        _pages.CreateNodeForStagingAsync(Arg.Any<Guid>(), Arg.Any<Guid?>(), Arg.Any<string>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>(), Arg.Any<string?>(), Arg.Any<string?>())
+            .Returns(new PageNodeDto { Id = GuidA, Segment = "f", Path = "f", Title = "F", PageType = "folder" });
+
+        var bundle = new ContentBundle
+        {
+            PageNodes = [new() { Id = GuidA, Segment = "f", Title = "F", PageType = "folder", ShowInMenu = false }]
+        };
+
+        await _sut.ImportAsync(bundle, ContentImportMode.Fail);
+
+        await _pages.Received(1).SetShowInMenuAsync(GuidA, false, null);
+    }
+
+    [Fact]
+    public async Task ImportAsync_ReplacingAPage_AppliesTheBundlesMenuVisibility()
+    {
+        _pages.GetByIdAsync(GuidA).Returns(new PageNodeDto
+        {
+            Id = GuidA, Segment = "f", Path = "f", Title = "F", PageType = "folder", ShowInMenu = true
+        });
+
+        var bundle = new ContentBundle
+        {
+            PageNodes = [new() { Id = GuidA, Segment = "f", Title = "F", PageType = "folder", ShowInMenu = false }]
+        };
+
+        await _sut.ImportAsync(bundle, ContentImportMode.Replace);
+
+        await _pages.Received(1).SetShowInMenuAsync(GuidA, false, null);
+    }
+
+    // Bundles written before the format carried menu visibility say nothing about it. Importing
+    // one must not put a page an editor hid back into the menus.
+    [Fact]
+    public async Task ImportAsync_BundleThatDoesNotSay_LeavesMenuVisibilityAsItIs()
+    {
+        _pages.GetByIdAsync(GuidA).Returns(new PageNodeDto
+        {
+            Id = GuidA, Segment = "f", Path = "f", Title = "F", PageType = "folder", ShowInMenu = false
+        });
+
+        var bundle = ContentStagingJson.Deserialize(
+            """{ "schemaVersion": 2, "pageNodes": [ { "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "segment": "f", "title": "F", "pageType": "folder" } ] }""")!;
+
+        await _sut.ImportAsync(bundle, ContentImportMode.Replace);
+
+        await _pages.DidNotReceive().SetShowInMenuAsync(Arg.Any<Guid>(), Arg.Any<bool>(), Arg.Any<string?>());
+    }
+
     [Fact]
     public async Task ImportAsync_Collision_SkipMode_LeavesExistingAlone()
     {
@@ -754,41 +834,195 @@ public class ContentStagingServiceTests
     // ── Validator integration ────────────────────────────────────────────────
 
     private ContentStagingService SutWithSanitiser() =>
-        new(_pages, _blockRepo, new HtmlRenderingService(), new ContentBundleSanitiser(new HtmlRenderingService()));
+        new(_pages, _blockRepo, _bannerRepo, new HtmlRenderingService(), new ContentBundleSanitiser(new HtmlRenderingService()));
 
     [Fact]
-    public async Task PreviewAsync_FatalValidatorIssue_Throws_ContentImportValidationException()
+    public async Task PreviewAsync_BundleLevelFatalIssue_Throws_ContentImportValidationException()
     {
-        // Invalid PageType — the validator flags it as fatal, PreviewAsync must short-circuit.
         var bundle = new ContentBundle
         {
-            PageNodes =
-            [
-                new() { Id = GuidA, Segment = "help", Title = "Help", PageType = "attacker-injected" }
-            ]
+            PageNodes = Enumerable.Range(0, ContentBundleValidator.MaxPageNodes + 1)
+                .Select(i => new PageNodeBundleItem { Id = Guid.NewGuid(), Segment = $"p-{i}", Title = $"P {i}", PageType = "folder" })
+                .ToList()
         };
 
         var ex = await Assert.ThrowsAsync<ContentImportValidationException>(
             () => _sut.PreviewAsync(bundle));
-        Assert.Contains(ex.Issues, i => i.Code == "PAGE_TYPE_UNKNOWN");
+        Assert.Contains(ex.Issues, i => i.Code == "BUNDLE_TOO_MANY_PAGES");
     }
 
     [Fact]
-    public async Task ImportAsync_FatalValidatorIssue_Throws_And_DoesNotWrite()
+    public async Task PreviewAsync_BrokenPage_IsListedAsAProblem_AndTheRestIsPreviewed()
     {
+        _pages.GetByIdAsync(Arg.Any<Guid>()).ReturnsNull();
         var bundle = new ContentBundle
         {
             PageNodes =
             [
-                new() { Id = GuidA, Segment = "admin", Title = "Reserved", PageType = "folder" }
+                new() { Id = GuidA, Segment = "help", Title = "Help", PageType = "folder" },
+                new() { Id = GuidB, Segment = "bad segment", Title = "Broken", PageType = "folder" },
+                new() { Id = GuidC, ParentId = GuidB, Segment = "child", Title = "Child", PageType = "folder" },
             ]
         };
 
-        await Assert.ThrowsAsync<ContentImportValidationException>(
-            () => _sut.ImportAsync(bundle, ContentImportMode.Replace));
-        await _pages.DidNotReceive().CreateNodeForStagingAsync(
-            Arg.Any<Guid>(), Arg.Any<Guid?>(), Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>(), Arg.Any<string?>(), Arg.Any<string?>());
+        var preview = await _sut.PreviewAsync(bundle);
+
+        Assert.False(preview.Pages.Single(p => p.Id == GuidA).Blocked);
+        var broken = preview.Pages.Single(p => p.Id == GuidB);
+        Assert.True(broken.Blocked);
+        Assert.Contains("invalid Segment 'bad segment'", broken.Problem);
+        // Its child has nowhere to go, as when a parent is missing.
+        var child = preview.Pages.Single(p => p.Id == GuidC);
+        Assert.True(child.ParentMissing);
+        Assert.Equal("Its parent page ‘Broken’ cannot be imported.", child.Problem);
+        Assert.Equal("bad segment/child", child.Detail);
+        Assert.Equal(2, preview.BlockedCount);
+        Assert.Equal(1, preview.NewCount);
+    }
+
+    [Fact]
+    public async Task PreviewAsync_SegmentWithCapitals_IsShownInLowerCase_WithAWarning()
+    {
+        _pages.GetByIdAsync(Arg.Any<Guid>()).ReturnsNull();
+        var bundle = new ContentBundle
+        {
+            PageNodes = [new() { Id = GuidA, Segment = "Guidance-Copy", Title = "Copy", PageType = "folder" }]
+        };
+
+        var preview = await _sut.PreviewAsync(bundle);
+
+        var page = preview.Pages.Single();
+        Assert.False(page.Blocked);
+        Assert.Equal("guidance-copy", page.Detail);
+        Assert.Contains(preview.Warnings, w => w.Contains("it is imported as 'guidance-copy'"));
+        // The import, not the preview, changes the bundle, so the import can say what it changed.
+        Assert.Equal("Guidance-Copy", bundle.PageNodes[0].Segment);
+    }
+
+    [Fact]
+    public async Task PreviewAsync_SegmentWithCapitals_ThatLandsOnAnotherLocalPage_IsAProblem()
+    {
+        _pages.GetByIdAsync(Arg.Any<Guid>()).ReturnsNull();
+        _pages.GetByPathAsync("guidance-copy").Returns(new PageNodeDto { Id = GuidD, Segment = "guidance-copy", Path = "guidance-copy", Title = "Local copy", PageType = "folder" });
+        var bundle = new ContentBundle
+        {
+            PageNodes = [new() { Id = GuidA, Segment = "Guidance-Copy", Title = "Copy", PageType = "folder" }]
+        };
+
+        var preview = await _sut.PreviewAsync(bundle);
+
+        var page = preview.Pages.Single();
+        Assert.True(page.Blocked);
+        Assert.Contains("'Local copy'", page.Problem);
+    }
+
+    [Fact]
+    public async Task PreviewAsync_SegmentWithCapitals_UnderAPageAlreadyHere_IsNotMistakenForAClash()
+    {
+        // The preview only knows the part of the address the bundle carries, here "faq", so it
+        // cannot tell whether /help/faq is taken. The import works it out from the real parent.
+        _pages.GetByIdAsync(Arg.Any<Guid>()).ReturnsNull();
+        _pages.GetByIdAsync(GuidD).Returns(new PageNodeDto { Id = GuidD, Segment = "help", Path = "help", Title = "Help", PageType = "folder" });
+        _pages.GetByPathAsync("faq").Returns(new PageNodeDto { Id = GuidC, Segment = "faq", Path = "faq", Title = "Root FAQ", PageType = "folder" });
+        var bundle = new ContentBundle
+        {
+            PageNodes = [new() { Id = GuidA, ParentId = GuidD, Segment = "FAQ", Title = "FAQ", PageType = "folder" }]
+        };
+
+        var preview = await _sut.PreviewAsync(bundle);
+
+        Assert.False(preview.Pages.Single().Blocked);
+    }
+
+    [Fact]
+    public async Task ImportAsync_BrokenPage_IsLeftOut_TheRestIsImported_AndTheProblemsAreListed()
+    {
+        _pages.GetByIdAsync(Arg.Any<Guid>()).ReturnsNull();
+        _pages.CreateNodeForStagingAsync(
+                Arg.Any<Guid>(), Arg.Any<Guid?>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(),
+                Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>(), Arg.Any<string?>(), Arg.Any<string?>())
+            .Returns(ci => new PageNodeDto { Id = (Guid)ci[0], Segment = (string)ci[2], Path = (string)ci[3], Title = (string)ci[4], PageType = "folder" });
+        var bundle = new ContentBundle
+        {
+            PageNodes =
+            [
+                new() { Id = GuidA, Segment = "help", Title = "Help", PageType = "folder" },
+                new() { Id = GuidB, Segment = "admin", Title = "Reserved", PageType = "folder" },
+                new() { Id = GuidC, ParentId = GuidB, Segment = "child", Title = "Child", PageType = "folder" },
+            ]
+        };
+
+        var result = await _sut.ImportAsync(bundle, ContentImportMode.Replace);
+
+        Assert.Equal(1, result.PageNodesCreated);
+        await _pages.Received(1).CreateNodeForStagingAsync(
+            GuidA, null, "help", "help", "Help", null, null, "folder", 0, true, null, null);
+        Assert.Equal(2, result.Errors.Count);
+        Assert.Contains(result.Errors, e => e.StartsWith("Did not import ‘Reserved’:") && e.Contains("reserved Segment 'admin'"));
+        Assert.Contains("Could not import ‘Child’ — its parent ‘Reserved’ was not imported.", result.Errors);
+    }
+
+    [Fact]
+    public async Task ImportAsync_BrokenBlock_IsLeftOut_AndTheRestIsImported()
+    {
+        _pages.GetByIdAsync(Arg.Any<Guid>()).ReturnsNull();
+        _blockRepo.GetByContentIdAsync(Arg.Any<Guid>()).ReturnsNull();
+        _blockRepo.GetByKeyAsync(Arg.Any<string>()).ReturnsNull();
+        _blockRepo.AddBlockAsync(default!, default!, default!, default!, default, default, default)
+            .ReturnsForAnyArgs(new ContentBlockDto { Id = 1, Key = "good", BlockType = "Content" });
+        var bundle = new ContentBundle
+        {
+            ContentBlocks =
+            [
+                new() { Id = GuidA, Key = "good", BlockType = "Content", Value = "<p>ok</p>" },
+                new() { Id = GuidB, Key = "bad", BlockType = "Nope", Value = "" },
+            ]
+        };
+
+        var result = await _sut.ImportAsync(bundle, ContentImportMode.Replace);
+
+        Assert.Equal(1, result.ContentBlocksCreated);
+        Assert.StartsWith("Did not import ‘bad’:", Assert.Single(result.Errors));
+    }
+
+    [Fact]
+    public async Task ImportAsync_SegmentWithCapitals_IsImportedInLowerCase_WithAWarning()
+    {
+        _pages.GetByIdAsync(Arg.Any<Guid>()).ReturnsNull();
+        _pages.CreateNodeForStagingAsync(
+                Arg.Any<Guid>(), Arg.Any<Guid?>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(),
+                Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>(), Arg.Any<string?>(), Arg.Any<string?>())
+            .Returns(ci => new PageNodeDto { Id = (Guid)ci[0], Segment = (string)ci[2], Path = (string)ci[3], Title = (string)ci[4], PageType = "folder" });
+        var bundle = new ContentBundle
+        {
+            PageNodes = [new() { Id = GuidA, Segment = "guidance-copy-17-Sep", Title = "Copy", PageType = "folder" }]
+        };
+
+        var result = await _sut.ImportAsync(bundle, ContentImportMode.Replace);
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(1, result.PageNodesCreated);
+        await _pages.Received(1).CreateNodeForStagingAsync(
+            GuidA, null, "guidance-copy-17-sep", "guidance-copy-17-sep", "Copy", null, null, "folder", 0, true, null, null);
+        Assert.Contains("Page 'Copy' has URL segment 'guidance-copy-17-Sep', so it is imported as 'guidance-copy-17-sep'.", result.Warnings);
+    }
+
+    [Fact]
+    public async Task ImportAsync_SegmentWithCapitals_ThatLandsOnAnotherLocalPage_IsNotMergedIntoIt()
+    {
+        _pages.GetByIdAsync(Arg.Any<Guid>()).ReturnsNull();
+        _pages.GetByPathAsync("guidance-copy").Returns(new PageNodeDto { Id = GuidD, Segment = "guidance-copy", Path = "guidance-copy", Title = "Local copy", PageType = "folder" });
+        var bundle = new ContentBundle
+        {
+            PageNodes = [new() { Id = GuidA, Segment = "Guidance-Copy", Title = "Copy", PageType = "folder" }]
+        };
+
+        var result = await _sut.ImportAsync(bundle, ContentImportMode.Replace);
+
+        Assert.Equal(0, result.PageNodesUpdated);
+        Assert.Equal(0, result.PageNodesCreated);
+        await _pages.DidNotReceiveWithAnyArgs().UpdateNodeForStagingAsync(default, default!, default!, default!, default, default, default, default, default, default);
+        Assert.Contains(result.Errors, e => e.StartsWith("Did not import ‘Copy’:") && e.Contains("'Local copy'"));
     }
 
     // ── Sanitiser integration ────────────────────────────────────────────────
@@ -850,5 +1084,186 @@ public class ContentStagingServiceTests
         var result = await sut.ImportAsync(bundle, ContentImportMode.Replace);
 
         Assert.DoesNotContain(result.Warnings, w => w.Contains("Sanitised HTML"));
+    }
+
+    // ── Home page banners (#566) ──────────────────────────────────────────────
+
+    private static HomeBannerDto BannerDto(int id, Guid contentId, string heading = "H", int order = 0) =>
+        new() { Id = id, ContentId = contentId, Heading = heading, Body = "<p>b</p>", IsEnabled = true, SortOrder = order };
+
+    [Fact]
+    public async Task Export_CarriesBanners_InOrder_WithTheirVersions()
+    {
+        _bannerRepo.GetAllAsync().Returns([BannerDto(1, GuidA, "First", 0), BannerDto(2, GuidB, "Second", 1)]);
+        _bannerRepo.GetVersionsAsync(1).Returns(
+        [
+            new HomeBannerVersionDto { Id = 11, HomeBannerId = 1, VersionNumber = 2, Heading = "First", Body = "<p>b</p>" },
+            new HomeBannerVersionDto { Id = 10, HomeBannerId = 1, VersionNumber = 1, Heading = "First v1", Body = "<p>a</p>" },
+        ]);
+
+        var bundle = await _sut.ExportAsync();
+
+        Assert.Equal(["First", "Second"], bundle.HomeBanners.Select(b => b.Heading));
+        Assert.Equal(GuidA, bundle.HomeBanners[0].Id);
+        Assert.Equal([1, 2], bundle.HomeBanners[0].Versions.Select(v => v.VersionNumber)); // oldest first
+    }
+
+    [Fact]
+    public async Task Export_FiltersBanners_BySelection()
+    {
+        _bannerRepo.GetAllAsync().Returns([BannerDto(1, GuidA), BannerDto(2, GuidB)]);
+
+        var bundle = await _sut.ExportAsync(new ContentExportSelection(PageNodeIds: null, ContentBlockIds: null, HomeBannerIds: new HashSet<Guid> { GuidB }));
+
+        Assert.Equal([GuidB], bundle.HomeBanners.Select(b => b.Id));
+    }
+
+    [Fact]
+    public async Task Import_NewBanner_CreatesIt_WithItsVersions()
+    {
+        _bannerRepo.GetByContentIdAsync(GuidA).ReturnsNull();
+        _bannerRepo.AddAsync(Arg.Any<HomeBannerContent>(), GuidA, 3).Returns(BannerDto(7, GuidA));
+        var bundle = new ContentBundle
+        {
+            HomeBanners =
+            [
+                new HomeBannerBundleItem
+                {
+                    Id = GuidA, Heading = "H", Body = "<p>b</p>", IsEnabled = true, SortOrder = 3,
+                    Versions =
+                    [
+                        new HomeBannerVersionBundleItem { VersionNumber = 1, Heading = "H1", Body = "<p>1</p>" },
+                        new HomeBannerVersionBundleItem { VersionNumber = 2, Heading = "H", Body = "<p>b</p>" },
+                    ]
+                }
+            ]
+        };
+
+        var result = await _sut.ImportAsync(bundle, ContentImportMode.Skip);
+
+        Assert.Equal(1, result.HomeBannersCreated);
+        await _bannerRepo.Received(1).AddVersionAsync(7, Arg.Is<HomeBannerContent>(c => c.Heading == "H1"), 1);
+        await _bannerRepo.Received(1).AddVersionAsync(7, Arg.Is<HomeBannerContent>(c => c.Heading == "H"), 2);
+    }
+
+    [Fact]
+    public async Task Import_NewBanner_WithoutVersions_RecordsOne()
+    {
+        _bannerRepo.GetByContentIdAsync(GuidA).ReturnsNull();
+        _bannerRepo.AddAsync(Arg.Any<HomeBannerContent>(), GuidA, 0).Returns(BannerDto(7, GuidA));
+        var bundle = new ContentBundle { HomeBanners = [new HomeBannerBundleItem { Id = GuidA, Heading = "H", Body = "<p>b</p>" }] };
+
+        await _sut.ImportAsync(bundle, ContentImportMode.Skip);
+
+        await _bannerRepo.Received(1).AddVersionAsync(7, Arg.Is<HomeBannerContent>(c => c.Heading == "H"), 1);
+    }
+
+    [Fact]
+    public async Task Import_NewBanner_WithUtcDates_PassesThemAsUnspecified()
+    {
+        // A hand-edited bundle date ending in Z arrives as Kind Utc; Npgsql refuses that for a
+        // `timestamp without time zone` column, so the import must drop the Kind.
+        _bannerRepo.GetByContentIdAsync(GuidA).ReturnsNull();
+        _bannerRepo.AddAsync(Arg.Any<HomeBannerContent>(), GuidA, 0).Returns(BannerDto(7, GuidA));
+        var from = new DateTime(2026, 7, 1, 9, 0, 0, DateTimeKind.Utc);
+        var until = new DateTime(2026, 7, 2, 17, 0, 0, DateTimeKind.Utc);
+        var bundle = new ContentBundle
+        {
+            HomeBanners =
+            [
+                new HomeBannerBundleItem
+                {
+                    Id = GuidA, Heading = "H", Body = "<p>b</p>", ShowFrom = from, ShowUntil = until,
+                    Versions = [new HomeBannerVersionBundleItem { VersionNumber = 1, Heading = "H", Body = "<p>b</p>", ShowFrom = from }]
+                }
+            ]
+        };
+
+        var result = await _sut.ImportAsync(bundle, ContentImportMode.Skip);
+
+        Assert.Equal(1, result.HomeBannersCreated);
+        await _bannerRepo.Received(1).AddAsync(
+            Arg.Is<HomeBannerContent>(c =>
+                c.ShowFrom!.Value.Kind == DateTimeKind.Unspecified && c.ShowFrom.Value == new DateTime(2026, 7, 1, 9, 0, 0)
+                && c.ShowUntil!.Value.Kind == DateTimeKind.Unspecified),
+            GuidA, 0);
+        await _bannerRepo.Received(1).AddVersionAsync(7,
+            Arg.Is<HomeBannerContent>(c => c.ShowFrom!.Value.Kind == DateTimeKind.Unspecified && c.ShowUntil == null), 1);
+    }
+
+    [Fact]
+    public async Task Import_ExistingBanner_Skip_LeavesItAlone()
+    {
+        _bannerRepo.GetByContentIdAsync(GuidA).Returns(BannerDto(7, GuidA));
+        var bundle = new ContentBundle { HomeBanners = [new HomeBannerBundleItem { Id = GuidA, Heading = "Changed", Body = "<p>b</p>" }] };
+
+        var result = await _sut.ImportAsync(bundle, ContentImportMode.Skip);
+
+        Assert.Equal(1, result.HomeBannersSkipped);
+        await _bannerRepo.DidNotReceive().UpdateAsync(Arg.Any<int>(), Arg.Any<HomeBannerContent>());
+    }
+
+    [Fact]
+    public async Task Import_ExistingBanner_Replace_OverwritesAndAddsOneVersion()
+    {
+        _bannerRepo.GetByContentIdAsync(GuidA).Returns(BannerDto(7, GuidA));
+        _bannerRepo.GetMaxVersionNumberAsync(7).Returns(4);
+        var bundle = new ContentBundle { HomeBanners = [new HomeBannerBundleItem { Id = GuidA, Heading = "Changed", Body = "<p>b</p>", SortOrder = 2 }] };
+
+        var result = await _sut.ImportAsync(bundle, ContentImportMode.Replace);
+
+        Assert.Equal(1, result.HomeBannersUpdated);
+        await _bannerRepo.Received(1).UpdateAsync(7, Arg.Is<HomeBannerContent>(c => c.Heading == "Changed"));
+        // Arg.Is takes an expression tree, which cannot hold a tuple literal or tuple ==.
+        await _bannerRepo.Received(1).SetSortOrdersAsync(Arg.Is<IReadOnlyList<(int Id, int SortOrder)>>(o => o.Count == 1 && o[0].Id == 7 && o[0].SortOrder == 2));
+        await _bannerRepo.Received(1).AddVersionAsync(7, Arg.Is<HomeBannerContent>(c => c.Heading == "Changed"), 5);
+    }
+
+    [Fact]
+    public async Task Preview_ReportsBanners_AsNewOrExisting()
+    {
+        _bannerRepo.GetByContentIdAsync(GuidA).Returns(BannerDto(7, GuidA, "Old heading"));
+        _bannerRepo.GetByContentIdAsync(GuidB).ReturnsNull();
+        var bundle = new ContentBundle
+        {
+            HomeBanners =
+            [
+                new HomeBannerBundleItem { Id = GuidA, Heading = "New heading", Body = "b" },
+                new HomeBannerBundleItem { Id = GuidB, Heading = "Brand new", Body = "b" },
+            ]
+        };
+
+        var preview = await _sut.PreviewAsync(bundle);
+
+        Assert.Equal(2, preview.Banners.Count);
+        Assert.True(preview.Banners[0].Exists);
+        Assert.Equal("Overwrites the existing banner (currently headed ‘Old heading’).", preview.Banners[0].ExistingDescription);
+        Assert.False(preview.Banners[1].Exists);
+        Assert.Equal(1, preview.NewCount);
+        Assert.Equal(1, preview.CollisionCount);
+    }
+
+    [Fact]
+    public async Task Catalog_ListsBanners()
+    {
+        _bannerRepo.GetAllAsync().Returns([BannerDto(1, GuidA, "First")]);
+        var catalog = await _sut.GetCatalogAsync();
+        var banner = Assert.Single(catalog.Banners);
+        Assert.Equal(GuidA, banner.Id);
+        Assert.Equal("First", banner.Heading);
+    }
+
+    // "Fail" is a global option on the preview page; a banner collision left at it must abort
+    // the import like a page or block collision, not fall through to an overwrite.
+    [Fact]
+    public async Task Import_ExistingBanner_FailMode_ThrowsBeforeAnyWrite()
+    {
+        _bannerRepo.GetByContentIdAsync(GuidA).Returns(BannerDto(7, GuidA));
+        var bundle = new ContentBundle { HomeBanners = [new HomeBannerBundleItem { Id = GuidA, Heading = "Changed", Body = "<p>b</p>" }] };
+
+        await Assert.ThrowsAsync<ContentImportConflictException>(
+            () => _sut.ImportAsync(bundle, ContentImportMode.Fail));
+
+        await _bannerRepo.DidNotReceive().UpdateAsync(Arg.Any<int>(), Arg.Any<HomeBannerContent>());
     }
 }

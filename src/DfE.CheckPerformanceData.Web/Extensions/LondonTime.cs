@@ -54,24 +54,16 @@ public static class LondonTime
     }
 
     /// <summary>
-    /// Formats an instant as the "Submitted by → When" display, e.g.
-    /// "24 June 2026 at 1:05pm" in London local time. Empty string when null.
-    /// </summary>
-    public static string ToSubmittedAtText(DateTime? instant)
-    {
-        if (instant is not { } d) return string.Empty;
-        var london = ToLondon(d);
-        return $"{london.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} at " +
-               $"{london.ToString("h:mmtt", CultureInfo.InvariantCulture).ToLowerInvariant()}";
-    }
-
-    /// <summary>
-    /// Interprets a wall-clock value an administrator typed for a template publish window as London
-    /// local time. Unlike <see cref="LondonToUtc"/>, this never throws: it returns false for the
-    /// spring-forward gap (a value that does not exist), and for the autumn repeat — where one local
-    /// hour maps to two UTC instants — it deliberately resolves to the <b>first</b> occurrence (BST,
-    /// the earlier instant, the larger UTC offset), rather than depending on whichever the runtime's
-    /// own default disambiguation would otherwise pick.
+    /// Interprets a wall-clock value the user typed as London local time and resolves it to a
+    /// single UTC instant, settling the two clock-change cases explicitly:
+    /// <list type="bullet">
+    /// <item>A time in the hour skipped when the clocks go forward (late March, 1:00am to
+    /// 1:59am) does not exist in the UK, so the method returns <c>false</c> and the caller asks
+    /// the user for a real time rather than guessing which one they meant.</item>
+    /// <item>A time in the hour repeated when the clocks go back (late October, 1:00am to
+    /// 1:59am) resolves to its first occurrence, which is still British Summer Time.</item>
+    /// </list>
+    /// The kind of <paramref name="wallClock"/> is ignored: it is always read as London time.
     /// </summary>
     public static bool TryLondonToUtc(DateTime wallClock, out DateTime utc)
     {
@@ -85,13 +77,26 @@ public static class LondonTime
 
         if (Zone.IsAmbiguousTime(unspecified))
         {
-            var bstOffset = Zone.GetAmbiguousTimeOffsets(unspecified).Max();
-            utc = DateTime.SpecifyKind(unspecified - bstOffset, DateTimeKind.Utc);
+            // The first occurrence is the one with the larger offset from UTC (BST, UTC+1).
+            var firstOccurrenceOffset = Zone.GetAmbiguousTimeOffsets(unspecified).Max();
+            utc = DateTime.SpecifyKind(unspecified - firstOccurrenceOffset, DateTimeKind.Utc);
             return true;
         }
 
         utc = TimeZoneInfo.ConvertTimeToUtc(unspecified, Zone);
         return true;
+    }
+
+    /// <summary>
+    /// Formats an instant as the "Submitted by → When" display, e.g.
+    /// "24 June 2026 at 1:05pm" in London local time. Empty string when null.
+    /// </summary>
+    public static string ToSubmittedAtText(DateTime? instant)
+    {
+        if (instant is not { } d) return string.Empty;
+        var london = ToLondon(d);
+        return $"{london.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} at " +
+               $"{london.ToString("h:mmtt", CultureInfo.InvariantCulture).ToLowerInvariant()}";
     }
 
     /// <summary>Converts to London and formats with the invariant culture.</summary>

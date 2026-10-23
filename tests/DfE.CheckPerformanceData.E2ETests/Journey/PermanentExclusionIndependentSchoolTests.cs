@@ -2,7 +2,7 @@ using DfE.CheckPerformanceData.E2ETests.Fixtures;
 using DfE.CheckPerformanceData.E2ETests.Helpers;
 using Microsoft.Playwright;
 using Microsoft.Playwright.Xunit;
-using xRetry;
+using DfE.CheckPerformanceData.E2ETests.Retrying;
 
 namespace DfE.CheckPerformanceData.E2ETests.Journey;
 
@@ -15,6 +15,7 @@ namespace DfE.CheckPerformanceData.E2ETests.Journey;
 // prove it end to end, which needs a browser session that IS an independent school: the shared
 // fixture impersonates every test as a type "1" school, so this class re-impersonates as type "11"
 // on its own Playwright context.
+[Trait("Category", "FullRegression")]
 [Collection("E2E")]
 public sealed class PermanentExclusionIndependentSchoolTests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
 {
@@ -61,7 +62,7 @@ public sealed class PermanentExclusionIndependentSchoolTests(PlaywrightFixture f
 
     // ── US1: the reason is not offered to an independent school ──────────────
 
-    [RetryFact(3)]
+    [RetryFact]
     public async Task IndependentSchool_ReasonPage_OmitsPermanentExclusion()
     {
         await SeedHelpers.CleanupDevRequestsAsync(Fixture.SeedClient);
@@ -71,7 +72,7 @@ public sealed class PermanentExclusionIndependentSchoolTests(PlaywrightFixture f
             .ToHaveCountAsync(0);
     }
 
-    [RetryFact(3)]
+    [RetryFact]
     public async Task IndependentSchool_ReasonPage_StillOffersNotOnRoll()
     {
         // Proves the independent session really took effect and the page is otherwise intact:
@@ -86,7 +87,7 @@ public sealed class PermanentExclusionIndependentSchoolTests(PlaywrightFixture f
 
     // ── US1: a forged submission is refused, not just hidden (FR-006) ─────────
 
-    [RetryFact(3)]
+    [RetryFact]
     public async Task IndependentSchool_CraftedPermanentExclusion_IsRefused()
     {
         await SeedHelpers.CleanupDevRequestsAsync(Fixture.SeedClient);
@@ -107,7 +108,7 @@ public sealed class PermanentExclusionIndependentSchoolTests(PlaywrightFixture f
 
         var injected = Page.Locator($"input[name='q_reason'][value='{PermanentExclusionReason}']");
         await Expect(injected).ToHaveCountAsync(1);
-        await injected.CheckAsync(new() { Force = true });
+        await injected.CheckAsync();
 
         await Page.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
 
@@ -124,7 +125,7 @@ public sealed class PermanentExclusionIndependentSchoolTests(PlaywrightFixture f
     private async Task NavigateToReasonPageAsync()
     {
         await Page.GotoAsync($"{Fixture.BaseUrl}/WhatToChange/{SeededWindowId}");
-        await Page.GetByLabel("Remove").First.CheckAsync(new() { Force = true });
+        await Page.GetByLabel("Remove").First.CheckAsync();
         await Page.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
         await Page.WaitForURLAsync($"**/Journey/{SeededWindowId}/pupil-search/**");
 

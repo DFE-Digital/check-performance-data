@@ -1,190 +1,164 @@
 using DfE.CheckPerformanceData.Application.AdminRequests;
-using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RequestSubmission;
-using DfE.CheckPerformanceData.Domain.Enums;
 
 namespace DfE.CheckPerformanceData.Application.WindowManagement;
 
 /// <inheritdoc cref="ICloseExerciseService"/>
+/// <remarks>
+/// AB#307773: the exercise and each of its extensions are swept separately, by school. Whether an
+/// extension is open is asked of <see cref="ICheckingExerciseService"/>, the one clock. The
+/// <see cref="TimeProvider"/> here never compares a date; it only stamps
+/// <c>RequestsSentAt</c> once a sweep has covered an extension's schools: the extension's own, or
+/// the exercise's after the extension closed.
+/// </remarks>
 public sealed class CloseExerciseService(
     IAdminRequestsRepository repository,
-    IRequestStateBlobClient requestStateBlobClient,
-    IQuestionFlowService flowService,
-    IQueueService queueService) : ICloseExerciseService
+    IRequestBlobClient requestBlobClient,
+    IQueueService queueService,
+    IWindowRepository windows,
+    ICheckingExerciseService checkingExercises,
+    IExerciseExtensionRepository extensions,
+    TimeProvider timeProvider) : ICloseExerciseService
 {
     public async Task<CloseExercisePreview> PreviewAsync(
-        Guid windowId, CheckingExerciseType exercise, CancellationToken cancellationToken)
-    {
-        var rows = await repository.GetRequestsForExerciseAsync(windowId, exercise, cancellationToken);
+        Guid windowId, Guid exerciseId, CancellationToken cancellationToken) =>
+        await PreviewAsync(windowId, exerciseId,
+            HeldFilter(await RowAsync(windowId, exerciseId, cancellationToken)), cancellationToken);
 
-        // Counted over the rows the sweep would ASK for, not over the rows it would succeed on: a
-        // request whose journey blob has gone missing is still a request the admin is closing, and
-        // reading every blob to refine the number would make a read-only preview as slow as the
-        // close itself.
+    public async Task<CloseExerciseResult> CloseAsync(
+        Guid windowId, Guid exerciseId, CancellationToken cancellationToken)
+    {
+        var row = await RowAsync(windowId, exerciseId, cancellationToken);
+
+        // One reading of the clock decides both sets, before the sweep: an extension is either held
+        // back (open) or covered by this sweep (closed), never both, so one that ends mid-sweep
+        // cannot be stamped for schools the sweep left alone.
+        var open = row is null ? [] : row.Extensions.Where(x => checkingExercises.IsOpen(row, x)).ToList();
+        var covered = row is null
+            ? []
+            : row.Extensions.Where(x => x.RequestsSentAt is null && !open.Contains(x)).ToList();
+
+        var result = await SweepAsync(windowId, exerciseId, HeldFilter(row, open), cancellationToken);
+
+        // Every closed extension was covered by this sweep, so it is stamped sent:
+        // the summary's "Requests sent" tag and the extension's own Send page then read right, and a
+        // later extension sweep sends nothing twice (the rows are TicketQueued). A sweep that threw
+        // never gets here. A no-op for one stamped earlier.
+        foreach (var extension in covered)
+            await extensions.MarkRequestsSentAsync(extension.Id, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+
+        return result;
+    }
+
+    public async Task<CloseExercisePreview> PreviewExtensionAsync(
+        Guid windowId, Guid exerciseId, Guid extensionId, CancellationToken cancellationToken) =>
+        await PreviewAsync(windowId, exerciseId,
+            await ExtensionFilterAsync(windowId, exerciseId, extensionId, cancellationToken), cancellationToken);
+
+    public async Task<CloseExerciseResult> CloseExtensionAsync(
+        Guid windowId, Guid exerciseId, Guid extensionId, CancellationToken cancellationToken)
+    {
+        var result = await SweepAsync(windowId, exerciseId,
+            await ExtensionFilterAsync(windowId, exerciseId, extensionId, cancellationToken), cancellationToken);
+
+        // Records that a sweep has covered this extension's schools (the stamp also tells the
+        // summary and the Send page). The exercise's sweep holds these schools only while the
+        // extension is open, so the stamp does not release them. A sweep that threw never gets
+        // here, so the extension is not recorded as sent until one succeeds. A no-op when an
+        // earlier run stamped it.
+        await extensions.MarkRequestsSentAsync(extensionId, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+        return result;
+    }
+
+    // Schools the exercise's own sweep must leave alone: in an extension still open by its
+    // effective end (an extension closed early keeps its schools until the exercise ends). An
+    // extension that has closed is swept by whichever sweep runs next, the exercise's or its own,
+    // so a hand-over that keeps failing never hides its schools from the manual Send.
+    private SchoolFilter HeldFilter(CheckingExerciseDto? row) =>
+        HeldFilter(row, row?.Extensions.Where(x => checkingExercises.IsOpen(row, x)).ToList() ?? []);
+
+    private static SchoolFilter HeldFilter(CheckingExerciseDto? row, IReadOnlyList<CheckingExerciseExtensionDto> open)
+    {
+        // No row (a missing window or exercise, or a data share) holds no extensions, so the sweep
+        // runs as it did before them. The controllers 404 before getting here.
+        if (row is null) return SchoolFilter.None;
+
+        return SchoolFilter.Exclude(open.SelectMany(x => x.Laestabs));
+    }
+
+    private async Task<SchoolFilter> ExtensionFilterAsync(
+        Guid windowId, Guid exerciseId, Guid extensionId, CancellationToken cancellationToken)
+    {
+        // Unlike the exercise, there is no "everyone" to fall back on: sweeping an unknown
+        // extension under SchoolFilter.None would send every school's requests.
+        var row = await RowAsync(windowId, exerciseId, cancellationToken);
+        var extension = row?.Extensions.SingleOrDefault(x => x.Id == extensionId)
+            ?? throw new InvalidOperationException(
+                $"No extension {extensionId} on exercise {exerciseId} of window {windowId}.");
+        return SchoolFilter.Only(extension.Laestabs);
+    }
+
+    private async Task<CheckingExerciseDto?> RowAsync(
+        Guid windowId, Guid exerciseId, CancellationToken cancellationToken) =>
+        (await windows.GetByIdAsync(windowId, cancellationToken))?.Exercises
+            .SingleOrDefault(e => e.Id == exerciseId && e.ExerciseType is not null);
+
+    private async Task<CloseExercisePreview> PreviewAsync(
+        Guid windowId, Guid exerciseId, SchoolFilter schools, CancellationToken cancellationToken)
+    {
+        var rows = await repository.GetDecidedRequestsForExerciseAsync(windowId, exerciseId, schools, cancellationToken);
+
         return new CloseExercisePreview
         {
             RequestsToClose = rows.Count,
-            DraftsToCancel = await repository.CountDraftsForExerciseAsync(windowId, exercise, cancellationToken)
+            RequestsWaiting = await repository.CountWaitingRequestsForExerciseAsync(windowId, exerciseId, schools, cancellationToken),
+            DraftsToCancel = await repository.CountDraftsForExerciseAsync(windowId, exerciseId, schools, cancellationToken)
         };
     }
 
-    public async Task<CloseExerciseResult> CloseAsync(
-        Guid windowId, CheckingExerciseType exercise, CancellationToken cancellationToken)
+    public Task<CloseExerciseResult> SweepSchoolsAsync(
+        Guid windowId, Guid exerciseId, IReadOnlyCollection<string> laestabs, CancellationToken cancellationToken) =>
+        SweepAsync(windowId, exerciseId, SchoolFilter.Only(laestabs), cancellationToken);
+
+    private async Task<CloseExerciseResult> SweepAsync(
+        Guid windowId, Guid exerciseId, SchoolFilter schools, CancellationToken cancellationToken)
     {
-        var rows = await repository.GetRequestsForExerciseAsync(windowId, exercise, cancellationToken);
+        var rows = await repository.GetDecidedRequestsForExerciseAsync(windowId, exerciseId, schools, cancellationToken);
 
         var enqueued = 0;
         foreach (var row in rows)
         {
-            var journey = await requestStateBlobClient.GetAsync(row.WindowId, row.ReferenceNumber);
-            if (journey?.SelectedWhatToChange is null || journey.CheckingWindow is null || journey.SelectedPupil is null)
-                continue;
+            // The document the school submitted, saved by RequestService at submit (#536). The
+            // service is not live, so every submitted amendment has one: a missing document is a
+            // fault, and the rows not yet sent stay Decided for the next run.
+            var document = await requestBlobClient.GetRequestAsync(row.WindowId, row.ReferenceNumber)
+                ?? throw new InvalidOperationException(
+                    $"No saved request document for Reference={row.ReferenceNumber}; it cannot be sent for processing.");
 
-            // Results enquiries are excluded from this close-window replay: their Zendesk dispatch happens
-            // immediately at submit time (AB#301974), so replaying one here would create a duplicate
-            // ticket AND flip the row to SubmittedCommitted — preventing the worker ever claiming
-            // it. The exclusion is keyed on the checking-exercise map rather than on the journey's
-            // own exercise stamp, so a mis-stamped row cannot produce a malformed ticket either.
-            if (WhatToChangeCheckingExerciseMap.CheckingExerciseFor(
-                    journey.SelectedWhatToChange.Value) == CheckingExerciseType.ResultsEnquiry)
-                continue;
+            // Decided -> TicketQueued and the message, in one transaction. The mark comes first: false
+            // means another run queued it first (and counted it), so no second message is sent. The
+            // ticket maker cannot see the message before the row says TicketQueued, and a failure
+            // leaves the row Decided for the next run.
+            var queued = false;
+            await repository.ExecuteInTransactionAsync(async () =>
+            {
+                queued = await repository.MarkTicketQueuedAsync(row.ChangeRequestId, cancellationToken);
+                if (queued)
+                    await queueService.EnqueueAsync(QueueOptions.ZendeskQueue, document, cancellationToken);
+            }, cancellationToken);
 
-            var config = await flowService.GetConfigAsync(
-                journey.SelectedWhatToChange.Value, journey.CheckingWindow.CheckingWindowType);
-            if (config is null)
-                continue;
-
-            var document = BuildDocument(row, journey, config);
-            await queueService.EnqueueAsync(QueueOptions.ZendeskQueue, document, cancellationToken);
-
-            // Committed once the document is on the queue: SubmittedUnCommitted -> SubmittedCommitted.
-            await repository.SetStatusAsync(row.ChangeRequestId, RequestStatus.SubmittedCommitted, cancellationToken);
-            enqueued++;
+            if (queued)
+                enqueued++;
         }
+
+        // Undecided amendments are left as they are; the next run sends them once decided.
+        var waiting = await repository.CountWaitingRequestsForExerciseAsync(windowId, exerciseId, schools, cancellationToken);
 
         // Drafts for this exercise were never submitted: InProgress / ReadyToSubmit -> NotSubmitted.
         var draftsCancelled = await repository.MarkDraftsNotSubmittedForExerciseAsync(
-            windowId, exercise, cancellationToken);
+            windowId, exerciseId, schools, cancellationToken);
 
-        return new CloseExerciseResult { Enqueued = enqueued, DraftsCancelled = draftsCancelled };
-    }
-
-    // Rebuilds a RequestDocument from the persisted ChangeRequests row + RequestState blob.
-    // Unlike RequestService.ConfirmRequestAsync, the submitter/school come from the stored
-    // row (this runs as an admin, not the original submitter). School.Name is not persisted
-    // anywhere, so it is left blank — acceptable for this throwaway test path.
-    private RequestDocument BuildDocument(ReplayRequestRow row, RequestState journey, QuestionFlowConfig config)
-    {
-        var pupil = journey.SelectedPupil!;
-        var pupilName = $"{pupil.Firstname} {pupil.Surname}".Trim();
-
-        var requestTypeDetail = flowService.ResolveRequestTypeValue(config, journey);
-        var requestTypeCode = string.IsNullOrEmpty(requestTypeDetail)
-            ? journey.SelectedWhatToChange!.Value.ToString()
-            : $"{journey.SelectedWhatToChange!.Value} - {requestTypeDetail}";
-
-        var answers = journey.QuestionHistory
-            .SelectMany(pid =>
-            {
-                var page = config.Pages.FirstOrDefault(p => p.Id == pid);
-                if (page is null || page.Type == PageType.Content || page.Type == PageType.PupilSearch)
-                    return Enumerable.Empty<AnswerRecord>();
-                return page.Questions.Select(q =>
-                {
-                    journey.QuestionAnswers.TryGetValue(q.Id, out var ans);
-                    return BuildAnswerRecord(q, ans, pupilName);
-                });
-            })
-            .ToList();
-
-        return new RequestDocument
-        {
-            ChangeRequestId = row.ChangeRequestId,
-            ReferenceNumber = row.ReferenceNumber,
-            SubmittedAt = DateTime.UtcNow,
-            SubmittedBy = new UserDetails
-            {
-                UserId = row.SubmittedById.ToString(),
-                DisplayName = row.SubmittedByName
-            },
-            CheckingWindowId = row.WindowId,
-            CheckingWindowType = journey.CheckingWindow!.CheckingWindowType.ToString(),
-            RequestTypeCode = requestTypeCode,
-            School = new SchoolDetails
-            {
-                Urn = row.OrganisationUrn.ToString(),
-                Name = string.Empty,
-                Laestab = pupil.Laestab
-            },
-            Pupil = ToPupilDetails(pupil),
-            MatchedPupil = journey.MatchedPupil is { } mp ? ToPupilDetails(mp) : null,
-            Answers = answers
-        };
-    }
-
-    private static PupilDetails ToPupilDetails(CheckYourPupilData.PupilDto p) => new()
-    {
-        Id = p.Id.ToString(),
-        CypmdId = p.Cypmd_Id,
-        Firstname = p.Firstname,
-        Surname = p.Surname,
-        DateOfBirth = p.DateOfBirth,
-        Sex = p.Sex,
-        Age = p.Age,
-        Upn = p.Identifier,
-        Pincl = p.Pincl,
-        MatchRef = p.MatchRef,
-        EntryDate = p.EntryDate
-    };
-
-    private static AnswerRecord BuildAnswerRecord(Question question, QuestionAnswer? answer, string pupilName)
-    {
-        var title = JourneyTemplate.Resolve(question.Title, pupilName);
-
-        if (question.Type == QuestionType.FileUpload)
-        {
-            return new AnswerRecord
-            {
-                QuestionId = question.Id,
-                QuestionTitle = title,
-                Type = "FileUpload",
-                Files = answer?.FileValues?.Select(f => new FileRecord
-                {
-                    OriginalFileName = f.OriginalFileName,
-                    StoredFileName = f.StoredFileName,
-                    PageCount = f.PageCount,
-                    FileSizeBytes = f.FileSizeBytes
-                }).ToList()
-            };
-        }
-
-        var value = question.Type switch
-        {
-            QuestionType.Checkbox => CheckboxAnswerDisplay.Join(question, answer),
-            QuestionType.Radio when answer?.TextValue is { } v =>
-                question.Options?.FirstOrDefault(o => o.Value == v)?.Label ?? v,
-            QuestionType.Date when answer?.DateValue is { } d =>
-                $"{d.Day:D2}/{d.Month:D2}/{d.Year}",
-            _ => answer?.TextValue
-        };
-
-        var rawValue = question.Type switch
-        {
-            QuestionType.Date when answer?.DateValue is { } d =>
-                $"{d.Year:D4}-{d.Month:D2}-{d.Day:D2}",
-            QuestionType.Autocomplete => answer?.CodeValue ?? answer?.TextValue,
-            QuestionType.Checkbox => CheckboxAnswerDisplay.JoinValues(question, answer),
-            _ => answer?.TextValue
-        };
-
-        return new AnswerRecord
-        {
-            QuestionId = question.Id,
-            QuestionTitle = title,
-            Type = question.Type.ToString(),
-            Value = value,
-            RawValue = rawValue
-        };
+        return new CloseExerciseResult { Enqueued = enqueued, Waiting = waiting, DraftsCancelled = draftsCancelled };
     }
 }

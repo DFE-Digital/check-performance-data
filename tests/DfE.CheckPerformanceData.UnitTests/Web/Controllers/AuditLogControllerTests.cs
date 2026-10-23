@@ -61,6 +61,29 @@ public sealed class AuditLogControllerTests
         ExerciseType = exerciseType
     };
 
+    // AB#302158: the service handed an exercise's requests over by itself. No user on the row.
+    private static AuditLogRow SentAutomatically(int? sent = 3, int? cancelled = 2) => new(
+        6, At, null, null, "WindowAdmin", WindowId.ToString(), "RequestsSentAutomatically", WindowId, "KS4 June 2026", [], AuditOutcome.Success)
+    {
+        ExerciseType = "PupilData",
+        RequestsSent = sent,
+        DraftsCancelled = cancelled
+    };
+
+    // AB#307773: an admin changed an extension (extra time for named schools).
+    private static AuditLogRow Extension(string action) => new(
+        7, At, "sub-1", "Ops One", "WindowAdmin", WindowId.ToString(), action, WindowId, "KS4 June 2026", [], AuditOutcome.Success)
+    {
+        ExerciseType = "PupilData",
+        ExtensionId = Guid.NewGuid(),
+        EndDate = new DateTime(2026, 11, 12, 17, 0, 0),
+        SchoolCount = 3,
+        SchoolsAdded = ["9334290", "9334291"],
+        SchoolsRemoved = ["9334292"],
+        RequestsSent = 4,
+        DraftsCancelled = 1
+    };
+
     private static async Task<AuditLogViewModel> ModelOf(AuditLogController controller, string? activity = null, Guid? windowId = null, string? status = null, int page = 1)
     {
         var view = Assert.IsType<ViewResult>(await controller.Index(activity, windowId, status, page, CancellationToken.None));
@@ -204,6 +227,36 @@ public sealed class AuditLogControllerTests
     }
 
     [Fact]
+    public async Task An_automatic_hand_over_row_is_the_systems_and_says_what_was_sent_and_cancelled()
+    {
+        var row = Assert.Single((await ModelOf(Build(SentAutomatically()))).Rows);
+
+        Assert.Equal("System", row.UserLabel);
+        Assert.Equal("Window admin", row.ActivityLabel);
+        Assert.Equal("govuk-tag--orange", row.ActivityTagClass);
+        Assert.Null(row.ActivityDetail);                    // the detail sits under the window, as for an early closure
+        Assert.Equal("KS4 June 2026", row.WindowTitle);
+        Assert.Equal(
+            "Pupil data checking requests sent for processing automatically: 3 requests sent, 2 drafts cancelled",
+            row.WindowDetail);
+        Assert.Equal("Success", row.OutcomeLabel);
+        Assert.Equal("govuk-tag--green", row.OutcomeTagClass);
+    }
+
+    [Fact]
+    public async Task An_automatic_hand_over_row_counts_one_in_the_singular_and_survives_an_unreadable_payload()
+    {
+        var one = Assert.Single((await ModelOf(Build(SentAutomatically(sent: 1, cancelled: 1)))).Rows);
+        Assert.Equal(
+            "Pupil data checking requests sent for processing automatically: 1 request sent, 1 draft cancelled",
+            one.WindowDetail);
+
+        var unreadable = SentAutomatically(sent: null, cancelled: null) with { ExerciseType = null };
+        var row = Assert.Single((await ModelOf(Build(unreadable))).Rows);
+        Assert.Equal("Exercise requests sent for processing automatically", row.WindowDetail);
+    }
+
+    [Fact]
     public async Task Options_are_labelled_and_windows_read_as_the_egress_pages_label_them()
     {
         var model = await ModelOf(Build());
@@ -237,5 +290,33 @@ public sealed class AuditLogControllerTests
             Arg.Any<CancellationToken>());
         Assert.StartsWith("audit-log-", result.FileName);
         Assert.EndsWith(".csv", result.FileName);
+    }
+
+    [Theory]
+    [InlineData("ExtensionAdded", "Pupil data checking extension added for 3 schools, ending 12/11/2026 17:00")]
+    [InlineData("ExtensionEdited", "Pupil data checking extension edited: 2 schools added, 1 school removed, ending 12/11/2026 17:00")]
+    [InlineData("ExtensionClosedEarly", "Pupil data checking extension closed early, before its end")]
+    [InlineData("ExtensionRequestsSent", "Pupil data checking extension requests sent for processing: 4 requests sent, 1 draft cancelled")]
+    public async Task An_extension_row_says_what_the_admin_did_under_the_window_and_is_a_success(string action, string detail)
+    {
+        var row = Assert.Single((await ModelOf(Build(Extension(action)))).Rows);
+
+        Assert.Equal("Ops One", row.UserLabel);
+        Assert.Equal("Window admin", row.ActivityLabel);
+        Assert.Null(row.ActivityDetail);                    // the detail sits under the window, as for an early closure
+        Assert.Equal("KS4 June 2026", row.WindowTitle);
+        Assert.Equal(detail, row.WindowDetail);
+        Assert.Equal("Success", row.OutcomeLabel);
+        Assert.Equal(action, row.Action);
+    }
+
+    [Fact]
+    public async Task An_automatic_hand_over_of_an_extension_says_so()
+    {
+        var row = Assert.Single((await ModelOf(Build(SentAutomatically() with { ExtensionId = Guid.NewGuid() }))).Rows);
+
+        Assert.Equal(
+            "(extension) Pupil data checking requests sent for processing automatically: 3 requests sent, 2 drafts cancelled",
+            row.WindowDetail);
     }
 }

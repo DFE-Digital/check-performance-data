@@ -18,7 +18,7 @@ public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixtu
     private async Task SignInAsAdminOnThePageAsync()
     {
         await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
-        var cookie = TestHttpClients.ImpersonationCookieHeader;
+        var cookie = _fixture.SeedClient.ImpersonationCookieHeader;
         if (!string.IsNullOrEmpty(cookie))
         {
             var parts = cookie.Split('=', 2);

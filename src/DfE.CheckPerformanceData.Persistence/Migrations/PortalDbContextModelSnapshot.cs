@@ -18,7 +18,7 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.9")
+                .HasAnnotation("ProductVersion", "10.0.12")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -567,6 +567,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<Guid?>("CheckingExerciseId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("CheckingExerciseReleaseId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("CrmId")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -595,6 +598,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<string>("OutcomeKey")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ProcessingStatus")
+                        .HasColumnType("text");
 
                     b.Property<string>("PupilFirstname")
                         .HasMaxLength(100)
@@ -658,9 +664,6 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<string>("WithdrawnByEmail")
                         .HasColumnType("text");
 
-                    b.Property<string>("WorkerStatus")
-                        .HasColumnType("text");
-
                     b.HasKey("Id");
 
                     b.HasIndex("CheckingExerciseId");
@@ -689,26 +692,223 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<Guid>("CheckingWindowId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("CurrentReleaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("DisplayOnly")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTime>("EndDate")
                         .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("ExerciseType")
-                        .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
-                    b.Property<int>("SortOrder")
-                        .HasColumnType("integer");
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Layout")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Table");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("ReplacesCheckingExerciseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("ShowLateResultsWarning")
+                        .HasColumnType("boolean");
 
                     b.Property<DateTime>("StartDate")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("TabName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("TabOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("UsesExerciseStorage")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("VisibleFrom")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("VisibleUntil")
+                        .HasColumnType("timestamp without time zone");
+
                     b.HasKey("Id");
 
+                    b.HasIndex("ReplacesCheckingExerciseId");
+
                     b.HasIndex("CheckingWindowId", "ExerciseType")
+                        .IsUnique()
+                        .HasFilter("\"UsesExerciseStorage\" = false");
+
+                    b.ToTable("CheckingExercises", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CheckingExercises_TypeOrDisplayOnly", "\"ExerciseType\" IS NOT NULL OR (\"DisplayOnly\" AND \"UsesExerciseStorage\")");
+                        });
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtension", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<Guid>("CheckingExerciseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime>("EndDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("RequestsSentAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("Version")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckingExerciseId");
+
+                    b.ToTable("CheckingExerciseExtensions", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtensionSchool", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<Guid>("CheckingExerciseExtensionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CheckingExerciseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Laestab")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckingExerciseExtensionId");
+
+                    b.HasIndex("CheckingExerciseId", "Laestab")
                         .IsUnique();
 
-                    b.ToTable("CheckingExercises", (string)null);
+                    b.ToTable("CheckingExerciseExtensionSchools", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseRelease", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CheckingExerciseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("FilesWritten")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("PublishedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("PublishedBy")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckingExerciseId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("CheckingExerciseReleases", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseReleaseFile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CheckingExerciseReleaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DatasetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DatasetName")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<bool>("FeedsJourney")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool?>("Included")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("IngressFile")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("IngressFileChecksum")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("SchemaFile")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("SchemaFileChecksum")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceFile")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckingExerciseReleaseId");
+
+                    b.ToTable("CheckingExerciseReleaseFiles", (string)null);
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", b =>
@@ -786,6 +986,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<Guid>("CheckingWindowId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("FeedsJourney")
+                        .HasColumnType("boolean");
+
                     b.Property<bool?>("Included")
                         .HasColumnType("boolean");
 
@@ -808,6 +1011,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
+
+                    b.Property<bool>("Retired")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("SchemaFile")
                         .IsRequired()
@@ -1563,6 +1769,108 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_email_template_versions_window", "publish_to_utc IS NULL OR (publish_from_utc IS NOT NULL AND publish_to_utc >= publish_from_utc)");
                         });
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.HomeBanner", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ContentId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Heading")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("ShowFrom")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("ShowUntil")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContentId")
+                        .IsUnique();
+
+                    b.HasIndex("SortOrder");
+
+                    b.ToTable("HomeBanners");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.HomeBannerVersion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Heading")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("HomeBannerId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("ShowFrom")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("ShowUntil")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HomeBannerId", "VersionNumber")
+                        .IsUnique();
+
+                    b.ToTable("HomeBannerVersions");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.ListSubscription", b =>
@@ -2632,6 +2940,11 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", null)
+                        .WithMany()
+                        .HasForeignKey("ReplacesCheckingExerciseId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.OwnsOne("DfE.CheckPerformanceData.Persistence.Entities.ExerciseValidated", "Validated", b1 =>
                         {
                             b1.Property<Guid>("CheckingExerciseId")
@@ -2660,6 +2973,42 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         });
 
                     b.Navigation("Validated");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtension", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", null)
+                        .WithMany("Extensions")
+                        .HasForeignKey("CheckingExerciseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtensionSchool", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtension", null)
+                        .WithMany("Schools")
+                        .HasForeignKey("CheckingExerciseExtensionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseRelease", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", null)
+                        .WithMany("Releases")
+                        .HasForeignKey("CheckingExerciseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseReleaseFile", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseRelease", null)
+                        .WithMany("Files")
+                        .HasForeignKey("CheckingExerciseReleaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindowDataset", b =>
@@ -2728,6 +3077,17 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasConstraintName("fk_email_template_versions_email_templates");
 
                     b.Navigation("EmailTemplate");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.HomeBannerVersion", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.HomeBanner", "HomeBanner")
+                        .WithMany("Versions")
+                        .HasForeignKey("HomeBannerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("HomeBanner");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.ListSubscription", b =>
@@ -2825,6 +3185,20 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", b =>
                 {
                     b.Navigation("Datasets");
+
+                    b.Navigation("Extensions");
+
+                    b.Navigation("Releases");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtension", b =>
+                {
+                    b.Navigation("Schools");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseRelease", b =>
+                {
+                    b.Navigation("Files");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", b =>
@@ -2843,6 +3217,11 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplate", b =>
+                {
+                    b.Navigation("Versions");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.HomeBanner", b =>
                 {
                     b.Navigation("Versions");
                 });

@@ -1,5 +1,3 @@
-using DfE.CheckPerformanceData.Domain.Enums;
-
 namespace DfE.CheckPerformanceData.Application.WindowManagement;
 
 /// <inheritdoc cref="IExerciseEarlyClosureService"/>
@@ -9,11 +7,11 @@ namespace DfE.CheckPerformanceData.Application.WindowManagement;
 /// dates with now. Both read the same <see cref="TimeProvider"/> the same way
 /// (<c>GetLocalNow</c>), so the stamp and the comparison can never disagree.
 ///
-/// "Local" is the server's zone. The containers set no time zone, so today that is UTC, not UK
-/// time: during British Summer Time the stamp reads an hour behind a UK clock, exactly as every
-/// exercise opens and closes an hour late. That is one defect with one fix (the clock), and it
-/// must not be patched here alone — a UK-time stamp compared against a UTC clock would leave the
-/// exercise open for another hour.
+/// "Local" is UK time in every environment: the registered <see cref="TimeProvider"/> is
+/// <see cref="DfE.CheckPerformanceData.Application.Common.UkTimeProvider"/> (#535), whatever
+/// zone the container runs in. Do not convert here. The stamp and the comparison must stay on
+/// the one clock — a UK-time stamp compared against another clock would leave the exercise open,
+/// or reopen it.
 /// </remarks>
 public sealed class ExerciseEarlyClosureService(
     IWindowRepository windows,
@@ -21,16 +19,17 @@ public sealed class ExerciseEarlyClosureService(
     TimeProvider timeProvider) : IExerciseEarlyClosureService
 {
     public async Task<EarlyClosureResult> CloseEarlyAsync(
-        Guid windowId, CheckingExerciseType exercise, EarlyClosureActor actor, CancellationToken cancellationToken)
+        Guid windowId, Guid exerciseId, EarlyClosureActor actor, CancellationToken cancellationToken)
     {
         CheckingWindowDto? window = await windows.GetByIdAsync(windowId, cancellationToken);
-        CheckingExerciseDto? row = window?.FindExercise(exercise);
-        if (window is null || row is null)
+        CheckingExerciseDto? row = window?.Exercises.SingleOrDefault(e => e.Id == exerciseId);
+        // A data share has no kind: no journey to shut and no requests to hand over.
+        if (row?.ExerciseType is not { } exercise)
         {
             return EarlyClosureResult.NotFound;
         }
 
-        if (!checkingExercises.IsOpen(window.Exercises, exercise))
+        if (!checkingExercises.IsOpen(row))
         {
             return EarlyClosureResult.NotOpen;
         }
@@ -40,6 +39,7 @@ public sealed class ExerciseEarlyClosureService(
         bool written = await windows.CloseExerciseEarlyAsync(new ExerciseEarlyClosure
         {
             WindowId = windowId,
+            ExerciseId = exerciseId,
             Exercise = exercise,
             ScheduledEnd = row.EndDate,
             // One second before the close, not the close itself: an exercise's last instant is

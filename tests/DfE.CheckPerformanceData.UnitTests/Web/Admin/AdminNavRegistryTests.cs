@@ -17,16 +17,19 @@ public sealed class AdminNavRegistryTests
 		using var provider = services.BuildServiceProvider();
 		var entries = provider.GetServices<IAdminNavEntry>().ToList();
 
-		// 38: the Amendment requests group and its single Uncommitted requests tile were retired
+		// 42: the Amendment requests group and its single Uncommitted requests tile were retired
 		// (the requests page is per window now, reached from the windows table) and the Storage
 		// administration group went when the blob browser moved under Danger zone; the Danger
 		// zone group and that browser are registered unconditionally, Reset seed data is not
 		// (includeResetSeedData defaults to false) — plus the Data egress group and its
 		// Start a new egress tile (AB#294553) and its Egress runs tile (AB#294590) — plus the
-		// Audit log root tile (AB#294592); plus the Notifications group, its Email templates tile,
-		// its Mailing lists tile, its Subscribers tile, its Email rules tile, its Statistics tile,
-		// its Send history tile and its Email settings tile; plus the Site CSS and JavaScript tile.
-		Assert.Equal(43, entries.Count);
+		// Audit log root tile (AB#294592), the Site assets tile (#429) and the Home page banners CMS
+		// tile (#566); plus the Notifications group, its Email templates tile, its Mailing lists
+		// tile, its Subscribers tile, its Email rules tile, its Statistics tile, its Send history
+		// tile and its Email settings tile. The Create new window tile went: a new window starts
+		// from the button on Manage windows. That left Manage windows alone in Window
+		// administration, so the group went as well.
+		Assert.Equal(42, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -69,15 +72,14 @@ public sealed class AdminNavRegistryTests
 		// Retired together: the requests page is per window and reached from the windows table.
 		Assert.DoesNotContain("Amendment requests", titles);
 		Assert.DoesNotContain("Uncommitted requests", titles);
-		// Window administration must be in the nav — its tiles were always registered, but the
-		// group only reaches a sidebar once DefaultAdminAccessSeeder grants their sections.
-		Assert.Contains("Window administration", titles);
-		Assert.Contains("Create new window", titles);
+		// Manage windows is a top-level link. The Window administration group is gone, because
+		// it held that one tile only.
+		Assert.DoesNotContain("Window administration", titles);
 		Assert.Contains("Manage windows", titles);
 		Assert.Contains("View logs", titles);
-		Assert.Contains("Window administration", titles);
-		Assert.Contains("Create new window", titles);
-		Assert.Contains("Manage windows", titles);
+		// A new window is started from the button on Manage windows, not from the nav. The
+		// new-window section key still gates the create steps.
+		Assert.DoesNotContain("Create new window", titles);
 		Assert.Contains("Notifications", titles);
 		Assert.Contains("Email templates", titles);
 		Assert.Contains("Mailing lists", titles);
@@ -233,8 +235,8 @@ public sealed class AdminNavRegistryTests
 
 		// CMS admin loses the messages-inbox tile (moved to the Messages group) AND the
 		// seed-sample-pages tile (moved to the new Test data sub-group under System admin),
-		// leaving five children.
-		Assert.Equal(new[] { 10, 20, 30, 40, 60 }, cmsOrders);
+		// leaving five children; the Home page banners tile (#566) adds 25, giving six.
+		Assert.Equal(new[] { 10, 20, 25, 30, 40, 60 }, cmsOrders);
 		// System administration now has six direct children: the Rules Engine sub-group (10),
 		// System settings (20), Application logs (25), Site CSS and JavaScript (27),
 		// Role settings (30), Test data (40).

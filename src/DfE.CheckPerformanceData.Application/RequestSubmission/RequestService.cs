@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.LandingPage;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Queue;
+using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Domain.Enums;
 using Microsoft.Extensions.Logging;
@@ -13,13 +14,15 @@ namespace DfE.CheckPerformanceData.Application.RequestSubmission;
 public sealed class RequestService(
     IQuestionFlowService flowService,
     IRequestStateBlobClient requestStateBlobClient,
+    IRequestBlobClient requestBlobClient,
     IRequestRepository requestRepository,
     ICurrentUserService currentUserService,
     ILogger<RequestService> logger,
     IQueueService queueService,
     IRequestNotificationService requestNotificationService,
     ICheckYourPupilDataService checkYourPupilDataService,
-    ICheckingExerciseService checkingExerciseService) : IRequestService
+    ICheckingExerciseService checkingExerciseService,
+    ICheckingExerciseStorageResolver? storageResolver = null) : IRequestService
 {
     private long OrganisationUrnLong => long.Parse(currentUserService.OrganisationUrn);
 
@@ -29,11 +32,31 @@ public sealed class RequestService(
 
     // The exercise a journey belongs to is derived from its change type, never stored on the
     // session - a stored copy can disagree with the journey's own SelectedWhatToChange. The row is
-    // where it becomes durable, so this is the one place a journey's exercise id is resolved.
-    private Guid? ExerciseIdFor(RequestState journey) =>
-        checkingExerciseService.IdFor(
-            journey.CheckingWindow!.Exercises,
+    // where it becomes durable, so this is the one place a journey's exercise and release are resolved.
+    private Task<(Guid? ExerciseId, Guid? ReleaseId)> StorageForAsync(Guid windowId, RequestState journey) =>
+        StorageForAsync(windowId, journey.CheckingWindow!.Exercises,
             WhatToChangeCheckingExerciseMap.CheckingExerciseFor(journey.SelectedWhatToChange!.Value));
+
+    // One resolve gives both ids, so the row's exercise and release can never name different rows.
+    // The exercise id is the one the journey's data readers resolve; IdFor is
+    // the fallback for a caller with no resolver, and for a draft whose exercise the resolver no
+    // longer finds. The release is read at write time, not from the session: a draft can be
+    // resumed weeks later, after a new release, and a reviewer needs the data the school saw.
+    private async Task<(Guid? ExerciseId, Guid? ReleaseId)> StorageForAsync(
+        Guid windowId, IReadOnlyList<CheckingExerciseDto> exercises, CheckingExerciseType exercise)
+    {
+        var resolved = storageResolver is null ? null : await storageResolver.ResolveAsync(windowId, exercise);
+        return (resolved?.Id ?? checkingExerciseService.IdFor(exercises, exercise), resolved?.CurrentReleaseId);
+    }
+
+    // The deadline an email quotes (#320: the exercise's end, not the outer window's). AB#307773:
+    // the signed-in school's end (EndDateFor, by its LAESTAB), which its extension may make later.
+    // The outer window's end is the exercises' own latest end and never includes an extension's
+    // (extension ends never reach the stored window end), so it is only the fallback for a
+    // kind the window has no row for.
+    private DateTime DeadlineFor(
+        IReadOnlyList<CheckingExerciseDto> exercises, DateTime outerEnd, CheckingExerciseType exercise) =>
+        checkingExerciseService.EndDateFor(exercises, exercise, currentUserService.OrganisationLaestab) ?? outerEnd;
 
     private string ExtractCurrentReasonType(RequestState journey, QuestionFlowConfig? config)
     {
@@ -94,26 +117,23 @@ public sealed class RequestService(
 
         // Upsert first: the document carries the ChangeRequest row's Id so the
         // rules engine worker can write its decision back to that row.
+        var (exerciseId, releaseId) = await StorageForAsync(windowId, journey);
         var changeRequestId = await requestRepository.UpsertAsync(
-            BuildChangeRequestData(windowId, journey, RequestStatus.SubmittedUnCommitted, config));
+            BuildChangeRequestData(windowId, journey, RequestStatus.Submitted, config, exerciseId, releaseId));
 
-        // PARKED AB#297310: an Add-pupil request has no rules-engine outcomes (ticket B2) — its
-        // downstream is the LDS egress (LDS_CYPMD_Data specification v2.4), a separate story. So
-        // no enqueue: the ChangeRequests row + the journey blob saved below are the record that
-        // egress will read. When the egress story lands, its dispatch goes THERE, not here — and
-        // the matching exclusion in AdminRequestsService.ProcessCloseWindowEvent comes out with it.
-        if (journey.SelectedWhatToChange != WhatToChange.Add)
-        {
-            var document = BuildRequestDocument(context, config, changeRequestId);
+        // Every amendment, Add included, goes to the Rules Engine (#536). The document is saved
+        // first: the close sweep sends this saved copy to Zendesk once the exercise closes, so it
+        // must exist before the Rules Engine can mark the row Decided.
+        var document = BuildRequestDocument(context, config, changeRequestId);
+        await requestBlobClient.SaveRequestAsync(windowId, document);
 
-            // Enqueue onto the Postgres rules-engine queue; the worker's RulesConsumer
-            // picks it up, evaluates it and writes the decision back to the row.
-            await queueService.EnqueueAsync(QueueOptions.RulesEngineQueue, document);
-        }
+        // Enqueue onto the Postgres rules-engine queue; the worker's RulesConsumer
+        // picks it up, evaluates it and writes the decision back to the row.
+        await queueService.EnqueueAsync(QueueOptions.RulesEngineQueue, document);
 
         // Persist the stamped journey so the read-only submitted-request view can
         // rebuild its summary (and "Submitted by" section) from the journey alone —
-        // the enqueued RequestDocument is bound for the queue and not retained.
+        // the saved RequestDocument is for the close sweep, not for this view.
         await requestStateBlobClient.SaveAsync(windowId, journey.ReferenceNumber ?? string.Empty, journey);
     }
 
@@ -146,10 +166,18 @@ public sealed class RequestService(
                 $"No results-enquiry description for {journey.SelectedWhatToChange}.")
         };
 
+        var config = await flowService.GetConfigAsync(
+            journey.SelectedWhatToChange.Value, journey.CheckingWindow.CheckingWindowType);
+        if (config is null)
+            throw new InvalidOperationException(
+                $"No question flow config found for {journey.SelectedWhatToChange}/{journey.CheckingWindow.CheckingWindowType}.");
+
+        var (exerciseId, releaseId) = await StorageForAsync(windowId, journey);
         var changeRequestId = await requestRepository.UpsertAsync(new ChangeRequestData
         {
             WindowId = windowId,
-            CheckingExerciseId = ExerciseIdFor(journey),
+            CheckingExerciseId = exerciseId,
+            CheckingExerciseReleaseId = releaseId,
             ReferenceNumber = journey.ReferenceNumber,
             OrganisationUrn = OrganisationUrnLong,
             PupilId = journey.SelectedPupil.Id,
@@ -163,11 +191,16 @@ public sealed class RequestService(
             SubmittedById = Guid.Parse(currentUserService.UserId),
             SubmittedByName = currentUserService.DisplayName,
             SubmittedByEmail = currentUserService.Email,
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             RequestType = RequestType.ResultsEnquiry,
             RequestTypeDescription = requestTypeDescription,
             AmendmentType = journey.SelectedWhatToChange.Value,
-            OrganisationLaestab = OrganisationLaestabOrNull
+            OrganisationLaestab = OrganisationLaestabOrNull,
+            // Queued for its ticket in this same write (#536): an enquiry never passes the Rules
+            // Engine, and the worker claims only TicketQueued rows. Scrutiny is the decision
+            // ZendeskConsumer.DeriveDecision always gave an enquiry.
+            ProcessingStatus = ProcessingStatus.TicketQueued,
+            Outcome = DecisionStatus.Scrutiny
         });
 
         // The journey JSON is the enquiry's full record — it carries the selected result and every
@@ -177,14 +210,8 @@ public sealed class RequestService(
         // Zendesk dispatch happens HERE at submit time (AB#301974), and nowhere else: the enquiry is
         // built into the same RequestDocument the ticket consumer reads and enqueued exactly once
         // onto the Zendesk queue, so a ticket opens as soon as the enquiry is accepted rather than
-        // when the window closes. The Close-window sweep stays excluded for enquiries (permanent
-        // double-dispatch guard) — this method is the single enqueue site.
-        var config = await flowService.GetConfigAsync(
-            journey.SelectedWhatToChange.Value, journey.CheckingWindow.CheckingWindowType);
-        if (config is null)
-            throw new InvalidOperationException(
-                $"No question flow config found for {journey.SelectedWhatToChange}/{journey.CheckingWindow.CheckingWindowType}.");
-
+        // when the window closes. The close sweep sends only Decided rows, so it never sends an
+        // enquiry again — this method is the single enqueue site.
         var document = BuildEnquiryDocument(windowId, journey, config, changeRequestId, requestTypeDescription);
         await queueService.EnqueueAsync(QueueOptions.ZendeskQueue, document, ct);
 
@@ -194,9 +221,12 @@ public sealed class RequestService(
     public async Task ConfirmRequestAsync(Guid windowId, RequestState journey)
     {
         await SubmitRequestAsync(windowId, journey);
+        var window = journey.CheckingWindow!;
+        var deadline = DeadlineFor(window.Exercises, window.EndDate,
+            WhatToChangeCheckingExerciseMap.CheckingExerciseFor(journey.SelectedWhatToChange!.Value));
         await requestNotificationService.NotifySubmissionConfirmedAsync(
-            windowId, journey.CheckingWindow!.EndDate, journey.ReferenceNumber ?? string.Empty,
-            EmailSubstitutions.From(journey.CheckingWindow));
+            windowId, deadline, journey.ReferenceNumber ?? string.Empty,
+            EmailSubstitutions.From(window));
     }
 
     public async Task ConfirmDataCorrectAsync(
@@ -208,11 +238,12 @@ public sealed class RequestService(
         // write site with no window already in hand, and it runs once per school per window.
         var window = await checkYourPupilDataService.GetCheckingWindowAsync(windowId);
 
+        var (exerciseId, releaseId) = await StorageForAsync(windowId, window.Exercises, CheckingExerciseType.PupilData);
         await requestRepository.UpsertAsync(new ChangeRequestData
         {
             WindowId = windowId,
-            CheckingExerciseId =
-                checkingExerciseService.IdFor(window.Exercises, CheckingExerciseType.PupilData),
+            CheckingExerciseId = exerciseId,
+            CheckingExerciseReleaseId = releaseId,
             ReferenceNumber = referenceNumber,
             OrganisationUrn = OrganisationUrnLong,
             // Stored as UTC and converted to London time at display. The column is
@@ -222,7 +253,7 @@ public sealed class RequestService(
             SubmittedById = Guid.Parse(currentUserService.UserId),
             SubmittedByName = currentUserService.DisplayName,
             SubmittedByEmail = currentUserService.Email,
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             RequestType = RequestType.ConfirmCorrect,
             RequestTypeDescription = "Confirm Pupil Data Declaration",
             OrganisationLaestab = OrganisationLaestabOrNull
@@ -240,7 +271,8 @@ public sealed class RequestService(
 
         await requestStateBlobClient.SaveAsync(windowId, journey.ReferenceNumber, journey);
         var draftConfig = await flowService.GetConfigAsync(journey.SelectedWhatToChange.Value, journey.CheckingWindow.CheckingWindowType);
-        await requestRepository.UpsertAsync(BuildChangeRequestData(windowId, journey, status, draftConfig));
+        var (exerciseId, releaseId) = await StorageForAsync(windowId, journey);
+        await requestRepository.UpsertAsync(BuildChangeRequestData(windowId, journey, status, draftConfig, exerciseId, releaseId));
     }
 
     public async Task<RequestState?> ResumeDraftAsync(Guid windowId, string referenceNumber)
@@ -274,7 +306,10 @@ public sealed class RequestService(
         await requestRepository.WithdrawAsync(windowId, urn, referenceNumber, currentUserService.Email, DateTime.UtcNow);
 
         var window = await checkYourPupilDataService.GetCheckingWindowAsync(windowId);
-        var deadline = window.EndDate;
+        // An amendment and a data-correct declaration are both pupil-data actions; only a results
+        // enquiry belongs to the other exercise (it sends no withdrawal email today).
+        var deadline = DeadlineFor(window.Exercises, window.EndDate,
+            row?.RequestType == RequestType.ResultsEnquiry ? CheckingExerciseType.ResultsEnquiry : CheckingExerciseType.PupilData);
 
         if (row?.RequestType == RequestType.Amendment)
         {
@@ -313,11 +348,13 @@ public sealed class RequestService(
         return string.IsNullOrEmpty(detail) ? prefix : $"{prefix} - {detail}";
     }
 
-    private ChangeRequestData BuildChangeRequestData(Guid windowId, RequestState journey, RequestStatus status, QuestionFlowConfig? config) =>
+    private ChangeRequestData BuildChangeRequestData(Guid windowId, RequestState journey, RequestStatus status,
+        QuestionFlowConfig? config, Guid? exerciseId, Guid? releaseId) =>
         new()
         {
             WindowId = windowId,
-            CheckingExerciseId = ExerciseIdFor(journey),
+            CheckingExerciseId = exerciseId,
+            CheckingExerciseReleaseId = releaseId,
             ReferenceNumber = journey.ReferenceNumber!,
             OrganisationUrn = OrganisationUrnLong,
             PupilId = journey.SelectedPupil!.Id,
@@ -438,12 +475,17 @@ public sealed class RequestService(
         if (journey.SelectedWhatToChange == WhatToChange.MissingQualification)
         {
             var qualification = journey.SelectedQualification!;
+            // Issue #577: the syllabus-code dropdown is hidden when the qualification exposes no
+            // syllabus codes, so the segment is omitted rather than indexing an empty list.
+            var syllabusSegment = qualification.SyllabusCodes.Count > 0
+                ? $", syllabus {qualification.SyllabusCodes[0].Code}"
+                : string.Empty;
             return new AnswerRecord
             {
                 QuestionId = "challenged-qualification",
                 QuestionTitle = "Challenged qualification",
                 Type = "ResultsEnquiry",
-                Value = $"{qualification.QualificationTitle} ({qualification.AwardingOrganisation}) — QAN {qualification.Qan}, syllabus {qualification.SyllabusCodes[0].Code}"
+                Value = $"{qualification.QualificationTitle} ({qualification.AwardingOrganisation}) — QAN {qualification.Qan}{syllabusSegment}"
             };
         }
 

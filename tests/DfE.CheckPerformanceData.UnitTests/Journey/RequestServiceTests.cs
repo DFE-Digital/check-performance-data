@@ -50,7 +50,7 @@ public class RequestServiceTests
             EndDate = DateTime.UtcNow.AddDays(20)
         });
 
-        _sut = new RequestService(_flowService, _requestStateBlobClient, _requestRepository, _currentUser, _logger, _queueService, _requestNotificationService, _checkYourPupilDataService,
+        _sut = new RequestService(_flowService, _requestStateBlobClient, Substitute.For<IRequestBlobClient>(), _requestRepository, _currentUser, _logger, _queueService, _requestNotificationService, _checkYourPupilDataService,
             new CheckingExerciseService(TimeProvider.System));
     }
 
@@ -758,7 +758,7 @@ public class RequestServiceTests
     public async Task DeleteAsync_WhenSubmitted_WithdrawsWithoutHardDelete()
     {
         _requestRepository.GetAmendmentRequestAsync(WindowId, 100000L, "REF001")
-            .Returns(AmendmentRow(RequestStatus.SubmittedUnCommitted, "Jane", "Smith"));
+            .Returns(AmendmentRow(RequestStatus.Submitted, "Jane", "Smith"));
         _checkYourPupilDataService.GetCheckingWindowAsync(WindowId)
             .Returns(new CheckingWindowDto { Id = WindowId, Title = "KS4 June", KeyStage = KeyStages.KS4, CheckingWindowType = CheckingWindowType.KS4June, StartDate = DateTime.UtcNow, EndDate = new(2026, 6, 26, 17, 0, 0) });
 
@@ -776,7 +776,7 @@ public class RequestServiceTests
         _currentUser.Email.Returns("withdrew@education.gov.uk");
         var before = DateTime.UtcNow;
         _requestRepository.GetAmendmentRequestAsync(WindowId, 100000L, "REF001")
-            .Returns(AmendmentRow(RequestStatus.SubmittedUnCommitted, "Jane", "Smith"));
+            .Returns(AmendmentRow(RequestStatus.Submitted, "Jane", "Smith"));
         _checkYourPupilDataService.GetCheckingWindowAsync(WindowId)
             .Returns(new CheckingWindowDto { Id = WindowId, Title = "KS4 June", KeyStage = KeyStages.KS4, CheckingWindowType = CheckingWindowType.KS4June, StartDate = DateTime.UtcNow, EndDate = new(2026, 6, 26, 17, 0, 0) });
 
@@ -805,7 +805,7 @@ public class RequestServiceTests
     public async Task DeleteAsync_WhenAmendment_DelegatesAmendmentWithdrawnNotification()
     {
         _requestRepository.GetAmendmentRequestAsync(WindowId, 100000L, "REF001")
-            .Returns(AmendmentRow(RequestStatus.SubmittedUnCommitted, "Jane", "Smith"));
+            .Returns(AmendmentRow(RequestStatus.Submitted, "Jane", "Smith"));
         _checkYourPupilDataService.GetCheckingWindowAsync(WindowId)
             .Returns(new CheckingWindowDto { Id = WindowId, Title = "KS4 June", KeyStage = KeyStages.KS4, CheckingWindowType = CheckingWindowType.KS4June, StartDate = DateTime.UtcNow, EndDate = new(2026, 6, 26, 17, 0, 0) });
 
@@ -823,7 +823,7 @@ public class RequestServiceTests
             PupilSurname = "Smith",
             RequestType = RequestType.ConfirmCorrect,
             RequestTypeDescription = "Confirm Pupil Data Declaration",
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             ReferenceNumber = "REF001"
         };
         _requestRepository.GetAmendmentRequestAsync(WindowId, 100000L, "REF001")
@@ -834,6 +834,74 @@ public class RequestServiceTests
         await _sut.DeleteAsync(WindowId, "REF001");
 
         await _requestNotificationService.Received(1).NotifyDataCheckWithdrawnAsync("REF001", new(2026, 6, 26, 17, 0, 0), Substitutions);
+    }
+
+    // ── School-aware email deadlines ────────────────────────────────────────
+    //
+    // The emails quote the signed-in school's end for the request's own exercise (from the exercise
+    // rows, not the window's end): the extension's for the school it names, the exercise's own for
+    // any other. The fixtures set the window's end explicitly.
+
+    private static readonly DateTime ExerciseEnd = new(2026, 6, 26, 17, 0, 0);
+    private static readonly DateTime ExtensionEnd = new(2026, 7, 31, 17, 0, 0);
+
+    private static List<Application.WindowManagement.CheckingExerciseDto> PupilDataWithExtension() =>
+    [
+        new()
+        {
+            Id = Guid.NewGuid(),
+            ExerciseType = CheckingExerciseType.PupilData,
+            StartDate = new DateTime(2026, 6, 1),
+            EndDate = ExerciseEnd,
+            IsEnabled = true,
+            Extensions =
+            [
+                new Application.WindowManagement.CheckingExerciseExtensionDto
+                {
+                    Id = Guid.NewGuid(), EndDate = ExtensionEnd, Laestabs = ["9334290"]
+                }
+            ]
+        }
+    ];
+
+    [Theory]
+    [InlineData("933/4290", true)]
+    [InlineData("860/4070", false)]
+    public async Task ConfirmRequestAsync_EmailQuotesTheSignedInSchoolsExerciseEnd(string laestab, bool named)
+    {
+        _currentUser.OrganisationLaestab.Returns(laestab);
+        var (journey, config) = MakeSubmission();
+        journey.CheckingWindow = new CheckingWindowDto
+        {
+            Id = WindowId, Title = "KS4 June", KeyStage = KeyStages.KS4, CheckingWindowType = CheckingWindowType.KS4June,
+            StartDate = new DateTime(2026, 6, 1), EndDate = ExtensionEnd, Exercises = PupilDataWithExtension()
+        };
+        SetupConfig(config);
+
+        await _sut.ConfirmRequestAsync(WindowId, journey);
+
+        await _requestNotificationService.Received(1).NotifySubmissionConfirmedAsync(
+            WindowId, named ? ExtensionEnd : ExerciseEnd, journey.ReferenceNumber!, Substitutions);
+    }
+
+    [Theory]
+    [InlineData("933/4290", true)]
+    [InlineData("860/4070", false)]
+    public async Task DeleteAsync_WithdrawalEmailQuotesTheSignedInSchoolsPupilDataEnd(string laestab, bool named)
+    {
+        _currentUser.OrganisationLaestab.Returns(laestab);
+        _requestRepository.GetAmendmentRequestAsync(WindowId, 100000L, "REF001")
+            .Returns(AmendmentRow(RequestStatus.Submitted, "Jane", "Smith"));
+        _checkYourPupilDataService.GetCheckingWindowAsync(WindowId).Returns(new CheckingWindowDto
+        {
+            Id = WindowId, Title = "KS4 June", KeyStage = KeyStages.KS4, CheckingWindowType = CheckingWindowType.KS4June,
+            StartDate = new DateTime(2026, 6, 1), EndDate = ExtensionEnd, Exercises = PupilDataWithExtension()
+        });
+
+        await _sut.DeleteAsync(WindowId, "REF001");
+
+        await _requestNotificationService.Received(1).NotifyAmendmentWithdrawnAsync(
+            "REF001", named ? ExtensionEnd : ExerciseEnd, Substitutions);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

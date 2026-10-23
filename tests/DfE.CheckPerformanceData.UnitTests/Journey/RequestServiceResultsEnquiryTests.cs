@@ -8,6 +8,7 @@ using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RequestSubmission;
 using DfE.CheckPerformanceData.Application.ResultsEnquiry;
+using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Domain.Enums;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -51,12 +52,12 @@ public sealed class RequestServiceResultsEnquiryTests
             .Returns(new QuestionFlowConfig { FirstPageId = "cohort-scope", Pages = [] });
 
         _sut = new RequestService(
-            _flowService, _stateBlob, _repository, _currentUser,
+            _flowService, _stateBlob, Substitute.For<IRequestBlobClient>(), _repository, _currentUser,
             NullLogger<RequestService>.Instance, _queue, _notifications, _pupilData,
             new CheckingExerciseService(TimeProvider.System));
     }
 
-    private static StudentResultRecord Result() => new()
+    private static ResultRecord Result() => new()
     {
         CypmdId = "1596410810", Qan = "60180882", QualificationName = "GCSE (9-1) Art&Des : Fine Art",
         SyllabusCode = "1AD0", Session = "S2024", Grade = "9", SourceFile = ResultsFileTags.Post16Main
@@ -133,7 +134,25 @@ public sealed class RequestServiceResultsEnquiryTests
             d.ReferenceNumber == "CYPMD_16to19_RE_4F9C2A1" &&
             d.RequestType == RequestType.ResultsEnquiry &&
             d.AmendmentType == WhatToChange.IncorrectGrade &&
-            d.Status == RequestStatus.SubmittedUnCommitted));
+            d.Status == RequestStatus.Submitted));
+    }
+
+    // #536: an enquiry is queued for its ticket at submit and never passes the Rules Engine, so
+    // its row is written TicketQueued with a Scrutiny decision in the same write that creates it —
+    // before the enqueue, so a worker that takes the message at once can claim the row.
+    [Fact]
+    public async Task Submitting_writes_the_row_queued_with_scrutiny_before_it_enqueues()
+    {
+        await _sut.SubmitResultsEnquiryAsync(WindowId, Journey());
+
+        Received.InOrder(() =>
+        {
+            _repository.UpsertAsync(Arg.Is<ChangeRequestData>(d =>
+                d.RequestType == RequestType.ResultsEnquiry &&
+                d.ProcessingStatus == ProcessingStatus.TicketQueued &&
+                d.Outcome == DecisionStatus.Scrutiny));
+            _queue.EnqueueAsync(QueueOptions.ZendeskQueue, Arg.Any<RequestDocument>(), Arg.Any<CancellationToken>());
+        });
     }
 
     [Fact]
@@ -307,6 +326,21 @@ public sealed class RequestServiceResultsEnquiryTests
         QuestionHistory = ["select-qualification", "qualification-details", "additional-info"]
     };
 
+    /// <summary>Issue #577: a QAN with no syllabus codes, whose syllabus question is therefore hidden.</summary>
+    private static RequestState MissingQualificationJourneyWithoutSyllabusCodes()
+    {
+        var journey = MissingQualificationJourney();
+        journey.SelectedQualification = new QualificationReference
+        {
+            Qan = "60146084",
+            QualificationTitle = "AQA Level 1/Level 2 GCSE (9-1) in Mathematics",
+            AwardingOrganisation = "AQA",
+            Grades = ["1", "2", "3"]
+        };
+        journey.QuestionAnswers.Remove("q-syllabus-code");
+        return journey;
+    }
+
     [Fact]
     public async Task A_missing_qualification_enquiry_persists_with_its_own_amendment_type_and_description()
     {
@@ -315,7 +349,7 @@ public sealed class RequestServiceResultsEnquiryTests
         await _repository.Received(1).UpsertAsync(Arg.Is<ChangeRequestData>(d =>
             d.AmendmentType == WhatToChange.MissingQualification &&
             d.RequestTypeDescription == "Results enquiry - Missing qualification" &&
-            d.Status == RequestStatus.SubmittedUnCommitted &&
+            d.Status == RequestStatus.Submitted &&
             d.RequestType == RequestType.ResultsEnquiry));
     }
 
@@ -344,6 +378,25 @@ public sealed class RequestServiceResultsEnquiryTests
         Assert.Contains("60146084", challenged.Value);
         Assert.Contains("AQA", challenged.Value);
         Assert.Contains("8300H", challenged.Value);
+    }
+
+    [Fact]
+    public async Task A_missing_qualification_enquiry_without_syllabus_codes_omits_the_syllabus_segment()
+    {
+        RequestDocument? enqueued = null;
+        _queue.EnqueueAsync<RequestDocument>(
+                QueueOptions.ZendeskQueue,
+                Arg.Do<RequestDocument>(d => enqueued = d),
+                Arg.Any<CancellationToken>())
+            .Returns(Guid.NewGuid());
+
+        await _sut.SubmitResultsEnquiryAsync(WindowId, MissingQualificationJourneyWithoutSyllabusCodes());
+
+        Assert.NotNull(enqueued);
+        var challenged = Assert.Single(enqueued.Answers, a => a.QuestionId == "challenged-qualification");
+        Assert.Contains("AQA Level 1/Level 2 GCSE (9-1) in Mathematics", challenged.Value);
+        Assert.Contains("60146084", challenged.Value);
+        Assert.DoesNotContain("syllabus", challenged.Value);
     }
 
     [Fact]
@@ -419,7 +472,7 @@ public sealed class RequestServiceResultsEnquiryTests
             d.RequestType == RequestType.ResultsEnquiry &&
             d.RequestTypeDescription == "Results enquiry - Result does not belong to student" &&
             d.AmendmentType == WhatToChange.ResultDoesNotBelong &&
-            d.Status == RequestStatus.SubmittedUnCommitted));
+            d.Status == RequestStatus.Submitted));
     }
 
     [Fact]

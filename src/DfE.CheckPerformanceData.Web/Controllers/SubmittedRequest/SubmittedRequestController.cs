@@ -50,6 +50,7 @@ public sealed class SubmittedRequestController(
             Status = request.Status,
             ConfirmingDelete = confirmingDelete,
             PupilName = request.PupilName,
+            PupilCypmdId = request.PupilCypmdId,
             LearnerNoun = request.LearnerNoun,
             FirstRecordDisplay = request.FirstRecordDisplay,
             SecondRecordDisplay = request.SecondRecordDisplay,
@@ -96,8 +97,10 @@ public sealed class SubmittedRequestController(
     }
 
     [Route("/{windowId}/AmendmentRequests/{referenceNumber}/evidence/{storedFileName}")]
+    [RequiresNoStore]
     public async Task<IActionResult> DownloadEvidence(Guid windowId, string referenceNumber, string storedFileName)
     {
+        Response.NoStore();
         if (!Guid.TryParse(storedFileName, out _)) return NotFound();
 
         var request = await service.GetAsync(windowId, referenceNumber);

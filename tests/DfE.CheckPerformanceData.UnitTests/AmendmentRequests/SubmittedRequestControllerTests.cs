@@ -25,6 +25,7 @@ public class SubmittedRequestControllerTests
     private readonly IAnalyticsService _analytics = Substitute.For<IAnalyticsService>();
     private readonly ICheckYourPupilDataService _checkYourPupilData =
         Substitute.For<ICheckYourPupilDataService>();
+    private readonly DefaultHttpContext _httpContext = new();
     private readonly SubmittedRequestController _sut;
 
     public SubmittedRequestControllerTests()
@@ -43,6 +44,7 @@ public class SubmittedRequestControllerTests
         _sut = new SubmittedRequestController(_service, _requestService, _fileStorage, _analytics,
             _checkYourPupilData)
         {
+            ControllerContext = new ControllerContext { HttpContext = _httpContext },
             TempData = new TempDataDictionary(new DefaultHttpContext(), Substitute.For<ITempDataProvider>())
         };
     }
@@ -66,8 +68,9 @@ public class SubmittedRequestControllerTests
         _service.GetAsync(WindowId, Reference).Returns(new SubmittedRequestView
         { LearnerNoun = LearnerNoun.Pupil,
             WhatToChange = WhatToChange.Remove,
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             PupilName = "Jane Smith",
+            PupilCypmdId = "800001",
             Rows = [new SubmittedRequestAnswerRow { Title = "Why?", DisplayValue = "Left England" }],
             Files = [],
             ReferenceNumber = Reference,
@@ -80,6 +83,7 @@ public class SubmittedRequestControllerTests
         var vm = Assert.IsType<SubmittedRequestViewModel>(((ViewResult)result).Model);
         Assert.Equal(WindowId, vm.WindowId);
         Assert.Equal("Jane Smith", vm.PupilName);
+        Assert.Equal("800001", vm.PupilCypmdId);
         Assert.Single(vm.Rows);
         Assert.Equal("submitter@education.gov.uk", vm.SubmittedByEmail);
         Assert.Equal(submittedAt, vm.SubmittedAt);
@@ -104,7 +108,7 @@ public class SubmittedRequestControllerTests
         var submittedAt = new DateTime(2026, 6, 16, 9, 30, 0);
         _service.GetConfirmDataCorrectAsync(WindowId, Reference).Returns(new ConfirmDataCorrectView
         {
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             SubmittedByEmail = "submitter@education.gov.uk",
             SubmittedAt = submittedAt,
             ReferenceNumber = Reference
@@ -126,6 +130,7 @@ public class SubmittedRequestControllerTests
         var result = await _sut.DownloadEvidence(WindowId, Reference, "not-a-guid");
 
         Assert.IsType<NotFoundResult>(result);
+        Assert.Equal("no-store", _httpContext.Response.Headers.CacheControl.ToString());
     }
 
     [Fact]
@@ -135,7 +140,7 @@ public class SubmittedRequestControllerTests
         _service.GetAsync(WindowId, Reference).Returns(new SubmittedRequestView
         { LearnerNoun = LearnerNoun.Pupil,
             WhatToChange = WhatToChange.Remove,
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             PupilName = "Jane Smith",
             Rows = [],
             Files = [],
@@ -145,6 +150,7 @@ public class SubmittedRequestControllerTests
         var result = await _sut.DownloadEvidence(WindowId, Reference, fileId);
 
         Assert.IsType<NotFoundResult>(result);
+        Assert.Equal("no-store", _httpContext.Response.Headers.CacheControl.ToString());
     }
 
     [Fact]
@@ -154,7 +160,7 @@ public class SubmittedRequestControllerTests
         _service.GetAsync(WindowId, Reference).Returns(new SubmittedRequestView
         { LearnerNoun = LearnerNoun.Pupil,
             WhatToChange = WhatToChange.Remove,
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             PupilName = "Jane Smith",
             Rows = [],
             Files =
@@ -176,6 +182,7 @@ public class SubmittedRequestControllerTests
         var file = Assert.IsType<FileContentResult>(result);
         Assert.Equal("application/pdf", file.ContentType);
         Assert.Equal("evidence.pdf", file.FileDownloadName);
+        Assert.Equal("no-store", _httpContext.Response.Headers.CacheControl.ToString());
     }
 
     [Fact]
@@ -184,7 +191,7 @@ public class SubmittedRequestControllerTests
         _service.GetAsync(WindowId, Reference).Returns(new SubmittedRequestView
         { LearnerNoun = LearnerNoun.Pupil,
             WhatToChange = WhatToChange.Remove,
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             PupilName = "Jane Smith",
             Rows = [],
             Files = [],
@@ -204,7 +211,7 @@ public class SubmittedRequestControllerTests
     {
         _service.GetConfirmDataCorrectAsync(WindowId, Reference).Returns(new ConfirmDataCorrectView
         {
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             SubmittedByEmail = "submitter@education.gov.uk",
             SubmittedAt = new DateTime(2026, 6, 16, 9, 30, 0),
             ReferenceNumber = Reference
@@ -282,7 +289,7 @@ public class SubmittedRequestControllerTests
 
     [Theory]
     [InlineData(RequestStatus.Withdrawn, "Withdrawn by")]
-    [InlineData(RequestStatus.SubmittedUnCommitted, "Submitted by")]
+    [InlineData(RequestStatus.Submitted, "Submitted by")]
     [InlineData(RequestStatus.InProgress, "Last saved by")]
     [InlineData(RequestStatus.ReadyToSubmit, "Last saved by")]
     public void ConfirmDataCorrectViewModel_ByLineTitle_ReturnsExpectedText(RequestStatus status, string expected)
@@ -302,7 +309,7 @@ public class SubmittedRequestControllerTests
     [InlineData(RequestStatus.NotSubmitted, "Saved by")]
     [InlineData(RequestStatus.InProgress, "Last saved by")]
     [InlineData(RequestStatus.ReadyToSubmit, "Last saved by")]
-    [InlineData(RequestStatus.SubmittedUnCommitted, "Submitted by")]
+    [InlineData(RequestStatus.Submitted, "Submitted by")]
     public void SubmittedRequestViewModel_ByLineTitle_ReturnsExpectedText(RequestStatus status, string expected)
     {
         var vm = new SubmittedRequestViewModel
@@ -377,8 +384,7 @@ public class SubmittedRequestControllerTests
     [InlineData(RequestStatus.NotSubmitted, "Saved by")]
     [InlineData(RequestStatus.InProgress, "Last saved by")]
     [InlineData(RequestStatus.ReadyToSubmit, "Last saved by")]
-    [InlineData(RequestStatus.SubmittedUnCommitted, "Submitted by")]
-    [InlineData(RequestStatus.SubmittedCommitted, "Submitted by")]
+    [InlineData(RequestStatus.Submitted, "Submitted by")]
     public void ByLineTitle_ReturnsCorrectTitleForStatus(RequestStatus status, string expected)
     {
         var view = SubmittedRequestViewModelForStatus(status);
@@ -419,17 +425,9 @@ public class SubmittedRequestControllerTests
     }
 
     [Fact]
-    public void ShowReferenceNumber_ShowsForSubmittedUnCommitted()
+    public void ShowReferenceNumber_ShowsForSubmitted()
     {
-        var view = SubmittedRequestViewModelForStatus(RequestStatus.SubmittedUnCommitted);
-
-        Assert.True(view.ShowReferenceNumber);
-    }
-
-    [Fact]
-    public void ShowReferenceNumber_ShowsForSubmittedCommitted()
-    {
-        var view = SubmittedRequestViewModelForStatus(RequestStatus.SubmittedCommitted);
+        var view = SubmittedRequestViewModelForStatus(RequestStatus.Submitted);
 
         Assert.True(view.ShowReferenceNumber);
     }
@@ -438,7 +436,7 @@ public class SubmittedRequestControllerTests
     public void SubmittedAtText_UsesLondonTime_Format()
     {
         var submittedAt = new DateTime(2026, 6, 16, 9, 30, 0);
-        var view = SubmittedRequestViewModelForStatus(RequestStatus.SubmittedCommitted, false, submittedAt);
+        var view = SubmittedRequestViewModelForStatus(RequestStatus.Submitted, false, submittedAt);
 
         Assert.Equal(LondonTime.ToSubmittedAtText(submittedAt), view.SubmittedAtText);
     }
@@ -470,8 +468,7 @@ public class SubmittedRequestControllerTests
     [InlineData(RequestStatus.Withdrawn, "Withdrawn by")]
     [InlineData(RequestStatus.InProgress, "Last saved by")]
     [InlineData(RequestStatus.ReadyToSubmit, "Last saved by")]
-    [InlineData(RequestStatus.SubmittedUnCommitted, "Submitted by")]
-    [InlineData(RequestStatus.SubmittedCommitted, "Submitted by")]
+    [InlineData(RequestStatus.Submitted, "Submitted by")]
     public void ConfirmDataCorrect_ByLineTitle_ReturnsCorrectTitleForStatus(RequestStatus status, string expected)
     {
         var vm = ConfirmDataCorrectViewModelForStatus(status);
@@ -498,23 +495,15 @@ public class SubmittedRequestControllerTests
     [Fact]
     public void ConfirmDataCorrect_ShowReferenceNumber_HidesForConfirmingDelete()
     {
-        var vm = ConfirmDataCorrectViewModelForStatus(RequestStatus.SubmittedUnCommitted, true);
+        var vm = ConfirmDataCorrectViewModelForStatus(RequestStatus.Submitted, true);
 
         Assert.False(vm.ShowReferenceNumber);
     }
 
     [Fact]
-    public void ConfirmDataCorrect_ShowReferenceNumber_ShowsForSubmittedUnCommitted()
+    public void ConfirmDataCorrect_ShowReferenceNumber_ShowsForSubmitted()
     {
-        var vm = ConfirmDataCorrectViewModelForStatus(RequestStatus.SubmittedUnCommitted, false);
-
-        Assert.True(vm.ShowReferenceNumber);
-    }
-
-    [Fact]
-    public void ConfirmDataCorrect_ShowReferenceNumber_ShowsForSubmittedCommitted()
-    {
-        var vm = ConfirmDataCorrectViewModelForStatus(RequestStatus.SubmittedCommitted, false);
+        var vm = ConfirmDataCorrectViewModelForStatus(RequestStatus.Submitted, false);
 
         Assert.True(vm.ShowReferenceNumber);
     }
@@ -531,7 +520,7 @@ public class SubmittedRequestControllerTests
     public void ConfirmDataCorrect_SubmittedAtText_UsesLondonTime_Format()
     {
         var submittedAt = new DateTime(2026, 6, 16, 9, 30, 0);
-        var vm = ConfirmDataCorrectViewModelForStatus(RequestStatus.SubmittedCommitted, false, submittedAt);
+        var vm = ConfirmDataCorrectViewModelForStatus(RequestStatus.Submitted, false, submittedAt);
 
         Assert.Equal(LondonTime.ToSubmittedAtText(submittedAt), vm.SubmittedAtText);
     }
@@ -545,9 +534,9 @@ public class SubmittedRequestControllerTests
     }
 
     [Fact]
-    public void ConfirmDataCorrect_ShowDeleteButton_ShowsForSubmittedUnCommitted()
+    public void ConfirmDataCorrect_ShowDeleteButton_ShowsForSubmitted()
     {
-        var vm = ConfirmDataCorrectViewModelForStatus(RequestStatus.SubmittedUnCommitted);
+        var vm = ConfirmDataCorrectViewModelForStatus(RequestStatus.Submitted);
 
         Assert.True(vm.ShowDeleteButton);
     }

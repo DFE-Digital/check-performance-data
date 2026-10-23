@@ -25,7 +25,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
             await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
 
             using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
-            var response = await TestHttpClients.SendAsync(request);
+            var response = await _fixture.SeedClient.SendAsync(request);
 
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             var body = await response.Content.ReadAsStringAsync();
@@ -48,7 +48,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
             await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
 
             using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
-            var response = await TestHttpClients.SendAsync(request);
+            var response = await _fixture.SeedClient.SendAsync(request);
             var body = await response.Content.ReadAsStringAsync();
 
             var liveTagCount = System.Text.RegularExpressions.Regex.Matches(
@@ -69,7 +69,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
         await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
-        var response = await TestHttpClients.SendAsync(request);
+        var response = await _fixture.SeedClient.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -77,7 +77,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
     private async Task<string> FindMailingListConfirmationEditUrlAsync()
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
-        var response = await TestHttpClients.SendAsync(request);
+        var response = await _fixture.SeedClient.SendAsync(request);
         var body = await response.Content.ReadAsStringAsync();
 
         var marker = "Mailing list confirmation</a>";
@@ -96,7 +96,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
         try
         {
             await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
-            var cookie = TestHttpClients.ImpersonationCookieHeader;
+            var cookie = _fixture.SeedClient.ImpersonationCookieHeader;
             if (!string.IsNullOrEmpty(cookie))
             {
                 var parts = cookie.Split('=', 2);
@@ -133,7 +133,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
         try
         {
             await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
-            var cookie = TestHttpClients.ImpersonationCookieHeader;
+            var cookie = _fixture.SeedClient.ImpersonationCookieHeader;
             if (!string.IsNullOrEmpty(cookie))
             {
                 var parts = cookie.Split('=', 2);
@@ -161,7 +161,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
     private async Task LogInAsAdminInBrowserAsync()
     {
         await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
-        var cookie = TestHttpClients.ImpersonationCookieHeader;
+        var cookie = _fixture.SeedClient.ImpersonationCookieHeader;
         if (!string.IsNullOrEmpty(cookie))
         {
             var parts = cookie.Split('=', 2);
@@ -266,7 +266,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
             {
                 JavaScriptEnabled = false,
             });
-            var impersonation = TestHttpClients.ImpersonationCookieHeader;
+            var impersonation = _fixture.SeedClient.ImpersonationCookieHeader;
             if (!string.IsNullOrEmpty(impersonation))
             {
                 var equalsIndex = impersonation.IndexOf('=');

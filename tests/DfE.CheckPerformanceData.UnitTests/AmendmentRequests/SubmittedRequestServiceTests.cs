@@ -4,8 +4,11 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.LandingPage;
 using DfE.CheckPerformanceData.Application.RequestSubmission;
+using DfE.CheckPerformanceData.Application.Logging;
+using DfE.CheckPerformanceData.Application.UnitTests.Common;
 using DfE.CheckPerformanceData.Domain.Enums;
 using NSubstitute;
+using Microsoft.Extensions.Logging;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.AmendmentRequests;
 
@@ -18,18 +21,20 @@ public class SubmittedRequestServiceTests
     private readonly IQuestionFlowService _flow = Substitute.For<IQuestionFlowService>();
     private readonly IRequestRepository _requestRepo = Substitute.For<IRequestRepository>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly RecordingLogger<SubmittedRequestService> _logger = new();
     private readonly SubmittedRequestService _sut;
 
     public SubmittedRequestServiceTests()
     {
         _currentUser.OrganisationUrn.Returns("100000");
-        _sut = new SubmittedRequestService(_blob, _flow, _requestRepo, _currentUser);
+        _currentUser.UserId.Returns("user-77");
+        _sut = new SubmittedRequestService(_blob, _flow, _requestRepo, _currentUser, _logger);
     }
 
     [Fact]
     public async Task GetAsync_WhenNoJourneyStored_ReturnsNull()
     {
-        StubRow(RequestStatus.SubmittedUnCommitted);
+        StubRow(RequestStatus.Submitted);
         _blob.GetAsync(WindowId, Reference).Returns((RequestState?)null);
 
         Assert.Null(await _sut.GetAsync(WindowId, Reference));
@@ -38,7 +43,7 @@ public class SubmittedRequestServiceTests
     [Fact]
     public async Task GetAsync_WhenConfigNotFound_ReturnsNull()
     {
-        StubRow(RequestStatus.SubmittedUnCommitted);
+        StubRow(RequestStatus.Submitted);
         _blob.GetAsync(WindowId, Reference).Returns(Journey());
         _flow.GetConfigAsync(Arg.Any<WhatToChange>(), Arg.Any<CheckingWindowType>())
             .Returns((QuestionFlowConfig?)null);
@@ -55,6 +60,55 @@ public class SubmittedRequestServiceTests
 
         Assert.Null(await _sut.GetAsync(WindowId, Reference));
         await _blob.DidNotReceive().GetAsync(Arg.Any<Guid>(), Arg.Any<string>());
+    }
+
+    // A missing row under the caller's URN is the shape of a school trying another school's
+    // URL, so it is logged under the one access-refusal event (#612). The negative half is the
+    // real pin: the reference is the project's accepted log identifier, the pupil's name is not,
+    // and a template that added it "for debuggability" would land PII in Logit.
+    [Fact]
+    public async Task GetAsync_WhenCallerOrgDoesNotOwnRequest_LogsOneAccessRefusalWithoutPupilData()
+    {
+        _requestRepo.GetAmendmentRequestAsync(WindowId, 100000L, Reference)
+            .Returns((AmendmentRequestData?)null);
+
+        await _sut.GetAsync(WindowId, Reference);
+
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Equal(AccessRefusalLog.AccessRefused, entry.EventId);
+        Assert.Contains("user-77", entry.Message);
+        Assert.Contains("100000", entry.Message);
+        Assert.Contains(Reference, entry.Message);
+        Assert.Contains(WindowId.ToString(), entry.Message);
+        Assert.DoesNotContain("Jane", entry.Message);
+        Assert.DoesNotContain("Smith", entry.Message);
+    }
+
+    // The school owns the row, so nothing is refused — even when the journey blob behind it is
+    // missing and the method still returns null. Only the ownership check is an access decision.
+    [Fact]
+    public async Task GetAsync_WhenRowFound_LogsNoAccessRefusal()
+    {
+        StubRow(RequestStatus.Submitted);
+        _blob.GetAsync(WindowId, Reference).Returns((RequestState?)null);
+
+        await _sut.GetAsync(WindowId, Reference);
+
+        Assert.Empty(_logger.Entries);
+    }
+
+    [Fact]
+    public async Task GetConfirmDataCorrectAsync_WhenRowMissing_LogsOneAccessRefusal()
+    {
+        _requestRepo.GetConfirmDataCorrectAsync(WindowId, 100000L, Reference)
+            .Returns((ConfirmDataCorrectData?)null);
+
+        await _sut.GetConfirmDataCorrectAsync(WindowId, Reference);
+
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(AccessRefusalLog.AccessRefused, entry.EventId);
+        Assert.Contains(Reference, entry.Message);
     }
 
     [Fact]
@@ -78,13 +132,14 @@ public class SubmittedRequestServiceTests
             ]
         };
         Setup(journey, page);
-        StubRow(RequestStatus.SubmittedUnCommitted, "submitter@education.gov.uk", submittedAt);
+        StubRow(RequestStatus.Submitted, "submitter@education.gov.uk", submittedAt);
 
         var result = await _sut.GetAsync(WindowId, Reference);
 
         Assert.NotNull(result);
         Assert.Equal(WhatToChange.Remove, result!.WhatToChange);
         Assert.Equal("Jane Smith", result.PupilName);
+        Assert.Equal("CYPMD123", result.PupilCypmdId);
         Assert.Single(result.Rows);
         Assert.Equal("Why are you removing this pupil?", result.Rows[0].Title);
         Assert.Equal("Permanently left England", result.Rows[0].DisplayValue);
@@ -131,7 +186,7 @@ public class SubmittedRequestServiceTests
     [Fact]
     public async Task GetAsync_SkipsContentAndPupilSearchPages()
     {
-        StubRow(RequestStatus.SubmittedUnCommitted);
+        StubRow(RequestStatus.Submitted);
         var journey = Journey(history: ["intro", "select-pupil", "reason"]);
         journey.QuestionAnswers["q1"] = new QuestionAnswer { TextValue = "left-england" };
         var reasonPage = new JourneyPage
@@ -223,13 +278,15 @@ public class SubmittedRequestServiceTests
         _requestRepo.GetConfirmDataCorrectAsync(WindowId, 100000L, Reference).Returns(new ConfirmDataCorrectData
         {
             RequestType = RequestType.Amendment,
-            Status = RequestStatus.SubmittedUnCommitted,
+            Status = RequestStatus.Submitted,
             SubmittedByEmail = "submitter@education.gov.uk",
             Submitted = DateTime.Now,
             ReferenceNumber = Reference
         });
 
         Assert.Null(await _sut.GetConfirmDataCorrectAsync(WindowId, Reference));
+        // The school owns the row; a row of another type is not a refusal.
+        Assert.Empty(_logger.Entries);
     }
 
     [Fact]
@@ -279,7 +336,7 @@ public class SubmittedRequestServiceTests
         var result = await _sut.GetAsync(WindowId, Reference);
 
         Assert.NotNull(result);
-        Assert.Equal("Jane Smith, 1 January 2010", result!.FirstRecordDisplay);
+        Assert.Equal("Jane Smith 1 January 2010 (CYPMD123)", result!.FirstRecordDisplay);
         Assert.Equal("John Doe 2 February 2010 (CYPMD456)", result.SecondRecordDisplay);
     }
 
@@ -290,7 +347,7 @@ public class SubmittedRequestServiceTests
         _flow.GetPage(Arg.Any<QuestionFlowConfig>(), page.Id).Returns(page);
         // Default to an owning row so the org-scoping gate passes; individual tests
         // override via StubRow when they assert on specific row metadata.
-        StubRow(RequestStatus.SubmittedUnCommitted);
+        StubRow(RequestStatus.Submitted);
     }
 
     private static QuestionFlowConfig Config(JourneyPage page) =>

@@ -2,13 +2,14 @@ using DfE.CheckPerformanceData.E2ETests.Fixtures;
 using DfE.CheckPerformanceData.E2ETests.Helpers;
 using Microsoft.Playwright;
 using Microsoft.Playwright.Xunit;
-using xRetry;
+using DfE.CheckPerformanceData.E2ETests.Retrying;
 
 namespace DfE.CheckPerformanceData.E2ETests.Journey;
 
 // AB#304117 — the KS4 Remove "Child missing education" page offers Ground H, Ground I and Other.
 // Other is auto-rejected by the rules engine (proven at unit and integration tier against the
 // seed rules); in the browser the page must simply offer it and carry the user on to evidence.
+[Trait("Category", "FullRegression")]
 [Collection("E2E")]
 public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
 {
@@ -21,7 +22,7 @@ public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture)
     private const string PupilSurname = "Smith";
     private const string PupilFirstName = "Alice";
 
-    [RetryFact(3)]
+    [RetryFact]
     public async Task RemoveFlow_ChildMissingEducation_OffersGroundHGroundIAndOther()
     {
         await SeedHelpers.CleanupDevRequestsAsync(Fixture.SeedClient);
@@ -43,13 +44,13 @@ public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture)
         await Expect(Page.Locator("#q_why_removed-other-item-hint")).ToHaveCountAsync(0); // no sub-label on Other
     }
 
-    [RetryFact(3)]
+    [RetryFact]
     public async Task RemoveFlow_ChildMissingEducationOther_AdvancesToEvidence()
     {
         await SeedHelpers.CleanupDevRequestsAsync(Fixture.SeedClient);
 
         await NavigateToReasonPageAsync("child-missing-education");
-        await Page.Locator("input[name='q_why_removed'][value='other']").CheckAsync(new() { Force = true });
+        await Page.Locator("input[name='q_why_removed'][value='other']").CheckAsync();
         await FillDateAsync("date-removed-from-roll", day: 1, month: 9, year: 2025);
         await ContinueAsync();
 
@@ -57,14 +58,14 @@ public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture)
             .ToContainTextAsync("Provide evidence for the removal of Alice Smith");
     }
 
-    [RetryFact(3)]
+    [RetryFact]
     public async Task RemoveFlow_ChildMissingEducationGroundH_StillAdvancesToEvidence()
     {
         await SeedHelpers.CleanupDevRequestsAsync(Fixture.SeedClient);
 
         await NavigateToReasonPageAsync("child-missing-education");
         await Page.Locator("input[name='q_why_removed'][value='not-returned-after-agreed-leave']")
-            .CheckAsync(new() { Force = true });
+            .CheckAsync();
         await FillDateAsync("date-removed-from-roll", day: 1, month: 9, year: 2025);
         await ContinueAsync();
 
@@ -91,7 +92,7 @@ public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture)
     private async Task NavigateToReasonPageAsync(string reasonValue)
     {
         await Page.GotoAsync($"{Fixture.BaseUrl}/WhatToChange/{SeededWindowId}");
-        await Page.GetByLabel("Remove").First.CheckAsync(new() { Force = true });
+        await Page.GetByLabel("Remove").First.CheckAsync();
         await Page.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
         await Page.WaitForURLAsync($"**/Journey/{SeededWindowId}/pupil-search/**");
 
@@ -105,7 +106,7 @@ public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture)
         await Page.WaitForURLAsync($"**/Journey/{SeededWindowId}/page/reason");
 
         await Page.Locator($"input[name='q_reason'][value='{reasonValue}']")
-            .CheckAsync(new() { Force = true });
+            .CheckAsync();
         await Page.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
         await Page.WaitForURLAsync($"**/Journey/{SeededWindowId}/page/{reasonValue}");
     }

@@ -1,11 +1,7 @@
 using System.Runtime.InteropServices;
-using System.Text;
-using Deque.AxeCore.Commons;
-using Deque.AxeCore.Playwright;
 using DfE.CheckPerformanceData.E2ETests.Fixtures;
 using DfE.CheckPerformanceData.E2ETests.Helpers;
 using Microsoft.Playwright;
-using Newtonsoft.Json;
 
 namespace DfE.CheckPerformanceData.E2ETests.Admin;
 
@@ -18,6 +14,7 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 // deployment reachable at CPD_E2E_BASE_URL. Excluded from CI by the existing E2ETests
 // filter — run it locally against a running deployment when accessibility work touches
 // the admin area.
+[Trait("Category", "FullRegression")]
 [Collection("E2E")]
 public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
 {
@@ -30,6 +27,7 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
     [InlineData("/admin/Search/Queries")]
     [InlineData("/admin/Search/ZeroResults")]
     [InlineData("/admin/messages")]
+    [InlineData("/admin/storage/app/rules-config")]
     [InlineData("/admin/notifications/templates")]
     [InlineData("/admin/notifications/stats")]
     public async Task AdminPage_HasNoWcagViolations(string path)
@@ -49,16 +47,7 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
             await Page.Locator("#main-content").First.WaitForAsync(
                 new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
-            var results = await Page.RunAxe(new AxeRunOptions
-            {
-                RunOnly = new RunOnlyOptions
-                {
-                    Type = "tag",
-                    Values = new List<string> { "wcag2a", "wcag2aa", "wcag21a", "wcag21aa" },
-                },
-            });
-
-            Assert.True(results.Violations.Length == 0, DescribeViolations(path, results.Violations));
+            await AxeChecks.ExpectNoViolationsAsync(Page, path);
         }
         finally
         {
@@ -93,18 +82,7 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
             await Page.Locator("#main-content").First.WaitForAsync(
                 new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
-            var results = await Page.RunAxe(new AxeRunOptions
-            {
-                RunOnly = new RunOnlyOptions
-                {
-                    Type = "tag",
-                    Values = new List<string> { "wcag2a", "wcag2aa", "wcag21a", "wcag21aa" },
-                },
-            });
-
-            Assert.True(
-                results.Violations.Length == 0,
-                DescribeViolations($"/admin/notifications/templates/{templateId}/versions/.../schedule", results.Violations));
+            await AxeChecks.ExpectNoViolationsAsync(Page, $"/admin/notifications/templates/{templateId}/versions/.../schedule");
         }
         finally
         {
@@ -141,16 +119,7 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
             await Page.Locator("#main-content").First.WaitForAsync(
                 new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
-            var results = await Page.RunAxe(new AxeRunOptions
-            {
-                RunOnly = new RunOnlyOptions
-                {
-                    Type = "tag",
-                    Values = new List<string> { "wcag2a", "wcag2aa", "wcag21a", "wcag21aa" },
-                },
-            });
-
-            Assert.True(results.Violations.Length == 0, DescribeViolations(path, results.Violations));
+            await AxeChecks.ExpectNoViolationsAsync(Page, path);
         }
         finally
         {
@@ -182,7 +151,7 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
             await Page.Locator(".govuk-error-summary").WaitForAsync(
                 new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
-            await AssertNoViolationsAsync("the schedule page with nothing chosen");
+            await AxeChecks.ExpectNoViolationsAsync(Page, "the schedule page with nothing chosen");
         }
         finally
         {
@@ -213,7 +182,7 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
                 $"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/{draftVersion}/delete");
             await Page.Locator("button:has-text('Yes, delete')").WaitForAsync(
                 new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
-            await AssertNoViolationsAsync("the delete confirmation for a draft version");
+            await AxeChecks.ExpectNoViolationsAsync(Page, "the delete confirmation for a draft version");
 
             // Re-aim the form at the live version so the POST is refused and the page comes back
             // with the error summary, which is the state worth scanning.
@@ -223,7 +192,7 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
             await Page.Locator(".govuk-error-summary").WaitForAsync(
                 new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
-            await AssertNoViolationsAsync("the refused delete confirmation");
+            await AxeChecks.ExpectNoViolationsAsync(Page, "the refused delete confirmation");
         }
         finally
         {
@@ -252,20 +221,6 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
         return segments[^2];
     }
 
-    private async Task AssertNoViolationsAsync(string description)
-    {
-        var results = await Page.RunAxe(new AxeRunOptions
-        {
-            RunOnly = new RunOnlyOptions
-            {
-                Type = "tag",
-                Values = new List<string> { "wcag2a", "wcag2aa", "wcag21a", "wcag21aa" },
-            },
-        });
-
-        Assert.True(results.Violations.Length == 0, DescribeViolations(description, results.Violations));
-    }
-
     private async Task<string> FindMailingListConfirmationTemplateIdAsync()
     {
         var response = await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates");
@@ -291,26 +246,6 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
         await draftRow.Locator("a:has-text('Delete')").ClickAsync();
         await Page.Locator("button:has-text('Yes, delete')").ClickAsync();
         await Page.WaitForURLAsync("**/versions");
-    }
-
-    private static string DescribeViolations(string path, AxeResultItem[] violations)
-    {
-        var sb = new StringBuilder();
-        sb.Append(violations.Length).Append(" axe violation(s) on ").Append(path).Append(':').AppendLine();
-
-        foreach (var violation in violations)
-        {
-            sb.Append("  - ").Append(violation.Id)
-              .Append(" (impact: ").Append(violation.Impact ?? "unknown")
-              .Append(", nodes: ").Append(violation.Nodes.Length).Append(')').AppendLine();
-
-            foreach (var node in violation.Nodes.Take(2))
-            {
-                sb.Append("      target: ").Append(JsonConvert.SerializeObject(node.Target)).AppendLine();
-            }
-        }
-
-        return sb.ToString();
     }
 
     private void AttachCookieToContext(string? cookieHeader)

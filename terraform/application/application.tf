@@ -24,18 +24,7 @@ module "application_configuration" {
     AZURE_STORAGE_ACCOUNT_NAME        = local.azure_storage_account_name
     AZURE_STORAGE_ACCESS_KEY          = local.azure_storage_access_key
     AZURE_STORAGE_CONTAINER           = local.azure_storage_container
-  }, local.federated_auth_secrets, local.egress_storage_secrets)
-}
-
-# AB#294553: the LDS egress needs an account to transfer into (ConnectionStrings__EgressStorage);
-# without it the app refuses to transfer with a "not configured" message. The real LDS account
-# for the long-lived environments is still to be confirmed with LDS (docs/data-egress.md, gaps),
-# so only review apps get one here — the E2E suite's egress facts walk the transfer end to end
-# against the per-PR "lds" account, whose cypmd/extracts_input the app creates on first upload.
-locals {
-  egress_storage_secrets = var.config == "review" ? {
-    ConnectionStrings__EgressStorage = module.storage_private.primary_connection_string
-  } : {}
+  }, local.federated_auth_secrets)
 }
 
 
@@ -57,6 +46,10 @@ module "web_application" {
   docker_image = var.docker_image
   enable_logit = var.enable_logit
   web_port     = 8080
+
+  # The image runs as the numeric app user (USER $APP_UID in its Dockerfile); have Kubernetes
+  # refuse to start it as anything else (#609, OWASP least privilege).
+  run_as_non_root = true
 
   send_traffic_to_maintenance_page = var.send_traffic_to_maintenance_page
 
@@ -92,6 +85,9 @@ module "rules_engine_worker" {
 
   docker_image = var.worker_docker_image
   enable_logit = var.enable_logit
+
+  # The worker image has run as the numeric app user all along; enforce it too (#609).
+  run_as_non_root = true
 
   # Gate startup and liveness on readiness so a worker that cannot reach its database
   # or queue is detected and restarted rather than left silently stuck. The liveness

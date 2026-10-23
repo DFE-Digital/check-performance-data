@@ -23,7 +23,7 @@ public static class WebHostServiceCollectionExtensions
         builder.Services
             .AddCpdSettings(configuration)
             .AddDfeApiClient(configuration)
-            .AddDfeSignInAuthentication(configuration)
+            .AddDfeSignInAuthentication(configuration, environment)
             .AddCpdGovUkFrontend()
             .AddPersistenceDependencies(configuration)
             .AddApplicationDependencies()
@@ -40,6 +40,7 @@ public static class WebHostServiceCollectionExtensions
             .AddCpdJourneyAndCmsServices()
             .AddCpdBlobStorage(configuration)
             .AddCpdEgress(configuration, environment)
+            .AddCpdExerciseHandOver(configuration)
             .AddCpdBigQueryAnalytics(configuration);
 
         builder.AddCpdDevImpersonation();

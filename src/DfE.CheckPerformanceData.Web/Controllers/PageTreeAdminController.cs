@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.ContentPages;
+using DfE.CheckPerformanceData.Application.ContentStaging;
 using DfE.CheckPerformanceData.Application.Search;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -14,7 +15,6 @@ using DfE.CheckPerformanceData.Web.Models.PageTree;
 using DfE.CheckPerformanceData.Web.PageTree;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Hosting;
-using System.Globalization;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
 
@@ -32,7 +32,7 @@ public sealed class PageTreeAdminController(
     IAdminAccessPolicy adminAccess,
     ICurrentUserService currentUser,
     SamplePageNodeSeeder samplePageSeeder,
-    TestFixturePageNodeSeeder testFixtureSeeder,
+    ManifestContentImporter contentImporter,
     IHostEnvironment hostEnvironment,
     INotifyRuntime notifyRuntime) : Controller
 {
@@ -133,7 +133,7 @@ public sealed class PageTreeAdminController(
     public async Task<IActionResult> Create(Guid? parentId, string? pageType, string? segment, string? title)
     {
         pageType ??= string.Empty;
-        segment ??= string.Empty;
+        segment = PageSegment.Normalise(segment);
         title ??= string.Empty;
 
         if (pageType is not ("content" or "wiki" or "folder"))
@@ -203,19 +203,20 @@ public sealed class PageTreeAdminController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Publish(Guid id, int versionId, string? from, string? to)
     {
-        await pageNodeService.PublishAsync(id, versionId, ParseWindowUtc(from), ParseWindowUtc(to), User?.Identity?.Name);
+        // datetime-local fields post an unzoned wall-clock value (e.g. "2027-01-01T09:00") that the
+        // editor typed in UK time. It is converted to UTC here because the scheduling code compares
+        // against the UTC clock and the column is timestamptz, which requires UTC kind.
+        var fromOk = PublishWindowTime.TryParse(from, "Publish from", out var fromUtc, out var fromError);
+        var toOk = PublishWindowTime.TryParse(to, "Publish to", out var toUtc, out var toError);
+        if (!fromOk || !toOk)
+        {
+            new PublishWindowError(versionId, from, to, fromError, toError).Save(TempData);
+            return Redirect($"/admin/pages/{id}/edit#versions");
+        }
+
+        await pageNodeService.PublishAsync(id, versionId, fromUtc, toUtc, User?.Identity?.Name);
         return Redirect($"/admin/pages/{id}/edit#versions");
     }
-
-    // datetime-local form fields post an unzoned string (e.g. "2027-01-01T09:00"). The default
-    // model binder does not bind these to DateTime? in this app, so parse them explicitly with the
-    // invariant culture and treat the wall-clock value as UTC (the rest of the scheduling code
-    // compares against DateTime.UtcNow and persists to a timestamptz column that requires UTC kind).
-    private static DateTime? ParseWindowUtc(string? value) =>
-        DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)
-            ? DateTime.SpecifyKind(dt, DateTimeKind.Utc)
-            : null;
-
 
     // ── Publish and notify ────────────────────────────────────────────────────
     //
@@ -423,6 +424,9 @@ public sealed class PageTreeAdminController(
     // they answer the same question — "give me something to look at" — and a developer who wants
     // real pages to work against wants both. They stay separate underneath because their rules
     // differ: sample content is left alone where it already exists, fixture content is replaced.
+    //
+    // The fixtures are a file in Data/Import. Start-up imports it into the environments the
+    // manifest names; the button imports the same file wherever it is pressed.
     [HttpPost("/admin/pages/sample-seed")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.SeedSamplePages)]
@@ -438,9 +442,12 @@ public sealed class PageTreeAdminController(
 
         if (FixtureSeedingAllowed)
         {
-            var fixtures = await testFixtureSeeder.SeedAsync();
-            if (fixtures > 0)
-                message += $" Refreshed {fixtures} test fixture {(fixtures == 1 ? "page" : "pages")} under /{DefaultPageNodeRoots.DevelopmentTestingSegment}.";
+            // Created or replaced: a run that repaired three emptied fixtures created nothing
+            // and did all of the work.
+            var imported = await contentImporter.ImportFileAsync(
+                ManifestContentImporter.FolderIn(hostEnvironment.ContentRootPath), TestFixtureSeedBundle.FileName);
+            if (imported.PageNodesCreated + imported.PageNodesUpdated > 0)
+                message += $" Refreshed the test fixture pages under /{DefaultPageNodeRoots.DevelopmentTestingSegment}.";
         }
 
         TempData["SampleSeedResult"] = message;
@@ -506,7 +513,7 @@ public sealed class PageTreeAdminController(
         {
             RenameNodeResult.Ok              => "Saved.",
             RenameNodeResult.NotFound        => "Page not found.",
-            RenameNodeResult.InvalidSegment  => "URL segment must not be empty and cannot contain '/'.",
+            RenameNodeResult.InvalidSegment  => "URL segment can only contain lowercase letters, numbers and single hyphens, for example my-page.",
             RenameNodeResult.PathConflict    => "Another page already uses that URL.",
             _                                => null
         };

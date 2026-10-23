@@ -1,7 +1,9 @@
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Journey;
+using DfE.CheckPerformanceData.Application.Journey.Conditions;
 using DfE.CheckPerformanceData.Application.LandingPage;
+using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.Web.Controllers.Journey;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -76,6 +78,11 @@ public class JourneyViewModelBuilderTests
             .GetVisibleOptions(Arg.Any<Question>(), Arg.Any<JourneyConditionContext>())
             .Returns(ci => ci.Arg<Question>().Options ?? (IReadOnlyList<QuestionOption>)[]);
 
+        // Unstubbed, the substitute returns false and every question would be filtered out (issue #577).
+        _optionVisibilityService
+            .IsQuestionVisible(Arg.Any<Question>(), Arg.Any<JourneyConditionContext>())
+            .Returns(true);
+
         _sut = new JourneyViewModelBuilder(
             _flowService, _journeyService, _optionVisibilityService, _currentUserService, _optionalityService);
     }
@@ -103,6 +110,18 @@ public class JourneyViewModelBuilderTests
         var vm = _sut.BuildSummaryVm(WindowId, journey, Config);
 
         Assert.Equal("Jane Smith", vm.PupilName);
+    }
+
+    // #545: the summary shows the selected pupil's CYPMD ID beside the name.
+    [Fact]
+    public void BuildSummaryVm_SetsPupilCypmdIdFromSelectedPupil()
+    {
+        var journey = JourneyWithHistory(["select-pupil", "q1"]);
+        journey.SelectedPupil = Pupil;
+
+        var vm = _sut.BuildSummaryVm(WindowId, journey, Config);
+
+        Assert.Equal("CYPMD123", vm.PupilCypmdId);
     }
 
     [Fact]
@@ -165,7 +184,7 @@ public class JourneyViewModelBuilderTests
 
         var vm = _sut.BuildSummaryVm(WindowId, journey, mergeConfig);
 
-        Assert.Equal("Jane Smith, 27 July 2010", vm.FirstRecordDisplay);
+        Assert.Equal("Jane Smith 27 July 2010 (CYPMD123)", vm.FirstRecordDisplay);
         Assert.Equal("John Doe 2 February 2010 (CYPMD456)", vm.SecondRecordDisplay);
     }
 
@@ -303,6 +322,53 @@ public class JourneyViewModelBuilderTests
         Assert.False(vm.RequireAtLeastOne);
         Assert.Equal(["Upload files (Optional)", "How? (Optional)"],
             vm.QuestionModels.Select(q => q.ResolvedTitle).ToList());
+    }
+
+    // ── BuildPageVm: evidence page caption (#625) ───────────────────────────
+
+    [Fact]
+    public void BuildPageVm_EvidencePage_CaptionIsTheReasonTheSchoolChose()
+    {
+        var journey = JourneyWithHistory(["select-pupil", "q1"]);
+        journey.SelectedWhatToChange = WhatToChange.Remove;
+        _flowService.ResolveRequestTypeValue(Config, journey).Returns("social-care-involvement");
+        _flowService.ResolveRequestType(Config, journey)
+            .Returns("Social care involvement - including police or prison");
+
+        var vm = _sut.BuildPageVm(WindowId, EitherOrEvidencePage, journey.QuestionAnswers, journey,
+            fromSummary: false, modelState: new ModelStateDictionary(), config: Config);
+
+        Assert.Equal("Social care involvement - including police or prison", vm.Caption);
+    }
+
+    [Theory]
+    [InlineData(WhatToChange.Add, "Add a pupil to data")]
+    [InlineData(WhatToChange.Include, "Include a pupil in data")]
+    [InlineData(WhatToChange.Merge, "Merge duplicate pupil records")]
+    public void BuildPageVm_EvidencePage_WithNoReason_CaptionIsTheJourney(WhatToChange change, string expected)
+    {
+        var journey = JourneyWithHistory(["select-pupil"]);
+        journey.SelectedWhatToChange = change;
+        _flowService.ResolveRequestTypeValue(Config, journey).Returns(string.Empty);
+        // The fallback answer label is not a reason, so it must not become the caption.
+        _flowService.ResolveRequestType(Config, journey).Returns("Jane");
+
+        var vm = _sut.BuildPageVm(WindowId, EitherOrEvidencePage, journey.QuestionAnswers, journey,
+            fromSummary: false, modelState: new ModelStateDictionary(), config: Config);
+
+        Assert.Equal(expected, vm.Caption);
+    }
+
+    [Fact]
+    public void BuildPageVm_QuestionPage_HasNoCaption()
+    {
+        var journey = JourneyWithHistory(["select-pupil"]);
+        journey.SelectedWhatToChange = WhatToChange.Remove;
+
+        var vm = _sut.BuildPageVm(WindowId, QuestionPage1, journey.QuestionAnswers, journey,
+            fromSummary: false, modelState: new ModelStateDictionary(), config: Config);
+
+        Assert.Null(vm.Caption);
     }
 
     [Fact]
@@ -573,6 +639,62 @@ public class JourneyViewModelBuilderTests
         var vm = _sut.BuildResultSearchVm(WindowId, "select-result", page, journey, Config, []);
 
         Assert.Null(vm.Content);
+    }
+
+    // ── Question-level visibility (issue #577) ───────────────────────────────
+
+    private static readonly JourneyPage SyllabusQuestionPage = new()
+    {
+        Id = "qualification-details",
+        Type = PageType.QualificationDetails,
+        Questions =
+        [
+            new Question
+            {
+                Id = "q-syllabus-code", Type = QuestionType.SyllabusSelect, Title = "Select syllabus code",
+                VisibleWhen = ["HasSyllabusCodesForSelectedQualification"]
+            }
+        ]
+    };
+
+    private JourneyViewModelBuilder BuilderWithRealQuestionVisibility() =>
+        new(_flowService, _journeyService,
+            new OptionVisibilityService([new HasSyllabusCodesForSelectedQualificationCondition()]),
+            _currentUserService, _optionalityService);
+
+    private static RequestState MissingQualificationJourney(QualificationReference? qualification) => new()
+    {
+        SelectedWhatToChange = WhatToChange.MissingQualification,
+        SelectedQualification = qualification
+    };
+
+    [Fact]
+    public void BuildPageVm_ShowsAQuestionWhoseVisibleWhenConditionIsTrue()
+    {
+        var journey = MissingQualificationJourney(new QualificationReference
+        {
+            Qan = "60146084", QualificationTitle = "Maths", AwardingOrganisation = "AQA",
+            SyllabusCodes = [new SyllabusCode { Code = "8300H", Title = "Higher" }]
+        });
+
+        var vm = BuilderWithRealQuestionVisibility().BuildPageVm(
+            WindowId, SyllabusQuestionPage, [], journey, false, new ModelStateDictionary());
+
+        Assert.Contains(vm.QuestionModels, q => q.Question.Id == "q-syllabus-code");
+    }
+
+    [Fact]
+    public void BuildPageVm_HidesAQuestionWhoseVisibleWhenConditionIsFalse()
+    {
+        var journey = MissingQualificationJourney(new QualificationReference
+        {
+            Qan = "60146084", QualificationTitle = "Maths", AwardingOrganisation = "AQA"
+        });
+
+        var vm = BuilderWithRealQuestionVisibility().BuildPageVm(
+            WindowId, SyllabusQuestionPage, [], journey, false, new ModelStateDictionary());
+
+        Assert.DoesNotContain(vm.QuestionModels, q => q.Question.Id == "q-syllabus-code");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

@@ -33,7 +33,7 @@ public static class NotificationExtensions
         });
 
         // The recipient-hash key store and the hasher built on it are registered here and again in
-        // the worker (see WorkerHostServiceCollectionExtensions), because both hosts share the one
+        // the worker (see WorkerServiceExtensions), because both hosts share the one
         // Data Protection key ring the store's key is encrypted with.
         services.AddNotificationRecipientHashing();
         services.AddNotifyServiceSettingsStore();

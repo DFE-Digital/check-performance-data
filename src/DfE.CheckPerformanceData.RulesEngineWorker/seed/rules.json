@@ -1,6 +1,6 @@
 {
-  "version": "2026.09.30-01",
-  "updatedAt": "2026-09-30T12:00:00Z",
+  "version": "2026.10.02-01",
+  "updatedAt": "2026-10-02T12:00:00Z",
   "outcomes": [
 
     {
@@ -94,8 +94,16 @@
     },
 
     {
+      "key": "AddPupil",
+      "label": "Add a pupil",
+      "rules": [
+        { "id": "ADD-DEF", "status": "Scrutiny", "when": "otherwise" }
+      ]
+    },
+
+    {
       "key": "SocialCareInvolvement",
-      "label": "Social care involvement - including police/prison",
+      "label": "Social care involvement - including police or prison",
       "rules": [
         { "id": "SCI-KS4-REJ", "status": "AutoRejected",
           "when": { "all": [

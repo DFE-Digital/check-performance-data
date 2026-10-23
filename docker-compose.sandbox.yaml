@@ -31,7 +31,7 @@ services:
       - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
       - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
       - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
-      # This stack has no ZendeskSettings and no EgressStorage account; without opting into the
+      # This stack has no ZendeskSettings and no LDS storage account; without opting into the
       # dev outbox fake the app fails to start at all (AB#294553 review B1 made the real Zendesk
       # client the default everywhere, including here).
       - Zendesk__UseFake=true

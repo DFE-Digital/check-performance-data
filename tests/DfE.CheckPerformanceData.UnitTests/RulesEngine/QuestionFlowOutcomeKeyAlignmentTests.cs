@@ -49,15 +49,12 @@ public sealed class QuestionFlowOutcomeKeyAlignmentTests
     /// <see cref="AnswerFieldMap.WhatToChangeToOutcomeKey"/> — this list going empty is the signal
     /// that every flow routes.
     ///
-    /// <c>Add</c> (AB#297310) is the add-a-pupil simple path: persisted as an Amendment row
-    /// plus a journey blob and NOT enqueued — downstream is the LDS egress, a separate story.
-    ///
     /// <c>MissingQualification</c> (AB#297848) and <c>ResultDoesNotBelong</c> (AB#298704) are
     /// sibling 16-19 results enquiries to <c>IncorrectGrade</c>: same persistence shape, same
     /// PARKED enqueue decision.
     /// </summary>
     private static readonly string[] FlowPrefixesThatDoNotRouteToTheRulesEngine =
-        ["IncorrectGrade", "Add", "MissingQualification", "ResultDoesNotBelong"];
+        ["IncorrectGrade", "MissingQualification", "ResultDoesNotBelong"];
 
     [Theory]
     [MemberData(nameof(FlowFiles))]
@@ -130,7 +127,7 @@ public sealed class QuestionFlowOutcomeKeyAlignmentTests
         var flowQuestionIds = AllFlowQuestions().Select(q => q.Question.Id).ToHashSet(StringComparer.Ordinal);
 
         var consumedIds = AnswerFieldMap.QuestionToField.Keys
-            .Concat(AnswerFieldMap.RadioFanOut.Keys)
+            .Concat(AnswerFieldMap.OptionFanOut.Keys)
             .Concat(AnswerFieldMap.TranslatedQuestions.Keys)
             .Append(AnswerFieldMap.SatExamsQuestionId)
             .Except(PendingFlowQuestionIds, StringComparer.Ordinal);
@@ -146,11 +143,11 @@ public sealed class QuestionFlowOutcomeKeyAlignmentTests
     [Fact]
     public void EveryFanOutTriggerValue_ExistsOnItsFlowQuestion()
     {
-        foreach (var (questionId, fanOut) in AnswerFieldMap.RadioFanOut)
+        foreach (var (questionId, fanOut) in AnswerFieldMap.OptionFanOut)
         foreach (var (field, trigger) in fanOut)
         {
             AssertOptionValueExists(questionId, trigger,
-                $"RadioFanOut field '{field}' triggers on '{trigger}'");
+                $"OptionFanOut field '{field}' triggers on '{trigger}'");
         }
     }
 

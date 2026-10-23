@@ -10,6 +10,7 @@ using DfE.CheckPerformanceData.Application.RequestSubmission;
 using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Domain.Enums;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.FileStorage;
 using DfE.CheckPerformanceData.Web.Session;
 using Microsoft.AspNetCore.Mvc;
@@ -29,7 +30,7 @@ public sealed class JourneyController(
     IOptionVisibilityService optionVisibilityService,
     IQuestionOptionalityService optionalityService,
     IOriginCountryLanguageCapture originCountryLanguageCapture,
-    IStudentResultsClient studentResultsClient,
+    IResultsClient resultsClient,
     IQualificationReferenceClient qualificationReferenceClient,
     IRequestNotificationService requestNotificationService,
     ICheckingExerciseService checkingExerciseService,
@@ -756,13 +757,13 @@ public sealed class JourneyController(
     /// Every result the journey's selected pupil holds at the signed-in school. Empty when no pupil
     /// has been chosen yet — which both renders an empty picker and makes any posted key unresolvable.
     /// </summary>
-    private async Task<IReadOnlyList<StudentResultRecord>> GetPupilResultsAsync(
+    private async Task<IReadOnlyList<ResultRecord>> GetPupilResultsAsync(
         Guid windowId, RequestState journey, CancellationToken ct = default)
     {
         var cypmdId = journey.SelectedPupil?.Cypmd_Id;
         if (string.IsNullOrWhiteSpace(cypmdId)) return [];
 
-        return await studentResultsClient.GetResultsAsync(
+        return await resultsClient.GetResultsAsync(
             windowId, currentUserService.OrganisationLaestab, cypmdId, ct);
     }
 
@@ -792,7 +793,7 @@ public sealed class JourneyController(
         var isValid = true;
         var conditionContext = JourneyConditionContextFactory.Create(journey, currentUserService);
         var conditionallyOptional = optionalityService.GetConditionallyOptionalQuestionIds(page, conditionContext);
-        bool IsMandatory(Question q) => !q.Optional && !conditionallyOptional.Contains(q.Id);
+        bool IsMandatory(Question q) => !q.Optional && !conditionallyOptional.Contains(q.Id) && optionVisibilityService.IsQuestionVisible(q, conditionContext);
 
         // Commit a file the user selected in Browse but didn't click "Upload file" for — clicking
         // Continue with a file staged should attach it rather than report "upload a file".
@@ -804,7 +805,7 @@ public sealed class JourneyController(
             if (pendingUploadError is not null) isValid = false;
         }
 
-        foreach (var question in page.Questions)
+        foreach (var question in page.Questions.Where(q => optionVisibilityService.IsQuestionVisible(q, conditionContext)))
         {
             if (question.Type == QuestionType.FileUpload)
             {
@@ -889,7 +890,7 @@ public sealed class JourneyController(
         // Cross-field date rules (AB#295246). Runs after the loop because it needs every answer
         // on the page, and skips any question that already failed its own format check — the
         // view model renders only the first error per question, so adding a second here would
-        // replace "must be a real date" with a comparison against a date the user never entered.
+        // replace the invalid-date message with a comparison against a date the user never entered.
         //
         // The Add rules (AB#297310) compare date of birth against admission date, which sit on
         // different pages, so the stored answers go in underneath the posted ones — the page's
@@ -922,7 +923,7 @@ public sealed class JourneyController(
         {
             var codes = new List<string>();
             var fields = new List<string>();
-            foreach (var q in page.Questions)
+            foreach (var q in page.Questions.Where(x => optionVisibilityService.IsQuestionVisible(x, conditionContext)))
             {
                 if (!ModelState.TryGetValue(q.Id, out var entry) || entry.Errors.Count == 0) continue;
                 if (q.Type == QuestionType.FileUpload) { codes.Add(ValidationErrorCoding.FileRequired); fields.Add(q.Id); continue; }
@@ -1106,6 +1107,19 @@ public sealed class JourneyController(
     // Returns null on success, or a user-facing error message on failure. Assumes a non-empty file.
     private async Task<string?> CommitUploadedFileAsync(Guid windowId, string questionId, RequestState journey, IFormFile file)
     {
+        // AB#304900: an upload takes at most six files. Asked first — before the name, the size
+        // and the bytes — because nothing about the file itself can make a seventh acceptable,
+        // and the name check below would otherwise send the user off to rename a file that still
+        // could not be added. Counted for this question only: these are the files in the table
+        // the user is looking at, and the ones Remove can take away.
+        journey.QuestionAnswers.TryGetValue(questionId, out var answerSoFar);
+        var fileCountError = journeyService.ValidateFileCount(answerSoFar?.FileValues ?? []);
+        if (fileCountError is not null)
+        {
+            await analytics.TrackSafeAsync(new EvidenceUploadAttemptedEvent { Outcome = "failed", FailureReason = "file_limit_exceeded", FileSizeBytes = file.Length });
+            return fileCountError;
+        }
+
         // AB#296081: a request must never store two evidence files with the same name.
         // Uniqueness is per amendment request, so gather every question's files, not
         // just this question's.
@@ -1253,8 +1267,10 @@ public sealed class JourneyController(
     }
 
     [Route("/Journey/{windowId}/evidence/{storedFileName}")]
+    [RequiresNoStore]
     public async Task<IActionResult> DownloadEvidence(Guid windowId, string storedFileName)
     {
+        Response.NoStore();
         if (!Guid.TryParse(storedFileName, out _)) return NotFound();
 
         var journey = HttpContext.Session.GetRequestState(windowId);
@@ -1544,12 +1560,25 @@ public sealed class JourneyController(
         if (string.IsNullOrEmpty(journey?.ReferenceNumber) || journey?.CheckingWindow is null)
             return RedirectToCheckYourData(windowId);
 
+        // #320: the journey's own exercise's end, never the outer window's. AB#307773: the
+        // signed-in school's end (EndDateFor, by its LAESTAB), which its extension may make later;
+        // the outer end is the exercises' own latest end and never includes an extension's.
+        // SummaryConfirm clears the change type before redirecting here, and only an amendment
+        // comes here (an enquiry goes to EnquiryConfirmation), so a cleared one is pupil data. The
+        // outer end is only the fallback for a kind the window has no row for.
+        var exercise = journey.SelectedWhatToChange is { } change
+            ? WhatToChangeCheckingExerciseMap.CheckingExerciseFor(change)
+            : CheckingExerciseType.PupilData;
+        var deadline = checkingExerciseService.EndDateFor(
+            journey.CheckingWindow.Exercises, exercise, currentUserService.OrganisationLaestab)
+            ?? journey.CheckingWindow.EndDate;
+
         var model = new ConfirmationViewModel
         {
             WindowId = windowId,
             ReferenceNumber = journey.ReferenceNumber,
             // DeadlineTime.Pattern: the minutes show when the end date has some.
-            WindowCloseLabel = $"{journey.CheckingWindow.EndDate.ToString(DeadlineTime.Pattern(journey.CheckingWindow.EndDate))} on {journey.CheckingWindow.EndDate:dddd d MMMM yyyy}"
+            WindowCloseLabel = $"{deadline.ToString(DeadlineTime.Pattern(deadline))} on {deadline:dddd d MMMM yyyy}"
         };
 
         return View(model);
@@ -2058,13 +2087,15 @@ public sealed class JourneyController(
         !IsExerciseClosed(journey);
 
     // True only when the journey is otherwise complete and its exercise has closed — the one
-    // rejection reason worth explaining to the user.
+    // rejection reason worth explaining to the user. AB#307773: closed for the signed-in school,
+    // whose extension may run past the exercise's own end.
     private bool IsExerciseClosed(RequestState journey) =>
         journey.SelectedWhatToChange is { } change &&
         journey.CheckingWindow is not null &&
         !checkingExerciseService.IsOpen(
             journey.CheckingWindow.Exercises,
-            WhatToChangeCheckingExerciseMap.CheckingExerciseFor(change));
+            WhatToChangeCheckingExerciseMap.CheckingExerciseFor(change),
+            currentUserService.OrganisationLaestab);
 
     /// <summary>
     /// Every bounce out of the journey. A closed exercise is explained on the page the user lands

@@ -12,6 +12,7 @@ public sealed class SubmittedRequestViewModel
     public required RequestStatus Status { get; init; }
     public bool ConfirmingDelete { get; init; }
     public required string PupilName { get; init; }
+    public string? PupilCypmdId { get; init; }
 
     /// <summary>The window's word for a learner, carried through from the persisted request.</summary>
     public required LearnerNoun LearnerNoun { get; init; }
@@ -26,14 +27,7 @@ public sealed class SubmittedRequestViewModel
     public string WithdrawnAtText { get; init; } = string.Empty;
     public bool AllEst { get; set; }
 
-    public string WhatToChangeLabel => WhatToChange switch
-    {
-        WhatToChange.Remove => $"Remove a {LearnerNoun.Singular} from data",
-        WhatToChange.Include => $"Include a {LearnerNoun.Singular} in data",
-        WhatToChange.Merge => $"Merge duplicate {LearnerNoun.Singular} records",
-        WhatToChange.Add => $"Add a {LearnerNoun.Singular} to data",
-        _ => WhatToChange.ToString()
-    };
+    public string WhatToChangeLabel => Journey.WhatToChangeLabel.For(WhatToChange, LearnerNoun);
 
     public string WhatToChangeNoun => WhatToChange switch
     {
@@ -45,6 +39,12 @@ public sealed class SubmittedRequestViewModel
     };
 
     public string SubmittedAtText => LondonTime.ToSubmittedAtText(SubmittedAt);
+
+    /// <summary>
+    /// #545: the CYPMD ID row follows the name row. A merge shows each record's ID in its own
+    /// display instead, and an Add request has no ID.
+    /// </summary>
+    public bool ShowCypmdIdRow => SecondRecordDisplay is null && !string.IsNullOrEmpty(PupilCypmdId);
 
     public bool ShowDeleteButton => Status != RequestStatus.Withdrawn;
 

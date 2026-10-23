@@ -32,6 +32,27 @@ public sealed record AuditLogRow(
     /// payload. Null on every other row, and on a WindowAdmin row whose payload cannot be read.
     /// </summary>
     public string? ExerciseType { get; init; }
+
+    /// <summary>
+    /// AB#302158: how many requests an automatic hand-over sent for processing, and how many
+    /// drafts it cancelled. Null on every other row, and when the payload cannot be read.
+    /// </summary>
+    public int? RequestsSent { get; init; }
+
+    /// <inheritdoc cref="RequestsSent"/>
+    public int? DraftsCancelled { get; init; }
+
+    /// <summary>
+    /// AB#307773: the extension a WindowAdmin row is about (an automatic hand-over carries it only
+    /// for an extension's), its end date, and the school count and changes. Null on every other
+    /// row, and when the payload does not hold them. School lists are LAESTABs, not pupil data.
+    /// </summary>
+    public Guid? ExtensionId { get; init; }
+
+    public DateTime? EndDate { get; init; }
+    public int? SchoolCount { get; init; }
+    public IReadOnlyList<string>? SchoolsAdded { get; init; }
+    public IReadOnlyList<string>? SchoolsRemoved { get; init; }
 }
 
 /// <summary>One page of the log. Page is 1-based and already clamped to [1, TotalPages].</summary>

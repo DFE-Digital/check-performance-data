@@ -1,6 +1,6 @@
 using DfE.CheckPerformanceData.E2ETests.Fixtures;
 using Microsoft.Playwright;
-using xRetry;
+using DfE.CheckPerformanceData.E2ETests.Retrying;
 
 namespace DfE.CheckPerformanceData.E2ETests.Journey;
 
@@ -12,6 +12,7 @@ namespace DfE.CheckPerformanceData.E2ETests.Journey;
 // page chain holds together across redirects with no dataset pupil behind it, that the future-date
 // rules and required-field errors render correctly, and that a Post16 window (no Add flow exists
 // for it) never offers the option.
+[Trait("Category", "FullRegression")]
 [Collection("E2E")]
 public sealed class AddPupilJourneyTests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
 {
@@ -19,10 +20,11 @@ public sealed class AddPupilJourneyTests(PlaywrightFixture fixture) : SeedingPag
     // its pupil blobs, only an open KS4June window.
     private static readonly Guid Ks4JuneWindowId = Guid.Parse("F34D285B-8660-4D12-9C30-787328DEAA0A");
 
-    // The seeded Post16 window — no Add_Post16.json flow exists, so the option must not appear.
-    private static readonly Guid Post16WindowId = Guid.Parse("6C2E1F4A-9B7D-4E38-8A15-3D9C2B4E7F01");
+    // The seeded "16 to 19 Oct" window — no Add_Post16.json flow exists, so the option must not appear.
+    private static readonly Guid Post16WindowId = Guid.Parse("EC6493B8-9B66-4090-8BE6-9DFC3805751F");
 
-    [RetryFact(3)]
+    [RetryFact]
+    [Trait("Category", "Smoke")]
     public async Task HappyPath_SubmitsAndShowsAReference()
     {
         await StartAddJourneyAsync();
@@ -34,8 +36,8 @@ public sealed class AddPupilJourneyTests(PlaywrightFixture fixture) : SeedingPag
 
         await Page.WaitForURLAsync($"**/Journey/{Ks4JuneWindowId}/page/admission-details");
         await FillDateAsync("admission-date", "1", "9", "2025");
-        await Page.Locator("input[name='q_year_group'][value='10']").CheckAsync(new() { Force = true });
-        await Page.Locator("input[name='q_sen_status'][value='N']").CheckAsync(new() { Force = true });
+        await Page.Locator("input[name='q_year_group'][value='10']").CheckAsync();
+        await Page.Locator("input[name='q_sen_status'][value='N']").CheckAsync();
         await ContinueAsync();
 
         await Page.WaitForURLAsync($"**/Journey/{Ks4JuneWindowId}/page/evidence");
@@ -65,7 +67,7 @@ public sealed class AddPupilJourneyTests(PlaywrightFixture fixture) : SeedingPag
         Assert.True(match.Success, $"No reference number in the confirmation panel: {panel}");
     }
 
-    [RetryFact(3)]
+    [RetryFact]
     public async Task MissingRequiredFields_ShowTheErrors()
     {
         await StartAddJourneyAsync();
@@ -81,7 +83,7 @@ public sealed class AddPupilJourneyTests(PlaywrightFixture fixture) : SeedingPag
         Assert.DoesNotContain("Unique pupil number", text);
     }
 
-    [RetryFact(3)]
+    [RetryFact]
     public async Task FutureDateOfBirth_IsBlocked()
     {
         await StartAddJourneyAsync();
@@ -96,7 +98,7 @@ public sealed class AddPupilJourneyTests(PlaywrightFixture fixture) : SeedingPag
         Assert.Contains("Date of birth must be in the past", text);
     }
 
-    [RetryFact(3)]
+    [RetryFact]
     public async Task Post16Window_DoesNotOfferAdd()
     {
         await Page.GotoAsync($"{Fixture.BaseUrl}/WhatToChange/{Post16WindowId}");
@@ -110,7 +112,7 @@ public sealed class AddPupilJourneyTests(PlaywrightFixture fixture) : SeedingPag
     private async Task StartAddJourneyAsync()
     {
         await Page.GotoAsync($"{Fixture.BaseUrl}/WhatToChange/{Ks4JuneWindowId}");
-        await Page.Locator("input[name='SelectedWhatToChange'][value='Add']").CheckAsync(new() { Force = true });
+        await Page.Locator("input[name='SelectedWhatToChange'][value='Add']").CheckAsync();
         await ContinueAsync();
         await Page.WaitForURLAsync($"**/Journey/{Ks4JuneWindowId}/page/learner-details");
     }
@@ -121,7 +123,7 @@ public sealed class AddPupilJourneyTests(PlaywrightFixture fixture) : SeedingPag
         await Page.Locator("#q_first_name").FillAsync(firstName);
         await Page.Locator("#q_last_name").FillAsync(lastName);
         await FillDateAsync("date-of-birth", day, month, year);
-        await Page.Locator($"input[name='q_sex'][value='{sex}']").CheckAsync(new() { Force = true });
+        await Page.Locator($"input[name='q_sex'][value='{sex}']").CheckAsync();
         if (upn.Length > 0)
             await Page.Locator("#q_upn").FillAsync(upn);
         await ContinueAsync();

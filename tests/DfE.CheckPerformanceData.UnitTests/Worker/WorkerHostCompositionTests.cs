@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Infrastructure.RulesEngine;
 using DfE.CheckPerformanceData.RulesEngineWorker;
 using DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
+using DfE.CheckPerformanceData.RulesEngineWorker.Health;
 using DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
@@ -13,13 +14,13 @@ using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.UnitTests.Worker;
 
-// The worker's own composition mirror of WebHostCompositionTests: calls
-// AddCpdWorkerHostServices — the exact same extension method RulesEngineWorker/Program.cs
+// The worker's own composition mirror of WebHostCompositionTests: calls AddWorkerServices and
+// AddWorkerHealthChecks — the exact same extension methods RulesEngineWorker/Program.cs
 // calls — against ValidateOnBuild + ValidateScopes. Program.cs and this test calling the
 // same method is what keeps them from drifting apart: there is nothing left here to
 // hand-copy out of sync, including the AddHostedService registrations. The worker opts out
 // of the shared persistence bundle and re-registers what it needs by hand (see the comments
-// in WorkerHostServiceCollectionExtensions), which is exactly the kind of duplication a
+// in WorkerServiceExtensions), which is exactly the kind of duplication a
 // future change can drift out of sync on — a dependency the mailer needs that only the web
 // host's registration chain supplies would otherwise crash-loop this process alone, past a
 // gate that never builds the worker's own DI graph.
@@ -32,7 +33,7 @@ namespace DfE.CheckPerformanceData.UnitTests.Worker;
 public sealed class WorkerHostCompositionTests
 {
     [Fact]
-    public void AddCpdWorkerHostServices_EveryRegistrationResolves()
+    public void AddWorkerServices_EveryRegistrationResolves()
     {
         using var provider = BuildWorkerServices();
 
@@ -44,7 +45,7 @@ public sealed class WorkerHostCompositionTests
     }
 
     [Fact]
-    public void AddCpdWorkerHostServices_DoesNotRegisterAStaticNotifyEmailClient()
+    public void AddWorkerServices_DoesNotRegisterAStaticNotifyEmailClient()
     {
         using var provider = BuildWorkerServices();
 
@@ -52,9 +53,9 @@ public sealed class WorkerHostCompositionTests
     }
 
     [Fact]
-    public void AddCpdWorkerHostServices_UsesTheSharedDataProtectionApplicationName()
+    public void AddWorkerServices_UsesTheSharedDataProtectionApplicationName()
     {
-        // Without an explicit registration in AddCpdWorkerHostServices, this process gets no
+        // Without an explicit registration in AddWorkerServices, this process gets no
         // Data Protection registration at all when built from a plain ServiceCollection (the
         // implicit registration real deployments see comes from WebApplication.CreateBuilder
         // itself, not from this extension) — and even when a host does supply one implicitly,
@@ -70,7 +71,8 @@ public sealed class WorkerHostCompositionTests
         // this one assertion is built without either.
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddCpdWorkerHostServices(SyntheticConfig(includeAzureStorage: false));
+        services.AddWorkerServices(SyntheticConfig(includeAzureStorage: false));
+        services.AddWorkerHealthChecks();
         using var provider = services.BuildServiceProvider();
 
         using var scope = provider.CreateScope();
@@ -80,7 +82,7 @@ public sealed class WorkerHostCompositionTests
     }
 
     [Fact]
-    public async Task AddCpdWorkerHostServices_EveryHostedServiceResolves()
+    public async Task AddWorkerServices_EveryHostedServiceResolves()
     {
         // BlobRulesProvider — both IRulesProvider and, via the factory registration, an
         // IHostedService — only implements IAsyncDisposable, so resolving the hosted services
@@ -118,7 +120,8 @@ public sealed class WorkerHostCompositionTests
         var services = new ServiceCollection();
         services.AddLogging();
 
-        services.AddCpdWorkerHostServices(configuration);
+        services.AddWorkerServices(configuration);
+        services.AddWorkerHealthChecks();
 
         return services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });

@@ -16,8 +16,12 @@ public sealed class PortalDbContext(
     public DbSet<CheckingWindow> CheckingWindows => Set<CheckingWindow>();
     public DbSet<CheckingWindowDataset> CheckingWindowDatasets => Set<CheckingWindowDataset>();
     public DbSet<CheckingExercise> CheckingExercises => Set<CheckingExercise>();
+    public DbSet<CheckingExerciseExtension> CheckingExerciseExtensions => Set<CheckingExerciseExtension>();
+    public DbSet<CheckingExerciseExtensionSchool> CheckingExerciseExtensionSchools => Set<CheckingExerciseExtensionSchool>();
     public DbSet<ContentBlock> ContentBlocks => Set<ContentBlock>();
     public DbSet<ContentBlockVersion> ContentBlockVersions => Set<ContentBlockVersion>();
+    public DbSet<HomeBanner> HomeBanners => Set<HomeBanner>();
+    public DbSet<HomeBannerVersion> HomeBannerVersions => Set<HomeBannerVersion>();
     public DbSet<ContentStagingSession> ContentStagingSessions => Set<ContentStagingSession>();
     public DbSet<RulesConfigVersion> RulesConfigVersions => Set<RulesConfigVersion>();
     public DbSet<ChangeRequest> ChangeRequests => Set<ChangeRequest>();
@@ -61,8 +65,14 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new CheckingWindowConfiguration());
         modelBuilder.ApplyConfiguration(new CheckingWindowDatasetConfiguration());
         modelBuilder.ApplyConfiguration(new CheckingExerciseConfiguration());
+        modelBuilder.ApplyConfiguration(new CheckingExerciseReleaseConfiguration());
+        modelBuilder.ApplyConfiguration(new CheckingExerciseReleaseFileConfiguration());
+        modelBuilder.ApplyConfiguration(new CheckingExerciseExtensionConfiguration());
+        modelBuilder.ApplyConfiguration(new CheckingExerciseExtensionSchoolConfiguration());
         modelBuilder.ApplyConfiguration(new ContentBlockConfiguration());
         modelBuilder.ApplyConfiguration(new ContentBlockVersionConfiguration());
+        modelBuilder.ApplyConfiguration(new HomeBannerConfiguration());
+        modelBuilder.ApplyConfiguration(new HomeBannerVersionConfiguration());
         modelBuilder.ApplyConfiguration(new ContentStagingSessionConfiguration());
         modelBuilder.ApplyConfiguration(new RulesConfigVersionConfiguration());
         modelBuilder.ApplyConfiguration(new ChangeRequestConfiguration());
@@ -201,6 +211,11 @@ public sealed class PortalDbContext(
             // type check here — see AutoAuditAnnotations. Currently used by entities that hold a
             // protected secret, which write their own explicit AuditEntry alongside the change.
             if (entry.Metadata.IsExcludedFromAutoAudit()) continue;
+            // AB#307773: ExerciseExtensionRepository writes a hand-written WindowAdmin row with every
+            // extension change, in the same transaction; that row is the record, so these would only
+            // add a second, generic one per extension and per school.
+            if (entry.Entity is CheckingExerciseExtension) continue;
+            if (entry.Entity is CheckingExerciseExtensionSchool) continue;
             if (entry.State is EntityState.Detached or EntityState.Unchanged) continue;
 
             var audit = new AuditEntry

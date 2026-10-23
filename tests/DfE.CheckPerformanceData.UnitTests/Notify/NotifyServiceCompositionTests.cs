@@ -152,7 +152,7 @@ public sealed class NotifyServiceCompositionTests
     public void WebHost_RegistersNoDeliveryStatusClient()
     {
         // The web host never polls Notify for delivery status — that is worker-only (see
-        // WorkerHostServiceCollectionExtensions). Neither AddNotifyService nor the web-only
+        // WorkerServiceExtensions). Neither AddNotifyService nor the web-only
         // notification registrations add one.
         var services = BaseServices();
         services.AddNotifyService(FakeConfig());

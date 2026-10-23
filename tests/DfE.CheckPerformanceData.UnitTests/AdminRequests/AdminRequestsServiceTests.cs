@@ -50,7 +50,7 @@ public class AdminRequestsServiceTests
         ExerciseType = type,
         StartDate = new DateTime(2026, 6, 1),
         EndDate = new DateTime(2026, 7, 1),
-        SortOrder = sortOrder
+        TabOrder = sortOrder
     };
 
     // A 16-19 shaped window, whose two exercises are deliberately declared out of SortOrder so the
@@ -143,7 +143,7 @@ public class AdminRequestsServiceTests
                 PupilFirstname = "Ada",
                 PupilSurname = "Lovelace",
                 RequestTypeDescription = "Remove pupil",
-                Status = RequestStatus.SubmittedUnCommitted,
+                Status = RequestStatus.Submitted,
                 SubmittedByName = "Head Teacher",
                 Submitted = new DateTime(2026, 6, 18, 14, 0, 0),
                 Outcome = DecisionStatus.Scrutiny,

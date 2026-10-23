@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using DfE.CheckPerformanceData.Application.UnitTests.ContentStaging;
 using System.Reflection;
 using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Common;
@@ -37,7 +39,6 @@ public sealed class PageTreeAdminControllerTests
     // asserting on whether that seeder ran.
     private readonly IContentStagingService _sampleStaging = Substitute.For<IContentStagingService>();
     private readonly IContentStagingService _fixtureStaging = Substitute.For<IContentStagingService>();
-    private readonly IPageNodeService _fixturePages = Substitute.For<IPageNodeService>();
     private readonly IPageNodeRepository _fixtureRepository = Substitute.For<IPageNodeRepository>();
 
     public PageTreeAdminControllerTests()
@@ -45,21 +46,7 @@ public sealed class PageTreeAdminControllerTests
         _service.GetTreeAsync().Returns([]);
         StubImport(_sampleStaging, new ContentImportResult());
         StubImport(_fixtureStaging, new ContentImportResult());
-
-        // The fixture seeder creates its root before importing; without a row coming back it would
-        // fail on the returned node's Id rather than on anything these tests are about.
-        _fixtureRepository.CreateNodeForStagingAsync(
-                Arg.Any<Guid>(), Arg.Any<Guid?>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
-                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<int>(),
-                Arg.Any<bool>(), Arg.Any<string?>(), Arg.Any<string?>())
-            .Returns(new PageNodeDto
-            {
-                Id = DefaultPageNodeRoots.DevelopmentTestingRootId,
-                Segment = DefaultPageNodeRoots.DevelopmentTestingSegment,
-                Path = DefaultPageNodeRoots.DevelopmentTestingSegment,
-                Title = "Development testing",
-                PageType = "folder",
-            });
+        _fixtureRepository.GetDeletedAsync().Returns([]);
 
         // Live by default so tests that don't care about the SendingHeld inset (most of them)
         // see the outbox sending rather than holding.
@@ -135,12 +122,14 @@ public sealed class PageTreeAdminControllerTests
     {
         var environment = Substitute.For<IHostEnvironment>();
         environment.EnvironmentName.Returns(environmentName ?? Environments.Development);
+        // The fixtures are a file the web project ships, so the button is tested against that file.
+        environment.ContentRootPath.Returns(ShippedContent.WebProject);
 
         var controller = new PageTreeAdminController(
             _service, validator ?? OpenValidator(), _renderer, _contentEditor, _settings,
             _publishNotifier, _adminAccess, _currentUser,
             new SamplePageNodeSeeder(_sampleStaging),
-            new TestFixturePageNodeSeeder(_fixturePages, _fixtureRepository, _fixtureStaging),
+            new ManifestContentImporter(_fixtureRepository, _fixtureStaging, NullLogger<ManifestContentImporter>.Instance),
             environment, _notifyRuntime);
         controller.ControllerContext = new ControllerContext
         {
@@ -465,6 +454,40 @@ public sealed class PageTreeAdminControllerTests
     }
 
     [Fact]
+    public async Task Create_MixedCaseSegment_CreatesThePageInLowerCase()
+    {
+        var nodeId = Guid.NewGuid();
+        _service.GetNodeByPathAsync("my-page").Returns((PageNodeDto?)null);
+        _service.CreatePageAsync(null, "my-page", "My Page", "content", Arg.Any<string?>())
+            .Returns(new PageNodeDto
+            {
+                Id = nodeId, Segment = "my-page", Path = "my-page",
+                Title = "My Page", PageType = "content"
+            });
+
+        var result = await Sut().Create(null, "content", "My-Page", "My Page");
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal($"/admin/pages/{nodeId}/edit", redirect.Url);
+        await _service.Received(1).CreatePageAsync(null, "my-page", "My Page", "content", Arg.Any<string?>());
+    }
+
+    [Fact]
+    public async Task Rename_InvalidSegment_TellsTheEditorTheFormattingRules()
+    {
+        var id = Guid.NewGuid();
+        _service.RenameNodeAsync(id, "my page", "Title", Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>())
+            .Returns(RenameNodeResult.InvalidSegment);
+        var controller = Sut();
+
+        await controller.Rename(id, "my page", "Title", null, null, null, null, null);
+
+        Assert.Equal(
+            "URL segment can only contain lowercase letters, numbers and single hyphens, for example my-page.",
+            controller.TempData["RenameResult"]);
+    }
+
+    [Fact]
     public async Task Create_ValidWiki_RedirectsToEditUrl()
     {
         var nodeId = Guid.NewGuid();
@@ -681,22 +704,77 @@ public sealed class PageTreeAdminControllerTests
 
     // ── POST /admin/pages/{id}/publish ───────────────────────────────────────
 
-    [Fact]
-    public async Task Publish_ValidPost_CallsPublishAsyncAndRedirects()
+    // datetime-local form values arrive as unzoned strings. Editors type UK time, so a value typed
+    // while BST is in force is an hour ahead of the UTC instant that is stored and compared.
+    [Theory]
+    [InlineData("2026-08-01T09:30", 2026, 8, 1, 8, 30)]    // BST
+    [InlineData("2026-01-12T09:30", 2026, 1, 12, 9, 30)]   // GMT
+    [InlineData("2026-10-25T01:30", 2026, 10, 25, 0, 30)]  // repeated hour: first occurrence (BST)
+    public async Task Publish_ValidPost_StoresTheUkTimeAsUtcAndRedirects(
+        string typed, int y, int mo, int d, int h, int mi)
     {
         var id = Guid.NewGuid();
 
-        // datetime-local form values arrive as strings; the action parses them invariantly to UTC.
-        var result = await Sut().Publish(id, 3, "2026-08-01T09:30", null);
+        var result = await Sut().Publish(id, 3, typed, null);
 
         await _service.Received(1).PublishAsync(id, 3,
-            Arg.Is<DateTime?>(d => d.HasValue
-                && d.Value.Kind == DateTimeKind.Utc
-                && d.Value == new DateTime(2026, 8, 1, 9, 30, 0)),
-            Arg.Is<DateTime?>(d => d == null),
+            Arg.Is<DateTime?>(v => v.HasValue
+                && v.Value.Kind == DateTimeKind.Utc
+                && v.Value == new DateTime(y, mo, d, h, mi, 0)),
+            Arg.Is<DateTime?>(v => v == null),
             Arg.Any<string?>());
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal($"/admin/pages/{id}/edit#versions", redirect.Url);
+    }
+
+    [Fact]
+    public async Task Publish_PublishToIsAlsoUkTime()
+    {
+        var id = Guid.NewGuid();
+
+        await Sut().Publish(id, 3, "2026-07-01T09:00", "2026-11-02T17:00");
+
+        await _service.Received(1).PublishAsync(id, 3,
+            new DateTime(2026, 7, 1, 8, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 11, 2, 17, 0, 0, DateTimeKind.Utc),
+            Arg.Any<string?>());
+    }
+
+    [Fact]
+    public async Task Publish_TimeInTheSkippedHour_IsNotSavedAndTheErrorIsShownOnTheEditPage()
+    {
+        var id = Guid.NewGuid();
+        var sut = Sut();
+
+        var result = await sut.Publish(id, 3, "2026-03-29T01:30", "2026-04-30T17:00");
+
+        await _service.DidNotReceiveWithAnyArgs().PublishAsync(default, default, default, default, default);
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal($"/admin/pages/{id}/edit#versions", redirect.Url);
+        var error = PublishWindowError.Read(sut.TempData);
+        Assert.NotNull(error);
+        Assert.Equal(3, error!.VersionId);
+        Assert.Equal("2026-03-29T01:30", error.From);
+        Assert.Equal("2026-04-30T17:00", error.To);
+        Assert.Equal(
+            "Publish from must be a real UK time. On 29 March 2026 the clocks go forward from 1am to 2am, so 1:30am does not exist",
+            error.FromError);
+        Assert.Null(error.ToError);
+    }
+
+    [Fact]
+    public async Task Publish_PublishToInTheSkippedHour_IsReportedAgainstPublishTo()
+    {
+        var id = Guid.NewGuid();
+        var sut = Sut();
+
+        await sut.Publish(id, 3, null, "2026-03-29T01:00");
+
+        await _service.DidNotReceiveWithAnyArgs().PublishAsync(default, default, default, default, default);
+        var error = PublishWindowError.Read(sut.TempData);
+        Assert.NotNull(error);
+        Assert.Null(error!.FromError);
+        Assert.StartsWith("Publish to must be a real UK time.", error.ToError);
     }
 
     [Fact]
@@ -2179,6 +2257,22 @@ public sealed class PageTreeAdminControllerTests
         var result = await Sut(environmentName: Environments.Development).SampleSeed();
 
         Assert.IsType<RedirectResult>(result);
+        // Replace, not Skip: a fixture whose versions were deleted still exists, and only an
+        // import that overwrites what is there brings it back.
+        await _fixtureStaging.Received(1).ImportAsync(
+            Arg.Is<ContentBundle>(b => b.PageNodes.Any(p => p.Segment == TestFixtureSeedBundle.LongPageSegment)),
+            ContentImportMode.Replace,
+            Arg.Any<IReadOnlyDictionary<Guid, ContentImportMode>?>(), Arg.Any<ContentImportMode>());
+    }
+
+    // The manifest sends the fixtures to Development and Review by themselves. The button is for
+    // everywhere else that is not Production: a developer reproducing a layout problem on QA needs
+    // the same pages the browser suite uses.
+    [Fact]
+    public async Task SampleSeed_OnQa_SeedsTheTestFixtures_ThoughStartUpDoesNot()
+    {
+        await Sut(environmentName: "QA").SampleSeed();
+
         await _fixtureStaging.Received(1).ImportAsync(
             Arg.Any<ContentBundle>(), Arg.Any<ContentImportMode>(),
             Arg.Any<IReadOnlyDictionary<Guid, ContentImportMode>?>(), Arg.Any<ContentImportMode>());
@@ -2209,7 +2303,7 @@ public sealed class PageTreeAdminControllerTests
         await controller.SampleSeed();
 
         var message = Assert.IsType<string>(controller.TempData["SampleSeedResult"]);
-        Assert.Contains("3 test fixture pages", message);
+        Assert.Contains("Refreshed the test fixture pages", message);
         Assert.Contains(DefaultPageNodeRoots.DevelopmentTestingSegment, message);
     }
 }

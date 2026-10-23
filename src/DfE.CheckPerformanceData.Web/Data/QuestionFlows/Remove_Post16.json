@@ -4,7 +4,8 @@
     {
       "id": "select-pupil",
       "type": "PupilSearch",
-      "title": "Enter the name of the student to be removed",
+      "title": "What is the name of the student to be removed?",
+      "subheading": "Start typing the first name, last name, CYPMD ID, ULN or date of birth (DOB)",
       "pupilFilter": "Included",
       "pupilKey": "primary",
       "nextPageId": "reason"
@@ -93,7 +94,6 @@
           "id": "how-evidence-supports",
           "type": "TextArea",
           "title": "How does the evidence demonstrate why the student should be removed?",
-          "hint": "Your request will not be accepted unless you provide the correct evidence",
           "summaryTitle": "How evidence demonstrates removal",
           "characterLimit": 1000,
           "optional": true
@@ -166,7 +166,6 @@
           "id": "how-evidence-supports",
           "type": "TextArea",
           "title": "How does the evidence demonstrate why the student should be removed?",
-          "hint": "Your request will not be accepted unless you provide the correct evidence",
           "summaryTitle": "How evidence demonstrates removal",
           "characterLimit": 1000,
           "optional": true

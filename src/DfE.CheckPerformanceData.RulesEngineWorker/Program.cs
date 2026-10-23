@@ -17,7 +17,9 @@ try
     builder.Configuration.AddUserSecrets<Program>();
     builder.UseCpdSerilog();
 
-    builder.Services.AddCpdWorkerHostServices(builder.Configuration);
+    builder.Services.AddWorkerServices(builder.Configuration);
+
+    builder.Services.AddWorkerHealthChecks();
 
     var app = builder.Build();
     app.MapWorkerHealthChecks();

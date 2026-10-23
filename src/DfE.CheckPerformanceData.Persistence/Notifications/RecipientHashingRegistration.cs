@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -11,7 +12,7 @@ public static class RecipientHashingRegistration
 {
     public static IServiceCollection AddNotificationRecipientHashing(this IServiceCollection services)
     {
-        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<TimeProvider>(UkTimeProvider.Instance);
         services.AddSingleton<RecipientHashKeyStore>();
         services.AddSingleton<IRecipientHashKeyStore>(sp => sp.GetRequiredService<RecipientHashKeyStore>());
         services.AddScoped<IRecipientHasher, HmacRecipientHasher>();

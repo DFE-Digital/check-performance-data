@@ -588,9 +588,11 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
 
         var links = await LinksAsync(Navigations.Nth(3));
 
-        Assert.Equal(9, links.Count);
+        // One test page per widget in the registry; a new widget adds a page here.
+        Assert.Equal(10, links.Count);
         Assert.Contains($"{FixtureContent.WidgetsPath}/heading-test-page", links);
         Assert.Contains($"{FixtureContent.WidgetsPath}/page-navigation-test-page", links);
+        Assert.Contains($"{FixtureContent.WidgetsPath}/email-sign-up-test-page", links);
         Assert.All(links, link => Assert.StartsWith($"{FixtureContent.WidgetsPath}/", link));
     }
 

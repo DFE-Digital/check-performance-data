@@ -24,6 +24,7 @@ public sealed class NoEngagementMetricWordsTests
         "Views/MailingListAdmin",
         "Views/NotificationRules",
         "Views/NotificationSends",
+        "Views/EmailLog",
     ];
 
     private static readonly string[] SingleFiles =

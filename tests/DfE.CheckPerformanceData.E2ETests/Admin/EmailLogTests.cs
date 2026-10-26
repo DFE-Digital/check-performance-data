@@ -1,0 +1,153 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using DfE.CheckPerformanceData.E2ETests.Fixtures;
+using DfE.CheckPerformanceData.E2ETests.Helpers;
+using Microsoft.Playwright;
+using Microsoft.Playwright.Xunit;
+
+namespace DfE.CheckPerformanceData.E2ETests.Admin;
+
+// The email log, end to end. On the test stack GOV.UK Notify is faked, so a template test sent to
+// yourself is logged as not sent, with the reason. That gives a real row to work with: it shows up
+// in the log, its page shows the email, resending it adds a new row (also not sent, for the same
+// reason) and stops the original offering a resend, and the new row can be deleted from its
+// confirmation page.
+[Collection("E2E")]
+public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
+{
+    private const string LogPath = "/admin/notifications/email-log";
+
+    private readonly PlaywrightFixture _fixture = fixture;
+
+    [Fact]
+    public async Task AnEmailThatWasNotSent_IsLogged_CanBeResent_AndTheNewEntryDeleted()
+    {
+        Guid? originalId = null;
+        Guid? resentId = null;
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+
+            var templateId = await FindMailingListConfirmationTemplateIdAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
+            await Page.Locator("#send-to-me").ClickAsync();
+            await Expect(Page.Locator(".govuk-notification-banner")).ToBeVisibleAsync();
+
+            // The newest not-sent row is the test that was just sent.
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}?status=not-sent");
+            var newest = Page.Locator("table.govuk-table tbody tr").First;
+            await Expect(newest).ToContainTextAsync("[TEST]");
+            await Expect(newest.Locator(".govuk-tag")).ToHaveTextAsync("Not sent");
+            await Expect(newest.Locator(".govuk-tag + .govuk-hint")).Not.ToBeEmptyAsync();
+            originalId = await RowIdAsync(newest);
+
+            // Its own page shows the email and why it did not go.
+            await newest.Locator($"a[href^='{LogPath}/{originalId}']").First.ClickAsync();
+            await Expect(Page.Locator("h1")).ToContainTextAsync("[TEST]");
+            await Expect(Page.Locator("main")).ToContainTextAsync("Not sent");
+            await Expect(Page.Locator("main")).ToContainTextAsync("The email");
+            await AxeChecks.ExpectNoViolationsAsync(Page, $"{LogPath}/{{id}}");
+
+            // Resending tries again with today's settings: still faked, so still not sent, and
+            // the banner says why.
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Resend this email" }).ClickAsync();
+            await Page.WaitForURLAsync(new Regex($"{Regex.Escape(LogPath)}\\?status=not-sent$"));
+            await Expect(Page.Locator(".govuk-notification-banner")).ToContainTextAsync("The email was not sent.");
+
+            // The new attempt is a row of its own, newest first; the original no longer offers a
+            // resend and says it was resent.
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
+            resentId = await RowIdAsync(Page.Locator("table.govuk-table tbody tr").First);
+            Assert.NotEqual(originalId, resentId);
+            await Expect(Page.Locator($"form[action='{LogPath}/{resentId}/resend']")).ToHaveCountAsync(1);
+            await Expect(Page.Locator($"form[action='{LogPath}/{originalId}/resend']")).ToHaveCountAsync(0);
+            var originalRow = Page.Locator("table.govuk-table tbody tr")
+                .Filter(new() { Has = Page.Locator($"a[href='{LogPath}/{originalId}']") });
+            await Expect(originalRow).ToContainTextAsync("Resent");
+
+            // Delete the new row through its confirmation page.
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}/{resentId}/delete");
+            await Expect(Page.Locator("h1")).ToHaveTextAsync("Delete this email log entry?");
+            await AxeChecks.ExpectNoViolationsAsync(Page, $"{LogPath}/{{id}}/delete");
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Yes, delete this entry" }).ClickAsync();
+            await Page.WaitForURLAsync(new Regex($"{Regex.Escape(LogPath)}$"));
+            await Expect(Page.Locator(".govuk-notification-banner--success")).ToContainTextAsync("Email log entry deleted");
+            await Expect(Page.Locator($"a[href='{LogPath}/{resentId}']")).ToHaveCountAsync(0);
+
+            var gone = await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}/{resentId}");
+            Assert.Equal(404, gone!.Status);
+            resentId = null;
+        }
+        finally
+        {
+            await DeleteQuietlyAsync(resentId);
+            await DeleteQuietlyAsync(originalId);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task EmailLog_AsEditor_Is404()
+    {
+        // Admin only by default: the log shows full addresses and the journey emails to schools.
+        await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}{LogPath}");
+        var response = await _fixture.SeedClient.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    private static async Task<Guid> RowIdAsync(ILocator row)
+    {
+        var href = await row.Locator($"a[href^='{LogPath}/']").First.GetAttributeAsync("href");
+        Assert.NotNull(href);
+        var path = href!.Split('?')[0];
+        return Guid.Parse(path[(LogPath.Length + 1)..]);
+    }
+
+    // Leaves no test rows behind if the test stops part-way. Uses the confirmation page, as an
+    // admin would; a row that is already gone is simply skipped.
+    private async Task DeleteQuietlyAsync(Guid? id)
+    {
+        if (id is null) return;
+        try
+        {
+            var response = await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}/{id}/delete");
+            if (response?.Status != 200) return;
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Yes, delete this entry" }).ClickAsync();
+            await Page.WaitForURLAsync(new Regex($"{Regex.Escape(LogPath)}$"));
+        }
+        catch (PlaywrightException)
+        {
+            // Best effort only: the assertion that failed is the one worth reporting.
+        }
+    }
+
+    private async Task LogInAsAdminInBrowserAsync()
+    {
+        await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
+        var cookie = _fixture.SeedClient.ImpersonationCookieHeader;
+        if (!string.IsNullOrEmpty(cookie))
+        {
+            var parts = cookie.Split('=', 2);
+            await Page.Context.AddCookiesAsync([new Microsoft.Playwright.Cookie { Name = parts[0], Value = parts[1], Url = _fixture.BaseUrl }]);
+        }
+    }
+
+    private async Task<string> FindMailingListConfirmationTemplateIdAsync()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
+        var response = await _fixture.SeedClient.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+
+        var marker = "Mailing list confirmation</a>";
+        var titleIndex = body.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(titleIndex > 0, "Expected a 'Mailing list confirmation' row in the template index.");
+        var beforeTitle = body[..titleIndex];
+        var hrefIndex = beforeTitle.LastIndexOf("href=\"", StringComparison.Ordinal);
+        var start = hrefIndex + "href=\"".Length;
+        var end = beforeTitle.IndexOf('"', start);
+        return beforeTitle[start..end].TrimEnd('/').Split('/').Last();
+    }
+}

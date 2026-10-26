@@ -1,0 +1,51 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model EmailLogDetailViewModel
+@{
+    ViewData["Title"] = "Delete this email log entry?";
+    var entry = Model.Entry;
+}
+
+@section BackLink {
+    <a href="@($"/admin/notifications/email-log/{entry.Id}{Model.ReturnQuery}")" class="govuk-back-link">Back to the email</a>
+}
+
+<h1 class="govuk-heading-l">Delete this email log entry?</h1>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">To</dt>
+        <dd class="govuk-summary-list__value notification-send-wrap-text">@entry.Recipient</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Subject</dt>
+        <dd class="govuk-summary-list__value notification-send-wrap-text">@entry.Subject</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Date</dt>
+        <dd class="govuk-summary-list__value">@entry.CreatedAtUtc.ToLondonString(LondonTime.Friendly) (UK time)</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Status</dt>
+        <dd class="govuk-summary-list__value">
+            <strong class="govuk-tag @EmailLogDisplay.StatusTagModifier(entry.Outcome)">@EmailLogDisplay.StatusLabel(entry.Outcome)</strong>
+        </dd>
+    </div>
+</dl>
+
+<p class="govuk-body">
+    The record of this email will be removed from the log. Deleting it does not recall an email
+    that was sent, and the entry cannot be brought back.
+</p>
+
+<form method="post" action="/admin/notifications/email-log/@entry.Id/delete">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="status" value="@Model.Status" />
+    <input type="hidden" name="page" value="@Model.CurrentPage" />
+    <div class="govuk-button-group">
+        <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
+                data-prevent-double-click="true">
+            Yes, delete this entry
+        </button>
+        <a class="govuk-link" href="@Model.ListUrl">Cancel</a>
+    </div>
+</form>

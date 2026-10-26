@@ -121,6 +121,50 @@ public static class NotificationSendSeedHelper
         return sendId;
     }
 
+    /// <summary>
+    /// Inserts one failed email log row whose subject, address, reason and body all carry a long,
+    /// unbroken token, so a viewport check of the email log list and its row page exercises
+    /// wrapping rather than only short, space-separated values. Returns the row id.
+    /// </summary>
+    public static async Task<Guid> SeedFailedEmailLogEntryAsync(NpgsqlConnection conn, string subjectPrefix)
+    {
+        var id = Guid.NewGuid();
+        var token = new string('x', 120);
+        var subject = $"{subjectPrefix} https://example.org/{token}";
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO email_log_entries
+                (id, created_at_utc, source, template_key, recipient, subject, template_id, personalisation,
+                 outcome, outcome_detail)
+            VALUES (@id, @now, 'Module', 'Generic', @recipient, @subject, @templateId, CAST(@personalisation AS jsonb),
+                    'Failed', @detail)
+            """;
+        cmd.Parameters.AddWithValue("id", id);
+        cmd.Parameters.AddWithValue("now", DateTime.UtcNow);
+        cmd.Parameters.AddWithValue("recipient", $"{token}@e2e-viewport.test");
+        cmd.Parameters.AddWithValue("subject", subject);
+        cmd.Parameters.AddWithValue("templateId", Guid.NewGuid().ToString());
+        cmd.Parameters.AddWithValue("personalisation",
+            System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["subject"] = subject,
+                ["body"] = $"First line\nhttps://example.org/{token}"
+            }));
+        cmd.Parameters.AddWithValue("detail", $"Status code 400: ValidationError {token}");
+        await cmd.ExecuteNonQueryAsync();
+
+        return id;
+    }
+
+    public static async Task CleanupEmailLogEntryAsync(NpgsqlConnection conn, Guid id)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM email_log_entries WHERE id = @id";
+        cmd.Parameters.AddWithValue("id", id);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     public static async Task CleanupAsync(NpgsqlConnection conn, Guid sendId)
     {
         Guid? pageNodeId = null;

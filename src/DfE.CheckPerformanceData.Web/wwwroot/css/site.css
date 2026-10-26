@@ -71,6 +71,13 @@
   overflow-wrap: anywhere;
 }
 
+/* An email body or personalisation value from the email log is shown exactly as it was stored,
+   line breaks included, as text rather than markup. */
+.email-log-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ==========================================================================
    Check your pupil data — Summary tab
    ========================================================================== */

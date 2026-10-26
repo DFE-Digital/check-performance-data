@@ -74,7 +74,7 @@ public sealed class AdminNavRegistryGroupingTests
 
 		var keys = entries.Select(e => e.Key).ToList();
 
-		// 42: the Amendment requests group and its Uncommitted requests tile were retired
+		// 43: the Amendment requests group and its Uncommitted requests tile were retired
 		// together and the Storage administration group went when the blob browser moved under
 		// Danger zone, which this overload registers along with the browser but without the
 		// gated Reset seed data tile — plus the Data egress group and its Start a new egress
@@ -83,9 +83,9 @@ public sealed class AdminNavRegistryGroupingTests
 		// The Site assets tile (#429) is new. The Create new window tile went: a new window starts from the button on Manage windows.
 		// That left Manage windows alone in Window administration, so the group went as well.
 		// Plus the Notifications group, its Email templates tile, its Mailing lists tile, its
-		// Subscribers tile, its Email rules tile, its Statistics tile, its Send history tile and
-		// its Email settings tile.
-		Assert.Equal(42, keys.Count);
+		// Subscribers tile, its Email rules tile, its Statistics tile, its Send history tile, its
+		// Email log tile and its Email settings tile.
+		Assert.Equal(43, keys.Count);
 		Assert.Equal(keys.Count, keys.Distinct().Count());
 	}
 

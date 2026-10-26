@@ -13,7 +13,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 // added later without a matching seeder entry fails here rather than in production.
 public class NotificationPermissionKeyTests
 {
-    // The thirteen grantable keys. The container is deliberately excluded — see below.
+    // The fourteen grantable keys. The container is deliberately excluded — see below.
     private static readonly string[] Keys =
     [
         AdminNavKeys.NotificationTemplates,
@@ -28,7 +28,8 @@ public class NotificationPermissionKeyTests
         AdminNavKeys.NotificationSettings,
         AdminNavKeys.NotificationTestEmail,
         AdminNavKeys.Subscribers,
-        AdminNavKeys.SubscriberErase
+        AdminNavKeys.SubscriberErase,
+        AdminNavKeys.EmailLog
     ];
 
     public static TheoryData<string> GrantableKeys()
@@ -105,6 +106,7 @@ public class NotificationPermissionKeyTests
         Assert.DoesNotContain(AdminNavKeys.NotificationRules, editor);
         Assert.DoesNotContain(AdminNavKeys.NotificationSettings, editor);
         Assert.DoesNotContain(AdminNavKeys.NotificationTestEmail, editor);
+        Assert.DoesNotContain(AdminNavKeys.EmailLog, editor);
     }
 
     [Fact]

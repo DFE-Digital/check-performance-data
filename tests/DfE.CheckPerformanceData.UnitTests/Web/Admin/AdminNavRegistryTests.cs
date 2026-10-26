@@ -17,7 +17,7 @@ public sealed class AdminNavRegistryTests
 		using var provider = services.BuildServiceProvider();
 		var entries = provider.GetServices<IAdminNavEntry>().ToList();
 
-		// 42: the Amendment requests group and its single Uncommitted requests tile were retired
+		// 43: the Amendment requests group and its single Uncommitted requests tile were retired
 		// (the requests page is per window now, reached from the windows table) and the Storage
 		// administration group went when the blob browser moved under Danger zone; the Danger
 		// zone group and that browser are registered unconditionally, Reset seed data is not
@@ -26,10 +26,10 @@ public sealed class AdminNavRegistryTests
 		// Audit log root tile (AB#294592), the Site assets tile (#429) and the Home page banners CMS
 		// tile (#566); plus the Notifications group, its Email templates tile, its Mailing lists
 		// tile, its Subscribers tile, its Email rules tile, its Statistics tile, its Send history
-		// tile and its Email settings tile. The Create new window tile went: a new window starts
+		// tile, its Email log tile and its Email settings tile. The Create new window tile went: a new window starts
 		// from the button on Manage windows. That left Manage windows alone in Window
 		// administration, so the group went as well.
-		Assert.Equal(42, entries.Count);
+		Assert.Equal(43, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -105,6 +105,24 @@ public sealed class AdminNavRegistryTests
 		Assert.True(entry.Enabled);
 	}
 
+	// --- EmailLogTile_SitsUnderNotifications_AndLinksToTheEmailLog ---
+
+	[Fact]
+	public void EmailLogTile_SitsUnderNotifications_AndLinksToTheEmailLog()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.EmailLog);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("Email log", entry.Title);
+		Assert.Equal("/admin/notifications/email-log", entry.Url);
+		Assert.Equal(55, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
 	// --- NotificationsGroup_ChildrenAreInTheirIntendedOrder ---
 
 	[Fact]
@@ -121,7 +139,7 @@ public sealed class AdminNavRegistryTests
 			.ToList();
 
 		Assert.Equal(
-			["Statistics", "Email templates", "Mailing lists", "Subscribers", "Email rules", "Send history", "Email settings"],
+			["Statistics", "Email templates", "Mailing lists", "Subscribers", "Email rules", "Send history", "Email log", "Email settings"],
 			children);
 	}
 
@@ -269,15 +287,15 @@ public sealed class AdminNavRegistryTests
 			.ToArray();
 		Assert.Equal(new[] { 10, 20 }, messagesOrders);
 
-		// Notifications group has seven children: Statistics (10), Email templates (20),
-		// Mailing lists (30), Subscribers (35), Email rules (40), Send history (50) and Email
-		// settings (60).
+		// Notifications group has eight children: Statistics (10), Email templates (20),
+		// Mailing lists (30), Subscribers (35), Email rules (40), Send history (50), Email log (55)
+		// and Email settings (60).
 		var notificationsOrders = entries
 			.Where(e => e.ParentKey == AdminNavKeys.NotificationsGroup)
 			.Select(e => e.Order)
 			.OrderBy(o => o)
 			.ToArray();
-		Assert.Equal(new[] { 10, 20, 30, 35, 40, 50, 60 }, notificationsOrders);
+		Assert.Equal(new[] { 10, 20, 30, 35, 40, 50, 55, 60 }, notificationsOrders);
 	}
 
 	// --- DeletedPages_Tile_Links_To_Admin_Route ---

@@ -1,0 +1,122 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model EmailLogIndexViewModel
+@{
+    ViewData["Title"] = "Email log";
+    var detailQuery = EmailLogListQuery.ReturnQuery(Model.Status, Model.CurrentPage);
+}
+
+@section BackLink {
+    <a href="/admin" class="govuk-back-link">Back to administration</a>
+}
+
+@section PageBanner {
+    <partial name="_ResultBanner" />
+}
+
+<h1 class="govuk-heading-xl">Email log</h1>
+
+<p class="govuk-body-l">Every email the service has tried to send, newest first, whether it went or not.</p>
+<p class="govuk-body">
+    An email that was not sent, or failed, can be sent again. Resending uses the email settings as
+    they are now, and the new attempt is added to the log as a new entry.
+</p>
+
+<form method="get" action="@EmailLogListQuery.BasePath">
+    <div class="govuk-form-group">
+        <label class="govuk-label" for="status">Show</label>
+        <select class="govuk-select" id="status" name="status">
+            @foreach (var option in EmailLogListQuery.Filters)
+            {
+                <option value="@option.Value" selected="@(option.Value == Model.Status)">@option.Label</option>
+            }
+        </select>
+    </div>
+    <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">Show</button>
+</form>
+
+@if (Model.Page.Entries.Count == 0)
+{
+    <p class="govuk-body">
+        @(Model.Status.Length == 0
+            ? "No emails have been logged yet. Every email the service tries to send appears here."
+            : "No emails have been logged with this status.")
+    </p>
+}
+else
+{
+    <div class="moj-scrollable-pane moj-scrollable-pane--contained" role="region" tabindex="0" aria-label="Emails the service has tried to send">
+    <table class="govuk-table govuk-!-font-size-16">
+        <caption class="govuk-table__caption govuk-visually-hidden">Emails the service has tried to send</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Date</th>
+                <th scope="col" class="govuk-table__header">To</th>
+                <th scope="col" class="govuk-table__header">Subject</th>
+                <th scope="col" class="govuk-table__header">Type</th>
+                <th scope="col" class="govuk-table__header">Status</th>
+                <th scope="col" class="govuk-table__header">Actions</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var entry in Model.Page.Entries)
+            {
+                var when = entry.CreatedAtUtc.ToLondonString(LondonTime.Friendly);
+                var rowName = $" email to {entry.Recipient} on {when}";
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">@when</td>
+                    <td class="govuk-table__cell notification-send-wrap-text">@entry.Recipient</td>
+                    <td class="govuk-table__cell notification-send-wrap-text">@entry.Subject</td>
+                    <td class="govuk-table__cell">
+                        @EmailLogDisplay.SourceLabel(entry.Source)
+                        <div class="govuk-hint govuk-!-font-size-16 govuk-!-margin-bottom-0">@EmailLogDisplay.TemplateLabel(entry.TemplateKey)</div>
+                    </td>
+                    <td class="govuk-table__cell">
+                        <strong class="govuk-tag @EmailLogDisplay.StatusTagModifier(entry.Outcome)">@EmailLogDisplay.StatusLabel(entry.Outcome)</strong>
+                        @if (!string.IsNullOrEmpty(entry.OutcomeDetail))
+                        {
+                            <div class="govuk-hint govuk-!-font-size-16 govuk-!-margin-bottom-0 govuk-!-margin-top-1 notification-send-wrap-text">@entry.OutcomeDetail</div>
+                        }
+                        @if (entry.ResentAtUtc is not null)
+                        {
+                            <div class="govuk-hint govuk-!-font-size-16 govuk-!-margin-bottom-0 govuk-!-margin-top-1">Resent @entry.ResentAtUtc.ToLondonString(LondonTime.Friendly)</div>
+                        }
+                    </td>
+                    <td class="govuk-table__cell">
+                        <ul class="govuk-list govuk-!-font-size-16 govuk-!-margin-bottom-0">
+                            <li>
+                                <a class="govuk-link" href="@($"/admin/notifications/email-log/{entry.Id}{detailQuery}")">View<span class="govuk-visually-hidden">@rowName</span></a>
+                            </li>
+                            @if (entry.CanBeResent)
+                            {
+                                <li>
+                                    <form method="post" action="/admin/notifications/email-log/@entry.Id/resend">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="status" value="@Model.Status" />
+                                        <input type="hidden" name="page" value="@Model.CurrentPage" />
+                                        <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0"
+                                                data-module="govuk-button" data-prevent-double-click="true">
+                                            Resend<span class="govuk-visually-hidden">@rowName</span>
+                                        </button>
+                                    </form>
+                                </li>
+                            }
+                            <li>
+                                <a class="govuk-link" href="@($"/admin/notifications/email-log/{entry.Id}/delete{detailQuery}")">Delete<span class="govuk-visually-hidden">@rowName</span></a>
+                            </li>
+                        </ul>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    </div>
+
+    <p class="govuk-hint">Times are UK time.</p>
+
+    @await Component.InvokeAsync("Pager", new
+    {
+        currentPage = Model.CurrentPage,
+        totalPages = Model.TotalPages,
+        urlBuilder = (Func<int, string>)(p => EmailLogListQuery.ListUrl(EmailLogListQuery.ParseOutcome(Model.Status), p))
+    })
+}

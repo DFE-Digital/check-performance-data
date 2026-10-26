@@ -7,9 +7,10 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 
 // At a phone width, none of the notifications admin screens should force the whole page to scroll
 // sideways — a wide table is expected to scroll within itself, but the page around it (headings,
-// tiles, the pager) must fit. The stats page and the two send-history screens all carry the widest
-// tables in the module, so they are the ones worth pinning here, and only with real rows in the
-// tables: an empty state renders none of the wide markup that could overflow.
+// tiles, the pager) must fit. The stats page, the two send-history screens and the two email log
+// screens all carry the widest tables in the module, so they are the ones worth pinning here, and
+// only with real rows in the tables: an empty state renders none of the wide markup that could
+// overflow.
 [Collection("E2E")]
 public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixture) : PageTest
 {
@@ -78,12 +79,14 @@ public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixtu
             """);
 
     [SkippableFact]
-    public async Task StatsAndSendHistoryPages_HaveNoPageLevelHorizontalScroll_At375px_WithDataPresent()
+    public async Task StatsSendHistoryAndEmailLogPages_HaveNoPageLevelHorizontalScroll_At375px_WithDataPresent()
     {
         await using var conn = await NotificationSendSeedHelper.TryConnectAsync();
         Skip.IfNot(conn is not null, NotificationSendSeedHelper.UnavailableReason);
 
         var sendId = await NotificationSendSeedHelper.SeedSentSendAsync(
+            conn!, "E2E viewport check");
+        var logEntryId = await NotificationSendSeedHelper.SeedFailedEmailLogEntryAsync(
             conn!, "E2E viewport check");
         try
         {
@@ -94,7 +97,9 @@ public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixtu
                      {
                          "/admin/notifications/stats",
                          "/admin/notifications/sends",
-                         $"/admin/notifications/sends/{sendId}"
+                         $"/admin/notifications/sends/{sendId}",
+                         "/admin/notifications/email-log",
+                         $"/admin/notifications/email-log/{logEntryId}"
                      })
             {
                 var response = await Page.GotoAsync($"{_fixture.BaseUrl}{path}");
@@ -116,6 +121,7 @@ public sealed class NotificationSendHistoryViewportTests(PlaywrightFixture fixtu
         finally
         {
             await NotificationSendSeedHelper.CleanupAsync(conn!, sendId);
+            await NotificationSendSeedHelper.CleanupEmailLogEntryAsync(conn!, logEntryId);
             await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
         }
     }

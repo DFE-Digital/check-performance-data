@@ -80,6 +80,8 @@ public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repos
         "notification-test-email",
         "subscribers",
         "subscriber-erase",
+        // Admin only by default: the log shows full addresses and journey emails to schools.
+        "email-log",
     };
 
     public async Task SeedIfEmptyAsync()

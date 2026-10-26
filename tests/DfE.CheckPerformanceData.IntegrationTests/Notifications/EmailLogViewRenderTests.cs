@@ -1,0 +1,201 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.AspNetCore.Mvc.ViewEngines;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using GovUk.Frontend.AspNetCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Renders the email log views through the real Razor view engine, with no layout applied (the
+/// same harness as <c>NotificationSendsViewRenderTests</c>). What is pinned here is the markup: a
+/// status tag per row, a resend button only where a resend is possible, action text that names its
+/// row for screen readers, and an email body that is shown as text and never as HTML.
+/// </summary>
+public sealed class EmailLogViewRenderTests
+{
+    private static EmailLogEntryView Entry(
+        EmailLogOutcome outcome = EmailLogOutcome.NotSent, DateTime? resentAtUtc = null,
+        string templateKey = "Generic", EmailLogSource source = EmailLogSource.Module,
+        IReadOnlyDictionary<string, string?>? personalisation = null) => new()
+        {
+            Id = Guid.NewGuid(),
+            CreatedAtUtc = new DateTime(2026, 7, 1, 12, 30, 0, DateTimeKind.Utc),
+            Source = source,
+            TemplateKey = templateKey,
+            Recipient = "head@school.test",
+            Subject = "Confirm your email address",
+            TemplateId = "tmpl-1",
+            Personalisation = personalisation ?? new Dictionary<string, string?>
+            {
+                ["subject"] = "Confirm your email address",
+                ["body"] = "Hello <script>alert(1)</script> there"
+            },
+            Outcome = outcome,
+            OutcomeDetail = outcome == EmailLogOutcome.Sent ? null : "Sending emails is switched off.",
+            NotifyMessageId = outcome == EmailLogOutcome.Sent ? "notify-123" : null,
+            ResentAtUtc = resentAtUtc,
+            ResentBy = resentAtUtc is null ? null : "lead@education.gov.uk"
+        };
+
+    private static EmailLogIndexViewModel IndexOf(params EmailLogEntryView[] entries) => new()
+    {
+        Page = new EmailLogPage(entries, entries.Length),
+        Status = "",
+        CurrentPage = 1,
+        TotalPages = entries.Length == 0 ? 0 : 1
+    };
+
+    [Fact]
+    public async Task Index_WithNoRows_SaysSo()
+    {
+        var html = await RenderAsync("Index", IndexOf());
+
+        Assert.Contains("No emails have been logged", html);
+    }
+
+    [Fact]
+    public async Task Index_ShowsATagPerOutcome_InUkTime_WithTheReasonAsHint()
+    {
+        var html = await RenderAsync("Index", IndexOf(
+            Entry(EmailLogOutcome.Sent), Entry(EmailLogOutcome.NotSent), Entry(EmailLogOutcome.Failed)));
+
+        Assert.Contains("govuk-tag--green", html);
+        Assert.Contains("govuk-tag--grey", html);
+        Assert.Contains("govuk-tag--red", html);
+        Assert.Contains("Sending emails is switched off.", html);
+        // 12:30 UTC on 1 July is 13:30 in London (British Summer Time).
+        Assert.Contains("1 Jul 2026 13:30", html);
+    }
+
+    [Fact]
+    public async Task Index_OffersResend_OnlyForRowsThatCanBeResent()
+    {
+        var resendable = Entry(EmailLogOutcome.NotSent);
+        var sent = Entry(EmailLogOutcome.Sent);
+        var alreadyResent = Entry(EmailLogOutcome.Failed, resentAtUtc: DateTime.UtcNow);
+
+        var html = await RenderAsync("Index", IndexOf(resendable, sent, alreadyResent));
+
+        Assert.Contains($"action=\"/admin/notifications/email-log/{resendable.Id}/resend\"", html);
+        Assert.DoesNotContain($"/admin/notifications/email-log/{sent.Id}/resend", html);
+        Assert.DoesNotContain($"/admin/notifications/email-log/{alreadyResent.Id}/resend", html);
+        Assert.Contains("__RequestVerificationToken", html);
+        Assert.Contains($"href=\"/admin/notifications/email-log/{sent.Id}/delete\"", html);
+    }
+
+    [Fact]
+    public async Task Index_ActionsNameTheirRowForScreenReaders()
+    {
+        var html = await RenderAsync("Index", IndexOf(Entry()));
+
+        Assert.Contains(
+            "<span class=\"govuk-visually-hidden\"> email to head@school.test on 1 Jul 2026 13:30</span>", html);
+    }
+
+    [Fact]
+    public async Task Index_TableIsAKeyboardReachableScrollRegion()
+    {
+        var html = await RenderAsync("Index", IndexOf(Entry()));
+
+        Assert.Contains(
+            "class=\"moj-scrollable-pane moj-scrollable-pane--contained\" role=\"region\" tabindex=\"0\" " +
+            "aria-label=\"Emails the service has tried to send\"",
+            html);
+    }
+
+    [Fact]
+    public async Task Detail_ShowsAGenericBodyAsText_NeverAsHtml()
+    {
+        var entry = Entry();
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry });
+
+        Assert.DoesNotContain("<script>alert(1)</script>", html);
+        Assert.Contains("&lt;script&gt;", html);
+        Assert.Contains("tmpl-1", html);
+        Assert.Contains($"action=\"/admin/notifications/email-log/{entry.Id}/resend\"", html);
+    }
+
+    [Fact]
+    public async Task Detail_ListsAJourneyEmailsPersonalisation_AndWhoResentIt()
+    {
+        var entry = Entry(
+            EmailLogOutcome.NotSent, resentAtUtc: DateTime.UtcNow, templateKey: "SubmissionConfirmed",
+            source: EmailLogSource.Journey,
+            personalisation: new Dictionary<string, string?> { ["school_name"] = "Hilltop Academy", ["urn"] = "100001" });
+
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry });
+
+        Assert.Contains("school_name", html);
+        Assert.Contains("Hilltop Academy", html);
+        Assert.Contains("lead@education.gov.uk", html);
+        Assert.Contains("Journey email", html);
+        Assert.DoesNotContain("/resend\"", html);
+    }
+
+    [Fact]
+    public async Task ConfirmDelete_PostsToTheDeleteActionWithAnAntiforgeryToken()
+    {
+        var entry = Entry();
+        var html = await RenderAsync("ConfirmDelete", new EmailLogDetailViewModel { Entry = entry, Status = "failed" });
+
+        Assert.Contains($"action=\"/admin/notifications/email-log/{entry.Id}/delete\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
+        Assert.Contains("name=\"status\" value=\"failed\"", html);
+    }
+
+    private static async Task<string> RenderAsync(string viewName, object model)
+    {
+        using var host = await new HostBuilder()
+            .ConfigureWebHost(web =>
+            {
+                web.UseTestServer();
+                web.ConfigureServices(services =>
+                {
+                    services.AddControllersWithViews()
+                        .AddApplicationPart(typeof(EmailLogController).Assembly);
+                    services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
+                });
+                web.Configure(_ => { });
+            })
+            .StartAsync();
+
+        using var scope = host.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var viewEngine = sp.GetRequiredService<ICompositeViewEngine>();
+        var tempDataProvider = sp.GetRequiredService<ITempDataProvider>();
+
+        var httpContext = new DefaultHttpContext { RequestServices = sp };
+        var routeData = new RouteData();
+        routeData.Values["controller"] = "EmailLog";
+        var actionContext = new ActionContext(httpContext, routeData, new ActionDescriptor());
+
+        var view = viewEngine.FindView(actionContext, viewName, isMainPage: false);
+        Assert.True(view.Success,
+            $"Could not locate {viewName} view. Searched: {string.Join(", ", view.SearchedLocations ?? [])}");
+
+        var viewData = new ViewDataDictionary(new EmptyModelMetadataProvider(), new ModelStateDictionary())
+        {
+            Model = model
+        };
+        var tempData = new TempDataDictionary(httpContext, tempDataProvider);
+
+        await using var writer = new StringWriter();
+        var viewContext = new ViewContext(
+            actionContext, view.View, viewData, tempData, writer, new HtmlHelperOptions());
+        await view.View.RenderAsync(viewContext);
+
+        return writer.ToString();
+    }
+}

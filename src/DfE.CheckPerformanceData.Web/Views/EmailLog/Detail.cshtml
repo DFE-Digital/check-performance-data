@@ -1,0 +1,134 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model EmailLogDetailViewModel
+@{
+    var entry = Model.Entry;
+    ViewData["Title"] = entry.Subject;
+    ViewData["AdminWide"] = true;
+    var isGeneric = EmailLogDisplay.IsGeneric(entry);
+    var personalisation = entry.Personalisation
+        .Where(p => !isGeneric || (p.Key != "subject" && p.Key != "body"))
+        .OrderBy(p => p.Key, StringComparer.Ordinal)
+        .ToList();
+    var body = isGeneric ? entry.Personalisation.GetValueOrDefault("body") : null;
+}
+
+@section BackLink {
+    <a href="@Model.ListUrl" class="govuk-back-link">Back to the email log</a>
+}
+
+@section PageBanner {
+    <partial name="_ResultBanner" />
+}
+
+<span class="govuk-caption-l">Email log</span>
+<h1 class="govuk-heading-l notification-send-wrap-text">@entry.Subject</h1>
+<strong class="govuk-tag @EmailLogDisplay.StatusTagModifier(entry.Outcome) govuk-!-margin-bottom-4">@EmailLogDisplay.StatusLabel(entry.Outcome)</strong>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Status</dt>
+        <dd class="govuk-summary-list__value notification-send-wrap-text">
+            @EmailLogDisplay.StatusLabel(entry.Outcome)
+            @if (!string.IsNullOrEmpty(entry.OutcomeDetail))
+            {
+                <div class="govuk-hint govuk-!-margin-bottom-0">@entry.OutcomeDetail</div>
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Date</dt>
+        <dd class="govuk-summary-list__value">@entry.CreatedAtUtc.ToLondonString(LondonTime.Friendly) (UK time)</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">To</dt>
+        <dd class="govuk-summary-list__value notification-send-wrap-text">@entry.Recipient</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Subject</dt>
+        <dd class="govuk-summary-list__value notification-send-wrap-text">@entry.Subject</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Type</dt>
+        <dd class="govuk-summary-list__value">
+            @EmailLogDisplay.SourceLabel(entry.Source)
+            <div class="govuk-hint govuk-!-margin-bottom-0">@EmailLogDisplay.TemplateLabel(entry.TemplateKey)</div>
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">GOV.UK Notify template ID</dt>
+        <dd class="govuk-summary-list__value notification-send-wrap-text">@(entry.TemplateId ?? "None")</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">GOV.UK Notify message ID</dt>
+        <dd class="govuk-summary-list__value notification-send-wrap-text">@(entry.NotifyMessageId ?? "None")</dd>
+    </div>
+    @if (!string.IsNullOrEmpty(entry.ClientReference))
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Reference</dt>
+            <dd class="govuk-summary-list__value notification-send-wrap-text">@entry.ClientReference</dd>
+        </div>
+    }
+    @if (!string.IsNullOrEmpty(entry.UnsubscribeUrl))
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Unsubscribe link</dt>
+            <dd class="govuk-summary-list__value notification-send-wrap-text">@entry.UnsubscribeUrl</dd>
+        </div>
+    }
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Resent</dt>
+        <dd class="govuk-summary-list__value notification-send-wrap-text">
+            @if (entry.ResentAtUtc is null)
+            {
+                <text>No</text>
+            }
+            else
+            {
+                <text>@entry.ResentAtUtc.ToLondonString(LondonTime.Friendly) by @(entry.ResentBy ?? "unknown")</text>
+            }
+        </dd>
+    </div>
+</dl>
+
+@if (isGeneric)
+{
+    <h2 class="govuk-heading-m">The email</h2>
+    <h3 class="govuk-heading-s govuk-!-margin-bottom-1">Subject</h3>
+    <p class="govuk-body notification-send-wrap-text">@(entry.Personalisation.GetValueOrDefault("subject") ?? entry.Subject)</p>
+    <h3 class="govuk-heading-s govuk-!-margin-bottom-1">Body</h3>
+    @* Shown as text, never as markup: the body is whatever the template produced, and this page
+       must not run it. *@
+    <div class="govuk-inset-text email-log-body">@(body ?? "Not recorded")</div>
+}
+
+@if (personalisation.Count > 0)
+{
+    <h2 class="govuk-heading-m">Personalisation</h2>
+    <p class="govuk-body">The values handed to GOV.UK Notify to fill in the template.</p>
+    <dl class="govuk-summary-list">
+        @foreach (var item in personalisation)
+        {
+            <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key notification-send-wrap-text">@item.Key</dt>
+                <dd class="govuk-summary-list__value email-log-body">@(item.Value ?? "")</dd>
+            </div>
+        }
+    </dl>
+}
+
+<div class="govuk-button-group">
+    @if (entry.CanBeResent)
+    {
+        <form method="post" action="/admin/notifications/email-log/@entry.Id/resend">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="status" value="@Model.Status" />
+            <input type="hidden" name="page" value="@Model.CurrentPage" />
+            <button type="submit" class="govuk-button" data-module="govuk-button" data-prevent-double-click="true">
+                Resend this email
+            </button>
+        </form>
+    }
+    <a class="govuk-button govuk-button--warning" data-module="govuk-button"
+       href="@($"/admin/notifications/email-log/{entry.Id}/delete{Model.ReturnQuery}")">Delete this entry</a>
+</div>

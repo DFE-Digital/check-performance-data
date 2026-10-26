@@ -44,7 +44,7 @@ public sealed class NotificationsLayoutTests
     }
 
     [Fact]
-    public void DiscoversTheTenKnownNotificationsAdminControllers()
+    public void DiscoversTheElevenKnownNotificationsAdminControllers()
     {
         // Pins the discovery mechanism itself: if this count drifts, either a controller's routes
         // changed shape (and the regex needs a look) or a new notifications page arrived and
@@ -54,7 +54,7 @@ public sealed class NotificationsLayoutTests
         Assert.Equal(
             new[]
             {
-                "EmailTemplateTestSend", "EmailTemplatesAdmin", "MailingListAdmin",
+                "DevImpersonationEmail", "EmailTemplateTestSend", "EmailTemplatesAdmin", "MailingListAdmin",
                 "NotificationRules", "NotificationSends", "NotificationStats",
                 "NotificationSuppressions", "NotifySettings", "NotifyTestEmail", "SubscriberAdmin"
             }.OrderBy(f => f),

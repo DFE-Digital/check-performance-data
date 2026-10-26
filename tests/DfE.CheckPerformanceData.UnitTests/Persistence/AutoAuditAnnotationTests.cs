@@ -40,6 +40,15 @@ public sealed class AutoAuditAnnotationTests
     }
 
     [Fact]
+    public void EmailLogEntry_IsExcluded()
+    {
+        using var ctx = BuildContext();
+        var entityType = ctx.Model.FindEntityType(typeof(DfE.CheckPerformanceData.Persistence.Entities.EmailLogEntry))!;
+
+        Assert.True(entityType.IsExcludedFromAutoAudit());
+    }
+
+    [Fact]
     public void NoOtherEntityIsExcluded()
     {
         using var ctx = BuildContext();
@@ -50,6 +59,6 @@ public sealed class AutoAuditAnnotationTests
             .OrderBy(n => n)
             .ToList();
 
-        Assert.Equal(["NotifyServiceSettingsRow", "ProtectedKey"], excluded);
+        Assert.Equal(["EmailLogEntry", "NotifyServiceSettingsRow", "ProtectedKey"], excluded);
     }
 }

@@ -1,0 +1,180 @@
+using System.Text.Json;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using static DfE.CheckPerformanceData.Persistence.Configurations.EmailLogEntryConfiguration;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+/// <summary>
+/// The email log. A singleton that opens a scope, and so a database context of its own, for every
+/// call: the journey sender is a singleton too, and the module senders run inside units of work
+/// (the outbox drains inside a transaction) that a log row must never save or roll back.
+/// </summary>
+public sealed class EmailLog : IEmailLog
+{
+    private readonly IServiceScopeFactory _scopes;
+    private readonly ILogger<EmailLog> _logger;
+    private readonly TimeProvider _clock;
+
+    public EmailLog(IServiceScopeFactory scopes, ILogger<EmailLog> logger, TimeProvider? clock = null)
+    {
+        _scopes = scopes;
+        _logger = logger;
+        _clock = clock ?? TimeProvider.System;
+    }
+
+    public async Task RecordAsync(EmailLogRecord record, CancellationToken ct = default)
+    {
+        try
+        {
+            var entry = new EmailLogEntry
+            {
+                Id = Guid.NewGuid(),
+                CreatedAtUtc = _clock.GetUtcNow().UtcDateTime,
+                Source = Fit(record.Source.ToString(), SourceLength)!,
+                TemplateKey = Fit(record.TemplateKey, TemplateKeyLength) ?? string.Empty,
+                Recipient = Fit(Normalise(record.Recipient), RecipientLength)!,
+                Subject = Fit(record.Subject, SubjectLength) ?? string.Empty,
+                TemplateId = Fit(record.TemplateId, TemplateIdLength),
+                PersonalisationJson = JsonSerializer.Serialize(record.Personalisation ?? new Dictionary<string, object?>()),
+                ClientReference = Fit(record.ClientReference, ClientReferenceLength),
+                UnsubscribeUrl = Fit(record.UnsubscribeUrl, UnsubscribeUrlLength),
+                Outcome = Fit(record.Outcome.ToString(), OutcomeLength)!,
+                OutcomeDetail = Fit(record.OutcomeDetail, OutcomeDetailLength),
+                NotifyMessageId = Fit(record.NotifyMessageId, NotifyMessageIdLength)
+            };
+
+            await using var scope = _scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+            db.EmailLogEntries.Add(entry);
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            // Never the address: this warning goes to the shared log sinks, the row would not have.
+            _logger.LogWarning(ex,
+                "Could not write the email log row for a {Source} {TemplateKey} email ({Outcome})",
+                record.Source, record.TemplateKey, record.Outcome);
+        }
+    }
+
+    public async Task<EmailLogPage> ListAsync(
+        int page, int pageSize, EmailLogOutcome? outcome, CancellationToken ct = default)
+    {
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+
+        var query = db.EmailLogEntries.AsNoTracking();
+        if (outcome is { } wanted)
+        {
+            var value = wanted.ToString();
+            query = query.Where(e => e.Outcome == value);
+        }
+
+        var total = await query.CountAsync(ct);
+        var rows = await query
+            .OrderByDescending(e => e.CreatedAtUtc).ThenByDescending(e => e.Id)
+            .Skip((Math.Max(page, 1) - 1) * pageSize).Take(pageSize)
+            .ToListAsync(ct);
+
+        return new EmailLogPage(rows.Select(ToView).ToList(), total);
+    }
+
+    public async Task<EmailLogEntryView?> GetAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+        var row = await db.EmailLogEntries.AsNoTracking().SingleOrDefaultAsync(e => e.Id == id, ct);
+        return row is null ? null : ToView(row);
+    }
+
+    public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+        return await db.EmailLogEntries.Where(e => e.Id == id).ExecuteDeleteAsync(ct) > 0;
+    }
+
+    public async Task<bool> MarkResentAsync(Guid id, string by, CancellationToken ct = default)
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var resentBy = Fit(by, ResentByLength);
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+        return await db.EmailLogEntries.Where(e => e.Id == id)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(e => e.ResentAtUtc, now)
+                .SetProperty(e => e.ResentBy, resentBy), ct) > 0;
+    }
+
+    public async Task<int> DeleteForRecipientAsync(string email, CancellationToken ct = default)
+    {
+        // Rows are stored normalised, so normalising the question is enough to ignore case.
+        var recipient = Fit(Normalise(email), RecipientLength);
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+        return await db.EmailLogEntries.Where(e => e.Recipient == recipient).ExecuteDeleteAsync(ct);
+    }
+
+    public async Task<int> PurgeOlderThanAsync(DateTime cutoffUtc, CancellationToken ct = default)
+    {
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+        return await db.EmailLogEntries.Where(e => e.CreatedAtUtc < cutoffUtc).ExecuteDeleteAsync(ct);
+    }
+
+    // The shared normaliser where the address is a valid one; anything else (a malformed address a
+    // sender still tried) is kept as typed, trimmed and lower-cased, so it is still findable.
+    private static string Normalise(string? email) =>
+        EmailAddressNormaliser.TryNormalise(email, out var normalised)
+            ? normalised
+            : (email ?? string.Empty).Trim().ToLowerInvariant();
+
+    private static string? Fit(string? value, int length) =>
+        value is not null && value.Length > length ? value[..length] : value;
+
+    private static EmailLogEntryView ToView(EmailLogEntry e) => new()
+    {
+        Id = e.Id,
+        CreatedAtUtc = DateTime.SpecifyKind(e.CreatedAtUtc, DateTimeKind.Utc),
+        Source = Enum.TryParse<EmailLogSource>(e.Source, out var source) ? source : EmailLogSource.Module,
+        TemplateKey = e.TemplateKey,
+        Recipient = e.Recipient,
+        Subject = e.Subject,
+        TemplateId = e.TemplateId,
+        Personalisation = ReadPersonalisation(e.PersonalisationJson),
+        ClientReference = e.ClientReference,
+        UnsubscribeUrl = e.UnsubscribeUrl,
+        Outcome = Enum.TryParse<EmailLogOutcome>(e.Outcome, out var outcome) ? outcome : EmailLogOutcome.Failed,
+        OutcomeDetail = e.OutcomeDetail,
+        NotifyMessageId = e.NotifyMessageId,
+        ResentAtUtc = e.ResentAtUtc is { } resent ? DateTime.SpecifyKind(resent, DateTimeKind.Utc) : null,
+        ResentBy = e.ResentBy
+    };
+
+    // Values come back as the text Notify was given: strings as themselves, anything else (a number,
+    // a list) as its JSON.
+    private static IReadOnlyDictionary<string, string?> ReadPersonalisation(string json)
+    {
+        var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return values;
+
+        foreach (var property in doc.RootElement.EnumerateObject())
+        {
+            values[property.Name] = property.Value.ValueKind switch
+            {
+                JsonValueKind.String => property.Value.GetString(),
+                JsonValueKind.Null => null,
+                _ => property.Value.GetRawText()
+            };
+        }
+        return values;
+    }
+}

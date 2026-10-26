@@ -6,6 +6,7 @@ using DfE.CheckPerformanceData.Application.LandingPage;
 using DfE.CheckPerformanceData.Application.RequestSubmission;
 using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Persistence.Repositories;
 using DfE.CheckPerformanceData.Persistence.Seeding;
 using Microsoft.EntityFrameworkCore;
@@ -146,6 +147,8 @@ public static class DependencyManager
 
         services.AddScoped<Application.Notifications.INotificationSendHistory,
             Notifications.NotificationSendHistory>();
+
+        services.AddEmailLog();
 
         services.AddScoped<Application.Analytics.ISearchAnalyticsSink,
             Analytics.DbSearchAnalyticsSink>();

@@ -94,6 +94,7 @@ public static class WorkerServiceExtensions
         // never hit a missing-registration crash.
         services.AddNotificationRecipientHashing();
         services.AddNotifyServiceSettingsStore();
+        services.AddEmailLog();
         services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddScoped<INotificationOutbox, NotificationOutbox>();

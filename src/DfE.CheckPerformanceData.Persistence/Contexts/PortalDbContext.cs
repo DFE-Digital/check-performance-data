@@ -59,6 +59,7 @@ public sealed class PortalDbContext(
     public DbSet<SubscriptionEvent> SubscriptionEvents => Set<SubscriptionEvent>();
     public DbSet<ProtectedKey> ProtectedKeys => Set<ProtectedKey>();
     public DbSet<NotifyServiceSettingsRow> NotifyServiceSettings => Set<NotifyServiceSettingsRow>();
+    public DbSet<EmailLogEntry> EmailLogEntries => Set<EmailLogEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -110,6 +111,7 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new SubscriptionEventConfiguration());
         modelBuilder.ApplyConfiguration(new ProtectedKeyConfiguration());
         modelBuilder.ApplyConfiguration(new NotifyServiceSettingsRowConfiguration());
+        modelBuilder.ApplyConfiguration(new EmailLogEntryConfiguration());
     }
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

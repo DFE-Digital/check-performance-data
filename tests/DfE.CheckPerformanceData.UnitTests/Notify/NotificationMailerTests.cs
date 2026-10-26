@@ -37,7 +37,7 @@ public sealed class NotificationMailerTests
     {
         var channel = new NotifyChannel(_client, null, mocked, mockReason, templateId ?? ValidTemplateId, replyToId);
         _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, Arg.Any<CancellationToken>()).Returns(channel);
-        return new NotificationMailer(_runtime, Options.Create(settings), _templates, _logger);
+        return new NotificationMailer(_runtime, Options.Create(settings), _templates, Substitute.For<IEmailLog>(), _logger);
     }
 
     private static NotifySettings RealSettings(string? templateId = null) => new()

@@ -35,7 +35,8 @@ public sealed class NotifyServiceTests
         _sut = new Infrastructure.Notify.NotifyService(
             _client,
             Options.Create(_settings),
-            _logger);
+            _logger,
+            Substitute.For<DfE.CheckPerformanceData.Application.Notifications.IEmailLog>());
     }
 
     [Fact]
@@ -127,7 +128,9 @@ public sealed class NotifyServiceTests
             BulkSubmissionNotificationTemplateId = "bulk-template-id"
         };
         var client = Substitute.For<INotifyEmailClient>();
-        var sut = new Infrastructure.Notify.NotifyService(client, Options.Create(settings), _logger);
+        var sut = new Infrastructure.Notify.NotifyService(
+            client, Options.Create(settings), _logger,
+            Substitute.For<DfE.CheckPerformanceData.Application.Notifications.IEmailLog>());
 
         await sut.SendNotificationsAsync(
             referenceNumber: "",
@@ -360,6 +363,7 @@ public sealed class NotifyServiceTests
             _client,
             Options.Create(_settings),
             _logger,
+            Substitute.For<DfE.CheckPerformanceData.Application.Notifications.IEmailLog>(),
             pipeline);
     }
 }

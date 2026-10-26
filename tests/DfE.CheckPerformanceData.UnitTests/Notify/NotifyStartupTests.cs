@@ -21,6 +21,7 @@ public sealed class NotifyStartupTests
         services.AddDataProtection();
         services.AddScoped(_ => Substitute.For<IEmailTemplateService>());
         services.AddScoped(_ => Substitute.For<INotifyServiceSettingsStore>());
+        services.AddSingleton(_ => Substitute.For<DfE.CheckPerformanceData.Application.Notifications.IEmailLog>());
         services.AddNotifyService(config);
         return services;
     }

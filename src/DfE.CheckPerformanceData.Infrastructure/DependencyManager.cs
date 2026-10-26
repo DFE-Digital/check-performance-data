@@ -585,7 +585,20 @@ public static class DependencyManager
 
         if (!journeyIsReal)
         {
-            services.AddSingleton<INotifyService, DevConsoleNotifyService>();
+            // The same NotifyService as the real path, over the console client and told it is
+            // mocked, so journey emails still reach the email log (as not sent, and why) with
+            // everything a resend needs.
+            var mode = useFakeConfigured
+                ? DfE.CheckPerformanceData.Infrastructure.Notify.JourneyNotifyMode.UseFakeIsOn
+                : DfE.CheckPerformanceData.Infrastructure.Notify.JourneyNotifyMode.NoUsableKey;
+            services.AddSingleton<INotifyService>(sp => new NotifyService(
+                new DfE.CheckPerformanceData.Infrastructure.Notify.DevConsoleNotifyEmailClient(
+                    sp.GetRequiredService<ILogger<DfE.CheckPerformanceData.Infrastructure.Notify.DevConsoleNotifyEmailClient>>()),
+                sp.GetRequiredService<IOptions<NotifySettings>>(),
+                sp.GetRequiredService<ILogger<NotifyService>>(),
+                sp.GetRequiredService<IEmailLog>(),
+                resiliencePipeline: null,
+                mode));
             services.AddHostedService(sp => new DfE.CheckPerformanceData.Infrastructure.Notify.NotifyJourneyFallbackWarning(
                 useFakeConfigured, sp.GetRequiredService<ILogger<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyJourneyFallbackWarning>>()));
             return;
@@ -611,6 +624,8 @@ public static class DependencyManager
             sp.GetRequiredService<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyEmailClient>(),
             sp.GetRequiredService<IOptions<NotifySettings>>(),
             sp.GetRequiredService<ILogger<NotifyService>>(),
-            sp.GetRequiredService<ResiliencePipeline>()));
+            sp.GetRequiredService<IEmailLog>(),
+            sp.GetRequiredService<ResiliencePipeline>(),
+            DfE.CheckPerformanceData.Infrastructure.Notify.JourneyNotifyMode.Real));
     }
 }

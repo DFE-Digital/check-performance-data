@@ -15,17 +15,27 @@ public sealed class NotificationMailer : INotificationMailer
     private readonly INotifyRuntime _runtime;
     private readonly NotifySettings _settings;
     private readonly IEmailTemplateService _templates;
+    private readonly IEmailLog _emailLog;
     private readonly ILogger<NotificationMailer> _logger;
+
+    // The email log's labels for this mailer's two templates. The list confirmation fallback has no
+    // subject of its own (the interim Notify template holds it), so its rows carry this label.
+    public const string GenericTemplateKey = "Generic";
+    public const string ListSignupConfirmationTemplateKey = "ListSignupConfirmation";
+    public const string ListSignupConfirmationSubject = "Mailing list confirmation";
+    private const string ListSignupClientReference = "list-signup-confirmation";
 
     public NotificationMailer(
         INotifyRuntime runtime,
         IOptions<NotifySettings> settings,
         IEmailTemplateService templates,
+        IEmailLog emailLog,
         ILogger<NotificationMailer> logger)
     {
         _runtime = runtime;
         _settings = settings.Value;
         _templates = templates;
+        _emailLog = emailLog;
         _logger = logger;
     }
 
@@ -48,19 +58,33 @@ public sealed class NotificationMailer : INotificationMailer
             },
             cancellationToken);
 
+        // What the interim Notify template takes. Recorded with the rows this method writes itself,
+        // so a resend can rebuild the same email whichever way it was originally meant to go.
+        var fallbackPersonalisation = new Dictionary<string, object>
+        {
+            ["list name"] = listName,
+            ["confirm url"] = Absolute(confirmUrl)
+        };
+
         if (rendered is not null)
         {
             if (!rendered.IsSendable)
             {
+                var rejected = string.Join(", ", rendered.RejectedLinks);
                 _logger.LogWarning(
                     "The published mailing-list confirmation template rejected a link ({RejectedLinks}); " +
-                    "no email was sent.", string.Join(", ", rendered.RejectedLinks));
+                    "no email was sent.", rejected);
+                await RecordListConfirmationAsync(
+                    email, templateId: null, fallbackPersonalisation, EmailLogOutcome.NotSent,
+                    $"The published mailing list confirmation template contains a link that is not allowed: {rejected}",
+                    messageId: null);
                 return false;
             }
 
+            // Recorded by the generic path itself, as one row.
             var outcome = await SendGenericTemplateAsync(
                 email, rendered.Subject, rendered.Body, unsubscribeUrl: null,
-                clientReference: "list-signup-confirmation", cancellationToken);
+                clientReference: ListSignupClientReference, cancellationToken);
             return outcome.Succeeded;
         }
 
@@ -84,31 +108,50 @@ public sealed class NotificationMailer : INotificationMailer
             _logger.LogWarning(
                 "No GOV.UK Notify template is configured for mailing-list confirmations; no email " +
                 "was sent. Set Notify:ListSignupConfirmTemplateId.");
+            await RecordListConfirmationAsync(
+                email, templateId: null, fallbackPersonalisation, EmailLogOutcome.NotSent,
+                "No GOV.UK Notify template is configured for mailing list confirmations. " +
+                "Set Notify:ListSignupConfirmTemplateId.",
+                messageId: null);
             return false;
         }
 
         try
         {
-            await channel.Client.SendEmailAsync(
+            var response = await channel.Client.SendEmailAsync(
                 email,
                 templateId,
-                new Dictionary<string, object>
-                {
-                    ["list name"] = listName,
-                    ["confirm url"] = Absolute(confirmUrl)
-                },
-                clientReference: "list-signup-confirmation",
+                fallbackPersonalisation,
+                clientReference: ListSignupClientReference,
                 emailReplyToId: NullIfBlank(channel.ReplyToId),
                 sanitiseContentFor: null);
 
+            await RecordListConfirmationAsync(
+                email, templateId, fallbackPersonalisation,
+                channel.IsMocked ? EmailLogOutcome.NotSent : EmailLogOutcome.Sent,
+                channel.IsMocked ? MockedDetail(channel) : null,
+                channel.IsMocked ? null : response.Id);
             return true;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to send a mailing-list confirmation email.");
+            await RecordListConfirmationAsync(
+                email, templateId, fallbackPersonalisation, EmailLogOutcome.Failed,
+                EmailLogRecording.FailureDetail(ex), messageId: null);
             return false;
         }
     }
+
+    private Task RecordListConfirmationAsync(
+        string email, string? templateId, Dictionary<string, object> personalisation,
+        EmailLogOutcome outcome, string? detail, string? messageId) =>
+        _emailLog.TryRecordAsync(
+            new EmailLogRecord(
+                EmailLogSource.Module, ListSignupConfirmationTemplateKey, email, ListSignupConfirmationSubject,
+                templateId, EmailLogRecording.Snapshot(personalisation), ListSignupClientReference,
+                UnsubscribeUrl: null, outcome, detail, messageId),
+            _logger);
 
     public Task<NotifySendOutcome> SendRenderedAsync(
         string email,
@@ -127,20 +170,30 @@ public sealed class NotificationMailer : INotificationMailer
         CancellationToken cancellationToken)
     {
         var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
+        var personalisation = new Dictionary<string, object>
+        {
+            ["subject"] = subject,
+            ["body"] = body
+        };
+        var absoluteUnsubscribeUrl = string.IsNullOrWhiteSpace(unsubscribeUrl) ? null : Absolute(unsubscribeUrl);
+
+        Task Record(EmailLogOutcome outcome, string? detail, string? messageId) =>
+            _emailLog.TryRecordAsync(
+                new EmailLogRecord(
+                    EmailLogSource.Module, GenericTemplateKey, email, subject, channel.TemplateId,
+                    EmailLogRecording.Snapshot(personalisation), clientReference, absoluteUnsubscribeUrl,
+                    outcome, detail, messageId),
+                _logger);
 
         try
         {
             var response = await channel.Client.SendEmailAsync(
                 email,
                 channel.TemplateId ?? string.Empty,
-                new Dictionary<string, object>
-                {
-                    ["subject"] = subject,
-                    ["body"] = body
-                },
+                personalisation,
                 clientReference: clientReference,
                 emailReplyToId: NullIfBlank(channel.ReplyToId),
-                oneClickUnsubscribeUrl: string.IsNullOrWhiteSpace(unsubscribeUrl) ? null : Absolute(unsubscribeUrl),
+                oneClickUnsubscribeUrl: absoluteUnsubscribeUrl,
                 // Only the subject. Notify's sanitiser escapes every Markdown character in the named
                 // placeholder and strips URLs from it — right for a subject line, and catastrophic
                 // for ((body)), where it would flatten the administrator's headings and remove the
@@ -150,6 +203,10 @@ public sealed class NotificationMailer : INotificationMailer
                 sanitiseContentFor: ["subject"]);
 
             WarnIfSanitised(response);
+            await Record(
+                channel.IsMocked ? EmailLogOutcome.NotSent : EmailLogOutcome.Sent,
+                channel.IsMocked ? MockedDetail(channel) : null,
+                channel.IsMocked ? null : response.Id);
 
             return new NotifySendOutcome
             {
@@ -170,6 +227,7 @@ public sealed class NotificationMailer : INotificationMailer
                 message.Contains("BadRequestError", StringComparison.OrdinalIgnoreCase);
 
             _logger.LogError(ex, "GOV.UK Notify rejected a notification send.");
+            await Record(EmailLogOutcome.Failed, message, messageId: null);
             return new NotifySendOutcome { Succeeded = false, Error = message, Retryable = !permanent };
         }
         // A rejected key fails identically on every retry until it's re-entered, so this is
@@ -177,17 +235,25 @@ public sealed class NotificationMailer : INotificationMailer
         catch (Exception ex) when (NotifyAuthExceptionUnwrapper.IsNotifyAuthException(ex))
         {
             _logger.LogError(ex, "GOV.UK Notify rejected the API key.");
+            await Record(EmailLogOutcome.Failed, EmailLogRecording.RejectedKeyDetail, messageId: null);
             return new NotifySendOutcome
             {
-                Succeeded = false, Error = "GOV.UK Notify rejected the API key.", Retryable = false
+                Succeeded = false, Error = EmailLogRecording.RejectedKeyDetail, Retryable = false
             };
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to send a notification email.");
+            await Record(EmailLogOutcome.Failed, ex.Message, messageId: null);
             return new NotifySendOutcome { Succeeded = false, Error = ex.Message, Retryable = true };
         }
     }
+
+    // The same sentence the admin pages use for a "logged, not sent" email.
+    private static string MockedDetail(NotifyChannel channel) =>
+        channel.MockReason is { } reason
+            ? NotifyMockReasonSentence.For(reason)
+            : "GOV.UK Notify is not set up to send emails.";
 
     private void WarnIfSanitised(NotifySendResult response)
     {

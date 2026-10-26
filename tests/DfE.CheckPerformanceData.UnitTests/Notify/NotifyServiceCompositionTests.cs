@@ -54,6 +54,8 @@ public sealed class NotifyServiceCompositionTests
         // AddNotifyService's own graph, not that registration.
         services.AddScoped(_ => Substitute.For<IEmailTemplateService>());
         services.AddScoped(_ => Substitute.For<INotifyServiceSettingsStore>());
+        // Registered by the persistence layer (AddEmailLog) in both hosts.
+        services.AddSingleton(_ => Substitute.For<IEmailLog>());
         return services;
     }
 
@@ -97,20 +99,28 @@ public sealed class NotifyServiceCompositionTests
         Assert.IsType<NotifyService>(journeyService);
     }
 
+    // On a fake host the journey emails still go through NotifyService, over the console client
+    // and flagged as mocked with the reason, so they are written to the application log and
+    // recorded in the email log as not sent, rather than vanishing.
     [Fact]
-    public void JourneyService_UseFake_IsTheConsoleFake()
+    public async Task JourneyService_UseFake_IsMockedOverTheConsoleClient_AndRecordsWhy()
     {
         var services = BaseServices();
         services.AddNotifyService(FakeConfig());
 
         using var sp = services.BuildServiceProvider();
         var journeyService = sp.GetRequiredService<INotifyService>();
+        await journeyService.SendDlqThresholdEmailAsync("ops@example.org", 10, 5);
 
-        Assert.IsType<DevConsoleNotifyService>(journeyService);
+        Assert.IsType<NotifyService>(journeyService);
+        await sp.GetRequiredService<IEmailLog>().Received(1).RecordAsync(
+            Arg.Is<EmailLogRecord>(r =>
+                r.Outcome == EmailLogOutcome.NotSent && r.OutcomeDetail == JourneyNotifyMode.UseFakeIsOn.MockReason),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public void JourneyService_MalformedConfiguredKey_FallsBackToConsoleAndWarns()
+    public async Task JourneyService_MalformedConfiguredKey_FallsBackToConsoleAndWarns()
     {
         var services = BaseServices();
         // UseFake=false, but the key is nowhere near a valid shape.
@@ -119,9 +129,14 @@ public sealed class NotifyServiceCompositionTests
         using var sp = services.BuildServiceProvider();
         var journeyService = sp.GetRequiredService<INotifyService>();
         var hostedServices = sp.GetServices<IHostedService>().ToList();
+        await journeyService.SendDlqThresholdEmailAsync("ops@example.org", 10, 5);
 
-        Assert.IsType<DevConsoleNotifyService>(journeyService);
+        Assert.IsType<NotifyService>(journeyService);
         Assert.Contains(hostedServices, s => s is NotifyJourneyFallbackWarning);
+        await sp.GetRequiredService<IEmailLog>().Received(1).RecordAsync(
+            Arg.Is<EmailLogRecord>(r =>
+                r.Outcome == EmailLogOutcome.NotSent && r.OutcomeDetail == JourneyNotifyMode.NoUsableKey.MockReason),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]

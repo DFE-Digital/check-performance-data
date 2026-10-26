@@ -1,0 +1,263 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Infrastructure.Notify;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+
+namespace DfE.CheckPerformanceData.UnitTests.Notify;
+
+// Every email the module tries to send leaves exactly one row in the email log, whatever happened
+// to it: sent, deliberately not sent (and why), or failed (and the error). These pin the row each
+// path writes; NotificationMailerTests pins what reaches Notify.
+public sealed class NotificationMailerEmailLogTests
+{
+    private const string LinkBase = "https://cpd.example.gov.uk/";
+    private static readonly string TemplateId = Guid.NewGuid().ToString();
+    private static readonly string ListTemplateId = Guid.NewGuid().ToString();
+
+    private readonly INotifyEmailClient _client = Substitute.For<INotifyEmailClient>();
+    private readonly INotifyRuntime _runtime = Substitute.For<INotifyRuntime>();
+    private readonly IEmailTemplateService _templates = Substitute.For<IEmailTemplateService>();
+    private readonly IEmailLog _log = Substitute.For<IEmailLog>();
+    private readonly List<EmailLogRecord> _rows = [];
+
+    public NotificationMailerEmailLogTests()
+    {
+        _templates.RenderPublishedAsync(
+                Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns((RenderedTemplate?)null);
+        _log.RecordAsync(Arg.Do<EmailLogRecord>(r => _rows.Add(r)), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+    }
+
+    private NotificationMailer Sut(
+        bool mocked = false, NotifyMockReason? mockReason = null, string? listTemplateId = null)
+    {
+        _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, Arg.Any<CancellationToken>())
+            .Returns(new NotifyChannel(_client, null, mocked, mockReason, TemplateId, null));
+        var settings = new NotifySettings
+        {
+            ApiKey = "key",
+            GenericEmailTemplateId = TemplateId,
+            ListSignupConfirmTemplateId = listTemplateId ?? ListTemplateId,
+            LinkBaseUrl = LinkBase
+        };
+        return new NotificationMailer(
+            _runtime, Options.Create(settings), _templates, _log, Substitute.For<ILogger<NotificationMailer>>());
+    }
+
+    private void ClientReturns(string id = "msg-1") =>
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns(new NotifySendResult { Id = id });
+
+    private void ClientThrows(Exception ex) =>
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw ex);
+
+    private void PublishedTemplate(IReadOnlyList<string>? rejectedLinks = null) =>
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.ListSignupConfirmationKey,
+                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate
+            {
+                Subject = "Confirm your list", Body = "Confirm here", RejectedLinks = rejectedLinks ?? []
+            });
+
+    // --- The generic template ---
+
+    [Fact]
+    public async Task Generic_Sent_RecordsOneSentRowWithEverythingThatWasSent()
+    {
+        ClientReturns("message-abc");
+
+        await Sut().SendRenderedAsync("alice@example.org", "Page changed", "Body text", "/unsubscribe/x", "ref-1");
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogSource.Module, row.Source);
+        Assert.Equal("Generic", row.TemplateKey);
+        Assert.Equal("alice@example.org", row.Recipient);
+        Assert.Equal("Page changed", row.Subject);
+        Assert.Equal(TemplateId, row.TemplateId);
+        Assert.Equal("Page changed", row.Personalisation["subject"]);
+        Assert.Equal("Body text", row.Personalisation["body"]);
+        Assert.Equal("ref-1", row.ClientReference);
+        Assert.Equal("https://cpd.example.gov.uk/unsubscribe/x", row.UnsubscribeUrl);
+        Assert.Equal(EmailLogOutcome.Sent, row.Outcome);
+        Assert.Null(row.OutcomeDetail);
+        Assert.Equal("message-abc", row.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task Generic_MockedChannel_RecordsNotSentWithTheReasonInWords()
+    {
+        ClientReturns("fake-id");
+
+        await Sut(mocked: true, mockReason: NotifyMockReason.SendingOff)
+            .SendRenderedAsync("alice@example.org", "s", "b", null, null);
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.NotSent, row.Outcome);
+        Assert.Equal("Email sending is turned off.", row.OutcomeDetail);
+        Assert.Null(row.NotifyMessageId);
+        Assert.Null(row.UnsubscribeUrl);
+    }
+
+    [Fact]
+    public async Task Generic_NotifyRejectsTheSend_RecordsFailedWithNotifysMessage()
+    {
+        ClientThrows(new global::Notify.Exceptions.NotifyClientException("Status code 400. ValidationError: bad"));
+
+        await Sut().SendRenderedAsync("alice@example.org", "s", "b", null, null);
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.Failed, row.Outcome);
+        Assert.Equal("Status code 400. ValidationError: bad", row.OutcomeDetail);
+        Assert.Null(row.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task Generic_RejectedKey_RecordsFailedWithoutTheExceptionText()
+    {
+        ClientThrows(new AggregateException(
+            new global::Notify.Exceptions.NotifyAuthException("Invalid secret or serviceId")));
+
+        await Sut().SendRenderedAsync("alice@example.org", "s", "b", null, null);
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.Failed, row.Outcome);
+        Assert.Equal("GOV.UK Notify rejected the API key.", row.OutcomeDetail);
+    }
+
+    [Fact]
+    public async Task Generic_UnexpectedError_RecordsFailedWithTheErrorMessage()
+    {
+        ClientThrows(new HttpRequestException("connection reset"));
+
+        await Sut().SendRenderedAsync("alice@example.org", "s", "b", null, null);
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.Failed, row.Outcome);
+        Assert.Equal("connection reset", row.OutcomeDetail);
+    }
+
+    [Fact]
+    public async Task Generic_ALogThatThrows_NeverBreaksTheSend()
+    {
+        ClientReturns("message-abc");
+        _log.RecordAsync(Arg.Any<EmailLogRecord>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("database down"));
+
+        var outcome = await Sut().SendRenderedAsync("alice@example.org", "s", "b", null, null);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal("message-abc", outcome.MessageId);
+    }
+
+    // --- The list confirmation ---
+
+    [Fact]
+    public async Task ListConfirmation_PublishedTemplate_RecordsOnlyTheGenericRow()
+    {
+        PublishedTemplate();
+        ClientReturns();
+
+        await Sut().SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        var row = Assert.Single(_rows);
+        Assert.Equal("Generic", row.TemplateKey);
+        Assert.Equal("Confirm your list", row.Subject);
+        Assert.Equal("list-signup-confirmation", row.ClientReference);
+        Assert.Equal(EmailLogOutcome.Sent, row.Outcome);
+    }
+
+    [Fact]
+    public async Task ListConfirmation_RejectedLink_RecordsNotSentNamingTheLink()
+    {
+        PublishedTemplate(rejectedLinks: ["http://evil.example/"]);
+
+        await Sut().SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        var row = Assert.Single(_rows);
+        Assert.Equal("ListSignupConfirmation", row.TemplateKey);
+        Assert.Equal(EmailLogOutcome.NotSent, row.Outcome);
+        Assert.Contains("http://evil.example/", row.OutcomeDetail);
+        Assert.Equal("Weekly digest", row.Personalisation["list name"]);
+        Assert.Equal("https://cpd.example.gov.uk/confirm/abc", row.Personalisation["confirm url"]);
+    }
+
+    [Fact]
+    public async Task ListConfirmationFallback_Sent_RecordsTheInterimTemplateAndPersonalisation()
+    {
+        ClientReturns("message-xyz");
+
+        await Sut().SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogSource.Module, row.Source);
+        Assert.Equal("ListSignupConfirmation", row.TemplateKey);
+        Assert.Equal("Mailing list confirmation", row.Subject);
+        Assert.Equal(ListTemplateId, row.TemplateId);
+        Assert.Equal("Weekly digest", row.Personalisation["list name"]);
+        Assert.Equal("https://cpd.example.gov.uk/confirm/abc", row.Personalisation["confirm url"]);
+        Assert.Equal("list-signup-confirmation", row.ClientReference);
+        Assert.Null(row.UnsubscribeUrl);
+        Assert.Equal(EmailLogOutcome.Sent, row.Outcome);
+        Assert.Equal("message-xyz", row.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task ListConfirmationFallback_NoTemplateId_RecordsNotSentNamingTheSetting()
+    {
+        await Sut(listTemplateId: " ").SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.NotSent, row.Outcome);
+        Assert.Contains("Notify:ListSignupConfirmTemplateId", row.OutcomeDetail);
+        Assert.Null(row.TemplateId);
+        await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(default!, default!);
+    }
+
+    [Fact]
+    public async Task ListConfirmationFallback_MockedChannel_RecordsNotSentWithTheReasonInWords()
+    {
+        ClientReturns("fake-id");
+
+        await Sut(mocked: true, mockReason: NotifyMockReason.NoKey)
+            .SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.NotSent, row.Outcome);
+        Assert.Equal("There is no GOV.UK Notify API key.", row.OutcomeDetail);
+        Assert.Null(row.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task ListConfirmationFallback_ClientThrows_RecordsFailed()
+    {
+        ClientThrows(new InvalidOperationException("boom"));
+
+        await Sut().SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.Failed, row.Outcome);
+        Assert.Equal("boom", row.OutcomeDetail);
+    }
+
+    [Fact]
+    public async Task ListConfirmationFallback_ALogThatThrows_NeverBreaksTheSend()
+    {
+        ClientReturns();
+        _log.RecordAsync(Arg.Any<EmailLogRecord>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("database down"));
+
+        var result = await Sut().SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        Assert.True(result);
+    }
+}

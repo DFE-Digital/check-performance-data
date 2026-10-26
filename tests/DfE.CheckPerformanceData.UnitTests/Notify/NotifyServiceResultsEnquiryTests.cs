@@ -10,7 +10,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Notify;
 //
 // NotifyService resolves a template id from a switch whose default arm THROWS. Adding a
 // NotificationType member without a case here means the email silently never sends in a deployed
-// environment — the local DevConsoleNotifyService would still log it, so nothing would look wrong.
+// environment — the local console client would still log it, so nothing would look wrong.
 // That is the gap these tests close.
 public sealed class NotifyServiceResultsEnquiryTests
 {
@@ -37,7 +37,7 @@ public sealed class NotifyServiceResultsEnquiryTests
             ResultsEnquirySubmittedTemplateId = enquiryTemplateId!
         };
 
-        return new NotifyService(_client, Options.Create(settings), _logger);
+        return new NotifyService(_client, Options.Create(settings), _logger, Substitute.For<DfE.CheckPerformanceData.Application.Notifications.IEmailLog>());
     }
 
     [Fact]

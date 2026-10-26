@@ -139,6 +139,10 @@ public static class WorkerServiceExtensions
             new ContentStagingSessionRetentionJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<ILogger<ContentStagingSessionRetentionJob>>()));
+        services.AddHostedService(sp =>
+            new EmailLogRetentionJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<EmailLogRetentionJob>>()));
 
         // Drains the notification outbox. Lives here rather than in the web app: a fan-out in a
         // request-serving process competes with requests for threads and dies with the pod, whereas

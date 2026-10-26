@@ -284,6 +284,49 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task Erase_DeletesTheAddressesEmailLogRows_WhateverTheirCase_AndLeavesOtherAddresses()
+    {
+        var (id, email) = await SeedSubscriberAsync();
+        var otherEmail = $"erase-other-{Guid.NewGuid():N}@example.test";
+        var mine = new[] { email, email.ToUpperInvariant() };
+        await using (var ctx = fixture.CreateContext())
+        {
+            foreach (var recipient in mine.Append(otherEmail))
+            {
+                ctx.EmailLogEntries.Add(new EmailLogEntry
+                {
+                    Id = Guid.NewGuid(), CreatedAtUtc = DateTime.UtcNow, Source = "Module",
+                    TemplateKey = "Generic", Recipient = recipient, Subject = "Erasure test",
+                    Outcome = "Sent"
+                });
+            }
+            await ctx.SaveChangesAsync();
+        }
+
+        try
+        {
+            await using var runCtx = fixture.CreateContext();
+            await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+            await using var verify = fixture.CreateContext();
+            Assert.False(await verify.EmailLogEntries.AnyAsync(e => e.Recipient.ToLower() == email));
+            Assert.Equal(1, await verify.EmailLogEntries.CountAsync(e => e.Recipient == otherEmail));
+
+            var entry = await verify.AuditEntries
+                .SingleAsync(a => a.EntityType == "Subscriber" && a.Action == "Erase" && a.EntityId == id.ToString());
+            Assert.DoesNotContain('@', entry.NewValues!);
+            using var doc = JsonDocument.Parse(entry.NewValues!);
+            Assert.Equal(2, doc.RootElement.GetProperty("emailLogRows").GetInt32());
+        }
+        finally
+        {
+            await using var cleanup = fixture.CreateContext();
+            await cleanup.EmailLogEntries
+                .Where(e => e.Recipient.ToLower() == email || e.Recipient == otherEmail).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task Erase_KeepBlocked_LeavesOneBareSuppressedRowWithAFreshId_AndNothingElse()
     {
         var (id, email) = await SeedSubscriberAsync();

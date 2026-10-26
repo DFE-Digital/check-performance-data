@@ -114,4 +114,16 @@ public sealed class SettingDefinitionsTests
         Assert.Equal(SettingKind.Int, definition.Kind);
         Assert.Equal("600", definition.DefaultValue);
     }
+
+    [Fact]
+    public void EmailLogRetentionDays_IsDeclared_AsInt_WithADefaultOf90()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.NotificationsEmailLogRetentionDays);
+
+        Assert.NotNull(definition);
+        Assert.Equal("Notifications:EmailLogRetentionDays", definition!.Key);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+        Assert.Equal("90", definition.DefaultValue);
+        Assert.False(definition.ManagedElsewhere);
+    }
 }

@@ -15,8 +15,9 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 ///
 /// Send-recipient rows are anonymised rather than deleted (nulled subscriber_id, cleared
 /// last_error), which is what keeps send history and statistics intact after the person they were
-/// sent to no longer exists. The audit entry this writes carries counts and row ids, never the
-/// address or a name — the automatic audit already redacts those on the Delete it also sees, but
+/// sent to no longer exists. Email log rows for the address are deleted outright: they hold the
+/// address and the content of each email, and nothing else depends on them. The audit entry this
+/// writes carries counts and row ids, never the address or a name — the automatic audit already redacts those on the Delete it also sees, but
 /// this explicit entry is what actually says an erasure happened and who did it.
 /// </summary>
 public sealed class SubscriberErasureService : ISubscriberErasureService
@@ -163,6 +164,16 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                 UPDATE subscription_events SET subscriber_id = NULL WHERE subscriber_id = ANY({ids})
                 """, cancellationToken);
 
+            // The email log holds this address and the content of every email sent to it. Deleted
+            // here, on this context and inside this transaction, rather than through IEmailLog
+            // (which opens its own scope and commits on its own): a retried or failed erasure must
+            // never leave the log half-cleared while the subscriber rows survive, or the reverse.
+            // Compared lower-cased so a row written before addresses were normalised still goes;
+            // erasure is rare, so the scan this costs does not matter.
+            var emailLogRows = await _dbContext.EmailLogEntries
+                .Where(e => e.Recipient.ToLower() == email)
+                .ExecuteDeleteAsync(cancellationToken);
+
             await _rateLimiter.ForgetAsync($"signup:addr:{email}", cancellationToken);
 
             var now = DateTime.UtcNow;
@@ -204,6 +215,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                     tokens = tokenCount,
                     sendRecipientsAnonymised = recipientsAnonymised,
                     pendingSendsSkipped = pendingSkipped,
+                    emailLogRows,
                     keptBlocked = keepBlocked
                 }),
                 Timestamp = now,

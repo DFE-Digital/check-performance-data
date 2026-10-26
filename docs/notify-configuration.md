@@ -80,6 +80,68 @@ Both report per-address results — sent, logged (with the reason sending was mo
 a limit, naming the limit and how many the address, the administrator, or the environment has sent
 already.
 
+### The impersonation email address (development only)
+
+Where development impersonation is available, the Email settings page has a **Development only**
+section with an **Impersonation email address**. Impersonated sessions otherwise use a synthetic
+address, so the emails sent to them never arrive anywhere. Entering your own address there makes
+test emails you send to yourself, sign-up confirmations and emails about pages you follow come to
+you instead. The address is held in a cookie, so it applies only to impersonated sessions in that
+browser, and the impersonated subscriber (with their page and list subscriptions) moves to the new
+address. Removing it moves them back to the synthetic address. It never changes anyone signed in
+with DfE Sign-in, and the section is not shown on hosts without development impersonation.
+
+## The email log
+
+**Email log** (`/admin/notifications/email-log`, in the Notifications area) records every email
+the service tries to send, whether or not it went:
+
+- sign-up confirmations
+- test emails (template test sends and plain test emails)
+- page-change emails
+- journey confirmation emails
+- the dead-letter queue alert
+
+Each row shows the date, recipient, subject, type and outcome, newest first, and can be filtered by
+outcome. A row's detail page also shows the values handed to GOV.UK Notify (the subject and body
+for a generic email), the Notify message id, and whether and by whom it was resent.
+
+| Outcome | Meaning |
+|---|---|
+| Sent | GOV.UK Notify accepted the email. |
+| Not sent | The service deliberately did not hand it to Notify, and the row says why. |
+| Failed | Notify was asked to send it and returned an error, which the row records. |
+
+Not sent covers every reason the service holds back on purpose, for example sending switched off
+on the Email settings page, no usable API key, no email template id, or `Notify:UseFake` on for
+the host. Not sent and Failed emails are the ones to look at once the cause is fixed.
+
+**Resend** sends a Not sent or Failed email again through the route that first sent it, using
+that route's configuration as it is now (for example the current key, template id and sending
+switch), not the configuration it was first attempted with.
+The original row is marked as resent and can't be resent again; the new attempt is a row of its
+own with its own outcome, so if that one doesn't go either, resend the newer row. A Sent email has
+nothing to resend.
+
+**Delete** removes a single row after a confirmation page. It doesn't affect anything else: the
+email's send history and statistics are kept separately.
+
+### Who can see it
+
+The log holds recipient addresses and the full content of each email, so it is behind its own
+`email-log` section grant, given to administrators by default. Other roles see it only if an
+administrator grants them that section.
+
+### Retention and erasure
+
+Rows older than `Notifications:EmailLogRetentionDays` (default 90, editable on the general settings
+page) are deleted by an hourly worker job. A zero or negative value is refused and nothing is
+purged until it is set to a positive number of days.
+
+Erasing a subscriber also deletes every email log row for their address, whatever its case, in
+the same transaction as the rest of the erasure. The erasure's audit entry records how many rows
+went, never the address.
+
 ## Environment-level settings
 
 These are the fallback an environment falls back to before any admin-entered value, and the only

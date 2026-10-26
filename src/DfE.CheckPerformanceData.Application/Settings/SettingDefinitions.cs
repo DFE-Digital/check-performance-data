@@ -36,6 +36,7 @@ public static class SettingKeys
     public const string NotifyUseFake = "Notify:UseFake";
     public const string NotificationsMaxRecipientsPerSend = "Notifications:MaxRecipientsPerSend";
     public const string NotificationsSendsPerMinute = "Notifications:SendsPerMinute";
+    public const string NotificationsEmailLogRetentionDays = "Notifications:EmailLogRetentionDays";
 
     // Site-wide CSS and JavaScript for the public pages. Edited on their own admin page rather
     // than the general settings list, because the values are large and need their own permission.
@@ -172,6 +173,10 @@ public static class SettingDefinitions
         new(SettingKeys.NotificationsSendsPerMinute,
             "Most emails the notification worker hands to GOV.UK Notify in any 60 seconds, across all workers. Notify allows 3,000 a minute for the whole service, and sign-up confirmations share it.",
             "600",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsEmailLogRetentionDays,
+            "Number of days a row in the email log is kept before it is deleted. The log holds recipient addresses and the full content of each email.",
+            "90",
             SettingKind.Int),
         new(SettingKeys.SiteCss,
             "Custom CSS served to every public page. Edited under Site CSS and JavaScript.",

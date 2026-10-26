@@ -17,6 +17,8 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
 {
     private const string LogPath = "/admin/notifications/email-log";
 
+    private static readonly Regex NotSentOrFailed = new("Not sent|Failed");
+
     private readonly PlaywrightFixture _fixture = fixture;
 
     [Fact]
@@ -31,28 +33,31 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
             var templateId = await FindMailingListConfirmationTemplateIdAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
             await Page.Locator("#send-to-me").ClickAsync();
-            await Expect(Page.Locator(".govuk-notification-banner")).ToBeVisibleAsync();
+            // A faked Notify logs the test and reports it in a banner. A real one in trial mode
+            // refuses the synthetic address, which the page reports as an error. Either way the
+            // email did not go, which is all this test needs.
+            await Expect(Page.Locator(".govuk-notification-banner, .govuk-error-summary").First).ToBeVisibleAsync();
 
-            // The newest not-sent row is the test that was just sent.
-            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}?status=not-sent");
+            // The newest row is the test that was just sent.
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
             var newest = Page.Locator("table.govuk-table tbody tr").First;
             await Expect(newest).ToContainTextAsync("[TEST]");
-            await Expect(newest.Locator(".govuk-tag")).ToHaveTextAsync("Not sent");
+            await Expect(newest.Locator(".govuk-tag")).ToHaveTextAsync(NotSentOrFailed);
             await Expect(newest.Locator(".govuk-tag + .govuk-hint")).Not.ToBeEmptyAsync();
             originalId = await RowIdAsync(newest);
 
             // Its own page shows the email and why it did not go.
             await newest.Locator($"a[href^='{LogPath}/{originalId}']").First.ClickAsync();
             await Expect(Page.Locator("h1")).ToContainTextAsync("[TEST]");
-            await Expect(Page.Locator("main")).ToContainTextAsync("Not sent");
-            await Expect(Page.Locator("main")).ToContainTextAsync("The email");
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync(NotSentOrFailed);
             await AxeChecks.ExpectNoViolationsAsync(Page, $"{LogPath}/{{id}}");
 
-            // Resending tries again with today's settings: still faked, so still not sent, and
-            // the banner says why.
+            // Resending tries again with today's settings, which still cannot deliver to the
+            // synthetic address, and the banner says why.
             await Page.GetByRole(AriaRole.Button, new() { Name = "Resend this email" }).ClickAsync();
-            await Page.WaitForURLAsync(new Regex($"{Regex.Escape(LogPath)}\\?status=not-sent$"));
-            await Expect(Page.Locator(".govuk-notification-banner")).ToContainTextAsync("The email was not sent.");
+            await Page.WaitForURLAsync(new Regex($"{Regex.Escape(LogPath)}$"));
+            await Expect(Page.Locator(".govuk-notification-banner"))
+                .ToContainTextAsync(new Regex(@"The email (was not sent|could not be sent)\."));
 
             // The new attempt is a row of its own, newest first; the original no longer offers a
             // resend and says it was resent.

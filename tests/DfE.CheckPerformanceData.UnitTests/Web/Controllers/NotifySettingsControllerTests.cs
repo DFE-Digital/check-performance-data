@@ -1,14 +1,18 @@
 using System.Reflection;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Authentication;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.NotifySettings;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
@@ -24,17 +28,33 @@ public sealed class NotifySettingsControllerTests
     private readonly INotifyKeyVerifier _keyVerifier = Substitute.For<INotifyKeyVerifier>();
 
     private NotifySettingsController Sut(
-        NotifySettings? configured = null, bool useFake = true)
+        NotifySettings? configured = null, bool useFake = true,
+        bool devToolsEnabled = false, string environmentName = "Development", string? impersonationEmailCookie = null)
     {
         _currentUser.UserId.Returns("admin-1");
         var httpContext = new DefaultHttpContext
         {
             User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity())
         };
+        if (impersonationEmailCookie is not null)
+        {
+            httpContext.Request.Headers.Cookie =
+                $"{DevImpersonationConstants.EmailCookieName}={impersonationEmailCookie}";
+        }
+
+        var env = Substitute.For<IHostEnvironment>();
+        env.EnvironmentName.Returns(environmentName);
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [SettingKeys.DevToolsEnabled] = devToolsEnabled ? "true" : "false"
+            })
+            .Build();
+
         var controller = new NotifySettingsController(
             _store, _runtime, _currentUser,
             Options.Create(configured ?? new NotifySettings()), new NotifyUseFakeSetting(useFake), _adminAccess,
-            _keyVerifier)
+            _keyVerifier, config, env)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -85,6 +105,38 @@ public sealed class NotifySettingsControllerTests
     }
 
     // ── Index ───────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true, "Development", true)]
+    [InlineData(false, "Development", false)]
+    [InlineData(true, "Production", false)]
+    public async Task Index_OffersTheImpersonationEmail_OnlyWhereDevImpersonationExists(
+        bool devToolsEnabled, string environmentName, bool expected)
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot());
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State());
+
+        var result = await Sut(devToolsEnabled: devToolsEnabled, environmentName: environmentName).Index();
+
+        var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(expected, model.ImpersonationEmailAvailable);
+    }
+
+    [Fact]
+    public async Task Index_ShowsTheImpersonationEmailInUse()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot());
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State());
+
+        var withReplacement = await Sut(devToolsEnabled: true, impersonationEmailCookie: "jo@example.org").Index();
+        var without = await Sut(devToolsEnabled: true).Index();
+
+        Assert.Equal("jo@example.org",
+            Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(withReplacement).Model).ImpersonationEmail);
+        Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmail,
+            Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(without).Model).ImpersonationEmail);
+    }
+
 
     [Fact]
     public async Task Index_ShowsSourceNameAndLast4_NeverTheKey()

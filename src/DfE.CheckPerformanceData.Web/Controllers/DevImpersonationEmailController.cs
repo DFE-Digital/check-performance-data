@@ -1,0 +1,128 @@
+using System.Security.Claims;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Authentication;
+using DfE.CheckPerformanceData.Web.Models.NotifySettings;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DfE.CheckPerformanceData.Web.Controllers;
+
+// Lets a developer replace the impersonated user's synthetic address with their own, so the emails
+// that user is sent ("Send a test to me", page-change emails, list confirmations) reach an inbox
+// they can read. Held per browser in a cookie, because review apps are shared and one tester's
+// address must not become everyone's. Exists only where dev impersonation does, never in Production.
+[RequireAdminSection(AdminNavKeys.NotificationSettings)]
+public sealed class DevImpersonationEmailController(
+    IConfiguration configuration,
+    IHostEnvironment environment,
+    ISubscriberReconciler reconciler,
+    ILogger<DevImpersonationEmailController> logger) : Controller
+{
+    private const string FormPath = "/admin/notifications/settings/impersonation-email";
+    private const string SettingsPath = "/admin/notifications/settings";
+
+    private bool IsAvailable => DevImpersonationAvailability.IsEnabled(configuration, environment);
+
+    /// <summary>The replacement address this browser has set, or null when it uses the synthetic one.</summary>
+    public static string? ReadReplacement(HttpRequest request) =>
+        request.Cookies.TryGetValue(DevImpersonationConstants.EmailCookieName, out var value)
+        && EmailAddressNormaliser.TryNormalise(value, out var normalised)
+            ? normalised
+            : null;
+
+    [HttpGet(FormPath)]
+    public IActionResult Index()
+    {
+        if (!IsAvailable) return NotFound();
+
+        var replacement = ReadReplacement(Request);
+        return View(new DevImpersonationEmailViewModel { Email = replacement, HasReplacement = replacement is not null });
+    }
+
+    [HttpPost(FormPath)]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Save(string? email, CancellationToken cancellationToken)
+    {
+        if (!IsAvailable) return NotFound();
+
+        if (!EmailAddressNormaliser.TryNormalise(email, out var normalised))
+        {
+            return View(nameof(Index), new DevImpersonationEmailViewModel
+            {
+                Email = email,
+                HasReplacement = ReadReplacement(Request) is not null,
+                ErrorMessage = string.IsNullOrWhiteSpace(email)
+                    ? "Enter an email address"
+                    : "Enter an email address in the correct format, like name@example.com"
+            });
+        }
+
+        Response.Cookies.Append(DevImpersonationConstants.EmailCookieName, normalised, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Strict,
+            Secure = Request.IsHttps,
+            // A preference rather than a session: it outlives the impersonation cookie's working
+            // day, so a developer sets it once per browser.
+            MaxAge = TimeSpan.FromDays(365)
+        });
+        await MoveSubscriberAsync(normalised, cancellationToken);
+
+        Banner($"Impersonated sessions in this browser now use {normalised}");
+        return Redirect(SettingsPath);
+    }
+
+    [HttpPost(FormPath + "/remove")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Remove(CancellationToken cancellationToken)
+    {
+        if (!IsAvailable) return NotFound();
+
+        Response.Cookies.Delete(DevImpersonationConstants.EmailCookieName);
+        await MoveSubscriberAsync(DevImpersonationTicketBuilder.SyntheticEmail, cancellationToken);
+
+        Banner($"Impersonated sessions in this browser now use {DevImpersonationTicketBuilder.SyntheticEmail}");
+        return Redirect(SettingsPath);
+    }
+
+    // A signed-in subscriber's stored address only moves at sign-in, and an impersonated session
+    // never signs in, so the move is made here through the same reconciler. Without it, emails for
+    // pages already followed would keep going to the old address. Only for the synthetic user: a
+    // real DfE Sign-in session keeps its own address. Every impersonated session shares one subject,
+    // so on a shared review app this moves that one subscriber for everyone, which is the dev-only
+    // cost of a single synthetic user.
+    private async Task MoveSubscriberAsync(string email, CancellationToken cancellationToken)
+    {
+        if (User.Identity?.AuthenticationType != DevImpersonationConstants.Scheme) return;
+
+        var subject = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrWhiteSpace(subject)) return;
+
+        try
+        {
+            await reconciler.ReconcileAsync(new SubscriberIdentity
+            {
+                UserSub = subject,
+                Email = email,
+                DisplayName = User.FindFirst(ClaimTypes.Name)?.Value,
+                OrganisationName = User.FindFirst("organisation_name")?.Value,
+                Ukprn = User.FindFirst("ukprn")?.Value,
+                OrganisationUrn = User.FindFirst("organisation_urn")?.Value,
+                OrganisationLaestab = User.FindFirst("organisation_laestab")?.Value,
+                OrganisationTypeId = User.FindFirst("organisation_type_id")?.Value
+            }, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // The cookie is already set, and that is what new subscriptions and test sends read.
+            logger.LogWarning(ex, "Failed to move the impersonated subscriber onto the replacement address.");
+        }
+    }
+
+    private void Banner(string heading)
+    {
+        TempData[NotifySettingsController.BannerHeadingKey] = heading;
+        TempData[NotifySettingsController.BannerIsSuccessKey] = true;
+    }
+}

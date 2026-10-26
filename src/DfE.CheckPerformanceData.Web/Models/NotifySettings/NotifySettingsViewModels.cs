@@ -32,6 +32,15 @@ public sealed class NotifySettingsIndexViewModel
     /// deployment even from a notification-settings holder.</summary>
     public required bool CanSendTestEmail { get; init; }
 
+    /// <summary>
+    /// Whether this host has dev impersonation, and so offers a replacement for the impersonated
+    /// user's address. Never true in Production.
+    /// </summary>
+    public bool ImpersonationEmailAvailable { get; init; }
+
+    /// <summary>The address an impersonated session in this browser is using.</summary>
+    public string? ImpersonationEmail { get; init; }
+
     public string? BannerHeading { get; init; }
     public string? BannerBody { get; init; }
     public bool BannerIsSuccess { get; init; }
@@ -66,4 +75,11 @@ public sealed class NotifySendingFormModel
     public required int Version { get; init; }
     public bool? SendingEnabled { get; init; }
     public string? Error { get; init; }
+}
+
+public sealed class DevImpersonationEmailViewModel
+{
+    public string? Email { get; init; }
+    public string? ErrorMessage { get; init; }
+    public bool HasReplacement { get; init; }
 }

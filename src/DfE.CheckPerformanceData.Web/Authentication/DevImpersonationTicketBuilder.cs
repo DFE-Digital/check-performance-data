@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Controllers;
 using Microsoft.AspNetCore.Authentication;
 
@@ -11,7 +12,7 @@ public static class DevImpersonationTicketBuilder
 {
     private const string SyntheticNameIdentifier = "00000000-0000-0000-0000-000000000001";
     private const string SyntheticName = "Dev impersonation user";
-    private const string SyntheticEmail = "dev-impersonation-user@education.gov.uk";
+    public const string SyntheticEmail = "dev-impersonation-user@education.gov.uk";
 
     // Synthetic org claims matching seeded dev data so the LandingPage does not
     // challenge through real DfE Sign-In. These match Kingsmead School (one of the
@@ -28,7 +29,10 @@ public static class DevImpersonationTicketBuilder
     // exercise either one. Only the IndependentUserValue cookie claims it.
     private const string IndependentOrganisationTypeId = "11";
 
-    public static AuthenticationTicket? TryBuild(string cookieValue)
+    // emailOverride is the address a developer chose on the Email settings page, so that the
+    // emails this synthetic user is sent reach a real inbox. It arrives in a cookie, so anything
+    // that is not a bare address is ignored and the synthetic one kept.
+    public static AuthenticationTicket? TryBuild(string cookieValue, string? emailOverride = null)
     {
         if (cookieValue != DevImpersonationConstants.EditorValue
             && cookieValue != DevImpersonationConstants.UserValue
@@ -39,12 +43,15 @@ public static class DevImpersonationTicketBuilder
         }
 
         var isIndependent = cookieValue == DevImpersonationConstants.IndependentUserValue;
+        var email = EmailAddressNormaliser.TryNormalise(emailOverride, out var normalised)
+            ? normalised
+            : SyntheticEmail;
 
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, SyntheticNameIdentifier),
             new(ClaimTypes.Name, SyntheticName),
-            new(ClaimTypes.Email, SyntheticEmail),
+            new(ClaimTypes.Email, email),
             new("organisation_id", SyntheticOrganisationId),
             new("organisation_name", SyntheticOrganisationName),
             new("organisation_urn", SyntheticOrganisationUrn),

@@ -112,4 +112,45 @@ public sealed class DevImpersonationTicketBuilderTests
 			Assert.Equal("1", ticket!.Principal.FindFirst("organisation_type_id")?.Value);
 		}
 	}
+
+	// --- a replacement email address lets a developer receive the emails sent to "them" ---
+
+	[Fact]
+	public void TryBuild_WithoutAnEmailOverride_UsesTheSyntheticAddress()
+	{
+		var ticket = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.AdminValue);
+
+		Assert.NotNull(ticket);
+		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmail, ticket!.Principal.FindFirst(ClaimTypes.Email)?.Value);
+	}
+
+	[Fact]
+	public void TryBuild_WithAnEmailOverride_UsesItForTheEmailClaim()
+	{
+		var ticket = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.AdminValue, "Jo.Tester@Example.org");
+
+		Assert.NotNull(ticket);
+		Assert.Equal("jo.tester@example.org", ticket!.Principal.FindFirst(ClaimTypes.Email)?.Value);
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("   ")]
+	[InlineData("not-an-email")]
+	[InlineData("Jo <jo@example.org>")]
+	public void TryBuild_WithAnUnusableEmailOverride_KeepsTheSyntheticAddress(string emailOverride)
+	{
+		// The value arrives in a cookie, so anything that is not a bare address is ignored rather
+		// than stamped onto the principal.
+		var ticket = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.AdminValue, emailOverride);
+
+		Assert.NotNull(ticket);
+		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmail, ticket!.Principal.FindFirst(ClaimTypes.Email)?.Value);
+	}
+
+	[Fact]
+	public void TryBuild_WithAnEmailOverride_StillRejectsAnUnknownImpersonationValue()
+	{
+		Assert.Null(DevImpersonationTicketBuilder.TryBuild("EDITOR", "jo@example.org"));
+	}
 }

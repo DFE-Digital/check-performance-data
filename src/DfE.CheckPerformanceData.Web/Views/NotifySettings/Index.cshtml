@@ -189,3 +189,21 @@
         <a class="govuk-link" href="/admin/notifications/settings/test-email">Send a test email</a>
     </p>
 }
+
+@if (Model.ImpersonationEmailAvailable)
+{
+    <h2 class="govuk-heading-m govuk-!-margin-top-8">Development only</h2>
+    <dl class="govuk-summary-list">
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Impersonation email address</dt>
+            <dd class="govuk-summary-list__value">
+                @Model.ImpersonationEmail
+                <br />
+                <span class="govuk-hint">Used in place of the impersonated user's address, in this browser only</span>
+            </dd>
+            <dd class="govuk-summary-list__actions">
+                <a class="govuk-link" href="/admin/notifications/settings/impersonation-email">Change<span class="govuk-visually-hidden"> impersonation email address</span></a>
+            </dd>
+        </div>
+    </dl>
+}

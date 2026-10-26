@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Authentication;
 using DfE.CheckPerformanceData.Web.Models.NotifySettings;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -21,11 +22,14 @@ public sealed class NotifySettingsController(
     IOptions<NotifySettings> configuredSettings,
     NotifyUseFakeSetting useFake,
     IAdminAccessPolicy adminAccess,
-    INotifyKeyVerifier keyVerifier) : Controller
+    INotifyKeyVerifier keyVerifier,
+    IConfiguration configuration,
+    IHostEnvironment environment) : Controller
 {
-    private const string BannerHeadingKey = "NotifySettingsBannerHeading";
-    private const string BannerBodyKey = "NotifySettingsBannerBody";
-    private const string BannerIsSuccessKey = "NotifySettingsBannerIsSuccess";
+    // Internal so the impersonation email page, which returns here, reports through the same banner.
+    internal const string BannerHeadingKey = "NotifySettingsBannerHeading";
+    internal const string BannerBodyKey = "NotifySettingsBannerBody";
+    internal const string BannerIsSuccessKey = "NotifySettingsBannerIsSuccess";
     private const string ConcurrencyMessage =
         "Somebody else changed these settings while you were editing. Check the values and try again.";
 
@@ -35,6 +39,7 @@ public sealed class NotifySettingsController(
         var snapshot = await settingsStore.GetAsync();
         var state = await notifyRuntime.GetStateAsync();
         var canSendTestEmail = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTestEmail);
+        var impersonationEmailAvailable = DevImpersonationAvailability.IsEnabled(configuration, environment);
 
         return View(new NotifySettingsIndexViewModel
         {
@@ -53,6 +58,10 @@ public sealed class NotifySettingsController(
             ConfiguredValueWarnings = state.ConfiguredValueWarnings,
             AdminKeyUnreadable = state.AdminKeyUnreadable,
             CanSendTestEmail = canSendTestEmail,
+            ImpersonationEmailAvailable = impersonationEmailAvailable,
+            ImpersonationEmail = impersonationEmailAvailable
+                ? DevImpersonationEmailController.ReadReplacement(Request) ?? DevImpersonationTicketBuilder.SyntheticEmail
+                : null,
             BannerHeading = TempData[BannerHeadingKey] as string,
             BannerBody = TempData[BannerBodyKey] as string,
             BannerIsSuccess = TempData[BannerIsSuccessKey] is true

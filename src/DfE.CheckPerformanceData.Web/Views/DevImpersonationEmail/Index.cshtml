@@ -1,0 +1,70 @@
+@using DfE.CheckPerformanceData.Web.Authentication
+@using DfE.CheckPerformanceData.Web.Models.NotifySettings
+@model DevImpersonationEmailViewModel
+@{
+    ViewData["Title"] = "Impersonation email address";
+    var hasError = Model.ErrorMessage is not null;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+}
+
+@if (hasError)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    <li><a href="#Email">@Model.ErrorMessage</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">Development only</span>
+<h1 class="govuk-heading-l">@ViewData["Title"]</h1>
+
+<p class="govuk-body">
+    Impersonated sessions use the address @DevImpersonationTicketBuilder.SyntheticEmail, so the
+    emails sent to them never arrive anywhere. Enter your own address to receive them instead:
+    test emails you send to yourself, sign-up confirmations and emails about pages you follow.
+</p>
+<p class="govuk-body">
+    This only changes sessions in this browser that use impersonation. It does not change anyone
+    signed in with DfE Sign-in.
+</p>
+
+<form method="post" action="/admin/notifications/settings/impersonation-email" novalidate>
+    @Html.AntiForgeryToken()
+
+    <div class="govuk-form-group @(hasError ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Email">Email address</label>
+        @if (hasError)
+        {
+            <p class="govuk-error-message" id="Email-error"><span class="govuk-visually-hidden">Error:</span> @Model.ErrorMessage</p>
+        }
+        <input class="govuk-input @(hasError ? "govuk-input--error" : "")" id="Email" name="email" type="email"
+               spellcheck="false" autocomplete="email" value="@Model.Email"
+               @(hasError ? "aria-describedby=Email-error" : "") />
+    </div>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true">
+            Save email address
+        </button>
+        <a class="govuk-link" href="/admin/notifications/settings">Cancel</a>
+    </div>
+</form>
+
+@if (Model.HasReplacement)
+{
+    <form method="post" action="/admin/notifications/settings/impersonation-email/remove">
+        @Html.AntiForgeryToken()
+        <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit" data-prevent-double-click="true">
+            Go back to @DevImpersonationTicketBuilder.SyntheticEmail
+        </button>
+    </form>
+}

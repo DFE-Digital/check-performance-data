@@ -7,6 +7,12 @@ public static class DevImpersonationConstants
 {
     public const string Scheme = "DevImpersonation";
     public const string CookieName = "cypd-dev-impersonation";
+
+    /// <summary>
+    /// Holds the address an impersonated session uses in place of the synthetic one, set from the
+    /// Email settings page. Per browser, so testers sharing a review app keep their own inboxes.
+    /// </summary>
+    public const string EmailCookieName = "cypd-dev-impersonation-email";
     public const string EditorValue = "editor";
     public const string UserValue = "user";
     public const string AdminValue = "admin";

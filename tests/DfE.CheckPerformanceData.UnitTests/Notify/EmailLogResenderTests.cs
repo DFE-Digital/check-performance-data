@@ -1,0 +1,248 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Infrastructure.Notify;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.UnitTests.Notify;
+
+// Resending one row of the email log: each kind of email goes back out through the sender that
+// owns it (which records the attempt as a new row), and the original row is then marked as resent
+// whatever happened, so it cannot be resent twice.
+public sealed class EmailLogResenderTests
+{
+    private const string ResentBy = "admin@education.gov.uk";
+
+    private readonly IEmailLog _log = Substitute.For<IEmailLog>();
+    private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
+    private readonly INotifyService _journey = Substitute.For<INotifyService>();
+    private readonly EmailLogResender _sut;
+
+    public EmailLogResenderTests()
+    {
+        _sut = new EmailLogResender(_log, _mailer, _journey);
+    }
+
+    private EmailLogEntryView Stored(
+        EmailLogSource source,
+        string templateKey,
+        IReadOnlyDictionary<string, string?> personalisation,
+        EmailLogOutcome outcome = EmailLogOutcome.Failed,
+        DateTime? resentAtUtc = null)
+    {
+        var entry = new EmailLogEntryView
+        {
+            Id = Guid.NewGuid(),
+            CreatedAtUtc = DateTime.UtcNow,
+            Source = source,
+            TemplateKey = templateKey,
+            Recipient = "alice@example.org",
+            Subject = "Page changed",
+            Personalisation = personalisation,
+            ClientReference = "page-changed-42",
+            UnsubscribeUrl = "https://cpd.example.gov.uk/unsubscribe/x",
+            Outcome = outcome,
+            ResentAtUtc = resentAtUtc
+        };
+        _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
+        _log.MarkResentAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        return entry;
+    }
+
+    private EmailLogEntryView StoredGeneric(EmailLogOutcome outcome = EmailLogOutcome.Failed, DateTime? resentAtUtc = null) =>
+        Stored(EmailLogSource.Module, NotificationMailer.GenericTemplateKey,
+            new Dictionary<string, string?> { ["subject"] = "Page changed", ["body"] = "Body text" },
+            outcome, resentAtUtc);
+
+    private void MailerReturns(NotifySendOutcome outcome) =>
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(outcome);
+
+    // --- Which rows can be resent ---
+
+    [Fact]
+    public async Task NoSuchRow_IsNotFound_AndSendsNothing()
+    {
+        var result = await _sut.ResendAsync(Guid.NewGuid(), ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotFound, result.Status);
+        Assert.Empty(_mailer.ReceivedCalls());
+        Assert.Empty(_journey.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task ASentRow_IsNotResendable_AndIsLeftAlone()
+    {
+        var entry = StoredGeneric(EmailLogOutcome.Sent);
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.False(string.IsNullOrWhiteSpace(result.Detail));
+        Assert.Empty(_mailer.ReceivedCalls());
+        await _log.DidNotReceiveWithAnyArgs().MarkResentAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task AnAlreadyResentRow_IsNotResendable_AndIsLeftAlone()
+    {
+        var entry = StoredGeneric(EmailLogOutcome.NotSent, resentAtUtc: DateTime.UtcNow.AddMinutes(-5));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await _log.DidNotReceiveWithAnyArgs().MarkResentAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task AModuleRowOfAnUnknownKind_IsNotResendable()
+    {
+        var entry = Stored(EmailLogSource.Module, "SomethingElse", new Dictionary<string, string?>());
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await _log.DidNotReceiveWithAnyArgs().MarkResentAsync(default, default!, default);
+    }
+
+    // --- The generic template ---
+
+    [Fact]
+    public async Task Generic_GoesBackThroughTheMailerWithTheStoredWords()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "message-1" });
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _mailer.Received(1).SendRenderedAsync(
+            "alice@example.org", "Page changed", "Body text",
+            "https://cpd.example.gov.uk/unsubscribe/x", "page-changed-42", Arg.Any<CancellationToken>());
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+        Assert.Equal("message-1", result.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task Generic_MockedSend_IsNotSentWithTheReasonInWords()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome
+        {
+            Succeeded = true, MessageId = "fake", Mocked = true, MockReason = NotifyMockReason.NoKey
+        });
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotSent, result.Status);
+        Assert.Equal(NotifyMockReasonSentence.For(NotifyMockReason.NoKey), result.Detail);
+        Assert.Null(result.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task Generic_MockedSendWithNoReason_StillSaysWhy()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, Mocked = true });
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotSent, result.Status);
+        Assert.False(string.IsNullOrWhiteSpace(result.Detail));
+    }
+
+    [Fact]
+    public async Task Generic_FailedSend_IsFailedWithTheError()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = false, Error = "Status code 400: BadRequestError" });
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Failed, result.Status);
+        Assert.Equal("Status code 400: BadRequestError", result.Detail);
+    }
+
+    [Fact]
+    public async Task Generic_WithNoStoredBody_IsNotResendable()
+    {
+        var entry = Stored(EmailLogSource.Module, NotificationMailer.GenericTemplateKey,
+            new Dictionary<string, string?> { ["subject"] = "Page changed" });
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    // --- The list confirmation fallback ---
+
+    [Fact]
+    public async Task ListConfirmation_GoesBackThroughTheMailerWithTheStoredValues()
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["list name"] = "Weekly digest", ["confirm url"] = "https://cpd.example.gov.uk/confirm/abc"
+        };
+        var entry = Stored(EmailLogSource.Module, NotificationMailer.ListSignupConfirmationTemplateKey, values,
+            EmailLogOutcome.NotSent);
+        _mailer.ResendListConfirmationAsync("alice@example.org", values, Arg.Any<CancellationToken>())
+            .Returns(new EmailResendResult(EmailLogOutcome.Sent, null, "message-2"));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+        Assert.Equal("message-2", result.NotifyMessageId);
+        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+    }
+
+    // --- Journey emails ---
+
+    [Theory]
+    [InlineData(EmailLogOutcome.Sent, EmailLogResendStatus.Sent)]
+    [InlineData(EmailLogOutcome.NotSent, EmailLogResendStatus.NotSent)]
+    [InlineData(EmailLogOutcome.Failed, EmailLogResendStatus.Failed)]
+    public async Task Journey_GoesBackThroughTheJourneySender(EmailLogOutcome outcome, EmailLogResendStatus status)
+    {
+        var values = new Dictionary<string, string?> { ["ref number"] = "REF001" };
+        var entry = Stored(EmailLogSource.Journey, "SubmissionConfirmed", values);
+        _journey.ResendAsync("alice@example.org", "SubmissionConfirmed", values, Arg.Any<CancellationToken>())
+            .Returns(new EmailResendResult(outcome, "detail", outcome == EmailLogOutcome.Sent ? "message-3" : null));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(status, result.Status);
+        Assert.Equal("detail", result.Detail);
+        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+    }
+
+    // --- The original row ---
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task AfterAnyAttempt_TheOriginalIsMarkedResent(bool succeeded, bool mocked)
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = succeeded, Mocked = mocked, Error = succeeded ? null : "x" });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task WithNobodyNamed_TheOriginalIsStillMarkedResent()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true });
+
+        await _sut.ResendAsync(entry.Id, resentBy: null);
+
+        await _log.Received(1).MarkResentAsync(
+            entry.Id, Arg.Is<string>(s => !string.IsNullOrWhiteSpace(s)), Arg.Any<CancellationToken>());
+    }
+}

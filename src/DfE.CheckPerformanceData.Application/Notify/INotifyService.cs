@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
+using DfE.CheckPerformanceData.Application.Notifications;
 
 namespace DfE.CheckPerformanceData.Application.Notify;
 
@@ -53,4 +55,16 @@ public interface INotifyService
     /// <param name="dlqDepth">Current depth of the dead-letter queue.</param>
     /// <param name="threshold">Alert threshold for the dead-letter queue.</param>
     Task SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold);
+
+    /// <summary>
+    /// Sends one journey email again from what the email log stored for it, through the template
+    /// configured now for <paramref name="templateKey"/> (a <see cref="NotificationType"/> name, or
+    /// the DLQ alert's key). Recorded as a new row like any other send. Never throws for a send
+    /// that fails: the result says what happened.
+    /// </summary>
+    Task<EmailResendResult> ResendAsync(
+        string recipient,
+        string templateKey,
+        IReadOnlyDictionary<string, string?> personalisation,
+        CancellationToken ct = default);
 }

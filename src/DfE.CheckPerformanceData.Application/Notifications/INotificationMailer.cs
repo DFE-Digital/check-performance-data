@@ -41,6 +41,15 @@ public interface INotificationMailer
         string? unsubscribeUrl,
         string? clientReference,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends a mailing-list confirmation again from the values the email log stored for it, through
+    /// the interim Notify template configured now. Recorded as a new row like any other send.
+    /// </summary>
+    Task<EmailResendResult> ResendListConfirmationAsync(
+        string email,
+        IReadOnlyDictionary<string, string?> personalisation,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

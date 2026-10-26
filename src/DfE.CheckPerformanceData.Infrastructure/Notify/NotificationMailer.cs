@@ -88,11 +88,32 @@ public sealed class NotificationMailer : INotificationMailer
             return outcome.Succeeded;
         }
 
-        // Interim fallback, only reached when nothing is published yet: belongs to the Notify
-        // service the deployment's own configuration names, not to an admin-entered key from a
-        // possibly different service — so it still goes through the Delivery channel (mocked
-        // whenever direct sends are), but always with this configured id rather than the
-        // channel's effective template id.
+        // A mocked channel still counts as handled here, as it always has: the email was written
+        // to the application log, which is where a mocked host's confirmation link is read from.
+        var (handled, _) = await SendListConfirmationFallbackAsync(email, fallbackPersonalisation, cancellationToken);
+        return handled;
+    }
+
+    public async Task<EmailResendResult> ResendListConfirmationAsync(
+        string email,
+        IReadOnlyDictionary<string, string?> personalisation,
+        CancellationToken cancellationToken = default)
+    {
+        // The stored values are exactly what the first attempt handed Notify, the confirm url
+        // already absolute, so they go back as they are.
+        var values = personalisation.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty));
+        var (_, result) = await SendListConfirmationFallbackAsync(email, values, cancellationToken);
+        return result;
+    }
+
+    // Interim fallback, only reached when nothing is published yet (or on a resend from the email
+    // log): belongs to the Notify service the deployment's own configuration names, not to an
+    // admin-entered key from a possibly different service — so it still goes through the Delivery
+    // channel (mocked whenever direct sends are), but always with this configured id rather than
+    // the channel's effective template id.
+    private async Task<(bool Handled, EmailResendResult Result)> SendListConfirmationFallbackAsync(
+        string email, Dictionary<string, object> personalisation, CancellationToken cancellationToken)
+    {
         var templateId = _settings.ListSignupConfirmTemplateId;
         var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
 
@@ -100,7 +121,7 @@ public sealed class NotificationMailer : INotificationMailer
         {
             _logger.LogInformation(
                 "Mailing-list confirmation for {ListName} logged, not sent ({Reason}).",
-                listName, channel.MockReason);
+                personalisation.GetValueOrDefault("list name"), channel.MockReason);
         }
 
         if (string.IsNullOrWhiteSpace(templateId))
@@ -108,12 +129,12 @@ public sealed class NotificationMailer : INotificationMailer
             _logger.LogWarning(
                 "No GOV.UK Notify template is configured for mailing-list confirmations; no email " +
                 "was sent. Set Notify:ListSignupConfirmTemplateId.");
-            await RecordListConfirmationAsync(
-                email, templateId: null, fallbackPersonalisation, EmailLogOutcome.NotSent,
+            const string detail =
                 "No GOV.UK Notify template is configured for mailing list confirmations. " +
-                "Set Notify:ListSignupConfirmTemplateId.",
-                messageId: null);
-            return false;
+                "Set Notify:ListSignupConfirmTemplateId.";
+            await RecordListConfirmationAsync(
+                email, templateId: null, personalisation, EmailLogOutcome.NotSent, detail, messageId: null);
+            return (false, new EmailResendResult(EmailLogOutcome.NotSent, detail));
         }
 
         try
@@ -121,25 +142,25 @@ public sealed class NotificationMailer : INotificationMailer
             var response = await channel.Client.SendEmailAsync(
                 email,
                 templateId,
-                fallbackPersonalisation,
+                personalisation,
                 clientReference: ListSignupClientReference,
                 emailReplyToId: NullIfBlank(channel.ReplyToId),
                 sanitiseContentFor: null);
 
+            var result = channel.IsMocked
+                ? new EmailResendResult(EmailLogOutcome.NotSent, MockedDetail(channel))
+                : new EmailResendResult(EmailLogOutcome.Sent, null, response.Id);
             await RecordListConfirmationAsync(
-                email, templateId, fallbackPersonalisation,
-                channel.IsMocked ? EmailLogOutcome.NotSent : EmailLogOutcome.Sent,
-                channel.IsMocked ? MockedDetail(channel) : null,
-                channel.IsMocked ? null : response.Id);
-            return true;
+                email, templateId, personalisation, result.Outcome, result.Detail, result.NotifyMessageId);
+            return (true, result);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to send a mailing-list confirmation email.");
+            var detail = EmailLogRecording.FailureDetail(ex);
             await RecordListConfirmationAsync(
-                email, templateId, fallbackPersonalisation, EmailLogOutcome.Failed,
-                EmailLogRecording.FailureDetail(ex), messageId: null);
-            return false;
+                email, templateId, personalisation, EmailLogOutcome.Failed, detail, messageId: null);
+            return (false, new EmailResendResult(EmailLogOutcome.Failed, detail));
         }
     }
 
@@ -267,8 +288,16 @@ public sealed class NotificationMailer : INotificationMailer
             string.Join(", ", response.SanitisedContent.Keys.OrderBy(k => k, StringComparer.Ordinal)));
     }
 
+    // A url that is already absolute is left alone: a resend from the email log passes back the
+    // stored one, which the first send already prefixed.
     private string Absolute(string path)
     {
+        if (Uri.TryCreate(path, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
+        {
+            return path;
+        }
+
         var baseUrl = _settings.LinkBaseUrl;
         if (string.IsNullOrWhiteSpace(baseUrl)) return path;
         return $"{baseUrl.TrimEnd('/')}/{path.TrimStart('/')}";

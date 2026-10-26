@@ -46,6 +46,7 @@ public sealed class WebHostCompositionTests
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotificationMailer>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotifyRuntime>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IEmailLogResender>());
         // A singleton, so the singleton journey sender can record through it: resolved from the
         // root here, where scope validation would catch it capturing a scoped context.
         Assert.NotNull(app.Services.GetRequiredService<IEmailLog>());

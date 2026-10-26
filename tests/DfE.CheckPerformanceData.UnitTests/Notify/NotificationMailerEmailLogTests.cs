@@ -260,4 +260,80 @@ public sealed class NotificationMailerEmailLogTests
 
         Assert.True(result);
     }
+
+    // --- Resending from the email log ---
+
+    private static readonly IReadOnlyDictionary<string, string?> StoredListValues = new Dictionary<string, string?>
+    {
+        ["list name"] = "Weekly digest",
+        ["confirm url"] = "https://cpd.example.gov.uk/confirm/abc"
+    };
+
+    [Fact]
+    public async Task Generic_AnAbsoluteUnsubscribeUrl_IsKeptAsItIs()
+    {
+        // What a resend passes back in: the stored url, already made absolute by the first send.
+        ClientReturns();
+
+        await Sut().SendRenderedAsync(
+            "alice@example.org", "Page changed", "Body text", "https://cpd.example.gov.uk/unsubscribe/x", "ref-1");
+
+        Assert.Equal("https://cpd.example.gov.uk/unsubscribe/x", Assert.Single(_rows).UnsubscribeUrl);
+    }
+
+    [Fact]
+    public async Task ResendListConfirmation_Sent_UsesTheConfiguredTemplateAndTheStoredValues()
+    {
+        ClientReturns("message-xyz");
+
+        var result = await Sut().ResendListConfirmationAsync("alice@example.org", StoredListValues);
+
+        Assert.Equal(EmailLogOutcome.Sent, result.Outcome);
+        Assert.Equal("message-xyz", result.NotifyMessageId);
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org", ListTemplateId,
+            Arg.Is<Dictionary<string, object>>(p =>
+                (string)p["list name"] == "Weekly digest"
+                && (string)p["confirm url"] == "https://cpd.example.gov.uk/confirm/abc"),
+            "list-signup-confirmation", Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
+        var row = Assert.Single(_rows);
+        Assert.Equal("ListSignupConfirmation", row.TemplateKey);
+        Assert.Equal(EmailLogOutcome.Sent, row.Outcome);
+        Assert.Equal("https://cpd.example.gov.uk/confirm/abc", row.Personalisation["confirm url"]);
+    }
+
+    [Fact]
+    public async Task ResendListConfirmation_NoTemplateId_IsNotSentNamingTheSetting()
+    {
+        var result = await Sut(listTemplateId: " ").ResendListConfirmationAsync("alice@example.org", StoredListValues);
+
+        Assert.Equal(EmailLogOutcome.NotSent, result.Outcome);
+        Assert.Contains("Notify:ListSignupConfirmTemplateId", result.Detail);
+        Assert.Equal(EmailLogOutcome.NotSent, Assert.Single(_rows).Outcome);
+    }
+
+    [Fact]
+    public async Task ResendListConfirmation_MockedChannel_IsNotSentWithTheReasonInWords()
+    {
+        ClientReturns();
+
+        var result = await Sut(mocked: true, mockReason: NotifyMockReason.SendingOff)
+            .ResendListConfirmationAsync("alice@example.org", StoredListValues);
+
+        Assert.Equal(EmailLogOutcome.NotSent, result.Outcome);
+        Assert.Equal(NotifyMockReasonSentence.For(NotifyMockReason.SendingOff), result.Detail);
+        Assert.Null(result.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task ResendListConfirmation_ClientThrows_IsFailedWithTheError()
+    {
+        ClientThrows(new HttpRequestException("connection reset"));
+
+        var result = await Sut().ResendListConfirmationAsync("alice@example.org", StoredListValues);
+
+        Assert.Equal(EmailLogOutcome.Failed, result.Outcome);
+        Assert.Equal("connection reset", result.Detail);
+        Assert.Equal(EmailLogOutcome.Failed, Assert.Single(_rows).Outcome);
+    }
 }

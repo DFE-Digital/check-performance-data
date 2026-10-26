@@ -19,6 +19,8 @@ public class NotifyService : INotifyService
     /// <summary>The email log's label for the dead-letter queue alert.</summary>
     public const string DlqThresholdTemplateKey = "DlqThreshold";
 
+    private const string DlqThresholdSubject = "Dead-letter queue alert";
+
     private readonly INotifyEmailClient _client;
     private readonly NotifySettings _settings;
     private readonly ILogger<NotifyService> _logger;
@@ -108,7 +110,7 @@ public class NotifyService : INotifyService
 
     public async Task SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold)
     {
-        const string subject = "Dead-letter queue alert";
+        const string subject = DlqThresholdSubject;
         var personalisation = new Dictionary<string, object>
         {
             ["dlq_depth"] = dlqDepth,
@@ -138,6 +140,76 @@ public class NotifyService : INotifyService
                 DlqThresholdTemplateKey, toEmail, subject, _settings.DlqThresholdTemplateId, personalisation,
                 EmailLogOutcome.Failed, EmailLogRecording.FailureDetail(ex), messageId: null);
         }
+    }
+
+    // The same steps as a first send — template check, the retry pipeline, one row for the final
+    // outcome — but with the stored personalisation and whatever template id is configured now.
+    public async Task<EmailResendResult> ResendAsync(
+        string recipient,
+        string templateKey,
+        IReadOnlyDictionary<string, string?> personalisation,
+        CancellationToken ct = default)
+    {
+        // Notify wants a value for every placeholder it declares; a value stored as null goes back
+        // as an empty string rather than failing the whole send.
+        var values = personalisation.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty));
+
+        if (!TryTemplateFor(templateKey, out var templateId, out var settingName, out var subject))
+        {
+            var unknown = $"There is no journey email called {templateKey}, so it cannot be resent.";
+            await RecordAsync(templateKey, recipient, templateKey, templateId: null, values,
+                EmailLogOutcome.NotSent, unknown, messageId: null);
+            return new EmailResendResult(EmailLogOutcome.NotSent, unknown);
+        }
+
+        if (string.IsNullOrWhiteSpace(templateId) && !_mode.IsMocked)
+        {
+            var missing = $"No GOV.UK Notify template is configured for {templateKey}. Set Notify:{settingName}.";
+            await RecordAsync(templateKey, recipient, subject, templateId: null, values,
+                EmailLogOutcome.NotSent, missing, messageId: null);
+            return new EmailResendResult(EmailLogOutcome.NotSent, missing);
+        }
+
+        try
+        {
+            var result = await SendEmailAsync(recipient, templateId, values);
+            await RecordAttemptAsync(templateKey, recipient, subject, templateId, values, result);
+            return _mode.IsMocked
+                ? new EmailResendResult(EmailLogOutcome.NotSent, _mode.MockReason)
+                : new EmailResendResult(EmailLogOutcome.Sent, null, result?.Id);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to resend a {TemplateKey} email to {RecipientEmail}", templateKey, recipient);
+            var detail = EmailLogRecording.FailureDetail(ex);
+            await RecordAsync(templateKey, recipient, subject, templateId, values,
+                EmailLogOutcome.Failed, detail, messageId: null);
+            return new EmailResendResult(EmailLogOutcome.Failed, detail);
+        }
+    }
+
+    // A key the email log uses for a journey email: a NotificationType name or the DLQ alert's.
+    // Numbers are refused, though Enum.TryParse would take them, because the log never stores one.
+    private bool TryTemplateFor(
+        string templateKey, out string? templateId, out string settingName, out string subject)
+    {
+        if (templateKey == DlqThresholdTemplateKey)
+        {
+            (templateId, settingName, subject) =
+                (_settings.DlqThresholdTemplateId, nameof(NotifySettings.DlqThresholdTemplateId), DlqThresholdSubject);
+            return true;
+        }
+
+        if (Enum.TryParse<NotificationType>(templateKey, out var type)
+            && type.ToString() == templateKey)
+        {
+            (templateId, settingName) = TemplateFor(type);
+            subject = SubjectFor(type);
+            return true;
+        }
+
+        (templateId, settingName, subject) = (null, string.Empty, templateKey);
+        return false;
     }
 
     /// <summary>The configured template id for a journey email, and the setting that holds it.</summary>

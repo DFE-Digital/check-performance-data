@@ -166,6 +166,22 @@ public sealed class EmailLogResenderTests
     }
 
     [Fact]
+    public async Task Generic_RefusedByNotify_SaysWhyInWords()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome
+        {
+            Succeeded = false,
+            Error = "Status code 400. Error: {\"errors\":[{\"error\":\"BadRequestError\",\"message\":\"Can\u2019t send to this recipient using a team-only API key\"}],\"status_code\":400} , Exception: Status code 400."
+        });
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Failed, result.Status);
+        Assert.StartsWith("GOV.UK Notify will not send to this address with a team-only API key.", result.Detail);
+    }
+
+    [Fact]
     public async Task Generic_WithNoStoredBody_IsNotResendable()
     {
         var entry = Stored(EmailLogSource.Module, NotificationMailer.GenericTemplateKey,

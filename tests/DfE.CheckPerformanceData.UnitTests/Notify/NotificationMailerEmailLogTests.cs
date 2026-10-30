@@ -122,6 +122,19 @@ public sealed class NotificationMailerEmailLogTests
     }
 
     [Fact]
+    public async Task Generic_TeamOnlyKeyRefusesTheAddress_RecordsWhyInWords()
+    {
+        ClientThrows(new global::Notify.Exceptions.NotifyClientException(
+            "Status code 400. Error: {\"errors\":[{\"error\":\"BadRequestError\",\"message\":\"Can\u2019t send to this recipient using a team-only API key\"}],\"status_code\":400} , Exception: Status code 400."));
+
+        await Sut().SendRenderedAsync("alice@example.org", "s", "b", null, null);
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.Failed, row.Outcome);
+        Assert.StartsWith("GOV.UK Notify will not send to this address with a team-only API key.", row.OutcomeDetail);
+    }
+
+    [Fact]
     public async Task Generic_RejectedKey_RecordsFailedWithoutTheExceptionText()
     {
         ClientThrows(new AggregateException(

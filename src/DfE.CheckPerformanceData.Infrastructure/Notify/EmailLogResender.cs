@@ -91,7 +91,9 @@ public sealed class EmailLogResender : IEmailLogResender
     {
         if (!outcome.Succeeded)
         {
-            return new EmailResendResult(EmailLogOutcome.Failed, outcome.Error);
+            return new EmailResendResult(
+                EmailLogOutcome.Failed,
+                outcome.Error is null ? null : EmailLogRecording.DescribeNotifyError(outcome.Error));
         }
 
         if (outcome.Mocked)

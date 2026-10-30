@@ -248,7 +248,7 @@ public sealed class NotificationMailer : INotificationMailer
                 message.Contains("BadRequestError", StringComparison.OrdinalIgnoreCase);
 
             _logger.LogError(ex, "GOV.UK Notify rejected a notification send.");
-            await Record(EmailLogOutcome.Failed, message, messageId: null);
+            await Record(EmailLogOutcome.Failed, EmailLogRecording.DescribeNotifyError(message), messageId: null);
             return new NotifySendOutcome { Succeeded = false, Error = message, Retryable = !permanent };
         }
         // A rejected key fails identically on every retry until it's re-entered, so this is

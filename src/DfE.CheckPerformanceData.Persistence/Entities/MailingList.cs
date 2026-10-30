@@ -21,7 +21,8 @@ public sealed class MailingList
 
     // A closed list keeps its members and stays exportable but accepts no new joins, and a widget
     // pointing at it renders nothing. Closing is what you want when a campaign ends; deleting a
-    // list would destroy the record of who asked to be on it.
+    // list would destroy the record of who asked to be on it. Deleting only hides the list (see
+    // DeletedAtUtc).
     public bool IsActive { get; set; } = true;
 
     // Whether joining this list asks for a first and last name. Stored as the name (see the
@@ -32,6 +33,13 @@ public sealed class MailingList
 
     public DateTime CreatedAtUtc { get; set; }
     public string? CreatedBy { get; set; }
+
+    // Set when an admin deletes the list. The row and its memberships stay for the record, but a
+    // query filter hides the list from every page and flow, and the key stays taken. Mirrors the
+    // PageNode.DeletedDate precedent.
+    public DateTime? DeletedAtUtc { get; set; }
+
+    public string? DeletedBy { get; set; }
 
     public ICollection<ListSubscription> Subscriptions { get; set; } = [];
 }

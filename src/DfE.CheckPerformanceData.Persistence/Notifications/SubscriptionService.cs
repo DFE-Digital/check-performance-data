@@ -204,7 +204,8 @@ public sealed class SubscriptionService : ISubscriptionService
             .Where(s => s.Subscriber.UserSub == userSub)
             .ExecuteDeleteAsync(cancellationToken);
 
-        removed += await _dbContext.ListSubscriptions
+        // IgnoreQueryFilters: leaving everything includes lists that have since been deleted.
+        removed += await _dbContext.ListSubscriptions.IgnoreQueryFilters()
             .Where(s => s.Subscriber.UserSub == userSub)
             .ExecuteDeleteAsync(cancellationToken);
 

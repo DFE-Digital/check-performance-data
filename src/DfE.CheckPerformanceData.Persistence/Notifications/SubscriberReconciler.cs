@@ -247,12 +247,14 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
                 page.SubscriberId = survivor.Id;
         }
 
-        var existingLists = await _dbContext.ListSubscriptions
+        // IgnoreQueryFilters on both: a membership of a deleted list is hidden but still a row, and
+        // moving a second one onto the survivor would break the one-row-per-list rule.
+        var existingLists = await _dbContext.ListSubscriptions.IgnoreQueryFilters()
             .Where(s => s.SubscriberId == survivor.Id)
             .Select(s => s.MailingListId)
             .ToListAsync(cancellationToken);
 
-        var movingLists = await _dbContext.ListSubscriptions
+        var movingLists = await _dbContext.ListSubscriptions.IgnoreQueryFilters()
             .Where(s => s.SubscriberId == absorbed.Id)
             .ToListAsync(cancellationToken);
 

@@ -134,11 +134,18 @@ public interface IMailingListAdminService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Opens or closes a list. Closing keeps the members and the export and refuses new joins;
-    /// there is deliberately no delete, because deleting would destroy the record of who asked to
-    /// be on it.
+    /// Opens or closes a list. Closing keeps the members and the export and refuses new joins.
     /// </summary>
     Task SetActiveAsync(Guid id, bool isActive, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Hides a list rather than destroying it. The list and its memberships stay in the database
+    /// for the record, but it disappears from every admin page, sign-up widget and preferences
+    /// page, and its key stays taken so it cannot be reused. Writes an audit entry holding the
+    /// name, key and member count, never an address. Does nothing for an unknown or already hidden
+    /// list.
+    /// </summary>
+    Task DeleteAsync(Guid id, string? userId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<MailingListMember>> GetMembersAsync(
         Guid id, MailingListMemberFilter filter, CancellationToken cancellationToken = default);

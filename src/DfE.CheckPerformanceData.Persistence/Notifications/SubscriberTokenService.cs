@@ -101,7 +101,8 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
                 break;
 
             case SubscriberTokenScope.UnsubscribeList when row.MailingListId is { } listId:
-                await _dbContext.ListSubscriptions
+                // IgnoreQueryFilters: an old unsubscribe link must still work after the list is deleted.
+                await _dbContext.ListSubscriptions.IgnoreQueryFilters()
                     .Where(s => s.SubscriberId == row.SubscriberId && s.MailingListId == listId)
                     .ExecuteDeleteAsync(cancellationToken);
                 break;
@@ -110,7 +111,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
                 await _dbContext.PageSubscriptions
                     .Where(s => s.SubscriberId == row.SubscriberId)
                     .ExecuteDeleteAsync(cancellationToken);
-                await _dbContext.ListSubscriptions
+                await _dbContext.ListSubscriptions.IgnoreQueryFilters()
                     .Where(s => s.SubscriberId == row.SubscriberId)
                     .ExecuteDeleteAsync(cancellationToken);
                 break;

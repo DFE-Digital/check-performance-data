@@ -47,7 +47,8 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             .Select(s => s.Id)
             .ToListAsync(cancellationToken);
 
-        var listCount = await _dbContext.ListSubscriptions
+        // IgnoreQueryFilters: memberships of a deleted list are still held data, so they count.
+        var listCount = await _dbContext.ListSubscriptions.IgnoreQueryFilters()
             .CountAsync(m => ids.Contains(m.SubscriberId), cancellationToken);
         var pageCount = await _dbContext.PageSubscriptions
             .CountAsync(p => ids.Contains(p.SubscriberId), cancellationToken);
@@ -147,7 +148,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                 WHERE subscriber_id = ANY({ids})
                 """, cancellationToken);
 
-            var listCount = await _dbContext.ListSubscriptions
+            var listCount = await _dbContext.ListSubscriptions.IgnoreQueryFilters()
                 .CountAsync(m => ids.Contains(m.SubscriberId), cancellationToken);
             var pageCount = await _dbContext.PageSubscriptions
                 .CountAsync(p => ids.Contains(p.SubscriberId), cancellationToken);

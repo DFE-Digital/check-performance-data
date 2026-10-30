@@ -19,6 +19,10 @@ internal sealed class ListSubscriptionConfiguration : IEntityTypeConfiguration<L
         builder.Property(x => x.FirstName).HasColumnName("first_name").HasMaxLength(50).IsPersonalData();
         builder.Property(x => x.LastName).HasColumnName("last_name").HasMaxLength(50).IsPersonalData();
 
+        // Matches the filter on MailingList, so a membership of a deleted list is hidden with it.
+        // Erasure and merging two rows of one person use IgnoreQueryFilters() to reach every row.
+        builder.HasQueryFilter(x => x.MailingList.DeletedAtUtc == null);
+
         builder.HasIndex(x => new { x.SubscriberId, x.MailingListId })
             .HasDatabaseName("ux_list_subscriptions_subscriber_list")
             .IsUnique();

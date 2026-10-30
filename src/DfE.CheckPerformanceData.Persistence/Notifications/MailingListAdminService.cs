@@ -58,7 +58,8 @@ public sealed class MailingListAdminService : IMailingListAdminService
 
         // Taken keys are refused rather than silently reusing the existing list: two lists sharing
         // a key would make which one a visitor joined depend on row order.
-        if (await _dbContext.MailingLists.AnyAsync(l => l.Key == normalised, cancellationToken))
+        // A deleted list still owns its key, so the check looks past the delete filter.
+        if (await _dbContext.MailingLists.IgnoreQueryFilters().AnyAsync(l => l.Key == normalised, cancellationToken))
             return null;
 
         var id = Guid.NewGuid();
@@ -120,6 +121,38 @@ public sealed class MailingListAdminService : IMailingListAdminService
         if (list is null) return;
 
         list.IsActive = isActive;
+        await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task DeleteAsync(Guid id, string? userId, CancellationToken cancellationToken = default)
+    {
+        var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
+        if (list is null) return;
+
+        var memberCount = await _dbContext.ListSubscriptions
+            .CountAsync(s => s.MailingListId == id, cancellationToken);
+
+        list.DeletedAtUtc = DateTime.UtcNow;
+        list.DeletedBy = userId;
+
+        // Name, key and how many people were on it. Never an address: the audit row is append-only,
+        // and the point is a record of what was hidden, not a second copy of who was on it.
+        _dbContext.AuditEntries.Add(new AuditEntry
+        {
+            EntityType = "MailingList",
+            EntityId = id.ToString(),
+            Action = "MailingListDelete",
+            NewValues = JsonSerializer.Serialize(new
+            {
+                listKey = list.Key,
+                listName = list.Name,
+                memberCount,
+                deletedBy = userId
+            }),
+            Timestamp = DateTime.UtcNow,
+            UserId = userId
+        });
+
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 

@@ -106,6 +106,33 @@ public sealed class MailingListAdminViewRenderTests
     }
 
     [Fact]
+    public async Task Detail_HasAWarningDeleteLinkToTheConfirmationPage()
+    {
+        var html = await RenderAsync("Detail", DetailModel());
+
+        Assert.Matches(
+            "<a class=\"govuk-button govuk-button--warning\"[^>]*href=\"/admin/notifications/lists/ks4/delete\"[^>]*>Delete list</a>",
+            html);
+    }
+
+    [Fact]
+    public async Task Delete_ExplainsWhatDeletingDoes_AndPostsToTheDeletePath()
+    {
+        var model = new MailingListDeleteViewModel { Key = "ks4", Name = "KS4 updates", TotalMembers = 40 };
+
+        var html = await RenderAsync("Delete", model);
+
+        Assert.Contains("<h1 class=\"govuk-heading-l\">Delete 'KS4 updates'?</h1>", html);
+        Assert.Contains("40", html);
+        Assert.Contains("stay on record", html);
+        Assert.Contains("cannot be reused", html);
+        Assert.Contains("cannot be undone", html);
+        Assert.Contains("action=\"/admin/notifications/lists/ks4/delete\"", html);
+        Assert.Contains("govuk-button--warning", html);
+        Assert.Contains("href=\"/admin/notifications/lists/ks4\">Cancel</a>", html);
+    }
+
+    [Fact]
     public async Task Index_ShowsTheSuppressedAddressesLinkWithItsCount()
     {
         var model = new MailingListIndexViewModel { Lists = [], SuppressedCount = 4 };

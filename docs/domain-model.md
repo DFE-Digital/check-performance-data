@@ -119,6 +119,16 @@ record of which ticket exists. Never mark a request sent anywhere else.
 Session readiness for the journey requires only `SelectedWhatToChange` and `CheckingWindow` — the pupil is selected via in-journey `PupilSearch` pages and therefore need not be set before the journey begins.
 
 
+**MailingList** — a named list that people join from a sign-up button (`Persistence/Entities/MailingList.cs`).
+It has a stable, lower-case `Key` that pages refer to, so a rename never breaks a page. A list can be
+**closed**: it keeps its members and its export, but nobody new can join. An admin can also **delete**
+a list. A delete only hides it: the list sets `DeletedAtUtc` and `DeletedBy`, and its rows and
+memberships stay in the database. A query filter on `MailingList` and on `ListSubscription` hides a
+deleted list from every admin page, sign-up button and notification setting. The key stays taken, so
+it cannot be used again. Code that must still see a deleted list says so with `IgnoreQueryFilters()`.
+Two examples are the key check when a list is created, and the erasure of a person's data. The delete
+writes an audit entry with the list name, key and member count, and never an address.
+
 ## Features
 
 **Landing page** (`LandingController` / `LandingPageService`):

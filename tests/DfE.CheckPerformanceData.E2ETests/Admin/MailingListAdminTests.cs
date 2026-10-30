@@ -6,10 +6,10 @@ using Microsoft.Playwright.Xunit;
 namespace DfE.CheckPerformanceData.E2ETests.Admin;
 
 // Mailing-list administration end to end: creating one, a signed-in join landing it in the
-// member table and in the export, and closing changing its tag. Each test uses its own
-// GUID-suffixed key so parallel runs against the same environment never collide, and lists are
-// never deleted — closing is the only lifecycle move the product offers, so a run's lists are
-// left in place, exactly as the email-template admin suite leaves its probe template.
+// member table and in the export, closing changing its tag, and deleting hiding it. Each test uses
+// its own GUID-suffixed key so parallel runs against the same environment never collide. A deleted
+// list is only hidden, and a run's other lists are left in place, exactly as the email-template
+// admin suite leaves its probe template.
 [Collection("E2E")]
 public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
 {
@@ -118,6 +118,38 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
 
             await Page.WaitForURLAsync($"**/admin/notifications/lists/{key}");
             await Expect(Page.Locator("h1.govuk-heading-l .govuk-tag")).ToContainTextAsync("Closed");
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task DeletingAList_AsksFirst_ThenHidesItFromTheIndexAndDetail()
+    {
+        try
+        {
+            await SignInAsAdminOnThePageAsync();
+            var key = NewKey();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists/new");
+            await Page.Locator("#Key").FillAsync(key);
+            await Page.Locator("#Name").FillAsync($"E2E delete {key}");
+            await Page.Locator("form[action$='/new'] button[type=submit]").ClickAsync();
+            await Page.WaitForURLAsync($"**/admin/notifications/lists/{key}");
+
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Delete list" }).ClickAsync();
+            await Page.WaitForURLAsync($"**/admin/notifications/lists/{key}/delete");
+            await Expect(Page.Locator("h1.govuk-heading-l")).ToContainTextAsync("Delete");
+
+            await Page.Locator($"form[action$='/{key}/delete'] button[type=submit]").ClickAsync();
+            await Page.WaitForURLAsync("**/admin/notifications/lists");
+            await Expect(Page.Locator(".govuk-notification-banner")).ToContainTextAsync("has been deleted");
+            await Expect(Page.Locator($"a[href$='/lists/{key}']")).ToHaveCountAsync(0);
+
+            var response = await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists/{key}");
+            Assert.Equal(404, response!.Status);
         }
         finally
         {

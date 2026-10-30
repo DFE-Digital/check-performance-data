@@ -48,6 +48,13 @@ public sealed record MailingListDetailViewModel
     public int TotalPages => PageSize <= 0 || Total <= 0 ? 0 : (int)Math.Ceiling(Total / (double)PageSize);
 }
 
+public sealed record MailingListDeleteViewModel
+{
+    public required string Key { get; init; }
+    public required string Name { get; init; }
+    public required int TotalMembers { get; init; }
+}
+
 public sealed record MailingListCloseViewModel
 {
     public required string Key { get; init; }

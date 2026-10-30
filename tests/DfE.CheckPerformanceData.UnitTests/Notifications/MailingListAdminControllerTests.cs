@@ -430,6 +430,71 @@ public sealed class MailingListAdminControllerTests
         await _lists.Received(1).SetActiveAsync(ListId, true, "admin-sub", Arg.Any<CancellationToken>());
     }
 
+    // ── Delete ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ConfirmDelete_RendersTheConfirmation()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary(total: 7));
+
+        var result = await Build().ConfirmDelete("ks4", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("Delete", view.ViewName);
+        var model = Assert.IsType<MailingListDeleteViewModel>(view.Model);
+        Assert.Equal("ks4", model.Key);
+        Assert.Equal("KS4 updates", model.Name);
+        Assert.Equal(7, model.TotalMembers);
+    }
+
+    [Fact]
+    public async Task ConfirmDelete_UnknownKey_Returns404()
+    {
+        _lists.GetByKeyAsync("nope", Arg.Any<CancellationToken>()).Returns((MailingListSummary?)null);
+
+        Assert.IsType<NotFoundResult>(await Build().ConfirmDelete("nope", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ConfirmDelete_AClosedListCanBeDeletedToo()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary(isActive: false));
+
+        Assert.IsType<ViewResult>(await Build().ConfirmDelete("ks4", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Delete_DeletesTheList_AndRedirectsToTheIndexWithABanner()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        var controller = Build();
+
+        var result = await controller.Delete("ks4", CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("/admin/notifications/lists", redirect.Url);
+        await _lists.Received(1).DeleteAsync(ListId, "admin-sub", Arg.Any<CancellationToken>());
+        Assert.Equal("'KS4 updates' has been deleted.", controller.TempData["MailingListsResult"]);
+    }
+
+    [Fact]
+    public async Task Delete_UnknownKey_Returns404_AndDeletesNothing()
+    {
+        _lists.GetByKeyAsync("nope", Arg.Any<CancellationToken>()).Returns((MailingListSummary?)null);
+
+        var result = await Build().Delete("nope", CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Delete_PostRequiresAnAntiForgeryToken()
+    {
+        var method = typeof(MailingListAdminController).GetMethod(nameof(MailingListAdminController.Delete))!;
+        Assert.NotNull(method.GetCustomAttribute<Microsoft.AspNetCore.Mvc.ValidateAntiForgeryTokenAttribute>());
+    }
+
     // ── Detail ──────────────────────────────────────────────────────────────
 
     [Fact]

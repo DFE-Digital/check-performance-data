@@ -227,6 +227,31 @@ public sealed class MailingListAdminController(
         return Redirect($"/admin/notifications/lists/{summary.Key}");
     }
 
+    [HttpGet("/admin/notifications/lists/{key}/delete")]
+    public async Task<IActionResult> ConfirmDelete([FromRoute] string key, CancellationToken cancellationToken)
+    {
+        var summary = await lists.GetByKeyAsync(key, cancellationToken);
+        if (summary is null) return NotFound();
+
+        // The view file is Delete.cshtml; the explicit name stops MVC looking for ConfirmDelete.cshtml.
+        return View("Delete", new MailingListDeleteViewModel
+        {
+            Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers
+        });
+    }
+
+    [HttpPost("/admin/notifications/lists/{key}/delete")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Delete([FromRoute] string key, CancellationToken cancellationToken)
+    {
+        var summary = await lists.GetByKeyAsync(key, cancellationToken);
+        if (summary is null) return NotFound();
+
+        await lists.DeleteAsync(summary.Id, currentUser.UserId, cancellationToken);
+        TempData[ResultBannerKey] = $"'{summary.Name}' has been deleted.";
+        return Redirect("/admin/notifications/lists");
+    }
+
     [HttpGet("/admin/notifications/lists/{key}/export.csv")]
     [RequireAdminSection(AdminNavKeys.MailingListExport)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

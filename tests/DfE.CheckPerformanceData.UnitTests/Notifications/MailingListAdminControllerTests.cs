@@ -171,13 +171,67 @@ public sealed class MailingListAdminControllerTests
         _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns([Summary(total: 5)]);
         _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(3);
 
-        var result = await Build().Index(CancellationToken.None);
+        var result = await Build().Index(null, false, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<MailingListIndexViewModel>(view.Model);
         Assert.Equal(5, Assert.Single(model.Lists).TotalMembers);
         Assert.Equal(3, model.SuppressedCount);
     }
+
+    [Fact]
+    public async Task Index_ByDefault_HidesClosedLists()
+    {
+        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
+            [Summary(key: "open", name: "Open one"), Summary(key: "shut", name: "Shut one", isActive: false)]);
+
+        var model = IndexModel(await Build().Index(null, false, CancellationToken.None));
+
+        Assert.Equal("open", Assert.Single(model.Lists).Key);
+        Assert.False(model.ShowClosed);
+        Assert.Equal(2, model.AllListsCount);
+    }
+
+    [Fact]
+    public async Task Index_WithClosedTrue_IncludesClosedLists()
+    {
+        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
+            [Summary(key: "open", name: "Open one"), Summary(key: "shut", name: "Shut one", isActive: false)]);
+
+        var model = IndexModel(await Build().Index(null, true, CancellationToken.None));
+
+        Assert.Equal(2, model.Lists.Count);
+        Assert.True(model.ShowClosed);
+    }
+
+    [Fact]
+    public async Task Index_Search_MatchesNameOrKey_IgnoringCase()
+    {
+        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
+            [Summary(key: "ks4", name: "Results Updates"), Summary(key: "abc", name: "Other"),
+             Summary(key: "primary-news", name: "News")]);
+
+        var byName = IndexModel(await Build().Index("  UPDATES ", false, CancellationToken.None));
+        Assert.Equal("ks4", Assert.Single(byName.Lists).Key);
+        Assert.Equal("UPDATES", byName.Query);
+
+        var byKey = IndexModel(await Build().Index("PRIMARY", false, CancellationToken.None));
+        Assert.Equal("primary-news", Assert.Single(byKey.Lists).Key);
+    }
+
+    [Fact]
+    public async Task Index_SearchWithClosedUnticked_DoesNotFindAClosedList()
+    {
+        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
+            [Summary(key: "shut", name: "Shut one", isActive: false)]);
+
+        var model = IndexModel(await Build().Index("shut", false, CancellationToken.None));
+
+        Assert.Empty(model.Lists);
+    }
+
+    private static MailingListIndexViewModel IndexModel(IActionResult result) =>
+        Assert.IsType<MailingListIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
 
     // ── Create ──────────────────────────────────────────────────────────────
 

@@ -38,9 +38,28 @@
     <a class="govuk-link" href="/admin/notifications/suppressions">Suppressed addresses (@Model.SuppressedCount)</a>
 </p>
 
+<form method="get" action="/admin/notifications/lists" role="search" class="govuk-!-margin-bottom-6">
+    <div class="govuk-form-group">
+        <label class="govuk-label govuk-label--s" for="q">Search by name</label>
+        <input class="govuk-input govuk-!-width-one-half" id="q" name="q" type="search" value="@Model.Query" autocomplete="off">
+    </div>
+    <div class="govuk-form-group">
+        <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+            <div class="govuk-checkboxes__item">
+                <input class="govuk-checkboxes__input" id="closed" name="closed" type="checkbox" value="true" @(Model.ShowClosed ? "checked" : null)>
+                <label class="govuk-label govuk-checkboxes__label" for="closed">Show closed lists</label>
+            </div>
+        </div>
+    </div>
+    <div class="govuk-button-group">
+        <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">Filter</button>
+        <a class="govuk-link" href="/admin/notifications/lists">Clear</a>
+    </div>
+</form>
+
 @if (Model.Lists.Count == 0)
 {
-    <p class="govuk-body">There are no mailing lists yet.</p>
+    <p class="govuk-body">@(Model.AllListsCount == 0 ? "There are no mailing lists yet." : "No mailing lists match your search.")</p>
 }
 else
 {

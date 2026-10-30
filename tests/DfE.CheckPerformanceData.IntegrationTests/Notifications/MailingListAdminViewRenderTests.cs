@@ -64,6 +64,48 @@ public sealed class MailingListAdminViewRenderTests
     }
 
     [Fact]
+    public async Task Index_HasASearchFormThatSubmitsByGet_WithTheCurrentValuesKept()
+    {
+        var model = new MailingListIndexViewModel
+        {
+            Lists = [Summary()], SuppressedCount = 0, AllListsCount = 1, Query = "ks", ShowClosed = true
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("method=\"get\"", html);
+        Assert.Matches("<label[^>]*for=\"q\"[^>]*>\\s*Search by name", html);
+        Assert.Matches("<input[^>]*name=\"q\"[^>]*value=\"ks\"|<input[^>]*value=\"ks\"[^>]*name=\"q\"", html);
+        Assert.Matches("<input[^>]*name=\"closed\"[^>]*checked|<input[^>]*checked[^>]*name=\"closed\"", html);
+        Assert.Matches("<label[^>]*for=\"closed\"[^>]*>\\s*Show closed lists", html);
+        Assert.Contains("href=\"/admin/notifications/lists\">Clear", html);
+    }
+
+    [Fact]
+    public async Task Index_WhenNothingMatches_SaysSo_ButStillOffersToCreate()
+    {
+        var model = new MailingListIndexViewModel
+        {
+            Lists = [], SuppressedCount = 0, AllListsCount = 3, Query = "zzz"
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("No mailing lists match your search.", html);
+        Assert.DoesNotContain("There are no mailing lists yet.", html);
+        Assert.Contains("/admin/notifications/lists/new", html);
+    }
+
+    [Fact]
+    public async Task Detail_HasSeparateChangeLinksForNameAndDescription()
+    {
+        var html = await RenderAsync("Detail", DetailModel());
+
+        Assert.Matches("href=\"/admin/notifications/lists/ks4/edit\">Change<span class=\"govuk-visually-hidden\"> name</span>", html);
+        Assert.Matches("href=\"/admin/notifications/lists/ks4/edit\">Change<span class=\"govuk-visually-hidden\"> description</span>", html);
+    }
+
+    [Fact]
     public async Task Index_ShowsTheSuppressedAddressesLinkWithItsCount()
     {
         var model = new MailingListIndexViewModel { Lists = [], SuppressedCount = 4 };

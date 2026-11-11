@@ -30,8 +30,9 @@ public sealed class AdminNavRegistryGroupingTests
 		// browser moving under Danger zone, which is itself a root group registered everywhere;
 		// plus the Data egress group (AB#294553); plus the Audit log root tile (AB#294592), a root
 		// with a URL and no children like Dashboard. Manage windows is a top-level link: the Window
-		// administration group went when it held that one tile only. Plus the Notifications group.
-		Assert.Equal(9, groups.Count);
+		// administration group went when it held that one tile only. Plus the Notifications group
+		// and the View as an establishment root tile.
+		Assert.Equal(10, groups.Count);
 		var groupKeys = groups.Select(g => g.Key).ToHashSet();
 		Assert.Contains("dashboard", groupKeys);
 		Assert.Contains("cms-admin", groupKeys);
@@ -84,8 +85,8 @@ public sealed class AdminNavRegistryGroupingTests
 		// That left Manage windows alone in Window administration, so the group went as well.
 		// Plus the Notifications group, its Email templates tile, its Mailing lists tile, its
 		// Subscribers tile, its Email rules tile, its Statistics tile, its Send history tile, its
-		// Email log tile and its Email settings tile.
-		Assert.Equal(43, keys.Count);
+		// Email log tile and its Email settings tile. Plus the View as an establishment tile.
+		Assert.Equal(44, keys.Count);
 		Assert.Equal(keys.Count, keys.Distinct().Count());
 	}
 

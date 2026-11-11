@@ -241,6 +241,23 @@ public sealed class RulesEngineEndToEndTests
             DecisionStatus.AutoApproved, "INC-ACC",
             PupilPincl: 402); // inclusionFlag comes from the pupil record, not an answer
 
+        // #750: KS4 Autumn includes use the same Inclusion rules as KS4 June. INC-ACC, INC-REJ
+        // and INC-DEF have no window-type condition, so one code from each branch proves it.
+        yield return new("Inclusion-AutoApproved-KS4Autumn", "Include", "KS4Autumn",
+            Answers: [],
+            DecisionStatus.AutoApproved, "INC-ACC",
+            PupilPincl: 422);
+
+        yield return new("Inclusion-AutoRejected-KS4Autumn", "Include", "KS4Autumn",
+            Answers: [],
+            DecisionStatus.AutoRejected, "INC-REJ",
+            PupilPincl: 430);
+
+        yield return new("Inclusion-Scrutiny-KS4Autumn", "Include", "KS4Autumn",
+            Answers: [],
+            DecisionStatus.Scrutiny, "INC-DEF",
+            PupilPincl: 427);
+
         yield return new("AdmittedFollowingPermanentExclusion-PreCutoff", "Remove - permanent-exclusion", "KS4June",
             Answers: [("date-pupil-excluded", "2022-01-01")],
             DecisionStatus.AutoRejected, "AFE-PRE2023");
@@ -253,9 +270,21 @@ public sealed class RulesEngineEndToEndTests
             Answers: [],
             DecisionStatus.Scrutiny, "MRG-DEF");
 
+        // #747: a KS4 Autumn merge goes to scrutiny too. MRG-DEF has no window-type condition,
+        // so the window type must not change the decision.
+        yield return new("MergePupils-Default-KS4Autumn", "Merge", "KS4Autumn",
+            Answers: [],
+            DecisionStatus.Scrutiny, "MRG-DEF");
+
         // #536: an Add-pupil request goes through the Rules Engine like every amendment. There
         // are no Add rules yet, so its single otherwise-branch sends it for scrutiny.
         yield return new("AddPupil-Default", "Add", "KS4June",
+            Answers: [],
+            DecisionStatus.Scrutiny, "ADD-DEF");
+
+        // #749: a KS4 Autumn Add goes to scrutiny too. ADD-DEF has no window-type condition, so
+        // the window type must not change the decision.
+        yield return new("AddPupil-Default-KS4Autumn", "Add", "KS4Autumn",
             Answers: [],
             DecisionStatus.Scrutiny, "ADD-DEF");
 
@@ -323,6 +352,12 @@ public sealed class RulesEngineEndToEndTests
             Answers: [("date-removed-from-roll", "2025-06-01")],
             DecisionStatus.AutoRejected, "PLE-KS4");
 
+        // #748: the KS4 Autumn remove journey's single reason carries no answers; its only rule
+        // is the otherwise Scrutiny branch (no auto decision exists for this reason).
+        yield return new("PupilNotOnJuneList-Default", "Remove - not-on-june-list", "KS4Autumn",
+            Answers: [],
+            DecisionStatus.Scrutiny, "PNJL-DEF");
+
         // AB#304117: the why-removed radio is copied into childMissingEducationGround.
         // Other is auto-rejected by PMIE-OTHER-REJ; Ground H and Ground I fall to PMIE-DEF
         // (Scrutiny). PMIE-REJ still reads whereabouts fields no question fills, so it
@@ -358,7 +393,6 @@ public sealed class RulesEngineEndToEndTests
     public static TheoryData<string, string, DecisionStatus, string> PendingOutcomeScenarios() => new()
     {
         { "CompletedKs4Elsewhere",   "KS4June",    DecisionStatus.Scrutiny,     "CKS4-DEF" },
-        { "PupilNotOnJuneList",      "KS4June",    DecisionStatus.Scrutiny,     "PNJL-DEF" },
         { "NotAtEndOf16To18Study",   "Post16", DecisionStatus.AutoApproved, "N16-LT18" },
         { "Other",                   "KS4June",    DecisionStatus.Scrutiny,     "OTH-DEF"  },
     };

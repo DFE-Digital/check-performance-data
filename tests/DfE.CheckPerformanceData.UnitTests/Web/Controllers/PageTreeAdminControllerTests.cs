@@ -1943,7 +1943,7 @@ public sealed class PageTreeAdminControllerTests
     // ── POST /admin/pages/{id}/content/save-draft ────────────────────────────
 
     [Fact]
-    public async Task ContentSaveDraft_KnownNode_DelegatesToTheContentEditor_AndRedirectsToEdit()
+    public async Task ContentSaveDraft_ContentPage_SavesTheDraftThroughTheEditor_AndRedirectsToEdit()
     {
         // Save goes through the content editor rather than straight to the service, because the
         // editor derives the page's plain-text search body from the widget tree. Asserting the
@@ -1955,14 +1955,35 @@ public sealed class PageTreeAdminControllerTests
         var result = await Sut().ContentSaveDraft(id);
 
         await _contentEditor.Received(1).SaveDraftAsync(id, Arg.Any<string?>());
-        await _service.DidNotReceiveWithAnyArgs().SaveWorkingContentAsync(
-            default, default!, default!, default);
+        // #475: the action must not write the draft itself. When it did, it passed an empty
+        // search body. The editor derives the body from the widget tree.
+        await _service.DidNotReceive().SaveWorkingContentAsync(
+            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>());
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal($"/admin/pages/{id}/edit", redirect.Url);
     }
 
+    [Theory]
+    [InlineData("wiki")]
+    [InlineData("folder")]
+    public async Task ContentSaveDraft_NodeThatIsNotAContentPage_ReturnsNotFound_AndSavesNothing(string pageType)
+    {
+        // Only a content page holds a widget tree. A wiki page holds markdown, and a folder has
+        // no version at all.
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+            { Id = id, Segment = "p", Path = "p", Title = "P", PageType = pageType });
+
+        var result = await Sut().ContentSaveDraft(id);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _contentEditor.DidNotReceive().SaveDraftAsync(Arg.Any<Guid>(), Arg.Any<string?>());
+        await _service.DidNotReceive().SaveWorkingContentAsync(
+            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>());
+    }
+
     [Fact]
-    public async Task ContentSaveDraft_UnknownNode_ReturnsNotFound_DoesNotSave()
+    public async Task ContentSaveDraft_UnknownNode_ReturnsNotFound_DoesNotCallSave()
     {
         var id = Guid.NewGuid();
         _service.GetNodeByIdAsync(id).Returns((PageNodeDto?)null);
@@ -1970,7 +1991,7 @@ public sealed class PageTreeAdminControllerTests
         var result = await Sut().ContentSaveDraft(id);
 
         Assert.IsType<NotFoundResult>(result);
-        await _contentEditor.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default);
+        await _contentEditor.DidNotReceive().SaveDraftAsync(Arg.Any<Guid>(), Arg.Any<string?>());
         await _service.DidNotReceive().SaveWorkingContentAsync(
             Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>());
     }

@@ -78,7 +78,7 @@ The journey is data-driven from JSON flow configs:
 
 - **Types** (`Application/Journey/`): `QuestionFlowConfig` → `JourneyPage` (`PageType`: `Question`, `Content`, `EvidenceUpload`, `PupilSearch`) → `Question` (`Radio`, `FreeText`, `Date`, `FileUpload`, `TextArea`, `Autocomplete`; supports `Optional`, `CharacterLimit`, named `Validator`, per-option `NextPageId` branching, `VisibleWhen` conditions).
 - **Config source**: the files that ship in the release image at `Web/Data/QuestionFlows/{WhatToChange}_{CheckingWindowType}.json`, read via `IQuestionFlowConfigSource` / `FileSystemQuestionFlowClient` and cached in `IMemoryCache` with `NeverRemove` priority (flow edits need a redeploy). There is **no blob container and no seeding step** — a flow reaches an environment by deploying the commit that contains it. See `docs/question-flow-deployment.md`.
-- **Flows that exist today**: `Include_KS4June.json`, `Merge_KS4June.json`, `Remove_KS4June.json` (12-reason branch tree). **Only KS4 June has flows** — for KS2/Post16/KS4Autumn the config lookup returns null and `WhatToChangeController.Confirm` bounces back to the pupil list.
+- **Flows that exist today**: KS4 June — `Add_KS4June.json`, `Include_KS4June.json`, `Merge_KS4June.json`, `Remove_KS4June.json`; KS4 Autumn — `Add_KS4Autumn.json` (#749, a copy of the KS4 June add flow), `Include_KS4Autumn.json` (#750, a copy of the KS4 June include flow), `Merge_KS4Autumn.json` (#747, a copy of the KS4 June merge flow), `Remove_KS4Autumn.json` (#748); KS2 — `Remove_KS2.json`; 16-19 — `Include_Post16.json` (#711), `Merge_Post16.json`, `Remove_Post16.json`, plus the results-enquiry flows `IncorrectGrade_Post16.json`, `MissingQualification_Post16.json`, `ResultDoesNotBelong_Post16.json`. What to change offers exactly the pupil-data changes whose flow file exists for the window type (`IQuestionFlowService.GetPupilDataChangesAsync`); a posted change with no flow file is refused.
 - **State**: `RequestState` per window in session — answers keyed by question id, plus `QuestionHistory` (ordered visited pages). Session is a **Postgres distributed cache** (`AddDistributedPostgreSqlCache`, table `session_cache`) so journeys survive load-balancing across replicas. Auth cookie is 30-min sliding; there is **no auto-save** — drafts persist only on explicit "Save and continue later".
 - **Mechanics** (`JourneyController`, ~750 lines): navigation guard prevents URL-hacking ahead of answered history; changing a branch answer trims downstream history; `fromSummary=true` returns to Summary after single-page edits unless the branch changed. Evidence upload: **PDF only** (verified by PdfPig page counting in `Web/FileStorage/PdfPageCounter.cs`), **10 MB max per file**; the page-count cap exists but is **disabled** (`maxEvidencePages = 0` at `Application/DependencyManager.cs`). Validation failures emit `ValidationErrorEvent` analytics with coded reasons.
 - **Reference numbers**: `CYPMD_{CheckingWindowType}_{7-char-uppercase-GUID-fragment}` from `JourneyValidationService.GenerateReference`.
@@ -260,6 +260,8 @@ erDiagram
 
 **Auditing**: `PortalDbContext.SaveChangesAsync` hand-rolls a two-phase interceptor — one `AuditEntry` per Added/Modified/Deleted entity (old/new/changed values as JSON), with deferred capture of generated PKs via a second save. A Postgres `BEFORE UPDATE OR DELETE` trigger makes `AuditEntries` immutable at the DB level. **Caveat:** bulk `ExecuteUpdate`/`ExecuteDelete` (used by the worker consumers and close-window) **bypass** this interceptor.
 
+**Retried transactions**: `PortalDbContext` retries transient faults. A transaction delegate can run more than once, with the same context. Each delegate that changes tracked entities starts with `ChangeTracker.Clear()`. The dead letter redrive clears only when it starts the transaction. An admin action can call it inside its own transaction. The repository `ExecuteInTransactionAsync` wrappers clear for delegates that the Application layer writes. Without the clear, a retry saves the failed attempt's rows twice or loses an update. Two requests can create the same content block at the same moment. Then the second request reads the block that the first one made (#757).
+
 **Session**: `session_cache` table via `AddDistributedPostgreSqlCache` — shared across replicas.
 
 Migrations run on **every boot** (environment guard commented out) plus a raw `DO $$` history-normalisation block.
@@ -276,7 +278,7 @@ Two storage accounts: **app** (`ConnectionStrings:AzureStorage`) and **private i
 
 ## 12. Notifications (GOV.UK Notify)
 
-Producer/consumer split so requests never wait on Notify: `RequestNotificationService` builds an `EmailNotification` → in-process channel (`ChannelNotificationDispatcher`) → `NotificationBackgroundService` drains off-thread → `NotificationSender` resolves recipients (originator, plus all DfE Sign-In org users when `IncludeOrganisationUsers`) → `NotifyService` maps `NotificationType` → template id (`NotifySettings`) via the Notify .NET SDK with Polly resilience. Failures are logged and swallowed; undelivered messages are lost on ungraceful shutdown (accepted until a durable-queue migration). Where configuration selects the fake (`Notify:UseFake`) or has no usable key, `NotifyService` runs over the console client (`DevConsoleNotifyEmailClient`), which writes each email to the application log instead of sending it.
+Producer/consumer split so requests never wait on Notify: `RequestNotificationService` builds an `EmailNotification` → in-process channel (`ChannelNotificationDispatcher`) → `NotificationBackgroundService` drains off-thread → `NotificationSender` resolves recipients (originator, plus all DfE Sign-In org users when `IncludeOrganisationUsers`; DfE Sign-In finds org users by UKPRN only, so with no UKPRN or a failed lookup the email goes to the originator only, with a log entry) → `NotifyService` maps `NotificationType` → template id (`NotifySettings`) via the Notify .NET SDK with Polly resilience. Failures are logged and swallowed; undelivered messages are lost on ungraceful shutdown (accepted until a durable-queue migration). Where configuration selects the fake (`Notify:UseFake`) or has no usable key, `NotifyService` runs over the console client (`DevConsoleNotifyEmailClient`), which writes each email to the application log instead of sending it.
 
 | NotificationType | Trigger | Recipients |
 |---|---|---|
@@ -324,9 +326,9 @@ Producer/consumer split so requests never wait on Notify: `RequestNotificationSe
 |---|---|---|---|
 | `tests/...UnitTests` | xUnit + NSubstitute | ~2,600 facts/theories across all layers | `dotnet test tests/DfE.CheckPerformanceData.UnitTests/` |
 | `tests/...IntegrationTests` | xUnit + Testcontainers (Postgres + Azurite) + TestHost | ~174 tests: architecture/layering rules, audit, queue, rules config/engine, observability (incl. SSE auth), content staging, persistence | `dotnet test tests/DfE.CheckPerformanceData.IntegrationTests/` (needs Docker) |
-| `tests/...E2ETests` | xUnit + Playwright + ImageSharp visual regression | ~77 tests: real Chromium against a running instance; auth via dev impersonation | `make test-e2e` (Docker, incl. visual baselines in `Snapshots/`) or `make test-e2e-fast` (native, skips visual) |
+| `tests/...E2ETests` | xUnit + Playwright | ~77 tests: real Chromium against a running instance; auth via dev impersonation | `make test-e2e` (Docker) or `make test-e2e-fast` (native) |
 
-Notes: **xUnit, not NUnit**; mock with NSubstitute (Moq is no longer referenced). CI runs E2E (non-visual) against review apps only; visual regression is local-only. Test SDK versions drift because central package management doesn't cover `tests/`.
+Notes: **xUnit, not NUnit**; mock with NSubstitute (Moq is no longer referenced). CI runs E2E against review apps only. Test SDK versions drift because central package management doesn't cover `tests/`.
 
 ## 18. Frontend conventions
 
@@ -345,7 +347,7 @@ Notes: **xUnit, not NUnit**; mock with NSubstitute (Moq is no longer referenced)
 - `.env` contains real test secrets (DfE Sign-In, Zendesk, pgAdmin) — git-ignored, but rotate if ever exposed.
 
 **Functional gaps**
-- Only **KS4 June** journey flows exist; KS2/Post16/KS4Autumn windows can be created but have no amendment journey.
+- Not every window type has every journey. KS2 has Remove only. KS4 Autumn has Add (the KS4 June Add flow since #749), Include (#750), Merge (#747) and Remove (#748). 16-19 has Include, Merge and Remove, and no Add. The flow list above is the source of truth.
 - Window **schema-file upload route is not implemented** (Summary links to `/admin/windows/{id}/schema-file`; no controller handles it); window **validate/publish actions don't exist** — the manage-windows list hard-codes `IsOpen = true, IsPublished = true`.
 - Rules→Zendesk hand-off is manual (admin POST); no scheduled window-close.
 - `/contact` is a persist-nothing placeholder pending a triage decision.

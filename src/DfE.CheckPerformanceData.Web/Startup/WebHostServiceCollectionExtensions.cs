@@ -40,6 +40,7 @@ public static class WebHostServiceCollectionExtensions
             .AddCpdJourneyAndCmsServices()
             .AddCpdBlobStorage(configuration)
             .AddCpdEgress(configuration, environment)
+            .AddZendeskTicketLinks()
             .AddCpdExerciseHandOver(configuration)
             .AddCpdBigQueryAnalytics(configuration);
 

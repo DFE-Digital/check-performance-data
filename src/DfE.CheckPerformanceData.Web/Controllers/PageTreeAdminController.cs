@@ -355,7 +355,8 @@ public sealed class PageTreeAdminController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> ContentSaveDraft(Guid id)
     {
-        if (await pageNodeService.GetNodeByIdAsync(id) is null) return NotFound();
+        // Only a content page holds a widget tree. Refuse an unknown node and any other page type.
+        if (await pageNodeService.GetNodeByIdAsync(id) is not { PageType: "content" }) return NotFound();
 
         // Goes through the content editor rather than straight to the service: the editor derives
         // the plain-text search body from the widget tree. Saving the JSON directly wrote an empty

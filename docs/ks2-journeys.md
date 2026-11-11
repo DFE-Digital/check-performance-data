@@ -28,8 +28,8 @@ KS2 has no Merge, Include or Add journey. The requirements say so.
    | Window | Flow files | Options shown |
    |---|---|---|
    | KS4 June | Add, Include, Merge, Remove | All four (no change) |
-   | Post16 | Merge, Remove | Merge, Remove (no change) |
-   | KS4 Autumn | Add | Add only. Before, it also showed Merge, Include and Remove, which had no flow file and went nowhere. |
+   | Post16 | Include, Merge, Remove | Include (since #711), Merge, Remove |
+   | KS4 Autumn | Add, Include, Merge, Remove | Add (since #749, a copy of the KS4 June add flow), Include (since #750, a copy of the KS4 June include flow), Merge (since #747) and Remove (since #748). Before #706 it also showed Merge, Include and Remove, which then had no flow file and went nowhere. |
    | KS2 | Remove | Remove only |
 
    To give a window type a journey, add its flow file. Note: the rules engine is keyed by
@@ -50,24 +50,29 @@ KS2 has no Merge, Include or Add journey. The requirements say so.
 ## Removal categories
 
 `Remove_KS2.json` starts from `Remove_KS4June.json` and **uses the same page ids** where the
-page is the same, so the date rules keyed by page id (`RemovalJourneyDateRules`,
-`PageDateRules`) apply to both. "Evidence" means the shared `evidence` page.
+page is the same. Each file holds its own date rules for those pages. "Evidence" means the
+shared `evidence` page.
 
 | # | Category | Option value | Evidence | Rule |
 |---|---|---|---|---|
 | 1 | Admitted following permanent exclusion | `permanent-exclusion` | Evidence | `AFE-KS2`: reject if excluded before 1 Sept 2025 |
-| 2 | Admitted from abroad with English not first language | `english-not-first-language` | Evidence | `EAL-ACC-KS2-*`: accept on or after 1 Sept 2024 (see EAL below) |
+| 2 | Admitted from abroad with English not first language | `english-not-first-language` | Evidence | `EAL-ACC-KS2-*`: accept on or after 1 Sept 2024; `EAL-REJ-KS2-NOEVIDENCE`: reject before it with no evidence (see EAL below) |
 | 3 | Child missing education | `child-missing-education` | Evidence | `PMIE-OTHER-REJ`: reject unless Ground H or I |
 | 4 | Pupil has died | `pupil-died` | None | `DEC-1`: accept |
 | 5 | Elective home education | `elective-home-education` | Evidence | `EHE-KS2`: reject if removed on or after 10 May 2027 |
 | 6 | Permanently excluded from current school | `permanently-excluded` | Evidence | `PEX-KS2`: reject if excluded on or after 10 May 2027 |
-| 7 | Terminal or critical illness | `life-limiting-illness` | Evidence | `TCI-KS2-REJ` if tests sat; terminal illness goes to Scrutiny |
+| 7 | Terminal or critical illness | `life-limiting-illness` | Evidence | `TCI-KS2-REJ`: reject if tests sat as a Year 6 pupil; terminal illness goes to Scrutiny |
 | 8 | Permanently left England | `permanently-left-england` | Evidence | `PLE-KS2`: reject if removed on or after 10 May 2027 |
 | 9 | Social care involvement including police | `social-care-involvement` | Evidence | `SCI-KS2-REJ` if tests sat |
 | 10 | End-of-key-stage assessments deferred by a year | `assessments-deferred` | `evidence-with-comments` | None: Scrutiny only (`ASD-DEF`) |
-| 11 | Pupil added to school roll after start of summer term | `added-after-summer-term` | `evidence-with-comments` | `PAS-REJ`: reject if arrived before 1 April 2027 |
+| 11 | Pupil added to school roll after start of summer term | `added-after-summer-term` | `evidence-with-comments` | `PAS-REJ`: reject if added to roll before 1 April 2027 |
 
 `evidence-with-comments` asks for a file and "Additional comments", both mandatory.
+
+`assessments-deferred` goes to page `deferred-assessments` first. It asks "Is {pupilName}
+continuing with KS2 studies?" (Yes or No, question `continuing-ks2-studies`). The rules engine
+does not read this answer. The request goes to Scrutiny, and the answer shows on the summary
+and in the request.
 
 KS4 June reasons that KS2 does not have: dual registered or moved school, not on roll, year
 group change, completed KS4 elsewhere, Other (add-back).
@@ -75,8 +80,15 @@ group change, completed KS4 elsewhere, Other (add-back).
 ### EAL
 
 The boundary for a "new admission" in 2027 is 1 Sept 2024. On or after it, the request is
-auto-accepted (`EAL-ACC-KS2-ALL`, `EAL-ACC-KS2-ARRIVAL`). Before it, the request goes to
-Scrutiny (`EAL-DEF`). The four KS4 accept rules (`EAL-ACC-NEWADM-2022-*`,
+auto-accepted (`EAL-ACC-KS2-ALL`, `EAL-ACC-KS2-ARRIVAL`). Before it, the request is
+auto-rejected when the school gives no evidence (`EAL-REJ-KS2-NOEVIDENCE`). "No evidence" means
+no uploaded file and no supporting text. With evidence, the request goes to Scrutiny (`EAL-DEF`).
+
+The source document also rejects "arrival before 1 Sept, one of criteria a–d not met, no
+evidence". Criteria a–d are the four accept conditions. No separate rule is necessary. The reject
+rules for English and for an English-speaking country come first. If both admission dates are on or
+after 1 Sept, `EAL-ACC-KS2-ALL` accepts. So a request that gets to the new rule has an admission
+date before 1 Sept. The four KS4 accept rules (`EAL-ACC-NEWADM-2022-*`,
 `EAL-ACC-ADDBACK-2021-*`) had no window-type condition, so they also fired on KS2. They are
 now limited to `KS4June`. The two reject rules stay shared.
 
@@ -87,7 +99,7 @@ now limited to `KS4June`. The two reject rules stay shared.
 
 The KS2 rule dates are written into `rules.json` for the 2027 exercise. Before then:
 
-- `PAS-REJ` rejects every request, because the arrival date must be in the past and so is
+- `PAS-REJ` rejects every request, because the date added to roll must be in the past and so is
   before 1 April 2027.
 - `EHE-KS2`, `PEX-KS2` and `PLE-KS2` never reject, because no past date is on or after
   10 May 2027.
@@ -103,21 +115,23 @@ business answers differently.
 1. **Elective home education and terminal illness wording.** The requirements say the
    elective home education wording differs from KS4 June but do not give it. Use the KS4 June
    wording, with "tests", "year 6" and 2027 hints.
-2. **No EAL cohort check on KS2.** On KS4, `PageDateRules` rejects a "started at your school"
-   date before the cohort started (scenario 007). The requirements give no such rule for KS2,
-   so `Remove_KS2.json` sets `"checksCohortStart": false` on its `english-not-first-language-details`
-   page (`JourneyPage.ChecksCohortStart`, on by default). The flow file decides, not the window
-   type, as for decision 1. A KS2 pupil who started at
+2. **No EAL cohort check on KS2.** On KS4, the `date-pupil-started` question has an
+   `onOrAfter` `cohort.start` date rule. It rejects a "started at your school" date before the
+   cohort started (scenario 007). The requirements give no such rule for KS2, so
+   `Remove_KS2.json` does not have this rule. The flow file decides, not the window type, as
+   for decision 1. A KS2 pupil who started at
    the school before the cohort also started in England before 2024, so the request goes to
    Scrutiny with evidence. It does not need a hard error.
 3. **Child missing education** uses the current KS4 June page (Ground H, Ground I, other).
 4. **Terminal illness when tests were sat** goes to Scrutiny (`TCI-TERM-SCR`), as on KS4 June,
    not to auto-accept.
 
-## Open
+## Zendesk fields for the KS2 reasons
 
-Two Zendesk fields have no option for `assessments-deferred` or `added-after-summer-term`:
-**Reason for removal** (`ZendeskTicketFieldOptions.ReasonForRemoval`) and **Correction reason
-(31)** (`CorrectionReason31`). The worker leaves out an unmapped field and logs a warning, so
-these tickets are not fully populated. We need the option values and the two CYPMD codes from
-the business.
+`ZendeskTicketFieldOptions` maps both KS2 reasons. The correction codes come from the LDS CYPMD
+data specification (Remove (No Addback) tab, `Correction_Reason`).
+
+| Removal reason | "Reason for removal" value | "Correction reason (31)" value |
+| --- | --- | --- |
+| `assessments-deferred` | `one_or_more_end_of_key_stage_assessments_deferred_by_a_year` | `41_31` |
+| `added-after-summer-term` | `pupil_added_to_school_roll_after_start_of_summer_term` | `109_31` |

@@ -15,8 +15,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Journey;
 public class JourneyViewModelBuilderOptionalLabelTests
 {
     private const string EvidenceTitle = "Upload files";
-    private const string ExplanationTitle =
-        "How does the evidence demonstrate why the pupil should be removed?";
+    private const string ExplanationTitle = "Explain how the evidence supports removing Jane Smith";
 
     private readonly IQuestionFlowService _flowService = Substitute.For<IQuestionFlowService>();
     private readonly IJourneyValidationService _journeyService = Substitute.For<IJourneyValidationService>();
@@ -62,7 +61,7 @@ public class JourneyViewModelBuilderOptionalLabelTests
 
         var vm = Build(journey, page);
 
-        Assert.Equal([$"{EvidenceTitle} (Optional)", $"{ExplanationTitle} (Optional)"],
+        Assert.Equal([$"{EvidenceTitle} (optional)", $"{ExplanationTitle} (optional)"],
             vm.QuestionModels.Select(q => q.ResolvedTitle).ToList());
     }
 
@@ -76,7 +75,7 @@ public class JourneyViewModelBuilderOptionalLabelTests
 
         journey.QuestionAnswers["first-language"] = new QuestionAnswer { TextValue = "other" };
 
-        Assert.Equal([$"{EvidenceTitle} (Optional)", $"{ExplanationTitle} (Optional)"],
+        Assert.Equal([$"{EvidenceTitle} (optional)", $"{ExplanationTitle} (optional)"],
             Build(journey, page).QuestionModels.Select(q => q.ResolvedTitle).ToList());
     }
 

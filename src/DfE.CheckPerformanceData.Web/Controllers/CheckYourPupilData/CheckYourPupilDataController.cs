@@ -24,7 +24,7 @@ namespace DfE.CheckPerformanceData.Web.Controllers.CheckYourPupilData;
 public sealed class CheckYourPupilDataController(ICheckYourPupilDataService checkYourPupilDataService,
     ICurrentUserService currentUserService, IAnalyticsService analytics,
     INextStepsService nextSteps, ICheckingExerciseService checkingExercises,
-    IExerciseTabBuilder tabBuilder, IExerciseDisplayService display) : Controller
+    IExerciseTabBuilder tabBuilder, IExerciseDisplayService display, DfE.CheckPerformanceData.Application.Impersonation.IEstablishmentViewContext? viewContext = null) : Controller
 {
     private const int PageSize = 10;
     private const int MaxSearchLength = 100;
@@ -168,7 +168,7 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
 
     private string GenerateZipFileName(CheckingWindowDto window)
     {
-        var urn = currentUserService.OrganisationUrn;
+        var urn = viewContext?.OrganisationUrn ?? currentUserService.OrganisationUrn;
         var filename = $"{urn}-{window.CheckingWindowType.ToString()}-{window.EndDate:yyyy}.zip";
         return filename;
     }
@@ -176,7 +176,7 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
     private async Task<string> GenerateCsvFileName(Guid windowId, string prefix, CheckingWindowDto? checkingWindow = null)
     {
         var window = checkingWindow ?? await checkYourPupilDataService.GetCheckingWindowAsync(windowId);
-        var urn = currentUserService.OrganisationUrn;
+        var urn = viewContext?.OrganisationUrn ?? currentUserService.OrganisationUrn;
         var filename = $"{prefix}-{urn}-{window.CheckingWindowType.ToString()}-{window.EndDate:yyyy}.csv";
         return filename;
     }
@@ -284,7 +284,8 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
         // derived from the window type and woven through this page's wording here, so no view has
         // to look it up.
         var noun = LearnerNoun.For(window.CheckingWindowType);
-        var laestab = currentUserService.OrganisationLaestab;
+        var laestab = viewContext?.OrganisationLaestab
+                      ?? currentUserService.OrganisationLaestab;
 
         // Stamp the nav's selected window here, where the type is already in hand: the main nav
         // labels its window-scoped link with this window's noun, so it needs the type as well as
@@ -310,8 +311,8 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
             new()
             {
                 Key = "included",
-                TabLabel = $"Included {noun.Plural}",
-                Heading = $"{noun.SingularCapitalised} included",
+                TabLabel = $"{noun.PluralCapitalised} included",
+                Heading = $"{noun.PluralCapitalised} included",
                 DownloadAction = nameof(DownloadIncluded),
                 DownloadLinkText = $"{noun.Singular} included",
                 // The empty-state blocks are seeded once per key, so each window type needs its own
@@ -327,8 +328,8 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
             new()
             {
                 Key = "nonIncluded",
-                TabLabel = $"Non-included {noun.Plural}",
-                Heading = $"{noun.SingularCapitalised} non-included",
+                TabLabel = $"{noun.PluralCapitalised} not included",
+                Heading = $"{noun.PluralCapitalised} not included",
                 DownloadAction = nameof(DownloadNonIncluded),
                 DownloadLinkText = $"{noun.Singular} non-included",
                 EmptyContentKey = WindowScopedContentKey.For("check-pupil-data-no-non-included-data-content", window.CheckingWindowType),
@@ -388,7 +389,9 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
             HasPupilDataClosed = checkingExercises.HasClosed(window.Exercises, CheckingExerciseType.PupilData, laestab),
             HasResultsEnquiryClosed = checkingExercises.HasClosed(window.Exercises, CheckingExerciseType.ResultsEnquiry, laestab),
             NextOpportunity = NextOpportunityText.For(window.NextOpportunity),
-            OrganisationName = currentUserService.OrganisationName,
+            OrganisationName = viewContext?.IsImpersonating == true
+                ? $"LAESTAB {viewContext.OrganisationLaestab}, URN {viewContext.OrganisationUrn}"
+                : currentUserService.OrganisationName,
             LearnerNoun = noun,
             TitleContentKey = WindowScopedContentKey.For("check-pupil-data-title", window.CheckingWindowType)
         };

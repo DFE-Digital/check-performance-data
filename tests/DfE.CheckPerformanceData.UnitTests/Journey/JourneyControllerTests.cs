@@ -45,6 +45,7 @@ public class JourneyControllerTests
     private readonly FakeSession _session = new();
     private readonly DefaultHttpContext _httpContext = new();
     private readonly ICheckingExerciseService _checkingExercises = OpenCheckingExercises.AlwaysOpen();
+    private readonly INextStepsService _nextSteps = Substitute.For<INextStepsService>();
     private readonly JourneyController _sut;
 
     private static readonly Guid WindowId = Guid.Parse("11111111-1111-1111-1111-111111111111");
@@ -134,6 +135,7 @@ public class JourneyControllerTests
             Substitute.For<DfE.CheckPerformanceData.Application.ResultsEnquiry.IQualificationReferenceClient>(),
             _requestNotificationService,
             _checkingExercises,
+            _nextSteps,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<JourneyController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = _httpContext },
@@ -211,11 +213,11 @@ public class JourneyControllerTests
 
     // The page quotes the signed-in school's pupil-data end, from the exercise
     // rows, never the window's end. SummaryConfirm has cleared the change type by now, and only
-    // an amendment comes here, so the kind is pupil data.
+    // an amendment comes here, so the kind is pupil data. The time is lowercase (#719).
     [Theory]
-    [InlineData("933/4290", "31 July 2026")]
-    [InlineData("860/4070", "30 June 2026")]
-    public void Confirmation_QuotesTheSignedInSchoolsPupilDataEnd(string laestab, string date)
+    [InlineData("933/4290", "5pm on Friday 31 July 2026")]
+    [InlineData("860/4070", "5pm on Tuesday 30 June 2026")]
+    public void Confirmation_QuotesTheSignedInSchoolsPupilDataEnd(string laestab, string label)
     {
         _currentUserService.OrganisationLaestab.Returns(laestab);
         var state = ValidSession();
@@ -251,7 +253,151 @@ public class JourneyControllerTests
         var view = Assert.IsType<ViewResult>(_sut.Confirmation(WindowId));
 
         var model = Assert.IsType<DfE.CheckPerformanceData.Web.Controllers.Journey.ConfirmationViewModel>(view.Model);
-        Assert.EndsWith(date, model.WindowCloseLabel);
+        Assert.Equal(label, model.WindowCloseLabel);
+    }
+
+    // ── Confirmation onward links (#713) ─────────────────────────────────────
+    // The page offers what the window has open right now, as INextStepsService answers it, not
+    // what was just submitted. The controller passes the answer through; the service tests pin
+    // the open/closed decision itself.
+
+    [Theory]
+    [InlineData(new[] { NextSteps.RequestChange, NextSteps.ResultsEnquiry })]
+    [InlineData(new[] { NextSteps.RequestChange })]
+    [InlineData(new[] { NextSteps.ResultsEnquiry })]
+    [InlineData(new NextSteps[0])]
+    public void Confirmation_OffersExactlyTheConfirmationStepsTheServiceAnswers(NextSteps[] steps)
+    {
+        _nextSteps.GetConfirmationPageSteps(
+                Arg.Any<IReadOnlyList<DfE.CheckPerformanceData.Application.WindowManagement.CheckingExerciseDto>>(),
+                Arg.Any<string?>())
+            .Returns(steps);
+        SetupSession(ValidSession());
+
+        var view = Assert.IsType<ViewResult>(_sut.Confirmation(WindowId));
+
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Controllers.Journey.ConfirmationViewModel>(view.Model);
+        Assert.Equal(steps, model.NextSteps);
+        Assert.Equal("pupil", model.LearnerNoun.Singular);
+    }
+
+    // ── Confirmation banner (#713) ───────────────────────────────────────────
+    // The "You still have until …" banner shows only when the pupil data exercise is open to
+    // the school. The date it quotes is the school's own end, which an extension may lengthen
+    // (the existing deadline test pins that part).
+
+    [Fact]
+    public void Confirmation_WhenThePupilDataExerciseIsClosed_HasNoBanner()
+    {
+        _checkingExercises.Close();
+        var state = ValidSession();
+        state.SelectedWhatToChange = null;
+        SetupSession(state);
+
+        var view = Assert.IsType<ViewResult>(_sut.Confirmation(WindowId));
+
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Controllers.Journey.ConfirmationViewModel>(view.Model);
+        Assert.Null(model.WindowCloseLabel);
+    }
+
+    [Fact]
+    public void Confirmation_WhenThePupilDataExerciseIsOpen_HasTheBanner()
+    {
+        var state = ValidSession();
+        state.SelectedWhatToChange = null;
+        state.CheckingWindow = new CheckingWindowDto
+        {
+            Id = WindowId,
+            Title = "Test Window",
+            KeyStage = KeyStages.KS4,
+            CheckingWindowType = CheckingWindowType.KS4June,
+            StartDate = new DateTime(2026, 6, 1),
+            EndDate = new DateTime(2026, 7, 31, 17, 0, 0),
+            Exercises =
+            [
+                new DfE.CheckPerformanceData.Application.WindowManagement.CheckingExerciseDto
+                {
+                    Id = Guid.NewGuid(),
+                    ExerciseType = CheckingExerciseType.PupilData,
+                    StartDate = new DateTime(2026, 6, 1),
+                    EndDate = new DateTime(2026, 7, 31, 17, 0, 0)
+                }
+            ]
+        };
+        SetupSession(state);
+
+        var view = Assert.IsType<ViewResult>(_sut.Confirmation(WindowId));
+
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Controllers.Journey.ConfirmationViewModel>(view.Model);
+        Assert.NotNull(model.WindowCloseLabel);
+        Assert.EndsWith("31 July 2026", model.WindowCloseLabel);
+    }
+
+    // ── Confirmation learner noun (#713) ─────────────────────────────────────
+    // 16-19 says "student", every other key stage says "pupil", as the rest of the service does.
+    // The noun is derived from the window in session, never posted.
+
+    [Theory]
+    [InlineData(CheckingWindowType.Post16, KeyStages.Post16, "student")]
+    [InlineData(CheckingWindowType.KS4June, KeyStages.KS4, "pupil")]
+    public void Confirmation_UsesTheWindowLearnerNoun(CheckingWindowType windowType, KeyStages keyStage, string singular)
+    {
+        var state = ValidSession();
+        state.SelectedWhatToChange = null;
+        state.CheckingWindow = Window(windowType, keyStage);
+        SetupSession(state);
+
+        var view = Assert.IsType<ViewResult>(_sut.Confirmation(WindowId));
+
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Controllers.Journey.ConfirmationViewModel>(view.Model);
+        Assert.Equal(singular, model.LearnerNoun.Singular);
+    }
+
+    [Theory]
+    [InlineData(CheckingWindowType.Post16, KeyStages.Post16, "student")]
+    [InlineData(CheckingWindowType.KS4June, KeyStages.KS4, "pupil")]
+    public void EnquiryConfirmation_UsesTheWindowLearnerNoun(CheckingWindowType windowType, KeyStages keyStage, string singular)
+    {
+        var state = ValidSession();
+        state.CheckingWindow = Window(windowType, keyStage);
+        SetupSession(state);
+
+        var view = Assert.IsType<ViewResult>(_sut.EnquiryConfirmation(WindowId));
+
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Controllers.Journey.EnquiryConfirmationViewModel>(view.Model);
+        Assert.Equal(singular, model.LearnerNoun.Singular);
+    }
+
+    private static CheckingWindowDto Window(CheckingWindowType windowType, KeyStages keyStage) => new()
+    {
+        Id = WindowId,
+        Title = "Test Window",
+        KeyStage = keyStage,
+        CheckingWindowType = windowType,
+        StartDate = new DateTime(2026, 6, 1),
+        EndDate = new DateTime(2026, 7, 31, 17, 0, 0)
+    };
+
+    // ── Enquiry confirmation onward links (#713) ─────────────────────────────
+
+    [Theory]
+    [InlineData(new[] { NextSteps.RequestChange, NextSteps.ResultsEnquiry })]
+    [InlineData(new[] { NextSteps.RequestChange })]
+    [InlineData(new[] { NextSteps.ResultsEnquiry })]
+    [InlineData(new NextSteps[0])]
+    public void EnquiryConfirmation_OffersExactlyTheConfirmationStepsTheServiceAnswers(NextSteps[] steps)
+    {
+        _nextSteps.GetConfirmationPageSteps(
+                Arg.Any<IReadOnlyList<DfE.CheckPerformanceData.Application.WindowManagement.CheckingExerciseDto>>(),
+                Arg.Any<string?>())
+            .Returns(steps);
+        SetupSession(ValidSession());
+
+        var view = Assert.IsType<ViewResult>(_sut.EnquiryConfirmation(WindowId));
+
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Controllers.Journey.EnquiryConfirmationViewModel>(view.Model);
+        Assert.Equal(steps, model.NextSteps);
+        Assert.Equal("pupil", model.LearnerNoun.Singular);
     }
 
     // ── Navigation validation ────────────────────────────────────────────────
@@ -1364,7 +1510,7 @@ public class JourneyControllerTests
         // error up by it, and anything else means the message renders nowhere at all.
         SetupDatePage();
         _journeyService.ValidatePageDates(Arg.Any<JourneyPage>(),
-                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<string>())
+                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<JourneyConditionContext>(), Arg.Any<string>())
             .Returns([new DateFieldViolation("date-a", "Dates are the wrong way round")]);
         SetupSession(ValidSession(history: ["date-page"]));
         PostDates(aYear: "2023", bYear: "2024");
@@ -1387,7 +1533,7 @@ public class JourneyControllerTests
         _journeyService.ValidateAnswer(Arg.Any<Question>(), Arg.Any<QuestionAnswer>(), Arg.Any<string>(), Arg.Any<string?>())
             .Returns("Enter a real date");
         _journeyService.ValidatePageDates(Arg.Any<JourneyPage>(),
-                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<string>())
+                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<JourneyConditionContext>(), Arg.Any<string>())
             .Returns([new DateFieldViolation("date-a", "Dates are the wrong way round")]);
         SetupSession(ValidSession(history: ["date-page"]));
         PostDates(aYear: "2023", bYear: "2024");
@@ -1406,7 +1552,7 @@ public class JourneyControllerTests
         SetupDatePage();
         _journeyService.IsAnswered(Arg.Any<Question>(), Arg.Any<QuestionAnswer>()).Returns(true);
         _journeyService.ValidatePageDates(Arg.Any<JourneyPage>(),
-                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<string>())
+                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<JourneyConditionContext>(), Arg.Any<string>())
             .Returns([new DateFieldViolation("date-a", "Dates are the wrong way round")]);
         SetupSession(ValidSession(history: ["date-page"]));
         PostDates(aYear: "2023", bYear: "2024");
@@ -1440,12 +1586,12 @@ public class JourneyControllerTests
     {
         SetupRemovalDatePage();
         _journeyService.ValidatePageDates(Arg.Any<JourneyPage>(),
-                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<string>())
+                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<JourneyConditionContext>(), Arg.Any<string>())
             .Returns([new DateFieldViolation(
-                RemovalJourneyDateRules.DateRemovedFromRoll,
+                "date-removed-from-roll",
                 "Date Jane Smith was removed from your school roll must be in the past")]);
         SetupSession(ValidSession(history: ["pupil-died"]));
-        PostSingleDate(RemovalJourneyDateRules.DateRemovedFromRoll, year: "2027");
+        PostSingleDate("date-removed-from-roll", year: "2027");
 
         var result = await _sut.PagePost(WindowId, "pupil-died", fromSummary: false);
 
@@ -1453,7 +1599,7 @@ public class JourneyControllerTests
         Assert.Equal("Page", view.ViewName);
         Assert.False(_sut.ModelState.IsValid);
         Assert.Equal("Date Jane Smith was removed from your school roll must be in the past",
-            _sut.ModelState[RemovalJourneyDateRules.DateRemovedFromRoll]!.Errors.Single().ErrorMessage);
+            _sut.ModelState["date-removed-from-roll"]!.Errors.Single().ErrorMessage);
     }
 
     [Fact]
@@ -1463,18 +1609,18 @@ public class JourneyControllerTests
         _journeyService.ValidateAnswer(Arg.Any<Question>(), Arg.Any<QuestionAnswer>(), Arg.Any<string>(), Arg.Any<string?>())
             .Returns("Enter a real date");
         _journeyService.ValidatePageDates(Arg.Any<JourneyPage>(),
-                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<string>())
+                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<JourneyConditionContext>(), Arg.Any<string>())
             .Returns([new DateFieldViolation(
-                RemovalJourneyDateRules.DateRemovedFromRoll,
+                "date-removed-from-roll",
                 "Date Jane Smith was removed from your school roll must be in the past")]);
         SetupSession(ValidSession(history: ["pupil-died"]));
-        PostSingleDate(RemovalJourneyDateRules.DateRemovedFromRoll, year: "2027");
+        PostSingleDate("date-removed-from-roll", year: "2027");
 
         var result = await _sut.PagePost(WindowId, "pupil-died", fromSummary: false);
 
         Assert.IsType<ViewResult>(result);
         Assert.Equal("Enter a real date",
-            _sut.ModelState[RemovalJourneyDateRules.DateRemovedFromRoll]!.Errors.Single().ErrorMessage);
+            _sut.ModelState["date-removed-from-roll"]!.Errors.Single().ErrorMessage);
     }
 
     [Fact]
@@ -1483,12 +1629,12 @@ public class JourneyControllerTests
         SetupRemovalDatePage();
         _journeyService.IsAnswered(Arg.Any<Question>(), Arg.Any<QuestionAnswer>()).Returns(true);
         _journeyService.ValidatePageDates(Arg.Any<JourneyPage>(),
-                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<string>())
+                Arg.Any<IReadOnlyDictionary<string, QuestionAnswer>>(), Arg.Any<JourneyConditionContext>(), Arg.Any<string>())
             .Returns([new DateFieldViolation(
-                RemovalJourneyDateRules.DateRemovedFromRoll,
+                "date-removed-from-roll",
                 "Date Jane Smith was removed from your school roll must be in the past")]);
         SetupSession(ValidSession(history: ["pupil-died"]));
-        PostSingleDate(RemovalJourneyDateRules.DateRemovedFromRoll, year: "2027");
+        PostSingleDate("date-removed-from-roll", year: "2027");
 
         await _sut.PagePost(WindowId, "pupil-died", fromSummary: false);
 
@@ -1503,7 +1649,7 @@ public class JourneyControllerTests
     {
         SetupRemovalDatePage();
         SetupSession(ValidSession(history: ["pupil-died"]));
-        PostSingleDate(RemovalJourneyDateRules.DateRemovedFromRoll, year: "2026");
+        PostSingleDate("date-removed-from-roll", year: "2026");
 
         var result = await _sut.PagePost(WindowId, "pupil-died", fromSummary: false);
 
@@ -1514,22 +1660,22 @@ public class JourneyControllerTests
     {
         var page = new JourneyPage
         {
-            Id = RemovalJourneyDateRules.PupilDiedPageId,
+            Id = "pupil-died",
             Questions =
             [
                 new Question
                 {
-                    Id = RemovalJourneyDateRules.DateRemovedFromRoll,
+                    Id = "date-removed-from-roll",
                     Type = QuestionType.Date,
                     Title = "Date the pupil was removed from your roll"
                 }
             ],
             NextPageId = "page-2"
         };
-        _flowService.GetPage(Config, RemovalJourneyDateRules.PupilDiedPageId).Returns(page);
+        _flowService.GetPage(Config, "pupil-died").Returns(page);
         _journeyService.ValidateAnswer(Arg.Any<Question>(), Arg.Any<QuestionAnswer>(), Arg.Any<string>(), Arg.Any<string?>())
             .Returns((string?)null);
-        _flowService.GetNextPageId(Config, RemovalJourneyDateRules.PupilDiedPageId, Arg.Any<Dictionary<string, QuestionAnswer>>())
+        _flowService.GetNextPageId(Config, "pupil-died", Arg.Any<Dictionary<string, QuestionAnswer>>())
             .Returns("page-2");
     }
 

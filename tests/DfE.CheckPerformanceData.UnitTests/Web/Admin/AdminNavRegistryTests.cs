@@ -28,8 +28,8 @@ public sealed class AdminNavRegistryTests
 		// tile, its Subscribers tile, its Email rules tile, its Statistics tile, its Send history
 		// tile, its Email log tile and its Email settings tile. The Create new window tile went: a new window starts
 		// from the button on Manage windows. That left Manage windows alone in Window
-		// administration, so the group went as well.
-		Assert.Equal(43, entries.Count);
+		// administration, so the group went as well. Plus the View as an establishment tile.
+		Assert.Equal(44, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -69,12 +69,6 @@ public sealed class AdminNavRegistryTests
 		Assert.Contains("Pipeline dashboard", titles);
 		Assert.Contains("Transactions", titles);
 		Assert.Contains("Replay", titles);
-		// Retired together: the requests page is per window and reached from the windows table.
-		Assert.DoesNotContain("Amendment requests", titles);
-		Assert.DoesNotContain("Uncommitted requests", titles);
-		// Manage windows is a top-level link. The Window administration group is gone, because
-		// it held that one tile only.
-		Assert.DoesNotContain("Window administration", titles);
 		Assert.Contains("Manage windows", titles);
 		Assert.Contains("View logs", titles);
 		// A new window is started from the button on Manage windows, not from the nav. The

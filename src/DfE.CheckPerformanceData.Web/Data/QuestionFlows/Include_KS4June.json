@@ -5,10 +5,11 @@
       "id": "select-pupil",
       "type": "PupilSearch",
       "title": "What is the name of the pupil to be included?",
-      "pupilFilter": "NonIncluded",
+      "subheading": "Start typing the first name, last name, CYPMD ID, UPN or date of birth (DOB)",
+      "pupilFilter": "Includable",
       "pupilKey": "primary",
       "nextPageId": "evidence",
-      "validationFailure": "Enter the name of the pupil to be included."
+      "validationFailure": "Enter the name of the pupil to be included"
     },
     {
       "id": "evidence",
@@ -20,14 +21,14 @@
           "id": "evidence",
           "type": "FileUpload",
           "title": "Upload files",
-          "hint": "Evidence must be in a PDF format",
+          "hint": "Evidence must be provided in a PDF format (either as 1 or multiple files). We will only review the first 6 pages.",
           "optional": true
         },
         {
           "id": "how-evidence-supports",
           "type": "TextArea",
           "title": "Explain how the evidence supports including this pupil",
-          "summaryTitle": "How evidence supports pupil inclusion",
+          "summaryTitle": "How evidence supports pupil inclusion (optional)",
           "characterLimit": 500,
           "optional": true
         }

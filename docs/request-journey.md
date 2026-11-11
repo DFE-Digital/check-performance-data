@@ -120,16 +120,16 @@ All flow configs begin with one or more `PupilSearch` pages. These are full-page
 
 | Field | Required | Values | Notes |
 |---|---|---|---|
-| `pupilFilter` | yes | `"Included"` / `"All"` | `Included` limits results to Pincl codes `[401,403,414,421,431]`; `All` returns every pupil for the school |
+| `pupilFilter` | yes | `"Included"` / `"All"` / `"Includable"` / `"NotIncludable"` | `Included` limits results to pupils stamped `INCLUDED`; `All` returns every pupil for the school; `Includable` returns pupils stamped `INCLUDABLE` — the Include journey's search, which on 16-19 adds the included file's P_INCL 502 students to the non-included file (#711), and on KS4 Autumn is only the not-included codes the schema names (#750); `NotIncludable` is the rest, which the Include journey's "already included" guards look a name up in |
 | `pupilKey` | yes | `"primary"` / `"match"` | Controls which session field is populated (see below) |
 | `requireResults` | no | `true` / `false` (default) | Limits the search to students the school holds a 16-19 result for. Independent of `pupilFilter`, which selects by inclusion status. Used by the results enquiry — there is no grade to correct for a student with no result. A page that sets it must say so in its `subheading`, because the restriction hides students silently |
-| `pupilSearchField` | no | `"All"` / `"CypmdId"` (default `All`) | Which field(s) the query is matched against. `All` (or absent) matches forename, surname, split names, UPN/ULN and CYPMD ID, plus date of birth on 16-19. `CypmdId` matches **only** a trimmed, case-insensitive prefix of `Cypmd_Id` — a name, UPN or date of birth returns nothing. Set on `Merge_KS4June.json`'s `select-match-pupil`, whose `subheading` already reads "Start typing ID to search records"; had it said nothing, narrowing the search would hide records silently and read as a typo |
+| `pupilSearchField` | no | `"All"` / `"CypmdId"` (default `All`) | Which field(s) the query is matched against. `All` (or absent) matches forename, surname, split names, UPN/ULN, CYPMD ID and date of birth. `CypmdId` matches **only** a trimmed, case-insensitive prefix of `Cypmd_Id` — a name, UPN or date of birth returns nothing. No shipped flow sets it. A page that sets it must say so in its `subheading`, because the narrowed search hides records silently |
 | `nextPageId` | no | page id string | Absent → redirect to Summary after selection |
 | `validationFailure` | no | string | Error shown when no pupil is submitted. Supports `{pupilName}`. Falls back to `"Enter the name of the pupil"` |
 
-`pupilSearchField` also changes what the suggestion text says. On a `CypmdId` page a KS4 suggestion is `"Surname, Firstname, DOB (Cypmd_Id)"`, because the KS4 suggestion leads with name and date of birth — which are identical across the duplicate records a merge exists to reconcile, so without the ID two rows in the dropdown cannot be told apart. `All` keeps the original `"Surname, Firstname, DOB"`; 16-19 is unchanged either way, as it already prints `CYPMD ID:`. The narrowed value is a property of one page: the merge journey's `select-pupil` page and every other journey keep `All`.
+`pupilSearchField` does not change the suggestion text. Each KS4 suggestion shows the CYPMD ID, UPN, date of birth and inclusion status (#623), so two duplicate records with the same name and date of birth can be told apart on every page.
 
-**Suggestions endpoint:** `GET /pupils/suggestions?windowId={id}&query={q}&filter=Included|All&excludePupilId={guid}&requireResults=true&pupilSearchField=All|CypmdId`  
+**Suggestions endpoint:** `GET /pupils/suggestions?windowId={id}&query={q}&filter=Included|All|Includable|NotIncludable&excludePupilId={guid}&requireResults=true&pupilSearchField=All|CypmdId`  
 Served by `PupilSuggestionsController`. Reads the school's pupils from the cached per-school-window blob through `ICheckYourPupilDataService.GetPupilSuggestionsAsync` (`CheckYourPupilDataRepository`); it does **not** query PostgreSQL — the `Pupils` table was dropped when pupil data moved to blob storage. The `match` pupil page automatically passes the primary pupil's ID as `excludePupilId` so the same pupil cannot be selected twice.
 
 `requireResults` is sent only when the page config sets it. The service resolves the school's set of CYPMD ids with results (`IResultsClient.GetCypmdIdsWithResultsAsync`, served from the same cached results file the enquiry itself reads) and passes it to `SearchPupilsAsync` as an allow-list, which applies it **before** the ten-suggestion cap — filtering afterwards would drop the one student who holds results whenever ten who do not sort ahead of them. It is a search restriction, never a permission: it can reach no pupil outside the signed-in school's own file. With it on, the autocomplete's no-match text becomes "No students found with results", so a school can tell a typo from a student who holds nothing.
@@ -163,6 +163,8 @@ GET /Journey/{windowId}/pupil-search/select-match-pupil   ← match (All filter,
 POST → saves MatchedPupil
      → no nextPageId → redirects to Summary
 ```
+
+**Include** uses one `PupilSearch` page with `pupilFilter: "Includable"` (the `INCLUDABLE` stamp: a code the schema's `x-ingress.includable` rule names, or not included where there is no rule — 16-19 P_INCL 502, KS4 Autumn's 12 codes), then an evidence page; `Include_KS4June.json`, `Include_Post16.json` (#711) and `Include_KS4Autumn.json` (#750, a copy of the KS4 June file).
 
 **Session after primary PupilSearch page:**
 | Field | Value |
@@ -260,6 +262,7 @@ The evidence page has `type: "EvidenceUpload"` in the JSON and renders a distinc
 - Each upload is a separate POST to `/Journey/{windowId}/page/{pageId}/question/{questionId}/upload`
 - The upload is refused straight away if it already holds 6 files (`EvidenceUploadLimits.MaxFiles`, AB#304900): "You can only upload 6 files. Remove a file before you upload another."
 - Otherwise the name must not already be used in the request and the file must be ≤ 10 MB; it is then read as bytes and must be a readable PDF. The old limit of 6 total *pages* is switched off: `JourneyValidationService`'s `maxEvidencePages` defaults to 0 and the registration passes no value.
+- Since #798 each upload question's `hint` says that we review only the first 6 pages. The hint is an instruction to the school. The service does not enforce it: it accepts a longer file, and the page limit stays off.
 - If valid, the bytes are stored via `IFileStorageService` (`EvidenceBlobStorageService`) to:
   ```
   Container: {windowId}
@@ -303,8 +306,10 @@ The summary page renders a GOV.UK summary list of all answers. It can only be re
 
 - **Remove / Include** — a single "Pupil name" row shows `SelectedPupil` with a Change link to the primary `PupilSearch` page.
 - **Merge** — two rows replace the single "Pupil name" row:
-  - **"First record to merge"** — `"{Firstname} {Surname}, {d MMMM yyyy}"` (e.g. `"Jane Smith, 27 July 2010"`) with a Change link to the primary `PupilSearch` page.
-  - **"Second record to merge"** — `"{Firstname} {Surname} {d MMMM yyyy} ({Cypmd_Id})"` (e.g. `"John Doe 2 February 2010 (CYPMD456)"`) with a Change link to the match `PupilSearch` page. If the DOB cannot be parsed the raw stored value is shown; if it is missing entirely the DOB segment is omitted (`"{name} ({id})"`).
+  - **"First record to merge"** has a Change link to the primary `PupilSearch` page.
+  - **"Second record to merge"** has a Change link to the match `PupilSearch` page.
+  - Both rows have one format (#800): `"{Firstname} {Surname} (CYPMD ID: {Cypmd_Id}, UPN: {Identifier}, date of birth: {d MMMM yyyy})"`, for example `"John Doe (CYPMD ID: CYPMD456, UPN: UPN002, date of birth: 2 February 2010)"`. On a 16-19 window the label is `ULN`, because a 16-19 student has a ULN and no UPN.
+  - A detail with no value is left out. If the date of birth cannot be parsed, the row shows the stored value. `MergeRecordDisplays` builds both rows, for the summary page and for the submitted request pages.
   
   Change links for `PupilSearch` pages use the `PupilSearchPage` action rather than the `Page` action. The back link on the summary page also uses `PupilSearchPage` when the last page in `QuestionHistory` is a `PupilSearch` page.
 
@@ -368,7 +373,7 @@ From the Summary, the user can:
    Blob:      request_{referenceNumber}.json
    ```
 
-4. **Upsert DB row** — `IRequestRepository.UpsertAsync(data)` with `Status = Submitted`. If a Draft row already exists for this reference number it is updated to Submitted; otherwise a new row is inserted into `ChangeRequests`.
+4. **Upsert DB row** — `IRequestRepository.UpsertAsync(data)` with `Status = Submitted`. If a Draft row already exists for this reference number it is updated to Submitted; otherwise a new row is inserted into `ChangeRequests`. The insert runs in a `Serializable` transaction inside EF's retrying execution strategy. Postgres can cancel one of two concurrent submits with `40001`; EF then re-runs the whole delegate, so the delegate clears the change tracker first. Without that, the retry saved the first attempt's row too and `IX_ChangeRequests_ReferenceNumber` returned a `23505` (#753).
 
 5. **Partial session wipe** — Journey-specific fields are cleared so that back-button resubmit hits `IsSessionReady → false`:
    ```csharp
@@ -485,8 +490,21 @@ from `{ContentRootPath}/Data/QuestionFlows/` in every environment (see
 
 ```
 Data/QuestionFlows/
-├── Remove_KS4June.json                             ← Remove flow config
-└── Merge_KS4June.json                              ← Merge flow config
+├── Add_KS4Autumn.json                              ← Add flow config (KS4 Autumn)
+├── Add_KS4June.json                                ← Add flow config (KS4 June)
+├── Include_KS4Autumn.json                          ← Include flow config (KS4 Autumn, #750)
+├── Include_KS4June.json                            ← Include flow config (KS4 June)
+├── Include_Post16.json                             ← Include flow config (16-19)
+├── IncorrectGrade_Post16.json                      ← Incorrect grade flow config (16-19)
+├── Merge_KS4Autumn.json                            ← The same merge journey for KS4 Autumn (#747)
+├── Merge_KS4June.json                              ← Merge flow config (KS4 June)
+├── Merge_Post16.json                               ← Merge flow config (16-19)
+├── MissingQualification_Post16.json                ← Missing qualification flow config (16-19)
+├── Remove_KS2.json                                 ← Remove flow config (KS2)
+├── Remove_KS4Autumn.json                           ← Remove flow config (KS4 Autumn, #748)
+├── Remove_KS4June.json                             ← Remove flow config (KS4 June)
+├── Remove_Post16.json                              ← Remove flow config (16-19)
+└── ResultDoesNotBelong_Post16.json                 ← Result does not belong flow config (16-19)
 ```
 
 ---

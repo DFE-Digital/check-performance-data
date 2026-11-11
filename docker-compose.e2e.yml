@@ -23,13 +23,13 @@ services:
       context: .
       dockerfile: tests/DfE.CheckPerformanceData.E2ETests/Dockerfile
     image: cypd_e2e_tests:latest
-    working_dir: /work
+    # The working directory is outside the mounted repository on purpose (#662). `dotnet` looks
+    # for global.json from the working directory upwards. This image's SDK comes with the
+    # Playwright tag and can be older than the version in /work/global.json. `dotnet` then
+    # refuses to run. From / it finds no global.json and uses the SDK in the image.
+    working_dir: /
     environment:
       - CPD_E2E_BASE_URL=${CPD_E2E_BASE_URL:-http://web:8080}
-      # Visual regression is off unless asked for — `make test-e2e-visual` sets this.
-      # The baselines were captured in this image, so this is the only place a
-      # comparison is meaningful.
-      - CPD_E2E_VISUAL_REGRESSION=${CPD_E2E_VISUAL_REGRESSION:-}
       # The DB-probe helpers (CountChangeRequestsAsync in the enquiry suites) default to
       # localhost:5432, which inside this container is the container itself — every probe-backed
       # test then fails on connect. Point them at the compose db service explicitly.
@@ -52,4 +52,4 @@ services:
       - web
     networks:
       - cypd
-    command: ["sh", "-c", "dotnet test tests/DfE.CheckPerformanceData.E2ETests/ --configuration Release"]
+    command: ["sh", "-c", "dotnet test /work/tests/DfE.CheckPerformanceData.E2ETests/ --configuration Release"]

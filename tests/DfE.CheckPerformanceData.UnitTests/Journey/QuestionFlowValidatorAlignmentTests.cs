@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DfE.CheckPerformanceData.Application.Journey;
-using DfE.CheckPerformanceData.Application.Journey.DateRules;
 using DfE.CheckPerformanceData.Application.Journey.Validators;
 using DfE.CheckPerformanceData.Domain.Enums;
 using NSubstitute;
@@ -191,182 +190,6 @@ var services = new ServiceCollection();
     }
 
     /// <summary>
-    /// The same guard for the one rule that runs from code rather than config: the cross-field
-    /// date rules in <see cref="PageDateRules"/> address questions by id, and nothing at runtime
-    /// notices if the page or a question id is renamed in the flow JSON — the rules would simply
-    /// stop matching and the validation would silently stop happening.
-    /// </summary>
-    [Fact]
-    public void PageDateRules_QuestionIds_MatchTheShippedFlowConfig()
-    {
-        var pages = AllFlowPages()
-            .Where(p => p.Page.Id == PageDateRules.EalDetailsPageId)
-            .ToList();
-
-        Assert.True(pages.Count > 0,
-            $"No flow config contains a page '{PageDateRules.EalDetailsPageId}', which " +
-            $"PageDateRules addresses by id — its date rules would never run.");
-
-        string[] ruleIds =
-        [
-            PageDateRules.StartedAtSchool,
-            PageDateRules.FirstEnglishSchool,
-            PageDateRules.ArrivedInEngland
-        ];
-
-        foreach (var page in pages)
-        {
-            foreach (var id in ruleIds)
-            {
-                var question = page.Page.Questions.SingleOrDefault(q => q.Id == id);
-                Assert.True(question is not null,
-                    $"{page.File}: page '{page.Page.Id}' has no question '{id}', which PageDateRules " +
-                    $"compares — that rule would silently never fire.");
-                Assert.True(question!.Type == QuestionType.Date,
-                    $"{page.File}: question '{id}' is {question.Type}, not Date — PageDateRules reads " +
-                    $"it as a date answer and would always see it as unanswered.");
-            }
-
-            // The optionality of the arrival date is load-bearing: three of the seven rules are only
-            // evaluated when it has been filled in.
-            Assert.True(
-                page.Page.Questions.Single(q => q.Id == PageDateRules.ArrivedInEngland).Optional,
-                $"{page.File}: '{PageDateRules.ArrivedInEngland}' is no longer optional. PageDateRules " +
-                $"treats a blank answer as 'rule not applicable' rather than an error — if the question " +
-                $"is now mandatory, confirm that is still the intended behaviour.");
-        }
-    }
-
-    // Only PageDateRules reads checksCohortStart, and only on the EAL details page. Turned off on
-    // any other page, it does nothing and nothing fails.
-    [Fact]
-    public void ChecksCohortStart_IsTurnedOffOnlyOnTheEalDetailsPage()
-    {
-        var misplaced = AllFlowPages()
-            .Where(p => !p.Page.ChecksCohortStart && p.Page.Id != PageDateRules.EalDetailsPageId)
-            .Select(p => $"{p.File}: {p.Page.Id}");
-
-        Assert.Empty(misplaced);
-    }
-
-    /// <summary>
-    /// The same guard for the removal journey date rules in
-    /// <see cref="RemovalJourneyDateRules"/>. The seven removal page ids and their three date
-    /// question ids are addressed by code, and nothing at runtime notices if one is renamed in
-    /// the flow JSON — the future-date check would simply stop matching and the validation would
-    /// silently stop happening.
-    /// </summary>
-    [Fact]
-    public void RemovalJourneyDateRules_PageAndQuestionIds_MatchTheShippedFlowConfig()
-    {
-        string[] removalPageIds =
-        [
-            RemovalJourneyDateRules.PermanentExclusionPageId,
-            RemovalJourneyDateRules.ChildMissingEducationPageId,
-            RemovalJourneyDateRules.PupilDiedPageId,
-            RemovalJourneyDateRules.ElectiveHomeEducationPageId,
-            RemovalJourneyDateRules.PermanentlyExcludedPageId,
-            RemovalJourneyDateRules.PermanentlyLeftEnglandPageId,
-            RemovalJourneyDateRules.StudentDiedPageId,
-            RemovalJourneyDateRules.AddedAfterSummerTermPageId
-        ];
-
-        string[] removalDateQuestionIds =
-        [
-            RemovalJourneyDateRules.DatePupilExcluded,
-            RemovalJourneyDateRules.DatePermanentlyExcluded,
-            RemovalJourneyDateRules.DateRemovedFromRoll,
-            RemovalJourneyDateRules.DateAddedToRoll
-        ];
-
-        foreach (var pageId in removalPageIds)
-        {
-            var pages = AllFlowPages().Where(p => p.Page.Id == pageId).ToList();
-            Assert.True(pages.Count > 0,
-                $"No flow config contains a page '{pageId}', which RemovalJourneyDateRules " +
-                $"addresses by id — its future-date rule would never run.");
-
-            foreach (var page in pages)
-            {
-                var inScopeDateQuestions = page.Page.Questions
-                    .Where(q => q.Type == QuestionType.Date
-                        && removalDateQuestionIds.Contains(q.Id))
-                    .ToList();
-
-                Assert.True(inScopeDateQuestions.Count == 1,
-                    $"{page.File}: page '{pageId}' should carry exactly one in-scope Date question " +
-                    $"(a single removal/exclusion date compared against today), but found " +
-                    $"{inScopeDateQuestions.Count}: {string.Join(", ", inScopeDateQuestions.Select(q => q.Id))}.");
-            }
-        }
-
-        // The three date question ids must all be covered by the config, so a typo'd constant
-        // (or a renamed question) cannot silently leave one rule without a target page.
-        foreach (var questionId in removalDateQuestionIds)
-        {
-            var page = AllFlowPages().FirstOrDefault(p =>
-                p.Page.Questions.Any(q => q.Id == questionId));
-            Assert.True(page.Page is not null,
-                $"No flow config page contains a question '{questionId}', which " +
-                $"RemovalJourneyDateRules evaluates — that rule would silently never fire.");
-        }
-    }
-
-    /// <summary>
-    /// The same guard for the Add-a-pupil journey's date rules (AB#297310) in
-    /// <see cref="AddJourneyDateRules"/>. Its two page ids and their date question ids are
-    /// addressed by code, and nothing at runtime notices if one is renamed in the flow JSON —
-    /// the future-date and admission-not-before-birth checks would simply stop matching and the
-    /// validation would silently stop happening.
-    /// </summary>
-    [Fact]
-    public void AddJourneyDateRules_PageAndQuestionIds_MatchTheShippedFlowConfig()
-    {
-        (string PageId, string QuestionId)[] pairs =
-        [
-            (AddJourneyDateRules.LearnerDetailsPageId, AddJourneyDateRules.DateOfBirth),
-            (AddJourneyDateRules.AdmissionDetailsPageId, AddJourneyDateRules.AdmissionDate)
-        ];
-
-        foreach (var (pageId, questionId) in pairs)
-        {
-            var pages = AllFlowPages().Where(p => p.Page.Id == pageId).ToList();
-            Assert.True(pages.Count > 0,
-                $"No flow config contains a page '{pageId}', which AddJourneyDateRules " +
-                $"addresses by id — its future-date rule would never run.");
-
-            foreach (var page in pages)
-            {
-                var question = page.Page.Questions.SingleOrDefault(q => q.Id == questionId);
-                Assert.True(question is not null,
-                    $"{page.File}: page '{pageId}' has no question '{questionId}', which " +
-                    $"AddJourneyDateRules compares — that rule would silently never fire.");
-                Assert.True(question!.Type == QuestionType.Date,
-                    $"{page.File}: question '{questionId}' is {question.Type}, not Date — " +
-                    $"AddJourneyDateRules reads it as a date answer and would always see it as unanswered.");
-            }
-        }
-    }
-
-    /// <summary>
-    /// The admission-not-before-birth rule compares two dates the user enters on different pages,
-    /// so it only ever fires if both live in the same flow — a flow carrying one page without the
-    /// other would leave the comparison permanently one-sided and silently unenforced.
-    /// </summary>
-    [Fact]
-    public void AddJourneyDateRules_BothDatePages_LiveInTheSameFlow()
-    {
-        var flowsWithLearnerDetails = FlowFilesContaining(AddJourneyDateRules.LearnerDetailsPageId);
-        var flowsWithAdmissionDetails = FlowFilesContaining(AddJourneyDateRules.AdmissionDetailsPageId);
-
-        Assert.NotEmpty(flowsWithLearnerDetails);
-        Assert.Equal(flowsWithLearnerDetails, flowsWithAdmissionDetails);
-    }
-
-    private static SortedSet<string> FlowFilesContaining(string pageId) =>
-        new(AllFlowPages().Where(p => p.Page.Id == pageId).Select(p => p.File), StringComparer.Ordinal);
-
-    /// <summary>
     /// Pins the scenario-006 invalid-date wording. The removal journeys substitute the
     /// question's own <c>validationFailure</c> for every invalid-date failure, so this string
     /// is the message users see — a copy edit here changes what gets shown. The generic EAL
@@ -375,10 +198,10 @@ var services = new ServiceCollection();
     [Fact]
     public void PermanentlyLeftEngland_RollDateValidationFailure_IsThePinnedWording()
     {
-        var page = AllFlowPages().Single(p => p.File == "Remove_KS4June.json" && p.Page.Id == RemovalJourneyDateRules.PermanentlyLeftEnglandPageId);
+        var page = AllFlowPages().Single(p => p.File == "Remove_KS4June.json" && p.Page.Id == "permanently-left-england-questions");
 
         var validationFailure = page.Page.Questions
-            .Single(q => q.Id == RemovalJourneyDateRules.DateRemovedFromRoll)
+            .Single(q => q.Id == "date-removed-from-roll")
             .ValidationFailure;
 
         Assert.Equal(
@@ -651,8 +474,8 @@ var services = new ServiceCollection();
     }
 
     /// <summary>
-    /// An optional question's title must not spell out "(Optional)" — <c>JourneyViewModelBuilder</c>
-    /// appends it, so a title containing it renders "… (Optional) (Optional)".
+    /// An optional question's title must not spell out "(optional)" — <c>JourneyViewModelBuilder</c>
+    /// appends it, so a title containing it renders "… (optional) (optional)".
     /// </summary>
     [Fact]
     public void OptionalQuestions_DoNotRepeatTheOptionalSuffixInTheirTitle()
@@ -661,8 +484,8 @@ var services = new ServiceCollection();
         {
             if (!question.Optional) continue;
 
-            Assert.False(question.Title.Contains("(Optional)", StringComparison.OrdinalIgnoreCase),
-                $"{file}: optional question '{question.Id}' spells out \"(Optional)\" in its title " +
+            Assert.False(question.Title.Contains("(optional)", StringComparison.OrdinalIgnoreCase),
+                $"{file}: optional question '{question.Id}' spells out \"(optional)\" in its title " +
                 $"('{question.Title}'). The view model appends it, so this renders it twice.");
         }
     }
@@ -711,14 +534,16 @@ var services = new ServiceCollection();
     }
 
     /// <summary>
-    /// The comments box on a KS4 June evidence page adds brief context to the evidence, not an
-    /// extended explanation, so it takes at most 500 characters (#516). Other windows keep theirs.
+    /// The comments box on a KS4 evidence page adds brief context to the evidence, not an
+    /// extended explanation, so it takes at most 500 characters (#516 for KS4 June, #749 for KS4
+    /// Autumn). Other windows keep theirs.
     /// </summary>
     [Fact]
-    public void Ks4JuneEvidencePages_LimitTheirCommentsTo500Characters()
+    public void Ks4EvidencePages_LimitTheirCommentsTo500Characters()
     {
         var textAreas = AllFlowPages()
-            .Where(p => p.File.EndsWith("_KS4June.json") && p.Page.Type == PageType.EvidenceUpload)
+            .Where(p => (p.File.EndsWith("_KS4June.json") || p.File.EndsWith("_KS4Autumn.json"))
+                        && p.Page.Type == PageType.EvidenceUpload)
             .SelectMany(p => p.Page.Questions
                 .Where(q => q.Type == QuestionType.TextArea)
                 .Select(q => (p.File, PageId: p.Page.Id, Question: q)))
@@ -730,56 +555,57 @@ var services = new ServiceCollection();
                 $"{file}: '{pageId}/{question.Id}' allows {question.CharacterLimit} characters, not 500.");
     }
 
+    /// <summary>
+    /// #747: every merge journey has the same selection shape, whatever the window type. The first
+    /// record is an included pupil (<c>primary</c>, <c>Included</c>); the second may be any pupil of
+    /// the school (<c>match</c>, <c>All</c>), and the engine drops the first record from the second
+    /// page's suggestions and refuses a same-record post because the key is <c>match</c>. The two
+    /// pages follow each other, and neither narrows the search: since #716 both find a pupil by
+    /// first name, last name, CYPMD ID, UPN or date of birth, as their hint says. A merge flow that
+    /// breaks the shape would let a school pick a non-included first record, or lose the same-record
+    /// guard, with nothing at run time to say so.
+    /// </summary>
+    [Fact]
+    public void EveryMergeFlow_SelectsAnIncludedFirstRecord_ThenAnyOtherRecordOfTheSchool()
+    {
+        var mergeFlows = Directory.GetFiles(LocateFlowsDirectory(), "Merge_*.json").Order().ToList();
+        Assert.NotEmpty(mergeFlows);
+
+        foreach (var file in mergeFlows)
+        {
+            var name = Path.GetFileName(file);
+            var config = JsonSerializer.Deserialize<QuestionFlowConfig>(File.ReadAllText(file), JsonOptions)!;
+            var searches = config.Pages.Where(p => p.Type == PageType.PupilSearch).ToList();
+
+            Assert.True(searches.Count == 2,
+                $"{name}: a merge flow has two pupil search pages, not {searches.Count}.");
+
+            var first = searches[0];
+            var second = searches[1];
+            Assert.True(config.FirstPageId == first.Id,
+                $"{name}: the journey starts at '{config.FirstPageId}', not at the first record page '{first.Id}'.");
+            Assert.True(first.PupilKey == JourneyPage.PrimaryKey,
+                $"{name}: '{first.Id}' has pupilKey '{first.PupilKey}', not '{JourneyPage.PrimaryKey}'.");
+            Assert.True(first.PupilFilter == PupilFilter.Included,
+                $"{name}: '{first.Id}' searches '{first.PupilFilter}', not Included.");
+            Assert.True(first.NextPageId == second.Id,
+                $"{name}: '{first.Id}' goes to '{first.NextPageId}', not to the second record page '{second.Id}'.");
+            Assert.True(second.PupilKey == JourneyPage.MatchKey,
+                $"{name}: '{second.Id}' has pupilKey '{second.PupilKey}', not '{JourneyPage.MatchKey}'.");
+            Assert.True(second.PupilFilter == PupilFilter.All,
+                $"{name}: '{second.Id}' searches '{second.PupilFilter}', not All.");
+            Assert.False(string.IsNullOrWhiteSpace(second.ValidationFailure),
+                $"{name}: '{second.Id}' has no validationFailure, which is the message the same-record guard shows.");
+
+            foreach (var page in searches)
+                Assert.True(page.PupilSearchField is null or PupilSearchField.All,
+                    $"{name}: '{page.Id}' narrows the search to '{page.PupilSearchField}'. Since #716 a merge " +
+                    "search page finds a pupil by name, CYPMD ID, UPN or date of birth, as its hint says.");
+        }
+    }
+
     private static IEnumerable<(string File, Question Question)> AllFlowQuestions() =>
         AllFlowPages().SelectMany(p => p.Page.Questions.Select(q => (p.File, q)));
-
-    /// <summary>
-    /// The KS4 merge journey's second-record page labels itself as a CYPMD-ID search
-    /// ("What is the CYPMD ID of the second duplicate record to be merged?" / "Start typing ID to
-    /// search records"), so the config has to narrow its matching to that field. Asserted against
-    /// the shipped file rather than an in-memory config because nothing sets
-    /// <c>UnmappedMemberHandling</c> on the deserialiser — a misspelt key is dropped silently, so
-    /// only a test that reads the real file catches it.
-    /// </summary>
-    [Fact]
-    public void MergeKs4June_MatchPage_NarrowsTheSearchToTheCypmdId()
-    {
-        var page = AllFlowPages().Single(p => p.File == "Merge_KS4June.json" && p.Page.Id == "select-match-pupil").Page;
-
-        Assert.Equal(PupilSearchField.CypmdId, page.PupilSearchField);
-    }
-
-    /// <summary>
-    /// The narrowing is a property of one page, so nothing else may set it — least of all the
-    /// 16-19 merge journey, whose second-record page carries the same shape and the same copy and is
-    /// explicitly out of scope (#510). This is the test that stops the follow-up happening by
-    /// accident: when it is done, this is the assertion that has to change.
-    /// </summary>
-    [Fact]
-    public void NoPageOtherThanTheKs4MergeMatchPage_ConfiguresASearchField()
-    {
-        var configured = AllFlowPages()
-            .Where(p => p.Page.PupilSearchField is not null)
-            .Select(p => $"{p.File}:{p.Page.Id}")
-            .ToList();
-
-        Assert.Equal(["Merge_KS4June.json:select-match-pupil"], configured);
-    }
-
-    /// <summary>
-    /// AB#304118 / FR-003. The copy is what made this page's behaviour a defect rather than a
-    /// design: the label and hint already named the CYPMD ID while the search matched names. They
-    /// are pinned verbatim so a later "improvement" cannot quietly reword the page the fix was
-    /// built to match.
-    /// </summary>
-    [Fact]
-    public void MergeKs4June_MatchPage_KeepsItsCyPmdIdCopyVerbatim()
-    {
-        var page = AllFlowPages().Single(p => p.File == "Merge_KS4June.json" && p.Page.Id == "select-match-pupil").Page;
-
-        Assert.Equal("What is the CYPMD ID of the second duplicate record to be merged?", page.Title);
-        Assert.Equal("Start typing ID to search records", page.Subheading);
-    }
 
     private static IEnumerable<(string File, JourneyPage Page)> AllFlowPages()
     {

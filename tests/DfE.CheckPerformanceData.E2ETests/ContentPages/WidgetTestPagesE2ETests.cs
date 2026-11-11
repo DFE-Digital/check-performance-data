@@ -611,29 +611,30 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Search fixture page" })).ToBeVisibleAsync();
     }
 
-    // The mailing-list buttons use the lists the development data creates. A visitor who is not
-    // signed in is sent to each open list's join page, and the closed list shows no button at all.
+    // The mailing-list buttons use the lists the development data creates. The suite's browser is
+    // signed in, so an open list's button is a form that joins (or leaves) in one click, the list
+    // that asks for a name links to its join page so a name can be given, and the closed list shows
+    // no button at all. Nothing here is clicked, so the run never joins a list.
     [Fact]
     public async Task EmailSignUp_ListButtons_JoinTheDevelopmentLists_AndAClosedListShowsNothing()
     {
         await OpenAsync("email-sign-up-test-page");
 
-        await Expect(Content.Locator("a[href='/notifications/lists/development-testing/join']")).ToHaveCountAsync(2);
-        await Expect(Content.GetByRole(AriaRole.Link, new() { Name = "Get emails about Development testing list", Exact = true })).ToHaveCountAsync(1);
-        await Expect(Content.GetByRole(AriaRole.Link, new() { Name = "Join the development testing list" })).ToHaveCountAsync(1);
+        await Expect(Content.Locator("form:has(input[name=listKey][value='development-testing'])")).ToHaveCountAsync(2);
         await Expect(Content.Locator("a[href='/notifications/lists/development-testing-with-names/join']")).ToHaveCountAsync(1);
+        await Expect(Content.Locator("input[name=listKey][value='development-testing-closed']")).ToHaveCountAsync(0);
         await Expect(Content.Locator("a[href*='development-testing-closed']")).ToHaveCountAsync(0);
     }
 
     [Fact]
-    public async Task EmailSignUp_AnOpenListButton_LeadsToThatListsJoinPage()
+    public async Task EmailSignUp_TheListThatAsksForAName_LeadsToItsJoinPage()
     {
         await OpenAsync("email-sign-up-test-page");
 
-        await Content.GetByRole(AriaRole.Link, new() { Name = "Join the development testing list" }).ClickAsync();
+        await Content.Locator("a[href='/notifications/lists/development-testing-with-names/join']").ClickAsync();
 
-        await Expect(Page).ToHaveURLAsync(new Regex("/notifications/lists/development-testing/join$"));
-        await Expect(Page.Locator("h1")).ToContainTextAsync("Development testing list");
+        await Expect(Page).ToHaveURLAsync(new Regex("/notifications/lists/development-testing-with-names/join$"));
+        await Expect(Page.Locator("h1")).ToContainTextAsync("Development testing list that asks for a name");
     }
 
     // Six widgets, five lists: the last is set to the pages under this page, and there are none.

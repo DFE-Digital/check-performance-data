@@ -45,7 +45,8 @@ public sealed class EmailLog : IEmailLog
                 UnsubscribeUrl = Fit(record.UnsubscribeUrl, UnsubscribeUrlLength),
                 Outcome = Fit(record.Outcome.ToString(), OutcomeLength)!,
                 OutcomeDetail = Fit(record.OutcomeDetail, OutcomeDetailLength),
-                NotifyMessageId = Fit(record.NotifyMessageId, NotifyMessageIdLength)
+                NotifyMessageId = Fit(record.NotifyMessageId, NotifyMessageIdLength),
+                ResendOfId = EmailLogResendScope.Current
             };
 
             await using var scope = _scopes.CreateAsyncScope();
@@ -63,12 +64,28 @@ public sealed class EmailLog : IEmailLog
     }
 
     public async Task<EmailLogPage> ListAsync(
-        int page, int pageSize, EmailLogOutcome? outcome, CancellationToken ct = default)
+        int page, int pageSize, EmailLogOutcome? outcome, string? search, CancellationToken ct = default)
     {
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
 
-        var query = db.EmailLogEntries.AsNoTracking();
+        IQueryable<EmailLogEntry> query = db.EmailLogEntries;
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            // personalisation is jsonb, which LINQ cannot ILIKE, so the match is raw SQL and the
+            // filter, ordering and paging compose on top of it. Its values are matched as the text
+            // they decode to (not their JSON, where a backslash or quote would be escaped).
+            var pattern = "%" + EscapeLike(search.Trim()) + "%";
+            query = db.EmailLogEntries.FromSqlInterpolated($@"
+                SELECT * FROM email_log_entries
+                WHERE recipient ILIKE {pattern}
+                   OR subject ILIKE {pattern}
+                   OR CASE WHEN jsonb_typeof(personalisation) = 'object'
+                           THEN EXISTS (SELECT 1 FROM jsonb_each_text(personalisation) AS v
+                                        WHERE v.value ILIKE {pattern})
+                           ELSE false END");
+        }
+        query = query.AsNoTracking();
         if (outcome is { } wanted)
         {
             var value = wanted.ToString();
@@ -136,6 +153,10 @@ public sealed class EmailLog : IEmailLog
             ? normalised
             : (email ?? string.Empty).Trim().ToLowerInvariant();
 
+    // Makes the user's text match literally in a LIKE pattern (backslash is LIKE's default escape).
+    private static string EscapeLike(string value) =>
+        value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
     private static string? Fit(string? value, int length) =>
         value is not null && value.Length > length ? value[..length] : value;
 
@@ -155,7 +176,8 @@ public sealed class EmailLog : IEmailLog
         OutcomeDetail = e.OutcomeDetail,
         NotifyMessageId = e.NotifyMessageId,
         ResentAtUtc = e.ResentAtUtc is { } resent ? DateTime.SpecifyKind(resent, DateTimeKind.Utc) : null,
-        ResentBy = e.ResentBy
+        ResentBy = e.ResentBy,
+        ResendOfId = e.ResendOfId
     };
 
     // Values come back as the text Notify was given: strings as themselves, anything else (a number,

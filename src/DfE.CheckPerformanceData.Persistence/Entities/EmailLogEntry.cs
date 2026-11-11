@@ -43,4 +43,8 @@ public sealed class EmailLogEntry
     /// <summary>Set when somebody resends this email. The resend writes a row of its own.</summary>
     public DateTime? ResentAtUtc { get; set; }
     public string? ResentBy { get; set; }
+
+    /// <summary>Set on the row a resend wrote: the entry it was a resend of. Cleared if that entry
+    /// is deleted.</summary>
+    public Guid? ResendOfId { get; set; }
 }

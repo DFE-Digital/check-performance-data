@@ -10,8 +10,8 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 // The email log, end to end. On the test stack GOV.UK Notify is faked, so a template test sent to
 // yourself is logged as not sent, with the reason. That gives a real row to work with: it shows up
 // in the log, its page shows the email, resending it adds a new row (also not sent, for the same
-// reason) and stops the original offering a resend, and the new row can be deleted from its
-// confirmation page.
+// reason) tagged as a resend that links back to the original, and the new row can be deleted from
+// its confirmation page. The log can be searched by address, subject or content.
 [Collection("E2E")]
 public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
 {
@@ -65,10 +65,16 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
             resentId = await RowIdAsync(Page.Locator("table.govuk-table tbody tr").First);
             Assert.NotEqual(originalId, resentId);
             await Expect(Page.Locator($"form[action='{LogPath}/{resentId}/resend']")).ToHaveCountAsync(1);
-            await Expect(Page.Locator($"form[action='{LogPath}/{originalId}/resend']")).ToHaveCountAsync(0);
+            await Expect(Page.Locator($"form[action='{LogPath}/{originalId}/resend']")).ToHaveCountAsync(1);
+            await Expect(Page.Locator("table.govuk-table tbody tr").First.Locator(".govuk-tag", new() { HasText = "Resend" }))
+                .ToHaveCountAsync(1);
             var originalRow = Page.Locator("table.govuk-table tbody tr")
                 .Filter(new() { Has = Page.Locator($"a[href='{LogPath}/{originalId}']") });
             await Expect(originalRow).ToContainTextAsync("Resent");
+
+            // Its own page links back to the original.
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}/{resentId}");
+            await Expect(Page.Locator("main.admin-main a.govuk-link[href^='" + LogPath + "/" + originalId + "']")).ToHaveCountAsync(1);
 
             // Delete the new row through its confirmation page.
             await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}/{resentId}/delete");
@@ -87,6 +93,46 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
         {
             await DeleteQuietlyAsync(resentId);
             await DeleteQuietlyAsync(originalId);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task SearchingTheLog_ShowsOnlyMatchingRows()
+    {
+        Guid? id = null;
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+
+            var templateId = await FindMailingListConfirmationTemplateIdAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
+            await Page.Locator("#send-to-me").ClickAsync();
+            await Expect(Page.Locator(".govuk-notification-banner, .govuk-error-summary").First).ToBeVisibleAsync();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
+            var newest = Page.Locator("table.govuk-table tbody tr").First;
+            id = await RowIdAsync(newest);
+            var recipient = (await newest.Locator("td").Nth(1).InnerTextAsync()).Trim();
+
+            // Searching by the address keeps the row, and only rows for that address.
+            await Page.GetByLabel("Search by email address, subject or content").FillAsync(recipient.ToUpperInvariant());
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Search" }).ClickAsync();
+            await Expect(Page.Locator($"a[href^='{LogPath}/{id}']").First).ToBeVisibleAsync();
+            var rows = Page.Locator("table.govuk-table tbody tr");
+            var count = await rows.CountAsync();
+            for (var i = 0; i < count; i++)
+            {
+                Assert.Equal(recipient, (await rows.Nth(i).Locator("td").Nth(1).InnerTextAsync()).Trim());
+            }
+
+            // Something that is nowhere in the log finds nothing.
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}?q=no-such-text-{Guid.NewGuid():N}");
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync("No emails match your search.");
+        }
+        finally
+        {
+            await DeleteQuietlyAsync(id);
             await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
         }
     }

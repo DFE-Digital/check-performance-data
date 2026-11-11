@@ -63,8 +63,13 @@ public sealed record EmailLogEntryView
     public DateTime? ResentAtUtc { get; init; }
     public string? ResentBy { get; init; }
 
-    /// <summary>Only an email that did not go, and has not already been resent, can be resent.</summary>
-    public bool CanBeResent => Outcome != EmailLogOutcome.Sent && ResentAtUtc is null;
+    /// <summary>Set on the row a resend wrote: the entry that was resent. Null for a first send, and
+    /// for a resend whose original has since been deleted.</summary>
+    public Guid? ResendOfId { get; init; }
+
+    /// <summary>Any entry can be resent, however often and whether or not it went the first time;
+    /// whether the log holds enough of it to rebuild is decided when the resend is attempted.</summary>
+    public bool CanBeResent => true;
 }
 
 public sealed record EmailLogPage(IReadOnlyList<EmailLogEntryView> Entries, int Total);
@@ -81,8 +86,11 @@ public interface IEmailLog
 {
     Task RecordAsync(EmailLogRecord record, CancellationToken ct = default);
 
-    /// <summary>Newest first. A null <paramref name="outcome"/> lists every row.</summary>
-    Task<EmailLogPage> ListAsync(int page, int pageSize, EmailLogOutcome? outcome, CancellationToken ct = default);
+    /// <summary>Newest first. A null <paramref name="outcome"/> lists every row. A non-blank
+    /// <paramref name="search"/> keeps rows whose recipient, subject or personalisation contains it,
+    /// ignoring case; its wildcard characters match themselves.</summary>
+    Task<EmailLogPage> ListAsync(
+        int page, int pageSize, EmailLogOutcome? outcome, string? search, CancellationToken ct = default);
 
     Task<EmailLogEntryView?> GetAsync(Guid id, CancellationToken ct = default);
 

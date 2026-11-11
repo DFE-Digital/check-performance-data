@@ -31,16 +31,12 @@ public sealed class EmailLogResender : IEmailLogResender
             return new EmailLogResendResult(EmailLogResendStatus.NotFound, "There is no such email in the log.");
         }
 
-        if (!entry.CanBeResent)
+        // The senders write the new row, so the scope is how it learns which entry it repeats.
+        EmailResendResult? attempt;
+        using (EmailLogResendScope.Begin(id))
         {
-            return new EmailLogResendResult(
-                EmailLogResendStatus.NotResendable,
-                entry.Outcome == EmailLogOutcome.Sent
-                    ? "This email was sent, so there is nothing to resend."
-                    : "This email has already been resent. Resend the newer entry instead.");
+            attempt = await AttemptAsync(entry, ct);
         }
-
-        var attempt = await AttemptAsync(entry, ct);
         if (attempt is null)
         {
             return new EmailLogResendResult(
@@ -48,9 +44,9 @@ public sealed class EmailLogResender : IEmailLogResender
                 "The log does not hold enough of this email to send it again.");
         }
 
-        // Whatever the outcome, the original is done with: the new attempt has its own row, and
-        // that is the one to resend if this one did not go either. Not cancellable, because an
-        // email that has been attempted must not leave its original still offering a resend.
+        // Whatever the outcome, the original is stamped with the latest resend (any entry can be
+        // resent again). Not cancellable, because an email that has been attempted must be
+        // recorded as such.
         await _log.MarkResentAsync(id, string.IsNullOrWhiteSpace(resentBy) ? UnknownResender : resentBy,
             CancellationToken.None);
 

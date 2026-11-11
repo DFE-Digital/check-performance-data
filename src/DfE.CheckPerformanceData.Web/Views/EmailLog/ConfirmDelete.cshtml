@@ -40,6 +40,7 @@
 <form method="post" action="/admin/notifications/email-log/@entry.Id/delete">
     @Html.AntiForgeryToken()
     <input type="hidden" name="status" value="@Model.Status" />
+    <input type="hidden" name="q" value="@Model.Search" />
     <input type="hidden" name="page" value="@Model.CurrentPage" />
     <div class="govuk-button-group">
         <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"

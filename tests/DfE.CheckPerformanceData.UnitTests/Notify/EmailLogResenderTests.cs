@@ -7,7 +7,7 @@ namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
 // Resending one row of the email log: each kind of email goes back out through the sender that
 // owns it (which records the attempt as a new row), and the original row is then marked as resent
-// whatever happened, so it cannot be resent twice.
+// whatever happened. Any row can be resent, as often as needed.
 public sealed class EmailLogResenderTests
 {
     private const string ResentBy = "admin@education.gov.uk";
@@ -72,28 +72,68 @@ public sealed class EmailLogResenderTests
     }
 
     [Fact]
-    public async Task ASentRow_IsNotResendable_AndIsLeftAlone()
+    public async Task ASentRow_CanBeResent()
     {
         var entry = StoredGeneric(EmailLogOutcome.Sent);
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "message-2" });
 
         var result = await _sut.ResendAsync(entry.Id, ResentBy);
 
-        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
-        Assert.False(string.IsNullOrWhiteSpace(result.Detail));
-        Assert.Empty(_mailer.ReceivedCalls());
-        await _log.DidNotReceiveWithAnyArgs().MarkResentAsync(default, default!, default);
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+        await _mailer.Received(1).SendRenderedAsync(
+            "alice@example.org", "Page changed", "Body text",
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task AnAlreadyResentRow_IsNotResendable_AndIsLeftAlone()
+    public async Task AnAlreadyResentRow_CanBeResentAgain()
     {
         var entry = StoredGeneric(EmailLogOutcome.NotSent, resentAtUtc: DateTime.UtcNow.AddMinutes(-5));
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "message-3" });
 
         var result = await _sut.ResendAsync(entry.Id, ResentBy);
 
-        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
-        Assert.Empty(_mailer.ReceivedCalls());
-        await _log.DidNotReceiveWithAnyArgs().MarkResentAsync(default, default!, default);
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task TheAttempt_RunsInsideTheResendScope_AndTheScopeEndsAfterwards()
+    {
+        var entry = StoredGeneric();
+        Guid? seenInside = null;
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                seenInside = EmailLogResendScope.Current;
+                return new NotifySendOutcome { Succeeded = true, MessageId = "m" };
+            });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(entry.Id, seenInside);
+        Assert.Null(EmailLogResendScope.Current);
+    }
+
+    [Fact]
+    public void ResendScope_NestsAndRestoresThePreviousValue()
+    {
+        var outer = Guid.NewGuid();
+        var inner = Guid.NewGuid();
+
+        using (EmailLogResendScope.Begin(outer))
+        {
+            using (EmailLogResendScope.Begin(inner))
+            {
+                Assert.Equal(inner, EmailLogResendScope.Current);
+            }
+            Assert.Equal(outer, EmailLogResendScope.Current);
+        }
+
+        Assert.Null(EmailLogResendScope.Current);
     }
 
     [Fact]

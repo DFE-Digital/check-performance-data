@@ -28,7 +28,7 @@ public sealed class EmailLogViewRenderTests
     private static EmailLogEntryView Entry(
         EmailLogOutcome outcome = EmailLogOutcome.NotSent, DateTime? resentAtUtc = null,
         string templateKey = "Generic", EmailLogSource source = EmailLogSource.Module,
-        IReadOnlyDictionary<string, string?>? personalisation = null) => new()
+        IReadOnlyDictionary<string, string?>? personalisation = null, Guid? resendOfId = null) => new()
         {
             Id = Guid.NewGuid(),
             CreatedAtUtc = new DateTime(2026, 7, 1, 12, 30, 0, DateTimeKind.Utc),
@@ -46,7 +46,8 @@ public sealed class EmailLogViewRenderTests
             OutcomeDetail = outcome == EmailLogOutcome.Sent ? null : "Sending emails is switched off.",
             NotifyMessageId = outcome == EmailLogOutcome.Sent ? "notify-123" : null,
             ResentAtUtc = resentAtUtc,
-            ResentBy = resentAtUtc is null ? null : "lead@education.gov.uk"
+            ResentBy = resentAtUtc is null ? null : "lead@education.gov.uk",
+            ResendOfId = resendOfId
         };
 
     private static EmailLogIndexViewModel IndexOf(params EmailLogEntryView[] entries) => new()
@@ -80,19 +81,99 @@ public sealed class EmailLogViewRenderTests
     }
 
     [Fact]
-    public async Task Index_OffersResend_OnlyForRowsThatCanBeResent()
+    public async Task Index_OffersResend_ForEveryRow_IncludingSentAndAlreadyResent()
     {
-        var resendable = Entry(EmailLogOutcome.NotSent);
+        var notSent = Entry(EmailLogOutcome.NotSent);
         var sent = Entry(EmailLogOutcome.Sent);
         var alreadyResent = Entry(EmailLogOutcome.Failed, resentAtUtc: DateTime.UtcNow);
 
-        var html = await RenderAsync("Index", IndexOf(resendable, sent, alreadyResent));
+        var html = await RenderAsync("Index", IndexOf(notSent, sent, alreadyResent));
 
-        Assert.Contains($"action=\"/admin/notifications/email-log/{resendable.Id}/resend\"", html);
-        Assert.DoesNotContain($"/admin/notifications/email-log/{sent.Id}/resend", html);
-        Assert.DoesNotContain($"/admin/notifications/email-log/{alreadyResent.Id}/resend", html);
+        Assert.Contains($"action=\"/admin/notifications/email-log/{notSent.Id}/resend\"", html);
+        Assert.Contains($"action=\"/admin/notifications/email-log/{sent.Id}/resend\"", html);
+        Assert.Contains($"action=\"/admin/notifications/email-log/{alreadyResent.Id}/resend\"", html);
         Assert.Contains("__RequestVerificationToken", html);
         Assert.Contains($"href=\"/admin/notifications/email-log/{sent.Id}/delete\"", html);
+    }
+
+    [Fact]
+    public async Task Index_ShowsTheSearchBoxWithItsValue_AndCarriesItInRowForms()
+    {
+        var entry = Entry(EmailLogOutcome.Sent);
+        var model = new EmailLogIndexViewModel
+        {
+            Page = new EmailLogPage([entry], 1), Status = "", Search = "head@school", CurrentPage = 1, TotalPages = 1
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("Search by email address, subject or content", html);
+        Assert.Contains("name=\"q\"", html);
+        Assert.Contains("value=\"head@school\"", html);
+        Assert.Contains("1 email matches your search.", html);
+        Assert.Contains("name=\"q\" value=\"head@school\"", html);
+        Assert.Contains($"href=\"/admin/notifications/email-log/{entry.Id}?q=head%40school\"", html);
+    }
+
+    [Fact]
+    public async Task Index_SearchWithNoMatches_SaysSo()
+    {
+        var model = new EmailLogIndexViewModel
+        {
+            Page = new EmailLogPage([], 0), Status = "", Search = "zzz", CurrentPage = 1, TotalPages = 0
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("No emails match your search.", html);
+    }
+
+    [Fact]
+    public async Task Index_TagsAResendAsOne()
+    {
+        var html = await RenderAsync("Index", IndexOf(Entry(EmailLogOutcome.Sent, resendOfId: Guid.NewGuid())));
+
+        Assert.Contains(">Resend</strong>", html);
+    }
+
+    [Fact]
+    public async Task Index_DoesNotTagAFirstSend()
+    {
+        var html = await RenderAsync("Index", IndexOf(Entry(EmailLogOutcome.Sent)));
+
+        Assert.DoesNotContain(">Resend</strong>", html);
+    }
+
+    [Fact]
+    public async Task Detail_OfAResend_LinksToTheOriginal()
+    {
+        var original = Entry(EmailLogOutcome.Sent);
+        var resend = Entry(EmailLogOutcome.Sent, resendOfId: original.Id);
+
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = resend, Original = original });
+
+        Assert.Contains("Resend of", html);
+        Assert.Contains($"href=\"/admin/notifications/email-log/{original.Id}\"", html);
+    }
+
+    [Fact]
+    public async Task Detail_OfAResendWhoseOriginalIsGone_SaysSo()
+    {
+        var resend = Entry(EmailLogOutcome.Sent, resendOfId: Guid.NewGuid());
+
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = resend, OriginalDeleted = true });
+
+        Assert.Contains("The original entry has been deleted", html);
+    }
+
+    [Fact]
+    public async Task Detail_OfASentRow_OffersResend()
+    {
+        var entry = Entry(EmailLogOutcome.Sent);
+
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry });
+
+        Assert.Contains($"action=\"/admin/notifications/email-log/{entry.Id}/resend\"", html);
     }
 
     [Fact]
@@ -141,7 +222,7 @@ public sealed class EmailLogViewRenderTests
         Assert.Contains("Hilltop Academy", html);
         Assert.Contains("lead@education.gov.uk", html);
         Assert.Contains("Journey email", html);
-        Assert.DoesNotContain("/resend\"", html);
+        Assert.Contains("/resend\"", html);
     }
 
     [Fact]

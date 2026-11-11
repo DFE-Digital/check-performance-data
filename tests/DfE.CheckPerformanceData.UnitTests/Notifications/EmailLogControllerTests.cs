@@ -22,7 +22,7 @@ public sealed class EmailLogControllerTests
     public EmailLogControllerTests()
     {
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
-        _log.ListAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<EmailLogOutcome?>(), Arg.Any<CancellationToken>())
+        _log.ListAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<EmailLogOutcome?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new EmailLogPage([], 0));
     }
 
@@ -79,11 +79,11 @@ public sealed class EmailLogControllerTests
     {
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(7);
 
-        var result = await Build().Index(null, null, CancellationToken.None);
+        var result = await Build().Index(null, null, null, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.IsType<EmailLogIndexViewModel>(view.Model);
-        await _log.Received(1).ListAsync(1, 7, null, Arg.Any<CancellationToken>());
+        await _log.Received(1).ListAsync(1, 7, null, null, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -91,9 +91,9 @@ public sealed class EmailLogControllerTests
     {
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(0);
 
-        await Build().Index(null, null, CancellationToken.None);
+        await Build().Index(null, null, null, CancellationToken.None);
 
-        await _log.Received(1).ListAsync(1, 20, null, Arg.Any<CancellationToken>());
+        await _log.Received(1).ListAsync(1, 20, null, null, Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -102,9 +102,9 @@ public sealed class EmailLogControllerTests
     [InlineData("sent", EmailLogOutcome.Sent)]
     public async Task Index_StatusFilter_IsPassedThrough(string status, EmailLogOutcome expected)
     {
-        _log.ListAsync(2, 20, expected, Arg.Any<CancellationToken>()).Returns(new EmailLogPage([Entry()], 40));
+        _log.ListAsync(2, 20, expected, null, Arg.Any<CancellationToken>()).Returns(new EmailLogPage([Entry()], 40));
 
-        var result = await Build().Index(status, "2", CancellationToken.None);
+        var result = await Build().Index(status, null, "2", CancellationToken.None);
 
         var model = Assert.IsType<EmailLogIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(status, model.Status);
@@ -118,24 +118,99 @@ public sealed class EmailLogControllerTests
     [InlineData("nonsense")]
     public async Task Index_UnknownOrMissingStatus_ListsEveryRow(string? status)
     {
-        var result = await Build().Index(status, "not-a-number", CancellationToken.None);
+        var result = await Build().Index(status, null, "not-a-number", CancellationToken.None);
 
         var model = Assert.IsType<EmailLogIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal("", model.Status);
-        await _log.Received(1).ListAsync(1, 20, null, Arg.Any<CancellationToken>());
+        await _log.Received(1).ListAsync(1, 20, null, null, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Index_PagePastTheEnd_ShowsTheLastPage()
     {
-        _log.ListAsync(9, 20, null, Arg.Any<CancellationToken>()).Returns(new EmailLogPage([], 30));
-        _log.ListAsync(2, 20, null, Arg.Any<CancellationToken>()).Returns(new EmailLogPage([Entry()], 30));
+        _log.ListAsync(9, 20, null, null, Arg.Any<CancellationToken>()).Returns(new EmailLogPage([], 30));
+        _log.ListAsync(2, 20, null, null, Arg.Any<CancellationToken>()).Returns(new EmailLogPage([Entry()], 30));
 
-        var result = await Build().Index(null, "9", CancellationToken.None);
+        var result = await Build().Index(null, null, "9", CancellationToken.None);
 
         var model = Assert.IsType<EmailLogIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(2, model.CurrentPage);
         Assert.Single(model.Page.Entries);
+    }
+
+    [Fact]
+    public async Task Index_SearchText_IsTrimmedAndPassedToTheLog()
+    {
+        var result = await Build().Index(null, "  jo@school.test ", null, CancellationToken.None);
+
+        await _log.Received(1).ListAsync(1, 20, null, "jo@school.test", Arg.Any<CancellationToken>());
+        var model = Assert.IsType<EmailLogIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("jo@school.test", model.Search);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Index_BlankSearch_IsNoSearch(string? q)
+    {
+        var result = await Build().Index(null, q, null, CancellationToken.None);
+
+        await _log.Received(1).ListAsync(1, 20, null, null, Arg.Any<CancellationToken>());
+        var model = Assert.IsType<EmailLogIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("", model.Search);
+    }
+
+    [Fact]
+    public async Task Detail_RemembersTheSearch_AndFindsTheOriginalOfAResend()
+    {
+        var original = Entry(EmailLogOutcome.Sent);
+        var resend = Entry() with { ResendOfId = original.Id };
+        _log.GetAsync(resend.Id, Arg.Any<CancellationToken>()).Returns(resend);
+        _log.GetAsync(original.Id, Arg.Any<CancellationToken>()).Returns(original);
+
+        var result = await Build().Detail(resend.Id, "failed", "a b", "3", CancellationToken.None);
+
+        var model = Assert.IsType<EmailLogDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Same(original, model.Original);
+        Assert.False(model.OriginalDeleted);
+        Assert.Equal("/admin/notifications/email-log?status=failed&q=a%20b&page=3", model.ListUrl);
+    }
+
+    [Fact]
+    public async Task Detail_OfAResendWhoseOriginalIsGone_SaysSo()
+    {
+        var resend = Entry() with { ResendOfId = Guid.NewGuid() };
+        _log.GetAsync(resend.Id, Arg.Any<CancellationToken>()).Returns(resend);
+        _log.GetAsync(resend.ResendOfId!.Value, Arg.Any<CancellationToken>()).Returns((EmailLogEntryView?)null);
+
+        var result = await Build().Detail(resend.Id, null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<EmailLogDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.Original);
+        Assert.True(model.OriginalDeleted);
+    }
+
+    [Fact]
+    public async Task Resend_CarriesTheSearchIntoTheRedirect()
+    {
+        _resender.ResendAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new EmailLogResendResult(EmailLogResendStatus.Sent, null, "n"));
+
+        var result = await Build().Resend(Guid.NewGuid(), "sent", "jo@school.test", "2", CancellationToken.None);
+
+        Assert.Equal("/admin/notifications/email-log?status=sent&q=jo%40school.test&page=2",
+            Assert.IsType<RedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task Delete_CarriesTheSearchIntoTheRedirect()
+    {
+        _log.DeleteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        var result = await Build().Delete(Guid.NewGuid(), null, "needle", null, CancellationToken.None);
+
+        Assert.Equal("/admin/notifications/email-log?q=needle", Assert.IsType<RedirectResult>(result).Url);
     }
 
     // ── Detail ─────────────────────────────────────────────────────────────
@@ -145,7 +220,7 @@ public sealed class EmailLogControllerTests
     {
         _log.GetAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((EmailLogEntryView?)null);
 
-        var result = await Build().Detail(Guid.NewGuid(), null, null, CancellationToken.None);
+        var result = await Build().Detail(Guid.NewGuid(), null, null, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
@@ -156,7 +231,7 @@ public sealed class EmailLogControllerTests
         var entry = Entry();
         _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
 
-        var result = await Build().Detail(entry.Id, "failed", "3", CancellationToken.None);
+        var result = await Build().Detail(entry.Id, "failed", null, "3", CancellationToken.None);
 
         var model = Assert.IsType<EmailLogDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Same(entry, model.Entry);
@@ -173,7 +248,7 @@ public sealed class EmailLogControllerTests
             .Returns(new EmailLogResendResult(EmailLogResendStatus.Sent, null, "notify-1"));
 
         var controller = Build("lead@education.gov.uk");
-        var result = await controller.Resend(id, "not-sent", "2", CancellationToken.None);
+        var result = await controller.Resend(id, "not-sent", null, "2", CancellationToken.None);
 
         await _resender.Received(1).ResendAsync(id, "lead@education.gov.uk", Arg.Any<CancellationToken>());
         var redirect = Assert.IsType<RedirectResult>(result);
@@ -193,7 +268,7 @@ public sealed class EmailLogControllerTests
             .Returns(new EmailLogResendResult(status, "GOV.UK Notify is not set up to send emails."));
 
         var controller = Build();
-        var result = await controller.Resend(id, null, null, CancellationToken.None);
+        var result = await controller.Resend(id, null, null, null, CancellationToken.None);
 
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal("/admin/notifications/email-log", redirect.Url);
@@ -209,7 +284,7 @@ public sealed class EmailLogControllerTests
         _resender.ResendAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new EmailLogResendResult(EmailLogResendStatus.NotFound, "There is no such email in the log."));
 
-        var result = await Build().Resend(Guid.NewGuid(), null, null, CancellationToken.None);
+        var result = await Build().Resend(Guid.NewGuid(), null, null, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
@@ -220,7 +295,7 @@ public sealed class EmailLogControllerTests
         _resender.ResendAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new EmailLogResendResult(EmailLogResendStatus.Sent, null, "n"));
 
-        var result = await Build().Resend(Guid.NewGuid(), "//evil.example", "-4", CancellationToken.None);
+        var result = await Build().Resend(Guid.NewGuid(), "//evil.example", null, "-4", CancellationToken.None);
 
         Assert.Equal("/admin/notifications/email-log", Assert.IsType<RedirectResult>(result).Url);
     }
@@ -232,7 +307,7 @@ public sealed class EmailLogControllerTests
     {
         _log.GetAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((EmailLogEntryView?)null);
 
-        var result = await Build().ConfirmDelete(Guid.NewGuid(), null, null, CancellationToken.None);
+        var result = await Build().ConfirmDelete(Guid.NewGuid(), null, null, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
@@ -243,7 +318,7 @@ public sealed class EmailLogControllerTests
         var entry = Entry();
         _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
 
-        var result = await Build().ConfirmDelete(entry.Id, "sent", null, CancellationToken.None);
+        var result = await Build().ConfirmDelete(entry.Id, "sent", null, null, CancellationToken.None);
 
         var model = Assert.IsType<EmailLogDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Same(entry, model.Entry);
@@ -257,7 +332,7 @@ public sealed class EmailLogControllerTests
         _log.DeleteAsync(id, Arg.Any<CancellationToken>()).Returns(true);
 
         var controller = Build();
-        var result = await controller.Delete(id, "failed", null, CancellationToken.None);
+        var result = await controller.Delete(id, "failed", null, null, CancellationToken.None);
 
         await _log.Received(1).DeleteAsync(id, Arg.Any<CancellationToken>());
         Assert.Equal("/admin/notifications/email-log?status=failed", Assert.IsType<RedirectResult>(result).Url);
@@ -270,7 +345,7 @@ public sealed class EmailLogControllerTests
     {
         _log.DeleteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(false);
 
-        var result = await Build().Delete(Guid.NewGuid(), null, null, CancellationToken.None);
+        var result = await Build().Delete(Guid.NewGuid(), null, null, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }

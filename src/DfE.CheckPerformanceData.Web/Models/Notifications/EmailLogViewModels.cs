@@ -9,6 +9,9 @@ public sealed class EmailLogIndexViewModel
     /// <summary>The status filter as it appears in the query string; empty for every row.</summary>
     public required string Status { get; init; }
 
+    /// <summary>The text searched for, trimmed; empty when there is no search.</summary>
+    public string Search { get; init; } = "";
+
     public required int CurrentPage { get; init; }
     public required int TotalPages { get; init; }
 }
@@ -20,12 +23,18 @@ public sealed class EmailLogDetailViewModel
 {
     public required EmailLogEntryView Entry { get; init; }
     public string Status { get; init; } = "";
+    public string Search { get; init; } = "";
     public int CurrentPage { get; init; } = 1;
 
-    public string ListUrl => EmailLogListQuery.ListUrl(EmailLogListQuery.ParseOutcome(Status), CurrentPage);
+    /// <summary>What the "Resend of" row links to: null for a first send, otherwise the original
+    /// when it still exists. <see cref="OriginalDeleted"/> says which.</summary>
+    public EmailLogEntryView? Original { get; init; }
+    public bool OriginalDeleted { get; init; }
 
-    /// <summary>The same filter and page as a query string for links to this row's other pages.</summary>
-    public string ReturnQuery => EmailLogListQuery.ReturnQuery(Status, CurrentPage);
+    public string ListUrl => EmailLogListQuery.ListUrl(EmailLogListQuery.ParseOutcome(Status), CurrentPage, Search);
+
+    /// <summary>The same filter, search and page as a query string for links to this row's other pages.</summary>
+    public string ReturnQuery => EmailLogListQuery.ReturnQuery(Status, CurrentPage, Search);
 }
 
 /// <summary>
@@ -61,24 +70,29 @@ public static class EmailLogListQuery
     public static int ParsePage(string? value) =>
         int.TryParse(value, out var parsed) && parsed > 0 ? parsed : 1;
 
-    /// <summary>"?status=…&amp;page=…" for the known filter and a page past the first; empty when
-    /// both are the default.</summary>
-    public static string ReturnQuery(string? status, int page)
+    /// <summary>The search text trimmed; blank or missing is empty (no search).</summary>
+    public static string NormaliseSearch(string? search) => search?.Trim() ?? "";
+
+    /// <summary>"?status=…&amp;q=…&amp;page=…" for the known filter, a search and a page past the
+    /// first; empty when all are the default.</summary>
+    public static string ReturnQuery(string? status, int page, string? search = null)
     {
-        var url = ListUrl(ParseOutcome(status), page);
+        var url = ListUrl(ParseOutcome(status), page, search);
         var query = url.IndexOf('?');
         return query < 0 ? "" : url[query..];
     }
 
-    /// <summary>The list URL for this filter and page, leaving out whichever is the default.</summary>
-    public static string ListUrl(string? status, string? page) =>
-        ListUrl(ParseOutcome(status), ParsePage(page));
+    /// <summary>The list URL for this filter, search and page, leaving out whichever is the default.</summary>
+    public static string ListUrl(string? status, string? page, string? search = null) =>
+        ListUrl(ParseOutcome(status), ParsePage(page), search);
 
-    public static string ListUrl(EmailLogOutcome? outcome, int page)
+    public static string ListUrl(EmailLogOutcome? outcome, int page, string? search = null)
     {
         var parts = new List<string>();
         var status = ToStatus(outcome);
+        var q = NormaliseSearch(search);
         if (status.Length > 0) parts.Add($"status={status}");
+        if (q.Length > 0) parts.Add($"q={Uri.EscapeDataString(q)}");
         if (page > 1) parts.Add($"page={page}");
         return parts.Count == 0 ? BasePath : $"{BasePath}?{string.Join('&', parts)}";
     }

@@ -11,7 +11,7 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 // did not go can be tried again from here, which uses the configuration as it is now — usually
 // whatever stopped it the first time has since been put right. Any row can be deleted.
 //
-// The status filter and page travel with every link and form on these pages, so resending or
+// The status filter, search and page travel with every link and form on these pages, so resending or
 // deleting from page three of the failed emails comes back to page three of the failed emails.
 [RequireAdminSection(AdminNavKeys.EmailLog)]
 public sealed class EmailLogController(
@@ -25,17 +25,18 @@ public sealed class EmailLogController(
 
     [HttpGet("/admin/notifications/email-log")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<IActionResult> Index(string? status, string? page, CancellationToken ct)
+    public async Task<IActionResult> Index(string? status, string? q, string? page, CancellationToken ct)
     {
+        var search = EmailLogListQuery.NormaliseSearch(q);
         var outcome = EmailLogListQuery.ParseOutcome(status);
         var pageSize = await ResolvePageSizeAsync();
         var pageNumber = EmailLogListQuery.ParsePage(page);
 
-        var result = await log.ListAsync(pageNumber, pageSize, outcome, ct);
+        var result = await log.ListAsync(pageNumber, pageSize, outcome, search.Length > 0 ? search : null, ct);
         var totalPages = TotalPages(result.Total, pageSize);
         if (pageNumber > totalPages && totalPages > 0)
         {
-            result = await log.ListAsync(totalPages, pageSize, outcome, ct);
+            result = await log.ListAsync(totalPages, pageSize, outcome, search.Length > 0 ? search : null, ct);
             pageNumber = totalPages;
         }
 
@@ -44,6 +45,7 @@ public sealed class EmailLogController(
         {
             Page = result,
             Status = EmailLogListQuery.ToStatus(outcome),
+            Search = search,
             CurrentPage = pageNumber,
             TotalPages = totalPages
         });
@@ -51,18 +53,20 @@ public sealed class EmailLogController(
 
     [HttpGet("/admin/notifications/email-log/{id:guid}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<IActionResult> Detail(Guid id, string? status, string? page, CancellationToken ct)
+    public async Task<IActionResult> Detail(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
         var entry = await log.GetAsync(id, ct);
         if (entry is null) return NotFound();
 
+        var original = entry.ResendOfId is { } originalId ? await log.GetAsync(originalId, ct) : null;
+
         ViewData["AdminWide"] = true;
-        return View(DetailModel(entry, status, page));
+        return View(DetailModel(entry, status, q, page, original));
     }
 
     [HttpPost("/admin/notifications/email-log/{id:guid}/resend")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Resend(Guid id, string? status, string? page, CancellationToken ct)
+    public async Task<IActionResult> Resend(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
         var result = await resender.ResendAsync(id, User?.Identity?.Name, ct);
 
@@ -92,35 +96,40 @@ public sealed class EmailLogController(
                 break;
         }
 
-        return Redirect(EmailLogListQuery.ListUrl(status, page));
+        return Redirect(EmailLogListQuery.ListUrl(status, page, q));
     }
 
     // A plain confirmation page rather than a script-driven dialogue: no JavaScript runs on the
     // notification admin pages, and deleting a row cannot be undone.
     [HttpGet("/admin/notifications/email-log/{id:guid}/delete")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<IActionResult> ConfirmDelete(Guid id, string? status, string? page, CancellationToken ct)
+    public async Task<IActionResult> ConfirmDelete(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
         var entry = await log.GetAsync(id, ct);
         if (entry is null) return NotFound();
 
-        return View(DetailModel(entry, status, page));
+        return View(DetailModel(entry, status, q, page));
     }
 
     [HttpPost("/admin/notifications/email-log/{id:guid}/delete")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Delete(Guid id, string? status, string? page, CancellationToken ct)
+    public async Task<IActionResult> Delete(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
         if (!await log.DeleteAsync(id, ct)) return NotFound();
 
         TempData[ResultBannerKey] = "Email log entry deleted";
         TempData[ResultBannerKindKey] = "success";
-        return Redirect(EmailLogListQuery.ListUrl(status, page));
+        return Redirect(EmailLogListQuery.ListUrl(status, page, q));
     }
 
-    private static EmailLogDetailViewModel DetailModel(EmailLogEntryView entry, string? status, string? page) => new()
+    private static EmailLogDetailViewModel DetailModel(
+        EmailLogEntryView entry, string? status, string? q, string? page,
+        EmailLogEntryView? original = null) => new()
     {
         Entry = entry,
+        Original = original,
+        OriginalDeleted = entry.ResendOfId is not null && original is null,
+        Search = EmailLogListQuery.NormaliseSearch(q),
         Status = EmailLogListQuery.ToStatus(EmailLogListQuery.ParseOutcome(status)),
         CurrentPage = EmailLogListQuery.ParsePage(page)
     };

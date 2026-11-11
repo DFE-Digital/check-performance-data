@@ -53,6 +53,14 @@ internal sealed class EmailLogEntryConfiguration : IEntityTypeConfiguration<Emai
         builder.Property(x => x.ResentAtUtc)
             .HasColumnName("resent_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.ResentBy).HasColumnName("resent_by").HasMaxLength(ResentByLength);
+        builder.Property(x => x.ResendOfId).HasColumnName("resend_of_id");
+
+        // Deleting the original must neither delete nor block the resend; it just loses the link.
+        builder.HasOne<EmailLogEntry>()
+            .WithMany()
+            .HasForeignKey(x => x.ResendOfId)
+            .OnDelete(DeleteBehavior.SetNull);
+        builder.HasIndex(x => x.ResendOfId).HasDatabaseName("ix_email_log_entries_resend_of_id");
 
         // The log page reads newest first, with or without a status filter.
         builder.HasIndex(x => x.CreatedAtUtc)

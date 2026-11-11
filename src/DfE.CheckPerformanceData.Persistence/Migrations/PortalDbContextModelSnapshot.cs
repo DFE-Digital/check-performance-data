@@ -1665,6 +1665,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("character varying(320)")
                         .HasColumnName("recipient");
 
+                    b.Property<Guid?>("ResendOfId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resend_of_id");
+
                     b.Property<DateTime?>("ResentAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("resent_at_utc");
@@ -1710,6 +1714,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 
                     b.HasIndex("Recipient")
                         .HasDatabaseName("ix_email_log_entries_recipient");
+
+                    b.HasIndex("ResendOfId")
+                        .HasDatabaseName("ix_email_log_entries_resend_of_id");
 
                     b.HasIndex("Outcome", "CreatedAtUtc")
                         .HasDatabaseName("ix_email_log_entries_outcome_created_at_utc");
@@ -3170,6 +3177,14 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasForeignKey("RunId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailLogEntry", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EmailLogEntry", null)
+                        .WithMany()
+                        .HasForeignKey("ResendOfId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplateVersion", b =>

@@ -81,8 +81,8 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         await RecordAtAsync(Entry(to, subject: "second"), Future.AddMinutes(2));
         await RecordAtAsync(Entry(to, subject: "third"), Future.AddMinutes(3));
 
-        var page1 = await Sut().ListAsync(1, 2, null);
-        var page2 = await Sut().ListAsync(2, 2, null);
+        var page1 = await Sut().ListAsync(1, 2, null, null);
+        var page2 = await Sut().ListAsync(2, 2, null, null);
 
         Assert.Equal(["third", "second"], page1.Entries.Select(e => e.Subject));
         Assert.Equal("first", page2.Entries[0].Subject);
@@ -97,11 +97,112 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         await RecordAtAsync(Entry(to, EmailLogOutcome.Failed, "failed"), Future.AddMinutes(11));
         await RecordAtAsync(Entry(to, EmailLogOutcome.NotSent, "not sent"), Future.AddMinutes(12));
 
-        var failed = await Sut().ListAsync(1, 10, EmailLogOutcome.Failed);
+        var failed = await Sut().ListAsync(1, 10, EmailLogOutcome.Failed, null);
 
         Assert.All(failed.Entries, e => Assert.Equal(EmailLogOutcome.Failed, e.Outcome));
         Assert.Equal("failed", failed.Entries[0].Subject);
         Assert.DoesNotContain(failed.Entries, e => e.Subject is "sent" or "not sent");
+    }
+
+    private static EmailLogRecord WithContent(string recipient, string subject, string body,
+        EmailLogOutcome outcome = EmailLogOutcome.Sent) => Entry(recipient, outcome, subject) with
+    {
+        Personalisation = new Dictionary<string, object?> { ["subject"] = subject, ["body"] = body }
+    };
+
+    [Fact]
+    public async Task Search_matches_recipient_subject_and_personalisation_content_ignoring_case()
+    {
+        var token = "zq" + Guid.NewGuid().ToString("N")[..10];
+        var byRecipient = $"{token}-who@example.test";
+        _recipients.Add(byRecipient);
+        await RecordAtAsync(WithContent(byRecipient, "plain a", "plain body"), Future.AddMinutes(100));
+        await RecordAtAsync(WithContent(NewRecipient(), "Subject " + token.ToUpperInvariant(), "plain body"), Future.AddMinutes(101));
+        await RecordAtAsync(WithContent(NewRecipient(), "plain c", "Only in the body: " + token), Future.AddMinutes(102));
+        await RecordAtAsync(WithContent(NewRecipient(), "unrelated", "unrelated"), Future.AddMinutes(103));
+
+        var found = await Sut().ListAsync(1, 20, null, token);
+
+        Assert.Equal(3, found.Total);
+        Assert.Equal(["plain c", "Subject " + token.ToUpperInvariant(), "plain a"], found.Entries.Select(e => e.Subject));
+        Assert.Equal(3, (await Sut().ListAsync(1, 20, null, "  " + token.ToUpperInvariant() + "  ")).Total);
+    }
+
+    [Fact]
+    public async Task Search_treats_percent_underscore_and_backslash_literally()
+    {
+        var token = "zq" + Guid.NewGuid().ToString("N")[..8];
+        await RecordAtAsync(WithContent(NewRecipient(), "literal", $"{token} 50% off a_b c\\d"), Future.AddMinutes(110));
+        await RecordAtAsync(WithContent(NewRecipient(), "decoy", $"{token} 50 percent off aXb cd"), Future.AddMinutes(111));
+
+        Assert.Equal(["literal"], (await Sut().ListAsync(1, 20, null, token + " 50% off")).Entries.Select(e => e.Subject));
+        Assert.Equal(["literal"], (await Sut().ListAsync(1, 20, null, token + " 50% off a_b")).Entries.Select(e => e.Subject));
+        Assert.Equal(["literal"], (await Sut().ListAsync(1, 20, null, "c\\d")).Entries
+            .Where(e => e.Subject is "literal" or "decoy").Select(e => e.Subject));
+        Assert.Empty((await Sut().ListAsync(1, 20, null, token + " 5%f")).Entries);
+        Assert.Empty((await Sut().ListAsync(1, 20, null, token + " 50 percent off a_b")).Entries);
+    }
+
+    [Fact]
+    public async Task Search_combines_with_the_outcome_filter_and_paging()
+    {
+        var token = "zq" + Guid.NewGuid().ToString("N")[..10];
+        var to = NewRecipient();
+        await RecordAtAsync(WithContent(to, "s1", token, EmailLogOutcome.Sent), Future.AddMinutes(120));
+        await RecordAtAsync(WithContent(to, "f1", token, EmailLogOutcome.Failed), Future.AddMinutes(121));
+        await RecordAtAsync(WithContent(to, "f2", token, EmailLogOutcome.Failed), Future.AddMinutes(122));
+        await RecordAtAsync(WithContent(to, "f3", token, EmailLogOutcome.Failed), Future.AddMinutes(123));
+
+        var page1 = await Sut().ListAsync(1, 2, EmailLogOutcome.Failed, token);
+        var page2 = await Sut().ListAsync(2, 2, EmailLogOutcome.Failed, token);
+
+        Assert.Equal(3, page1.Total);
+        Assert.Equal(["f3", "f2"], page1.Entries.Select(e => e.Subject));
+        Assert.Equal(["f1"], page2.Entries.Select(e => e.Subject));
+    }
+
+    [Fact]
+    public async Task Search_that_matches_nothing_returns_an_empty_page()
+    {
+        var found = await Sut().ListAsync(1, 20, null, "zq-" + Guid.NewGuid().ToString("N"));
+
+        Assert.Empty(found.Entries);
+        Assert.Equal(0, found.Total);
+    }
+
+    [Fact]
+    public async Task Record_inside_a_resend_scope_stores_the_original_and_outside_it_stores_null()
+    {
+        var original = await RecordAtAsync(Entry(NewRecipient(), subject: "orig"), Future.AddMinutes(130));
+        var to = NewRecipient();
+
+        using (EmailLogResendScope.Begin(original))
+        {
+            await RecordAtAsync(Entry(to, subject: "again"), Future.AddMinutes(131));
+        }
+        await RecordAtAsync(Entry(to, subject: "fresh"), Future.AddMinutes(132));
+
+        var list = (await Sut().ListAsync(1, 20, null, to)).Entries.ToDictionary(e => e.Subject);
+        Assert.Equal(original, list["again"].ResendOfId);
+        Assert.Null(list["fresh"].ResendOfId);
+    }
+
+    [Fact]
+    public async Task Deleting_the_original_keeps_the_resend_and_clears_its_link()
+    {
+        var original = await RecordAtAsync(Entry(NewRecipient(), subject: "orig"), Future.AddMinutes(140));
+        var to = NewRecipient();
+        Guid resend;
+        using (EmailLogResendScope.Begin(original))
+        {
+            resend = await RecordAtAsync(Entry(to, subject: "again"), Future.AddMinutes(141));
+        }
+
+        Assert.True(await Sut().DeleteAsync(original));
+
+        var kept = await Sut().GetAsync(resend);
+        Assert.NotNull(kept);
+        Assert.Null(kept.ResendOfId);
     }
 
     [Fact]
@@ -150,7 +251,7 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         var entry = await Sut().GetAsync(id);
         Assert.Equal(Future.AddMinutes(45).UtcDateTime, entry!.ResentAtUtc);
         Assert.Equal("admin@example.test", entry.ResentBy);
-        Assert.False(entry.CanBeResent);
+        Assert.True(entry.CanBeResent);
         Assert.False(await Sut().MarkResentAsync(Guid.NewGuid(), "admin@example.test"));
     }
 

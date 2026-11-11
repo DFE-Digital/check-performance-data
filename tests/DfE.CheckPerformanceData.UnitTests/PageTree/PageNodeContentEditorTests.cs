@@ -171,7 +171,7 @@ public class PageNodeContentEditorTests
     // plain-text body as a widget edit. The old action wrote an empty body, and the published
     // page then lost its body from site search.
 
-    private static readonly string[] TypesWithText = ["heading", "richtext", "card", "published"];
+    private static readonly string[] TypesWithText = ["heading", "richtext", "card", "published", "subscribe"];
     private static readonly string[] TypesWithNoText = ["divider", "summarylist", "search", "results", "pagenav"];
 
     private PageNodeContentEditor SutWithRealRenderer() => new(_service, new HtmlRenderingService());
@@ -221,6 +221,7 @@ public class PageNodeContentEditorTests
     [InlineData("richtext", """{"html":"<p>Bravo <strong>paragraph</strong></p>"}""", "Bravo paragraph")]
     [InlineData("card", """{"title":"Charlie title","body":"Charlie body","href":"/x"}""", "Charlie title Charlie body")]
     [InlineData("published", """{"text":"Delta callout"}""", "Delta callout")]
+    [InlineData("subscribe", """{"listKey":"echo-list","text":"Echo join","textSubscribed":"Echo leave"}""", "Echo join Echo leave")]
     public async Task SaveDraft_IndexesTheTextOfEachWidgetTypeThatHasText(
         string type, string propsJson, string expectedBody)
     {

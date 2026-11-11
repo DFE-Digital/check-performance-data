@@ -1,12 +1,17 @@
 using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Impersonation;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.SiteAssets;
 using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using DfE.CheckPerformanceData.Web.Settings;
 using GovUk.Frontend.AspNetCore;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -82,6 +87,15 @@ public static class AdminPageRenderer
                     var siteAssets = Substitute.For<ISiteAssetService>();
                     siteAssets.GetAsync().Returns(siteAssetContent ?? new SiteAssetContent("", "", CssEnabled: false, JsEnabled: false));
                     services.AddSingleton(siteAssets);
+
+                    // The admin layout writes the establishment context through a partial that reads
+                    // the impersonation session. No session is started here, so it writes nothing.
+                    services.AddHttpContextAccessor();
+                    services.AddSingleton(Substitute.For<ICurrentUserService>());
+                    services.AddSingleton(Substitute.For<IImpersonationSessionStore>());
+                    services.AddSingleton(Substitute.For<ICheckYourPupilDataRepository>());
+                    services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+                    services.AddScoped<ImpersonationSessionService>();
                 });
                 web.Configure(_ => { });
             })

@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.ContentStaging;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.UnitTests.ContentStaging;
 
@@ -316,6 +317,44 @@ public class TestFixtureSeedBundleTests
         _ = type;
 
         Assert.False(TestPageFor(label).AppearInSearch);
+    }
+
+    // ---- the Email sign-up test page and the mailing lists it joins ------------------------
+
+    private static List<WidgetNode> SubscribeWidgets() =>
+        ContentTreeWalker.AllWidgets(TreeOf(TestPageFor("Email sign-up")))
+            .Where(w => w.Type == "subscribe").ToList();
+
+    // The widget has two modes, and a page that shows only one leaves the other with nothing to
+    // test against.
+    [Fact]
+    public void TheEmailSignUpTestPage_ShowsBothModes()
+    {
+        var modes = SubscribeWidgets().Select(w => w.GetString("mode")).ToHashSet();
+
+        Assert.Contains("page", modes);
+        Assert.Contains("list", modes);
+    }
+
+    // A list-mode widget naming a list that does not exist renders nothing, so a key here that
+    // the development data does not create would leave an empty section and look like a fault.
+    [Fact]
+    public void EveryListTheTestPageJoins_IsOneTheDevelopmentDataCreates()
+    {
+        var shipped = DevelopmentTestingMailingLists.All.Select(l => l.Key).ToHashSet();
+        var used = SubscribeWidgets().Where(w => w.GetString("mode") == "list")
+            .Select(w => w.GetString("listKey")).ToList();
+
+        Assert.NotEmpty(used);
+        Assert.All(used, k => Assert.Contains(k!, shipped));
+    }
+
+    [Fact]
+    public void TheEmailSignUpTestPage_JoinsEveryListTheDevelopmentDataCreates()
+    {
+        var used = SubscribeWidgets().Select(w => w.GetString("listKey")).ToHashSet();
+
+        Assert.All(DevelopmentTestingMailingLists.All, l => Assert.Contains(l.Key, used));
     }
 
     // ---- a test page for the regions -------------------------------------------------------

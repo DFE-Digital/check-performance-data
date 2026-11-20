@@ -1,0 +1,269 @@
+using System.Reflection;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Routing;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Routing;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class PageFollowerAdminControllerTests
+{
+    private static readonly Guid PageId = Guid.Parse("33333333-3333-3333-3333-333333333333");
+    private static readonly Guid FollowerA = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    private static readonly Guid FollowerB = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+
+    private readonly IPageFollowerAdminService _service = Substitute.For<IPageFollowerAdminService>();
+    private readonly ISettingService _settings = Substitute.For<ISettingService>();
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly TempDataDictionary _tempData =
+        new(new DefaultHttpContext(), Substitute.For<ITempDataProvider>());
+
+    private PageFollowerAdminController Build(int pageSize = 20)
+    {
+        _currentUser.UserId.Returns("admin-sub");
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(pageSize);
+        _service.ListPagesAsync(Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new AdminPagedResult<PageFollowerPageRow>([], 0));
+        _service.GetFollowersAsync(PageId, Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new AdminPagedResult<PageFollowerRow>([], 0));
+        _service.GetPageAsync(PageId, Arg.Any<CancellationToken>())
+            .Returns(new PageFollowerPageInfo(PageId, "Attainment 8", "/attainment-8", false, 2));
+
+        var httpContext = new DefaultHttpContext();
+        return new PageFollowerAdminController(_service, _settings, _currentUser)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext },
+            TempData = _tempData,
+            Url = new UrlHelper(new ActionContext(httpContext, new RouteData(), new ActionDescriptor()))
+        };
+    }
+
+    private static MethodInfo[] Actions() => typeof(PageFollowerAdminController)
+        .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+
+    // -- Gates ---------------------------------------------------------------
+
+    [Fact]
+    public void ClassGate_IsPageFollowers()
+    {
+        var gate = typeof(PageFollowerAdminController).GetCustomAttribute<RequireAdminSectionAttribute>();
+        Assert.NotNull(gate);
+        Assert.Equal(AdminNavKeys.PageFollowers, gate!.SectionKey);
+    }
+
+    [Fact]
+    public void EveryAction_IsAlsoGatedBySubscribers_BecauseTheListsHoldPersonalData()
+    {
+        Assert.Equal(3, Actions().Length);
+
+        // An action with no second gate would show follower addresses to a user who holds only
+        // the Pages section, so every action must carry it.
+        Assert.All(Actions(), m =>
+        {
+            var gate = m.GetCustomAttribute<RequireAdminSectionAttribute>();
+            Assert.NotNull(gate);
+            Assert.Equal(AdminNavKeys.Subscribers, gate!.SectionKey);
+        });
+    }
+
+    [Fact]
+    public void EveryAction_IsNotCached_BecauseTheResponsesHoldAddresses()
+    {
+        Assert.All(Actions(), m =>
+        {
+            var cache = m.GetCustomAttribute<ResponseCacheAttribute>();
+            Assert.NotNull(cache);
+            Assert.True(cache!.NoStore);
+        });
+    }
+
+    [Fact]
+    public void Unsubscribe_ChecksTheAntiForgeryToken()
+    {
+        var method = typeof(PageFollowerAdminController).GetMethod(nameof(PageFollowerAdminController.Unsubscribe))!;
+        Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+
+    // -- Index ---------------------------------------------------------------
+
+    [Fact]
+    public async Task Index_UsesTheCmsPageLengthSetting_AsThePageSize()
+    {
+        var controller = Build(pageSize: 7);
+
+        var result = await controller.Index("attain", 3, CancellationToken.None);
+
+        var model = Assert.IsType<PageFollowerListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(7, model.PageSize);
+        Assert.Equal(3, model.Page);
+        Assert.Equal("attain", model.Filter);
+        await _service.Received(1).ListPagesAsync("attain", 3, 7, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Index_FallsBackToTwentyRows_WhenTheSettingIsNotPositive()
+    {
+        var controller = Build(pageSize: 0);
+
+        var result = await controller.Index(null, 1, CancellationToken.None);
+
+        Assert.Equal(20, Assert.IsType<PageFollowerListViewModel>(Assert.IsType<ViewResult>(result).Model).PageSize);
+    }
+
+    [Fact]
+    public async Task Index_TreatsAPageBelowOne_AsPageOne()
+    {
+        var controller = Build();
+
+        await controller.Index(null, -4, CancellationToken.None);
+
+        await _service.Received(1).ListPagesAsync(null, 1, 20, Arg.Any<CancellationToken>());
+    }
+
+    // -- Detail --------------------------------------------------------------
+
+    [Fact]
+    public async Task Detail_ReturnsNotFound_ForAnUnknownPage()
+    {
+        var controller = Build();
+        _service.GetPageAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((PageFollowerPageInfo?)null);
+
+        var result = await controller.Detail(Guid.NewGuid(), null, 1, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task Detail_BuildsTheSharedPartialModel_WithTheFilterPagingAndReturnUrl()
+    {
+        var controller = Build(pageSize: 5);
+        _service.GetFollowersAsync(PageId, "ann", 2, 5, Arg.Any<CancellationToken>())
+            .Returns(new AdminPagedResult<PageFollowerRow>(
+                [new PageFollowerRow(FollowerA, "ann@example.test", "Ann", DateTime.UtcNow)], 6));
+
+        var result = await controller.Detail(PageId, "ann", 2, CancellationToken.None);
+
+        var model = Assert.IsType<PageFollowerDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("Attainment 8", model.Page.Title);
+        var followers = model.Followers;
+        Assert.Equal(PageId, followers.PageId);
+        Assert.Equal(6, followers.Total);
+        Assert.Equal(2, followers.Page);
+        Assert.Equal(5, followers.PageSize);
+        Assert.Equal("ann", followers.Filter);
+        Assert.Single(followers.Rows);
+        Assert.Equal($"/admin/notifications/pages/{PageId}", followers.BaseUrl);
+        Assert.Equal("", followers.Fragment);
+        Assert.Equal($"/admin/notifications/pages/{PageId}?q=ann&page=2", followers.ReturnUrl);
+    }
+
+    // -- Unsubscribe ---------------------------------------------------------
+
+    [Fact]
+    public async Task Unsubscribe_CallsTheService_WithTheSelectedIdsAndTheSignedInUser_ThenRedirectsBack()
+    {
+        var controller = Build();
+        _service.UnsubscribeAsync(PageId, Arg.Any<IReadOnlyCollection<Guid>>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(2);
+
+        var result = await controller.Unsubscribe(
+            PageId, [FollowerA, FollowerB], "/admin/pages/abc/edit?q=x#subscribers", CancellationToken.None);
+
+        var redirect = Assert.IsType<LocalRedirectResult>(result);
+        Assert.Equal("/admin/pages/abc/edit?q=x#subscribers", redirect.Url);
+        await _service.Received(1).UnsubscribeAsync(
+            PageId,
+            Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Count == 2 && ids.Contains(FollowerA) && ids.Contains(FollowerB)),
+            "admin-sub", Arg.Any<CancellationToken>());
+        Assert.Equal("2 people no longer follow this page", _tempData[PageFollowerAdminController.ResultBannerKey]);
+    }
+
+    [Fact]
+    public async Task Unsubscribe_SaysOnePerson_WhenOneWasRemoved()
+    {
+        var controller = Build();
+        _service.UnsubscribeAsync(PageId, Arg.Any<IReadOnlyCollection<Guid>>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(1);
+
+        await controller.Unsubscribe(PageId, [FollowerA], null, CancellationToken.None);
+
+        Assert.Equal("1 person no longer follows this page", _tempData[PageFollowerAdminController.ResultBannerKey]);
+    }
+
+    [Theory]
+    [InlineData("https://evil.example/steal")]
+    [InlineData("//evil.example/steal")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task Unsubscribe_IgnoresAReturnUrlThatIsNotLocal_AndGoesToThePageDetail(string? returnUrl)
+    {
+        var controller = Build();
+        _service.UnsubscribeAsync(PageId, Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(1);
+
+        var result = await controller.Unsubscribe(PageId, [FollowerA], returnUrl, CancellationToken.None);
+
+        var redirect = Assert.IsType<LocalRedirectResult>(result);
+        Assert.Equal($"/admin/notifications/pages/{PageId}", redirect.Url);
+    }
+
+    [Fact]
+    public async Task Unsubscribe_WithNothingSelected_ChangesNothing_AndSetsAnErrorMessage()
+    {
+        var controller = Build();
+
+        var result = await controller.Unsubscribe(PageId, [], "/admin/notifications/pages/x", CancellationToken.None);
+
+        Assert.IsType<LocalRedirectResult>(result);
+        await _service.DidNotReceiveWithAnyArgs().UnsubscribeAsync(default, default!, default!, default);
+        Assert.Equal("Select at least one person to unsubscribe", _tempData[PageFollowerAdminController.ErrorKey]);
+        Assert.Null(_tempData[PageFollowerAdminController.ResultBannerKey]);
+    }
+
+    [Fact]
+    public async Task Unsubscribe_WithANullSelection_IsTheSameAsNothingSelected()
+    {
+        var controller = Build();
+
+        await controller.Unsubscribe(PageId, null, null, CancellationToken.None);
+
+        await _service.DidNotReceiveWithAnyArgs().UnsubscribeAsync(default, default!, default!, default);
+        Assert.NotNull(_tempData[PageFollowerAdminController.ErrorKey]);
+    }
+
+    [Fact]
+    public async Task Unsubscribe_ReturnsNotFound_ForAnUnknownPage()
+    {
+        var controller = Build();
+        _service.GetPageAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((PageFollowerPageInfo?)null);
+
+        var result = await controller.Unsubscribe(Guid.NewGuid(), [FollowerA], null, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _service.DidNotReceiveWithAnyArgs().UnsubscribeAsync(default, default!, default!, default);
+    }
+
+    [Fact]
+    public async Task Unsubscribe_WhenNobodyWasStillFollowing_SaysSoInsteadOfClaimingSuccess()
+    {
+        var controller = Build();
+        _service.UnsubscribeAsync(PageId, Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(0);
+
+        await controller.Unsubscribe(PageId, [FollowerA], null, CancellationToken.None);
+
+        Assert.Null(_tempData[PageFollowerAdminController.ResultBannerKey]);
+        Assert.Equal("Those people were not following this page any more", _tempData[PageFollowerAdminController.ErrorKey]);
+    }
+}

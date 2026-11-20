@@ -1,0 +1,122 @@
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
+using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DfE.CheckPerformanceData.Web.Controllers;
+
+// Which pages have followers, who they are, and removing a follower. The class key (PageFollowers)
+// gates the screens. Every action also carries the Subscribers key, because the lists show email
+// addresses. The attribute allows one use for each target, so the second key sits on each action.
+[RequireAdminSection(AdminNavKeys.PageFollowers)]
+public sealed class PageFollowerAdminController(
+    IPageFollowerAdminService followers,
+    ISettingService settings,
+    ICurrentUserService currentUser) : Controller
+{
+    public const string ResultBannerKey = "PageFollowerAdminResult";
+    public const string ErrorKey = "PageFollowerAdminError";
+
+    private const int DefaultPageSize = 20;
+    private const int MaxFilterLength = 200;
+
+    [HttpGet("/admin/notifications/pages")]
+    [RequireAdminSection(AdminNavKeys.Subscribers)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Index(
+        [FromQuery(Name = "q")] string? q, [FromQuery] int page = 1, CancellationToken cancellationToken = default)
+    {
+        var filter = CleanFilter(q);
+        var pageNumber = Math.Max(1, page);
+        var pageSize = await ResolvePageSizeAsync();
+
+        var result = await followers.ListPagesAsync(filter, pageNumber, pageSize, cancellationToken);
+
+        return View(new PageFollowerListViewModel
+        {
+            Filter = filter, Rows = result.Items, Total = result.Total, Page = pageNumber, PageSize = pageSize
+        });
+    }
+
+    [HttpGet("/admin/notifications/pages/{id:guid}")]
+    [RequireAdminSection(AdminNavKeys.Subscribers)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Detail(
+        [FromRoute] Guid id, [FromQuery(Name = "q")] string? q, [FromQuery] int page = 1,
+        CancellationToken cancellationToken = default)
+    {
+        var info = await followers.GetPageAsync(id, cancellationToken);
+        if (info is null) return NotFound();
+
+        var filter = CleanFilter(q);
+        var pageNumber = Math.Max(1, page);
+        var pageSize = await ResolvePageSizeAsync();
+        var result = await followers.GetFollowersAsync(id, filter, pageNumber, pageSize, cancellationToken);
+
+        var baseUrl = DetailUrl(id);
+        return View(new PageFollowerDetailViewModel
+        {
+            Page = info,
+            Followers = new PageFollowersPartialModel
+            {
+                PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
+                PageSize = pageSize, Filter = filter, BaseUrl = baseUrl,
+                ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, pageNumber)
+            }
+        });
+    }
+
+    [HttpPost("/admin/notifications/pages/{id:guid}/unsubscribe")]
+    [RequireAdminSection(AdminNavKeys.Subscribers)]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Unsubscribe(
+        [FromRoute] Guid id, [FromForm] Guid[]? subscriberIds, [FromForm] string? returnUrl,
+        CancellationToken cancellationToken = default)
+    {
+        var info = await followers.GetPageAsync(id, cancellationToken);
+        if (info is null) return NotFound();
+
+        // Only a local address is a safe place to send the user back to.
+        var back = !string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl) ? returnUrl : DetailUrl(id);
+
+        var selected = (subscriberIds ?? []).Distinct().ToArray();
+        if (selected.Length == 0)
+        {
+            TempData[ErrorKey] = "Select at least one person to unsubscribe";
+            return LocalRedirect(back);
+        }
+
+        var removed = await followers.UnsubscribeAsync(id, selected, currentUser.UserId, cancellationToken);
+        if (removed > 0)
+        {
+            TempData[ResultBannerKey] = removed == 1
+                ? "1 person no longer follows this page"
+                : $"{removed} people no longer follow this page";
+        }
+        else
+        {
+            TempData[ErrorKey] = "Those people were not following this page any more";
+        }
+
+        return LocalRedirect(back);
+    }
+
+    private static string DetailUrl(Guid id) => $"/admin/notifications/pages/{id}";
+
+    private static string? CleanFilter(string? q)
+    {
+        var trimmed = q?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        return trimmed.Length > MaxFilterLength ? trimmed[..MaxFilterLength] : trimmed;
+    }
+
+    private async Task<int> ResolvePageSizeAsync()
+    {
+        var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
+        return size > 0 ? size : DefaultPageSize;
+    }
+}

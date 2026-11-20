@@ -1,0 +1,56 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+
+namespace DfE.CheckPerformanceData.Web.Models.Notifications;
+
+/// <summary>The Pages list: pages that have followers, with a count for each.</summary>
+public sealed record PageFollowerListViewModel
+{
+    public string? Filter { get; init; }
+    public IReadOnlyList<PageFollowerPageRow> Rows { get; init; } = [];
+    public int Total { get; init; }
+    public int Page { get; init; } = 1;
+    public int PageSize { get; init; } = 20;
+}
+
+/// <summary>A page and its follower list, as shown on the Pages detail screen.</summary>
+public sealed record PageFollowerDetailViewModel
+{
+    public required PageFollowerPageInfo Page { get; init; }
+    public required PageFollowersPartialModel Followers { get; init; }
+}
+
+/// <summary>
+/// Model of the shared follower list (<c>Views/Shared/Notifications/_PageFollowers.cshtml</c>).
+/// <see cref="BaseUrl"/> is the address of the screen that shows the list, with no query string.
+/// <see cref="Fragment"/> is an optional anchor such as <c>#subscribers</c>, added to the filter
+/// and paging links. <see cref="ReturnUrl"/> is the local address the unsubscribe form sends the
+/// user back to.
+/// </summary>
+public sealed record PageFollowersPartialModel
+{
+    public required Guid PageId { get; init; }
+    public IReadOnlyList<PageFollowerRow> Rows { get; init; } = [];
+    public int Total { get; init; }
+    public int Page { get; init; } = 1;
+    public int PageSize { get; init; } = 20;
+    public string? Filter { get; init; }
+    public required string BaseUrl { get; init; }
+    public string Fragment { get; init; } = "";
+    public required string ReturnUrl { get; init; }
+
+    public int TotalPages => PageSize > 0 ? Math.Max(1, (int)Math.Ceiling(Total / (double)PageSize)) : 1;
+
+    public string PageUrl(int page) => $"{BaseUrl}{PageFollowerUrls.Query(Filter, page)}{Fragment}";
+}
+
+public static class PageFollowerUrls
+{
+    /// <summary>The query string for a filter and page number, or an empty string when both are default.</summary>
+    public static string Query(string? filter, int page)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(filter)) parts.Add($"q={Uri.EscapeDataString(filter)}");
+        if (page > 1) parts.Add($"page={page}");
+        return parts.Count == 0 ? "" : "?" + string.Join("&", parts);
+    }
+}

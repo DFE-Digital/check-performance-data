@@ -29,6 +29,7 @@ public class NotificationPermissionKeyTests
         AdminNavKeys.NotificationTestEmail,
         AdminNavKeys.Subscribers,
         AdminNavKeys.SubscriberErase,
+        AdminNavKeys.PageFollowers,
         AdminNavKeys.EmailLog
     ];
 

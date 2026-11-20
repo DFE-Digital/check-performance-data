@@ -155,6 +155,9 @@ public static class AdminNavKeys
     /// can be held separately from the ordinary search-and-view grant.</summary>
     public const string SubscriberErase = "subscriber-erase";
 
+    /// <summary>Class gate on the Pages screens under Notifications. Every action is also gated by Subscribers, because the lists show addresses.</summary>
+    public const string PageFollowers = "page-followers";
+
     /// <summary>Class gate on the email log: every email the service has tried to send by any
     /// route, whether it went or not, with resend and delete. Its own key rather than reuse of
     /// NotificationSends: the log holds full addresses and journey emails to schools, which is

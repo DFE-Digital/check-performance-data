@@ -740,4 +740,33 @@ public sealed class AccessibilityAuditViewTests
 			view.IndexOf("Model.ShowHomeBanners", StringComparison.Ordinal)
 				< view.IndexOf("Model.IsPreview", StringComparison.Ordinal));
 	}
+
+	// ── Page followers screens ────────────────────────────────────────────────────────
+
+	[Theory]
+	[InlineData("Views/PageFollowerAdmin/Index.cshtml")]
+	[InlineData("Views/PageFollowerAdmin/Detail.cshtml")]
+	[InlineData("Views/Shared/Notifications/_PageFollowers.cshtml")]
+	public void PageFollowerViews_UseNoEmptyLinks_AndPaginateWithTheWindowHelper(string relativePath)
+	{
+		var view = ReadView(relativePath.Split('/'));
+
+		Assert.DoesNotContain("href=\"#\"", view);
+		if (view.Contains("<govuk-pagination>", StringComparison.Ordinal))
+		{
+			Assert.Contains("PaginationWindow.Build", view);
+		}
+	}
+
+	[Fact]
+	public void PageFollowersPartial_GivesEveryCheckboxARealLabel_AndKeepsTheTwoFormsApart()
+	{
+		var view = ReadView("Views", "Shared", "Notifications", "_PageFollowers.cshtml");
+
+		Assert.Contains("<label class=\"govuk-label govuk-checkboxes__label\" for=\"follower-@i\"", view);
+		Assert.Contains("govuk-visually-hidden\">Select @row.Email", view);
+		// The filter form closes before the unsubscribe form opens.
+		Assert.True(
+			view.IndexOf("</form>", StringComparison.Ordinal) < view.LastIndexOf("<form method=\"post\"", StringComparison.Ordinal));
+	}
 }

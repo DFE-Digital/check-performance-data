@@ -1,0 +1,29 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model PageFollowerDetailViewModel
+@{
+    ViewData["Title"] = Model.Page.Title;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/pages" class="govuk-back-link">Back to pages</a>
+}
+
+<span class="govuk-caption-l">Page followers</span>
+<h1 class="govuk-heading-l">@Model.Page.Title</h1>
+
+<p class="govuk-body">
+    @if (Model.Page.PageDeleted)
+    {
+        <strong class="govuk-tag govuk-tag--grey">Deleted</strong>
+    }
+    else
+    {
+        <a class="govuk-link" href="/admin/pages/@Model.Page.PageId/edit">Edit this page<span class="govuk-visually-hidden"> (@Model.Page.Title)</span></a>
+    }
+    @if (!string.IsNullOrEmpty(Model.Page.Path))
+    {
+        <span class="govuk-hint govuk-!-margin-bottom-0">@Model.Page.Path</span>
+    }
+</p>
+
+<partial name="~/Views/Shared/Notifications/_PageFollowers.cshtml" model="Model.Followers" />

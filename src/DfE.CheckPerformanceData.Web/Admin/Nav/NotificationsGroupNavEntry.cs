@@ -4,7 +4,7 @@ namespace DfE.CheckPerformanceData.Web.Admin.Nav;
 // CMS administration (10) and System administration (20).
 //
 // Child order slots, kept together here so a reader sees the whole shape in one place:
-// Statistics 10, Email templates 20, Mailing lists 30, Subscribers 35, Email rules 40,
+// Statistics 10, Email templates 20, Mailing lists 30, Subscribers 35, Pages 37, Email rules 40,
 // Send history 50, Email log 55, Email settings 60.
 public sealed record NotificationsGroupNavEntry : IAdminNavEntry
 {

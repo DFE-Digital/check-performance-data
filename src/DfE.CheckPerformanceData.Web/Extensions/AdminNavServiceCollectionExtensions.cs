@@ -71,6 +71,7 @@ public static class AdminNavServiceCollectionExtensions
         services.AddSingleton<IAdminNavEntry, EmailTemplatesNavEntry>();
         services.AddSingleton<IAdminNavEntry, MailingListsNavEntry>();
         services.AddSingleton<IAdminNavEntry, SubscribersNavEntry>();
+        services.AddSingleton<IAdminNavEntry, PageFollowersNavEntry>();
         services.AddSingleton<IAdminNavEntry, NotificationRulesNavEntry>();
         services.AddSingleton<IAdminNavEntry, NotificationStatsNavEntry>();
         services.AddSingleton<IAdminNavEntry, NotificationSendsNavEntry>();

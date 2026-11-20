@@ -84,9 +84,9 @@ public sealed class AdminNavRegistryGroupingTests
 		// The Site assets tile (#429) is new. The Create new window tile went: a new window starts from the button on Manage windows.
 		// That left Manage windows alone in Window administration, so the group went as well.
 		// Plus the Notifications group, its Email templates tile, its Mailing lists tile, its
-		// Subscribers tile, its Email rules tile, its Statistics tile, its Send history tile, its
+		// Subscribers tile, its Pages tile, its Email rules tile, its Statistics tile, its Send history tile, its
 		// Email log tile and its Email settings tile. Plus the View as an establishment tile.
-		Assert.Equal(44, keys.Count);
+		Assert.Equal(45, keys.Count);
 		Assert.Equal(keys.Count, keys.Distinct().Count());
 	}
 

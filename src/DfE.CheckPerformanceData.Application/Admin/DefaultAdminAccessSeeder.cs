@@ -80,6 +80,7 @@ public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repos
         "notification-test-email",
         "subscribers",
         "subscriber-erase",
+        "page-followers",
         // Admin only by default: the log shows full addresses and journey emails to schools.
         "email-log",
     };

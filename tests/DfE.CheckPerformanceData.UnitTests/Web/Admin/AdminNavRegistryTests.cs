@@ -25,11 +25,11 @@ public sealed class AdminNavRegistryTests
 		// Start a new egress tile (AB#294553) and its Egress runs tile (AB#294590) — plus the
 		// Audit log root tile (AB#294592), the Site assets tile (#429) and the Home page banners CMS
 		// tile (#566); plus the Notifications group, its Email templates tile, its Mailing lists
-		// tile, its Subscribers tile, its Email rules tile, its Statistics tile, its Send history
+		// tile, its Subscribers tile, its Pages tile, its Email rules tile, its Statistics tile, its Send history
 		// tile, its Email log tile and its Email settings tile. The Create new window tile went: a new window starts
 		// from the button on Manage windows. That left Manage windows alone in Window
 		// administration, so the group went as well. Plus the View as an establishment tile.
-		Assert.Equal(44, entries.Count);
+		Assert.Equal(45, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -133,7 +133,7 @@ public sealed class AdminNavRegistryTests
 			.ToList();
 
 		Assert.Equal(
-			["Statistics", "Email templates", "Mailing lists", "Subscribers", "Email rules", "Send history", "Email log", "Email settings"],
+			["Statistics", "Email templates", "Mailing lists", "Subscribers", "Pages", "Email rules", "Send history", "Email log", "Email settings"],
 			children);
 	}
 
@@ -281,15 +281,15 @@ public sealed class AdminNavRegistryTests
 			.ToArray();
 		Assert.Equal(new[] { 10, 20 }, messagesOrders);
 
-		// Notifications group has eight children: Statistics (10), Email templates (20),
-		// Mailing lists (30), Subscribers (35), Email rules (40), Send history (50), Email log (55)
+		// Notifications group has nine children: Statistics (10), Email templates (20),
+		// Mailing lists (30), Subscribers (35), Pages (37), Email rules (40), Send history (50), Email log (55)
 		// and Email settings (60).
 		var notificationsOrders = entries
 			.Where(e => e.ParentKey == AdminNavKeys.NotificationsGroup)
 			.Select(e => e.Order)
 			.OrderBy(o => o)
 			.ToArray();
-		Assert.Equal(new[] { 10, 20, 30, 35, 40, 50, 55, 60 }, notificationsOrders);
+		Assert.Equal(new[] { 10, 20, 30, 35, 37, 40, 50, 55, 60 }, notificationsOrders);
 	}
 
 	// --- DeletedPages_Tile_Links_To_Admin_Route ---

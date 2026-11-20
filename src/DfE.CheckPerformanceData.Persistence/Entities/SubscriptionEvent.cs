@@ -23,7 +23,7 @@ public sealed class SubscriptionEvent
     public Guid? PageNodeId { get; set; }
     public Guid? MailingListId { get; set; }
 
-    /// <summary>"user", "merge" or "backfill".</summary>
+    /// <summary>"user", "merge", "erasure", "backfill" or "admin".</summary>
     public string Source { get; set; } = "user";
 
     public DateTime OccurredAtUtc { get; set; }

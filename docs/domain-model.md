@@ -276,6 +276,9 @@ Requests page is removed.
 `SearchAsync(query)` returns up to 10 `CountrySuggestionDto(Code, Name)` records matching the query against `Country.Name` (case-insensitive `ILike`). Used by `CountryController.Suggestions` to serve the `Autocomplete` question type. The underlying `Countries` table is seeded from the FCDO Geographical Names Index and is not checking-window-specific.
 
 
+**`IPageFollowerAdminService`** — who follows which page, for admins (`Persistence/Notifications/PageFollowerAdminService.cs`)
+`ListPagesAsync(filter, page, pageSize)` lists the pages that have at least one follower, ordered by title, with a follower count. The filter is a case-insensitive "contains" on the title. A soft-deleted page is still listed, with `PageDeleted` set, because its followers stay in the database. `GetPageAsync(pageId)` returns the title, path, deleted flag and follower count, or null. `GetFollowersAsync(pageId, filter, page, pageSize)` lists the followers ordered by address. The filter matches the address or the display name. `UnsubscribeAsync(pageId, subscriberIds, actor)` removes those followers, ignores ids that do not follow the page, and returns the number removed. The ledger triggers record each removal as a `Removed` event with source `admin`. The service also writes one audit entry that holds ids and counts, never an address. The follower count is one per `page_subscriptions` row, the same as `ISubscriptionReader.CountPageFollowersAsync`.
+
 ## Other patterns
 
 **Authentication:** Controlled by config. Local dev uses `AddFakeSignInAuthentication()` (hardcoded claims). Production uses `AddDfeSignInAuthentication()` (OpenID Connect against DfE SignIn).

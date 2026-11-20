@@ -21,6 +21,10 @@ public static class SubscriptionEventSources
     /// <summary>A row written by a data migration or backfill rather than a live action.</summary>
     public const string Backfill = "backfill";
 
+    /// <summary>A follower removed by an admin from the Pages screen or the editor's Subscribers tab.
+    /// Counts as a leave: somebody stopped getting the emails.</summary>
+    public const string Admin = "admin";
+
     /// <summary>
     /// The SQL fragment, without a column name, that every statistics query filters a "Removed"
     /// event by. Written as <c>{alias}.{ExcludedFromLeavesSql}</c> or bare <c>{ExcludedFromLeavesSql}</c>

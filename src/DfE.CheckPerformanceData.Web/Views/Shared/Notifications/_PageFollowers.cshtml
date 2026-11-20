@@ -60,6 +60,7 @@ else
     <h2 class="govuk-heading-m">@(Model.Total == 1 ? "1 follower" : $"{Model.Total} followers")</h2>
 
     <form method="post" action="/admin/notifications/pages/@Model.PageId/unsubscribe">
+        @Html.AntiForgeryToken()
         <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
         <div class="app-table-scroll" role="region" tabindex="0" aria-label="@label">
             <table class="govuk-table">

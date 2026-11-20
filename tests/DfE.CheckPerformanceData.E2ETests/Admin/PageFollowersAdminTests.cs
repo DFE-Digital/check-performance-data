@@ -102,7 +102,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
             await LogInAsAdminInBrowserAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}{editPath}");
 
-            var tab = Page.GetByRole(AriaRole.Link, new() { Name = "Subscribers (2)", Exact = true });
+            var tab = Page.GetByRole(AriaRole.Tab, new() { Name = "Subscribers (2)", Exact = true });
             await Expect(tab).ToBeVisibleAsync();
             await tab.ClickAsync();
             await Expect(Page.Locator("#subscribers table.govuk-table tbody tr")).ToHaveCountAsync(2);
@@ -125,7 +125,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
             await Expect(Page.Locator("#subscribers .govuk-notification-banner--success"))
                 .ToContainTextAsync("1 person no longer follows this page");
             await Expect(Page.Locator("#subscribers")).Not.ToContainTextAsync(first.Email);
-            await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Subscribers (1)", Exact = true })).ToBeVisibleAsync();
+            await Expect(Page.GetByRole(AriaRole.Tab, new() { Name = "Subscribers (1)", Exact = true })).ToBeVisibleAsync();
 
             // Clearing the filter shows the one person left.
             await Page.GotoAsync($"{_fixture.BaseUrl}{editPath}#subscribers");
@@ -148,7 +148,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
             await LogInAsAdminInBrowserAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{seeded.PageId}/edit");
 
-            await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Subscribers", Exact = true })).ToBeVisibleAsync();
+            await Expect(Page.GetByRole(AriaRole.Tab, new() { Name = "Subscribers", Exact = true })).ToBeVisibleAsync();
         }
         finally
         {

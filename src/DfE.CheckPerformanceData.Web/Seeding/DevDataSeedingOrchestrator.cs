@@ -38,6 +38,9 @@ public sealed class DevDataSeedingOrchestrator(
         // back as shipped like the test pages themselves.
         await InOwnScopeAsync((db, _) => SeedDevelopmentTestingMailingLists.ExecuteSeedAsync(db));
 
+        // Twenty-five made-up signed-in subscribers who follow the Email sign-up test page.
+        await InOwnScopeAsync((db, _) => SeedDevelopmentTestingPageFollowers.ExecuteSeedAsync(db));
+
         // The KS4 June fixture window's pupils, ingested from generated CSVs so it has schemas and a
         // release, the KS4 Autumn window's pupils, results and summary, and the 16-19 windows, one for each step of the results enquiry year. Each
         // 16-19 seed does the step before it, then its own: Oct imports and validates the October

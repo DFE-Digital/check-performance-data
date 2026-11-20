@@ -9,3 +9,16 @@ What the dev seeders create, and in what order. Dev seeders are data: they have 
 Then, separately in Web startup (dev only):
 3. `SeedPupilData.ExecuteSeedAsync` (`Web/Seeding/`) — writes per-school pupil JSON (`data/{laestab}_pupils.json` in each `{windowId}` container) via `IPupilDataBlobClient`, 120 included + 120 non-included pupils per school × window (`PupilsPerGroup`). That count is deliberately well past the list's page size of 10 so pagination — including the ellipsis window — is exercised locally; don't shrink it back to a page or two. Generated names pair firstname `n % 20` with surname `(n / 20) % 20` so all 400 combinations are distinct, and the non-included group is generated from an index shifted by `NonIncludedIndexOffset` so the two groups never collide on name, UPN, Cypmd id or match ref. Included index 0 is Alice Smith / `A86040700001B`, which E2E tests and `SeedChangeRequests` depend on. Kingsmead also carries a deliberate same-name and date-of-birth pair, Casey Carter born 15/03/2010, CYPMD `800001` (included) and `800002` (not included), in the KS4 June and KS4 Autumn windows (`SeedPupilData.Ks4PairWindowIds`); the Add duplicate check and the merge E2E tests depend on it (#747 added KS4 Autumn). The checking-window GUIDs come from `DevDataSeeder`'s public constants.
 
+
+## Email sign-up test page data
+
+Two dev seeders feed the Email sign-up test page under `/development-testing/widgets`. Both run from the dev seeding orchestrator, after the shipped content import, and both are safe to run again.
+
+- `SeedDevelopmentTestingMailingLists` creates the mailing lists the page joins, and puts them back as shipped.
+- `SeedDevelopmentTestingPageFollowers` makes 25 made-up signed-in subscribers follow that page. Their user ids are `dev-follower-01` to `dev-follower-25`. Their addresses are `dev-follower-NN@example.test`, a reserved domain, so no email leaves the service. A follower that a tester removes comes back at the next start. The seeder does nothing when the page is missing.
+
+The page itself tells the tester what to try with these followers: the editor's Subscribers tab, Notifications > Pages and Notifications > Subscribers.
+
+## Dev impersonation identities
+
+Each dev sign-in role (editor, user, admin, independent) is its own subscriber, with its own stable user id and address such as `dev-impersonation-admin@education.gov.uk`. Following a page as admin and as editor therefore counts as two followers. An address set on the Email settings page replaces the address of whichever role is signed in.

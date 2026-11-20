@@ -357,6 +357,21 @@ public class TestFixtureSeedBundleTests
         Assert.All(DevelopmentTestingMailingLists.All, l => Assert.Contains(l.Key, used));
     }
 
+    // The follower seeder finds the page by id, so a re-keyed page would leave it following nothing.
+    // The page also tells the tester where to look at those followers.
+    [Fact]
+    public void TheEmailSignUpTestPage_IsTheOneTheFollowerSeederTargets_AndPointsToTheAdminScreens()
+    {
+        var page = TestPageFor("Email sign-up");
+        var text = string.Join(" ", ContentTreeWalker.AllWidgets(TreeOf(page))
+            .Where(w => w.Type == "richtext").Select(w => w.GetString("html")));
+
+        Assert.Equal(DfE.CheckPerformanceData.Persistence.Seeding.SeedDevelopmentTestingPageFollowers.EmailSignUpTestPageId, page.Id);
+        Assert.Contains($"/admin/pages/{page.Id}/edit", text);
+        Assert.Contains("/admin/notifications/pages", text);
+        Assert.Contains("/admin/notifications/subscribers", text);
+    }
+
     // ---- a test page for the regions -------------------------------------------------------
 
     private static PageNodeBundleItem RegionsPage() =>

@@ -41,4 +41,15 @@ public interface IPageFollowerAdminService
     Task<int> UnsubscribeAsync(
         Guid pageId, IReadOnlyCollection<Guid> subscriberIds, string actor,
         CancellationToken cancellationToken = default);
+
+    /// <summary>The name of the page's follower list: the name an admin gave it, or the default
+    /// "Changes to &lt;title&gt;". The default gets the page path when another list already has
+    /// that name. Null when no such page exists.</summary>
+    Task<PageListName?> GetPageListNameAsync(Guid pageId, CancellationToken cancellationToken = default);
+
+    /// <summary>Gives the page's follower list a name. A blank name goes back to the default. A name
+    /// that another list has, or will have by default, is refused. Writes one audit entry with the
+    /// old and new name.</summary>
+    Task<PageListNameResult> SetPageListNameAsync(
+        Guid pageId, string? name, string actor, CancellationToken cancellationToken = default);
 }

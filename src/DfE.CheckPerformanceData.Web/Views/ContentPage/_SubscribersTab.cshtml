@@ -11,6 +11,10 @@
     }
     else
     {
+        if (Model.ListName is not null)
+        {
+            <p class="govuk-body"><strong>List name:</strong> @Model.ListName.Name</p>
+        }
         <p class="govuk-body">@(Model.Count == 1 ? "1 person follows this page." : $"{Model.Count} people follow this page.")</p>
         <p class="govuk-body">You need the Subscribers permission to see who follows this page.</p>
     }

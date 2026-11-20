@@ -2,6 +2,7 @@
 @using DfE.CheckPerformanceData.Application.ContentPages
 @using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Web.Models.Guidance
+@using DfE.CheckPerformanceData.Web.Models.Notifications
 @model EditWidgetModel
 @inject ISubscriptionReader SubscriptionReader
 @{
@@ -105,6 +106,27 @@
                                     var stale = await SubscriptionReader.GetListByKeyAsync(currentListKey);
                                     staleLabel = $"{currentListKey} ({(stale is null ? "no longer exists" : "closed")})";
                                 }
+                                // The page editor reads the page's list name once and passes it in ViewData.
+                                var pageListName = ViewData[PageFollowersTabModel.ListNameViewDataKey] as PageListName;
+                                var pageListText = pageListName?.Name ?? "Followers of this page";
+                                const string noListText = "Choose a mailing list";
+                                var selectedListText = openLists
+                                    .FirstOrDefault(l => string.Equals(l.Key, currentListKey, StringComparison.OrdinalIgnoreCase))?.Name
+                                    ?? staleLabel ?? noListText;
+                                @* The script keeps this line in step with the two selects below. *@
+                                <p class="govuk-body cpb-subscribe__list-name" data-cpb-subscribe-listname
+                                   data-page-list-name="@pageListText" data-no-list-name="@noListText">
+                                    <strong>List name:</strong>
+                                    <span data-cpb-subscribe-listname-value>@(subMode == "list" ? selectedListText : pageListText)</span>
+                                </p>
+                                @if (pageListName is not null)
+                                {
+                                    <div data-cpb-subscribe-pagelink @(subMode == "list" ? Html.Raw("hidden") : null)>
+                                        <p class="govuk-body-s">
+                                            <a class="govuk-link" href="#subscribers">Change the list name on the Subscribers tab</a>
+                                        </p>
+                                    </div>
+                                }
                                 <div class="govuk-form-group">
                                     <label class="govuk-label" for="sub-mode-@Model.Path">Sign people up to</label>
                                     <select class="govuk-select cpb-subscribe__mode" id="sub-mode-@Model.Path"
@@ -133,15 +155,15 @@
                                             Notifications, Mailing lists.
                                         </p>
                                     }
-                                    <select class="govuk-select" id="sub-list-@Model.Path" name="props[listKey]">
-                                        <option value="">Choose a mailing list</option>
+                                    <select class="govuk-select" id="sub-list-@Model.Path" name="props[listKey]" data-cpb-subscribe-listselect>
+                                        <option value="">@noListText</option>
                                         @foreach (var list in openLists)
                                         {
-                                            <option value="@list.Key" selected="@(string.Equals(list.Key, currentListKey, StringComparison.OrdinalIgnoreCase) ? "selected" : null)">@list.Name</option>
+                                            <option data-list-name="@list.Name" value="@list.Key" selected="@(string.Equals(list.Key, currentListKey, StringComparison.OrdinalIgnoreCase) ? "selected" : null)">@list.Name</option>
                                         }
                                         @if (staleLabel is not null)
                                         {
-                                            <option value="@currentListKey" selected="selected">@staleLabel</option>
+                                            <option data-list-name="@staleLabel" value="@currentListKey" selected="selected">@staleLabel</option>
                                         }
                                     </select>
                                 </div>

@@ -178,4 +178,51 @@ public sealed class PageFollowerAdminViewRenderTests
         Assert.Matches(new Regex("<input[^>]*id=\"page-followers-filter\"[^>]*name=\"q\""), html);
         Assert.Contains("?q=ann&amp;page=3", html);
     }
+
+    [Fact]
+    public async Task Partial_ShowsTheDefaultListName_AndAFormToChangeIt_EvenWithNoFollowers()
+    {
+        var html = await RenderPartialAsync(Followers(total: 0) with
+        {
+            ListName = new PageListName("Changes to Attainment 8", false), CanRenameList = true
+        });
+
+        Assert.Contains("<strong>List name:</strong> Changes to Attainment 8", html);
+        Assert.Contains("(default)", html);
+        Assert.Contains($"action=\"/admin/notifications/pages/{PageId}/list-name\"", html);
+        Assert.Contains("<label class=\"govuk-label\" for=\"page-list-name\">Change list name</label>", html);
+        Assert.Matches(new Regex("<input[^>]*id=\"page-list-name\"[^>]*name=\"listName\"[^>]*value=\"\""), html);
+        Assert.Contains("name=\"__RequestVerificationToken\"", html);
+    }
+
+    [Fact]
+    public async Task Partial_PutsACustomNameInTheField_AndNeverNestsTheListNameForm()
+    {
+        var html = await RenderPartialAsync(Followers(total: 60) with
+        {
+            ListName = new PageListName("KS4 followers", true), CanRenameList = true
+        });
+
+        Assert.DoesNotContain("(default)", html);
+        Assert.Matches(new Regex("<input[^>]*id=\"page-list-name\"[^>]*value=\"KS4 followers\""), html);
+        var depth = 0;
+        foreach (Match tag in Regex.Matches(html, "</?form\\b"))
+        {
+            depth += tag.Value == "<form" ? 1 : -1;
+            Assert.InRange(depth, 0, 1);
+        }
+        Assert.Equal(0, depth);
+    }
+
+    [Fact]
+    public async Task Partial_ForADeletedPage_ShowsTheNameWithoutAForm()
+    {
+        var html = await RenderPartialAsync(Followers() with
+        {
+            ListName = new PageListName("Changes to Old page", false), CanRenameList = false
+        });
+
+        Assert.Contains("List name:", html);
+        Assert.DoesNotContain("/list-name", html);
+    }
 }

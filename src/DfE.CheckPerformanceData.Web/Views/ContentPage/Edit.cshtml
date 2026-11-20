@@ -482,25 +482,7 @@
     })();
 </script>
 
-@* Live toggling for the Subscribe widget editor: the mailing-list key only applies in list mode.
-   Hidden rather than removed, so switching back restores what the editor already typed. *@
-<script>
-    (function () {
-        'use strict';
-        document.querySelectorAll('[data-cpb-subscribe-mode]').forEach(function (select) {
-            var wrapper = select.closest('.govuk-details__text');
-            if (!wrapper) return;
-            var listPanel = wrapper.querySelector('[data-cpb-subscribe-list]');
-            if (!listPanel) return;
-
-            function refresh() {
-                listPanel.hidden = select.value !== 'list';
-            }
-            select.addEventListener('change', refresh);
-            refresh();
-        });
-    })();
-</script>
+<script src="~/js/cms-subscribe-widget-editor.js" asp-append-version="true"></script>
 
 @* Live toggling for the Search widget editor: the scope path only applies to a section of the
    site, and the no-results copy only to instant search. *@

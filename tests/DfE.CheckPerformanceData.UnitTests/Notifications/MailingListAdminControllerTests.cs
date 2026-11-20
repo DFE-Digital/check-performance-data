@@ -323,6 +323,37 @@ public sealed class MailingListAdminControllerTests
         await _lists.Received(1).CreateAsync("ks4-updates", "KS4 updates", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Create_NameAnotherListHas_RedisplaysWithANameError_AndNothingIsCreated()
+    {
+        _lists.IsNameTakenAsync("KS4 updates", null, Arg.Any<CancellationToken>()).Returns(true);
+        var controller = Build();
+
+        var result = await controller.Create(
+            new MailingListFormViewModel { Key = "ks4", Name = " KS4 updates " }, CancellationToken.None);
+
+        Assert.IsType<ViewResult>(result);
+        var error = Assert.Single(controller.ModelState[nameof(MailingListFormViewModel.Name)]!.Errors);
+        Assert.Equal(MailingListAdminController.NameTakenMessage("KS4 updates"), error.ErrorMessage);
+        await _lists.DidNotReceiveWithAnyArgs().CreateAsync(default!, default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task Create_RefusedBecauseTheNameWasTakenMeanwhile_ShowsTheNameError()
+    {
+        _lists.IsNameTakenAsync("KS4", null, Arg.Any<CancellationToken>()).Returns(false, true);
+        _lists.CreateAsync("ks4", "KS4", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>())
+            .Returns((Guid?)null);
+        var controller = Build();
+
+        var result = await controller.Create(
+            new MailingListFormViewModel { Key = "ks4", Name = "KS4" }, CancellationToken.None);
+
+        Assert.IsType<ViewResult>(result);
+        Assert.Single(controller.ModelState[nameof(MailingListFormViewModel.Name)]!.Errors);
+        Assert.False(controller.ModelState.ContainsKey(nameof(MailingListFormViewModel.Key)));
+    }
+
     // ── Edit / update ───────────────────────────────────────────────────────
 
     [Fact]
@@ -846,5 +877,52 @@ public sealed class MailingListAdminControllerTests
         await result.ExecuteResultAsync(new ActionContext(httpContext, new RouteData(), new ActionDescriptor()));
 
         Assert.True(httpContext.Response.Body.CanWrite);
+    }
+
+    // ── List names are unique ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task Update_NewNameAnotherListHas_RedisplaysWithANameError_AndNothingIsSaved()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.IsNameTakenAsync("Changes to Home", ListId, Arg.Any<CancellationToken>()).Returns(true);
+        var controller = Build();
+
+        var result = await controller.Update(
+            "ks4", new MailingListFormViewModel { Name = "Changes to Home" }, CancellationToken.None);
+
+        Assert.IsType<ViewResult>(result);
+        var error = Assert.Single(controller.ModelState[nameof(MailingListFormViewModel.Name)]!.Errors);
+        Assert.Equal(MailingListAdminController.NameTakenMessage("Changes to Home"), error.ErrorMessage);
+        await _lists.DidNotReceiveWithAnyArgs().UpdateAsync(default, default!, default, default, default, default);
+    }
+
+    [Fact]
+    public async Task Update_UnchangedName_IsSavedWithoutAskingWhetherItIsTaken()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary(name: "KS4 updates"));
+        _lists.IsNameTakenAsync(Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>()).Returns(true);
+        var controller = Build();
+
+        var result = await controller.Update(
+            "ks4", new MailingListFormViewModel { Name = "ks4 UPDATES " }, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        await _lists.DidNotReceiveWithAnyArgs().IsNameTakenAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task Update_RefusedByTheServiceBecauseTheNameWasTaken_ShowsTheNameError()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.UpdateAsync(ListId, "Other", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>())
+            .Returns(MailingListUpdateResult.NameTaken);
+        var controller = Build();
+
+        var result = await controller.Update(
+            "ks4", new MailingListFormViewModel { Name = "Other" }, CancellationToken.None);
+
+        Assert.IsType<ViewResult>(result);
+        Assert.Single(controller.ModelState[nameof(MailingListFormViewModel.Name)]!.Errors);
     }
 }

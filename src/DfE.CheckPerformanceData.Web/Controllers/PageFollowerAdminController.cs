@@ -20,6 +20,18 @@ public sealed class PageFollowerAdminController(
     public const string ResultBannerKey = "PageFollowerAdminResult";
     public const string ErrorKey = "PageFollowerAdminError";
 
+    // The id of the field the error summary links to, when it is not the follower list.
+    public const string ErrorFieldKey = "PageFollowerAdminErrorField";
+
+    // What the user typed into the list name field, put back after an error.
+    public const string ListNameAttemptKey = "PageFollowerAdminListNameAttempt";
+
+    public const string ListNameFieldId = "page-list-name";
+    public const string ListNameTooLongMessage = "List name must be 200 characters or fewer";
+
+    public static string ListNameTakenMessage(string name) =>
+        $"Another list is already called '{name}'. Enter a different name.";
+
     private const int DefaultPageSize = 20;
     private const int MaxFilterLength = 200;
 
@@ -55,6 +67,7 @@ public sealed class PageFollowerAdminController(
         var pageNumber = Math.Max(1, page);
         var pageSize = await ResolvePageSizeAsync();
         var result = await followers.GetFollowersAsync(id, filter, pageNumber, pageSize, cancellationToken);
+        var listName = await followers.GetPageListNameAsync(id, cancellationToken);
 
         var baseUrl = DetailUrl(id);
         return View(new PageFollowerDetailViewModel
@@ -64,7 +77,8 @@ public sealed class PageFollowerAdminController(
             {
                 PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
                 PageSize = pageSize, Filter = filter, BaseUrl = baseUrl,
-                ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, pageNumber)
+                ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, pageNumber),
+                ListName = listName, CanRenameList = !info.PageDeleted
             }
         });
     }
@@ -80,8 +94,7 @@ public sealed class PageFollowerAdminController(
         var info = await followers.GetPageAsync(id, cancellationToken);
         if (info is null) return NotFound();
 
-        // Only a local address is a safe place to send the user back to.
-        var back = !string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl) ? returnUrl : DetailUrl(id);
+        var back = LocalReturnUrl(returnUrl, id);
 
         var selected = (subscriberIds ?? []).Distinct().ToArray();
         if (selected.Length == 0)
@@ -104,6 +117,43 @@ public sealed class PageFollowerAdminController(
 
         return LocalRedirect(back);
     }
+
+    [HttpPost("/admin/notifications/pages/{id:guid}/list-name")]
+    [RequireAdminSection(AdminNavKeys.Subscribers)]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ListName(
+        [FromRoute] Guid id, [FromForm] string? listName, [FromForm] string? returnUrl,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await followers.SetPageListNameAsync(id, listName, currentUser.UserId, cancellationToken);
+        if (result == PageListNameResult.PageNotFound) return NotFound();
+
+        var wanted = listName?.Trim() ?? "";
+        switch (result)
+        {
+            case PageListNameResult.Saved:
+                TempData[ResultBannerKey] = $"List name changed to '{wanted}'";
+                break;
+            case PageListNameResult.Cleared:
+                TempData[ResultBannerKey] = "The list uses its default name again";
+                break;
+            default:
+                TempData[ErrorKey] = result == PageListNameResult.TooLong
+                    ? ListNameTooLongMessage
+                    : ListNameTakenMessage(wanted);
+                TempData[ErrorFieldKey] = ListNameFieldId;
+                // Keep the cookie small: the field allows 200 characters, so more is never useful.
+                TempData[ListNameAttemptKey] = wanted.Length > 250 ? wanted[..250] : wanted;
+                break;
+        }
+
+        return LocalRedirect(LocalReturnUrl(returnUrl, id));
+    }
+
+    // Only a local address is a safe place to send the user back to.
+    private string LocalReturnUrl(string? returnUrl, Guid id) =>
+        !string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl) ? returnUrl : DetailUrl(id);
 
     private static string DetailUrl(Guid id) => $"/admin/notifications/pages/{id}";
 

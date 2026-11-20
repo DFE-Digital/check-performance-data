@@ -372,6 +372,19 @@ public class TestFixtureSeedBundleTests
         Assert.Contains("/admin/notifications/subscribers", text);
     }
 
+    // The tester renames the page's follower list, and tries a name a seeded mailing list has.
+    [Fact]
+    public void TheEmailSignUpTestPage_ExplainsListNames_WithANameThatIsAlreadyTaken()
+    {
+        var page = TestPageFor("Email sign-up");
+        var text = string.Join(" ", ContentTreeWalker.AllWidgets(TreeOf(page))
+            .Where(w => w.Type == "richtext").Select(w => w.GetString("html")));
+
+        Assert.Contains("List name", text);
+        Assert.Contains($"Changes to {page.Title}", text);
+        Assert.Contains(DevelopmentTestingMailingLists.All[0].Name, text);
+    }
+
     // ---- a test page for the regions -------------------------------------------------------
 
     private static PageNodeBundleItem RegionsPage() =>

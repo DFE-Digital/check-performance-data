@@ -131,6 +131,26 @@ it cannot be used again. Code that must still see a deleted list says so with `I
 Two examples are the key check when a list is created, and the erasure of a person's data. The delete
 writes an audit entry with the list name, key and member count, and never an address.
 
+**PageFollowerList** — the name an admin gives to the followers of one page
+(`Persistence/Entities/PageFollowerList.cs`, table `page_follower_lists`). The page id is the key.
+A page with no row uses a default name, "Changes to <page title>". The default is not stored.
+Clearing the name deletes the row, and the page goes back to its default. Like `PageSubscription`,
+the row has no navigation to `PageNode`. When a page row is deleted, its name row goes too.
+
+**List names are unique.** No two lists that people can join share a name, so an editor can see
+which list a sign-up widget feeds. `ListNames` (`Application/Notifications/ListNames.cs`) holds the
+rules. Names are compared trimmed and without case. A name is taken when it equals one of these:
+
+- the name of a mailing list that is not deleted,
+- a name stored for any page's followers,
+- the default name of another live page with no stored name, with or without its path.
+
+When a page's default is taken, the page uses "Changes to <title> (/<path>)" instead. Two live pages
+with one title both get their path. The check runs in the service (`ListNameQueries`), because the
+names are in two tables. A unique index on `name_normalised` also stops two pages storing one name.
+The rule applies when a mailing list is created or renamed. A mailing list saved with its name
+unchanged is always kept, so lists that already share a name stay as they are until renamed.
+
 ## Features
 
 **Landing page** (`LandingController` / `LandingPageService`):
@@ -278,8 +298,11 @@ Requests page is removed.
 
 **`IPageFollowerAdminService`** — who follows which page, for admins (`Persistence/Notifications/PageFollowerAdminService.cs`)
 `ListPagesAsync(filter, page, pageSize)` lists the pages that have at least one follower, ordered by title, with a follower count. The filter is a case-insensitive "contains" on the title. A soft-deleted page is still listed, with `PageDeleted` set, because its followers stay in the database. `GetPageAsync(pageId)` returns the title, path, deleted flag and follower count, or null. `GetFollowersAsync(pageId, filter, page, pageSize)` lists the followers ordered by address. The filter matches the address or the display name. `UnsubscribeAsync(pageId, subscriberIds, actor)` removes those followers, ignores ids that do not follow the page, and returns the number removed. The ledger triggers record each removal as a `Removed` event with source `admin`. The service also writes one audit entry that holds ids and counts, never an address. The follower count is one per `page_subscriptions` row, the same as `ISubscriptionReader.CountPageFollowersAsync`.
+`GetPageListNameAsync(pageId)` returns the name of the page's follower list and whether an admin set it, or null for an unknown page. `SetPageListNameAsync(pageId, name, actor)` stores a name for a live page and returns `Saved`, `Cleared`, `Duplicate`, `TooLong` (over 200 characters) or `PageNotFound`. A blank name clears it. Each change writes one `Page`/`RenameFollowerList` audit entry with the old and the new name.
 
 The page editor has a Subscribers tab. Its label shows the count in brackets when the page has followers. Every editor sees the count. Only a user who holds both the page-followers and subscribers sections sees the list and can unsubscribe. The tab uses the query names `fq` and `fpage`.
+
+The tab and the Notifications, Pages detail screen show "List name:" and the name. A user who can unsubscribe followers can also change the name there. The form posts to `/admin/notifications/pages/{id}/list-name`. Other editors see the name only. The Subscribe widget's editor shows "List name:" too. In page mode it is the page's follower list name, with a link to the Subscribers tab. In list mode it is the chosen mailing list, and `wwwroot/js/cms-subscribe-widget-editor.js` updates it when the editor changes the mode or the list.
 
 ## Other patterns
 

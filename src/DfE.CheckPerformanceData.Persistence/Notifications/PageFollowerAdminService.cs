@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
@@ -122,6 +123,96 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
             return removed;
         }, cancellationToken);
     }
+
+    public async Task<PageListName?> GetPageListNameAsync(
+        Guid pageId, CancellationToken cancellationToken = default)
+    {
+        // A deleted page keeps its name, because the Pages screen still lists its followers.
+        var page = await _dbContext.PageNodes.IgnoreQueryFilters()
+            .Where(p => p.Id == pageId)
+            .Select(p => new { p.Title, p.Path })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (page is null) return null;
+
+        var stored = await _dbContext.PageFollowerLists
+            .Where(l => l.PageNodeId == pageId)
+            .Select(l => l.Name)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (stored is not null) return new PageListName(stored, IsCustom: true);
+
+        // The default is not stored. When another list has it, the page path makes it unique.
+        var plain = ListNames.DefaultFor(page.Title);
+        var taken = await ListNameQueries.IsTakenAsync(_dbContext, plain, null, pageId, cancellationToken);
+        return new PageListName(taken ? ListNames.DefaultWithPathFor(page.Title, page.Path) : plain, IsCustom: false);
+    }
+
+    public async Task<PageListNameResult> SetPageListNameAsync(
+        Guid pageId, string? name, string actor, CancellationToken cancellationToken = default)
+    {
+        // Only a live page can be named. The query filter leaves out deleted pages.
+        if (!await _dbContext.PageNodes.AnyAsync(p => p.Id == pageId, cancellationToken))
+            return PageListNameResult.PageNotFound;
+
+        var wanted = name?.Trim() ?? "";
+        if (wanted.Length > ListNames.MaxLength) return PageListNameResult.TooLong;
+
+        var before = (await GetPageListNameAsync(pageId, cancellationToken))!;
+        var row = await _dbContext.PageFollowerLists.SingleOrDefaultAsync(l => l.PageNodeId == pageId, cancellationToken);
+
+        if (wanted.Length == 0)
+        {
+            if (row is null) return PageListNameResult.Cleared;
+            _dbContext.PageFollowerLists.Remove(row);
+            AddRenameAudit(pageId, before.Name, null, actor);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return PageListNameResult.Cleared;
+        }
+
+        if (row is not null && row.Name == wanted) return PageListNameResult.Saved;
+
+        if (await ListNameQueries.IsTakenAsync(_dbContext, wanted, null, pageId, cancellationToken))
+            return PageListNameResult.Duplicate;
+
+        if (row is null)
+        {
+            row = new PageFollowerList { PageNodeId = pageId };
+            _dbContext.PageFollowerLists.Add(row);
+        }
+        row.Name = wanted;
+        row.NameNormalised = ListNames.Normalise(wanted);
+        row.UpdatedAtUtc = DateTime.UtcNow;
+        row.UpdatedBy = actor;
+        AddRenameAudit(pageId, before.Name, wanted, actor);
+
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
+        {
+            SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
+        })
+        {
+            // Two pages took the same name at the same time. The unique index refuses the second.
+            return PageListNameResult.Duplicate;
+        }
+
+        return PageListNameResult.Saved;
+    }
+
+    // List names are not personal data, so the audit entry holds both. A null new name means the
+    // list went back to its default name.
+    private void AddRenameAudit(Guid pageId, string oldName, string? newName, string actor) =>
+        _dbContext.AuditEntries.Add(new AuditEntry
+        {
+            EntityType = "Page",
+            EntityId = pageId.ToString(),
+            Action = "RenameFollowerList",
+            OldValues = JsonSerializer.Serialize(new { listName = oldName }),
+            NewValues = JsonSerializer.Serialize(new { listName = newName, isDefault = newName is null }),
+            Timestamp = DateTime.UtcNow,
+            UserId = actor
+        });
 
     private static (int Page, int PageSize) Clamp(int page, int pageSize) =>
         (Math.Max(page, 1), Math.Clamp(pageSize, 1, 200));

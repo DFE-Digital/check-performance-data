@@ -3,11 +3,15 @@
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model PageFollowersPartialModel
 @{
-    // Shared by the Pages screen and the page editor's Subscribers tab. The filter form (GET) and
-    // the unsubscribe form (POST) sit side by side, never nested. Both messages come from the
-    // unsubscribe action through TempData.
+    // Shared by the Pages screen and the page editor's Subscribers tab. The list name form (POST),
+    // the filter form (GET) and the unsubscribe form (POST) sit side by side, never nested. The
+    // messages come from the list name and unsubscribe actions through TempData.
     var done = TempData[PageFollowerAdminController.ResultBannerKey] as string;
     var problem = TempData[PageFollowerAdminController.ErrorKey] as string;
+    var problemField = TempData[PageFollowerAdminController.ErrorFieldKey] as string;
+    var attemptedName = TempData[PageFollowerAdminController.ListNameAttemptKey] as string;
+    var nameField = PageFollowerAdminController.ListNameFieldId;
+    var nameProblem = problemField == nameField ? problem : null;
     var filtering = !string.IsNullOrWhiteSpace(Model.Filter);
     var label = filtering ? "Followers matching your filter" : "Followers of this page";
     var totalPages = Model.TotalPages;
@@ -33,11 +37,47 @@
             <h2 class="govuk-error-summary__title">There is a problem</h2>
             <div class="govuk-error-summary__body">
                 <ul class="govuk-list govuk-error-summary__list">
-                    <li><a href="#@(Model.Rows.Count > 0 ? "follower-0" : "page-followers-filter")">@problem</a></li>
+                    <li><a href="#@(problemField ?? (Model.Rows.Count > 0 ? "follower-0" : "page-followers-filter"))">@problem</a></li>
                 </ul>
             </div>
         </div>
     </div>
+}
+
+@if (Model.ListName is not null)
+{
+    <p class="govuk-body">
+        <strong>List name:</strong> @Model.ListName.Name
+        @if (!Model.ListName.IsCustom)
+        {
+            <span class="govuk-hint govuk-!-display-inline">(default)</span>
+        }
+    </p>
+}
+
+@if (Model.CanRenameList)
+{
+    <form method="post" action="/admin/notifications/pages/@Model.PageId/list-name" novalidate>
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+        <div class="govuk-form-group@(nameProblem is null ? "" : " govuk-form-group--error")">
+            <label class="govuk-label" for="@PageFollowerAdminController.ListNameFieldId">Change list name</label>
+            <div class="govuk-hint" id="page-list-name-hint">
+                Leave blank to use the default name. Two lists cannot have the same name.
+            </div>
+            @if (nameProblem is not null)
+            {
+                <p class="govuk-error-message" id="page-list-name-error">
+                    <span class="govuk-visually-hidden">Error:</span> @nameProblem
+                </p>
+            }
+            <input class="govuk-input govuk-!-width-two-thirds@(nameProblem is null ? "" : " govuk-input--error")"
+                   id="@nameField" name="listName" type="text" maxlength="200" autocomplete="off"
+                   aria-describedby="page-list-name-hint@(nameProblem is null ? "" : " page-list-name-error")"
+                   value="@(attemptedName ?? (Model.ListName is { IsCustom: true } ? Model.ListName.Name : ""))" />
+        </div>
+        <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Save list name</button>
+    </form>
 }
 
 <form method="get" action="@Model.BaseUrl@Model.Fragment">

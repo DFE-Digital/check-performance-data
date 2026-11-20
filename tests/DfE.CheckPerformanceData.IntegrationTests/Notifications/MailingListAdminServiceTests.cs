@@ -35,7 +35,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     private async Task<Guid> NewListAsync()
     {
         await using var ctx = fixture.CreateContext();
-        var id = await Sut(ctx).CreateAsync($"list-{Guid.NewGuid():N}"[..28], "KS4 updates", "About KS4", "admin");
+        var id = await Sut(ctx).CreateAsync($"list-{Guid.NewGuid():N}"[..28], $"KS4 updates {Guid.NewGuid():N}", "About KS4", "admin");
         _listIds.Add(id!.Value);
         return id.Value;
     }
@@ -93,7 +93,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     public async Task CreatingAList_NormalisesTheKey()
     {
         await using var ctx = fixture.CreateContext();
-        var id = await Sut(ctx).CreateAsync("KS4 Updates 2026", "KS4 updates", null, "admin");
+        var id = await Sut(ctx).CreateAsync("KS4 Updates 2026", $"KS4 updates {Guid.NewGuid():N}", null, "admin");
         _listIds.Add(id!.Value);
 
         var list = await ctx.MailingLists.SingleAsync(l => l.Id == id);
@@ -668,7 +668,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     {
         var key = $"list-{Guid.NewGuid():N}"[..28];
         await using var ctx = fixture.CreateContext();
-        var id = await Sut(ctx).CreateAsync(key, "KS4 updates", null, "admin", NameCollection.Required);
+        var id = await Sut(ctx).CreateAsync(key, $"KS4 updates {Guid.NewGuid():N}", null, "admin", NameCollection.Required);
         _listIds.Add(id!.Value);
 
         var summary = await Sut(ctx).GetAsync(id.Value);
@@ -688,7 +688,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         }
 
         await using var ctx2 = fixture.CreateContext();
-        await Sut(ctx2).UpdateAsync(listId, "KS4 updates", null, "admin", NameCollection.Optional);
+        await Sut(ctx2).UpdateAsync(listId, $"KS4 updates {Guid.NewGuid():N}", null, "admin", NameCollection.Optional);
 
         var summary = await Sut(ctx2).GetAsync(listId);
         Assert.Equal(NameCollection.Optional, summary!.NameCollection);

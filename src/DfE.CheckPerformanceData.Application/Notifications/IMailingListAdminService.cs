@@ -103,6 +103,14 @@ public sealed record MailingListFilterOptions
     public required IReadOnlyList<string> LocalAuthorities { get; init; }
 }
 
+/// <summary>What happened when an admin saved a mailing list. Saved is the default value.</summary>
+public enum MailingListUpdateResult
+{
+    Saved = 0,
+    NotFound,
+    NameTaken
+}
+
 /// <summary>
 /// Managing the lists and getting the membership out.
 ///
@@ -120,15 +128,21 @@ public interface IMailingListAdminService
     /// matched case-insensitively; null when no list has one.</summary>
     Task<MailingListSummary?> GetByKeyAsync(string key, CancellationToken cancellationToken = default);
 
-    /// <summary>Creates a list. Returns null when the key is already taken.</summary>
+    /// <summary>True when another list has this name, or a page's follower list has it. Mailing
+    /// lists that are deleted do not count. <paramref name="excludeListId"/> is the list being
+    /// renamed.</summary>
+    Task<bool> IsNameTakenAsync(string name, Guid? excludeListId = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Creates a list. Returns null when the key or the name is already taken.</summary>
     Task<Guid?> CreateAsync(
         string key, string name, string? description, string? userId,
         NameCollection nameCollection = NameCollection.None,
         CancellationToken cancellationToken = default);
 
     /// <summary>Renames or re-describes a list, and sets whether it collects names. The key is
-    /// immutable — widgets point at it. Changing the setting never touches names already given.</summary>
-    Task UpdateAsync(
+    /// immutable — widgets point at it. Changing the setting never touches names already given.
+    /// A new name that another list has is refused. An unchanged name is always kept.</summary>
+    Task<MailingListUpdateResult> UpdateAsync(
         Guid id, string name, string? description, string? userId,
         NameCollection nameCollection = NameCollection.None,
         CancellationToken cancellationToken = default);

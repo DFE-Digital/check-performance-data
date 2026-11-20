@@ -16,6 +16,10 @@ cumulative filters, 20 rows a page, and a CSV export of the filtered set.
 - **Deliberate rows** written by hand: `ContentBundle/Import`, `DlqMessage/…` (redrive, purge,
   full-payload view), `SearchSession/SearchSessionDelete`, `SearchAnalyticsSink/…`, rules-config
   actions, and the two egress rows below.
+- **Page follower list names.** `Page/RenameFollowerList` is written when an admin sets or clears
+  the name of a page's follower list. `EntityId` is the page id. `OldValues` holds `listName`.
+  `NewValues` holds `listName` (null when the list goes back to its default) and `isDefault`.
+  `PageFollowerList` rows are not in the generic capture, because this row is the record.
 - **Egress pulls.** The run row itself is not excluded from the generic capture, so every pull is
   also an `EgressRun`/`Insert` row (PascalCase payload with the window id and the starter's name).
   The log shows it as **Data egress · Run started**, naming the person who pulled, with no status;

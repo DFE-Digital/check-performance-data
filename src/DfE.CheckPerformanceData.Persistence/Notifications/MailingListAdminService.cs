@@ -62,6 +62,9 @@ public sealed class MailingListAdminService : IMailingListAdminService
         if (await _dbContext.MailingLists.IgnoreQueryFilters().AnyAsync(l => l.Key == normalised, cancellationToken))
             return null;
 
+        // No two lists share a name, page follower lists included.
+        if (await IsNameTakenAsync(name, null, cancellationToken)) return null;
+
         var id = Guid.NewGuid();
         _dbContext.MailingLists.Add(new MailingList
         {
@@ -93,13 +96,22 @@ public sealed class MailingListAdminService : IMailingListAdminService
         return id;
     }
 
-    public async Task UpdateAsync(
+    public Task<bool> IsNameTakenAsync(
+        string name, Guid? excludeListId = null, CancellationToken cancellationToken = default) =>
+        ListNameQueries.IsTakenAsync(_dbContext, name, excludeListId, null, cancellationToken);
+
+    public async Task<MailingListUpdateResult> UpdateAsync(
         Guid id, string name, string? description, string? userId,
         NameCollection nameCollection = NameCollection.None,
         CancellationToken cancellationToken = default)
     {
         var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
-        if (list is null || string.IsNullOrWhiteSpace(name)) return;
+        if (list is null || string.IsNullOrWhiteSpace(name)) return MailingListUpdateResult.NotFound;
+
+        // An unchanged name is always kept, so a list that already shares a name can still be saved.
+        if (ListNames.Normalise(name) != ListNames.Normalise(list.Name)
+            && await IsNameTakenAsync(name, id, cancellationToken))
+            return MailingListUpdateResult.NameTaken;
 
         // The key is deliberately not editable. Widgets on published pages point at it, and
         // renaming it would silently break every one of them.
@@ -110,6 +122,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
         list.NameCollection = nameCollection;
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+        return MailingListUpdateResult.Saved;
     }
 
     public async Task SetActiveAsync(

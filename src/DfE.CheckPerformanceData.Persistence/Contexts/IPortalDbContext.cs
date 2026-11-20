@@ -46,6 +46,7 @@ public interface IPortalDbContext
     DbSet<SearchMessage> SearchMessages { get; }
     DbSet<Subscriber> Subscribers { get; }
     DbSet<PageSubscription> PageSubscriptions { get; }
+    DbSet<PageFollowerList> PageFollowerLists { get; }
     DbSet<MailingList> MailingLists { get; }
     DbSet<ListSubscription> ListSubscriptions { get; }
     DbSet<SubscriberToken> SubscriberTokens { get; }

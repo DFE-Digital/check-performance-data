@@ -48,6 +48,7 @@ public sealed class PortalDbContext(
     public DbSet<SearchMessage> SearchMessages => Set<SearchMessage>();
     public DbSet<Subscriber> Subscribers => Set<Subscriber>();
     public DbSet<PageSubscription> PageSubscriptions => Set<PageSubscription>();
+    public DbSet<PageFollowerList> PageFollowerLists => Set<PageFollowerList>();
     public DbSet<MailingList> MailingLists => Set<MailingList>();
     public DbSet<ListSubscription> ListSubscriptions => Set<ListSubscription>();
     public DbSet<SubscriberToken> SubscriberTokens => Set<SubscriberToken>();
@@ -100,6 +101,7 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new SearchMessageConfiguration());
         modelBuilder.ApplyConfiguration(new SubscriberConfiguration());
         modelBuilder.ApplyConfiguration(new PageSubscriptionConfiguration());
+        modelBuilder.ApplyConfiguration(new PageFollowerListConfiguration());
         modelBuilder.ApplyConfiguration(new MailingListConfiguration());
         modelBuilder.ApplyConfiguration(new ListSubscriptionConfiguration());
         modelBuilder.ApplyConfiguration(new SubscriberTokenConfiguration());

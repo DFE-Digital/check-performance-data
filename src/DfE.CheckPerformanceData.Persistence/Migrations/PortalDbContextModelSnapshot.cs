@@ -2470,6 +2470,44 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.ToTable("OrganisationLogins");
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageFollowerList", b =>
+                {
+                    b.Property<Guid>("PageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_id");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NameNormalised")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name_normalised");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("PageNodeId");
+
+                    b.HasIndex("NameNormalised")
+                        .IsUnique()
+                        .HasDatabaseName("ux_page_follower_lists_name_normalised");
+
+                    b.ToTable("page_follower_lists", (string)null);
+
+                    b.HasAnnotation("Cpd:ExcludedFromAutoAudit", true);
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageNode", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3238,6 +3276,16 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Navigation("NotificationSend");
 
                     b.Navigation("Subscriber");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageFollowerList", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.PageNode", null)
+                        .WithMany()
+                        .HasForeignKey("PageNodeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_page_follower_lists_page_nodes");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageNode", b =>

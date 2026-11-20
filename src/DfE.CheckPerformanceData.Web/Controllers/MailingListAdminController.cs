@@ -36,6 +36,9 @@ public sealed class MailingListAdminController(
     public const string NameTooLongMessage = "Name must be 200 characters or fewer";
     public const string DescriptionTooLongMessage = "Description must be 1,000 characters or fewer";
 
+    public static string NameTakenMessage(string name) =>
+        $"Another list is already called '{name}'. Enter a different name.";
+
     public static string KeyTakenMessage(string key) =>
         $"A list with the key '{key}' already exists. Keys cannot be reused, even by a closed list.";
 
@@ -75,6 +78,7 @@ public sealed class MailingListAdminController(
         form.IsNew = true;
         ValidateKeyForCreate(form);
         ValidateNameAndDescription(form);
+        if (ModelState.IsValid) await ValidateNameIsFreeAsync(form, null, cancellationToken);
 
         if (!ModelState.IsValid)
         {
@@ -87,7 +91,9 @@ public sealed class MailingListAdminController(
             form.NameCollection, cancellationToken);
         if (id is null)
         {
-            ModelState.AddModelError(nameof(form.Key), KeyTakenMessage(normalisedKey));
+            // The service refuses a taken key or a taken name. Ask again to show the right error.
+            await ValidateNameIsFreeAsync(form, null, cancellationToken);
+            if (ModelState.IsValid) ModelState.AddModelError(nameof(form.Key), KeyTakenMessage(normalisedKey));
             return View("Edit", form);
         }
 
@@ -175,15 +181,27 @@ public sealed class MailingListAdminController(
 
         ValidateNameAndDescription(form);
 
+        // An unchanged name is kept, even when another list already shares it.
+        if (ModelState.IsValid && ListNames.Normalise(form.Name!) != ListNames.Normalise(summary.Name))
+        {
+            await ValidateNameIsFreeAsync(form, summary.Id, cancellationToken);
+        }
+
         if (!ModelState.IsValid)
         {
             form.Key = summary.Key;
             return View("Edit", form);
         }
 
-        await lists.UpdateAsync(
+        var saved = await lists.UpdateAsync(
             summary.Id, form.Name!.Trim(), form.Description, currentUser.UserId,
             form.NameCollection, cancellationToken);
+        if (saved == MailingListUpdateResult.NameTaken)
+        {
+            ModelState.AddModelError(nameof(form.Name), NameTakenMessage(form.Name.Trim()));
+            form.Key = summary.Key;
+            return View("Edit", form);
+        }
         TempData[ResultBannerKey] = "Changes saved.";
         return Redirect($"/admin/notifications/lists/{summary.Key}");
     }
@@ -309,6 +327,17 @@ public sealed class MailingListAdminController(
         if (form.Description is { Length: > 1000 })
         {
             ModelState.AddModelError(nameof(form.Description), DescriptionTooLongMessage);
+        }
+    }
+
+    // No two lists share a name, page follower lists included. The service checks again on save.
+    private async Task ValidateNameIsFreeAsync(
+        MailingListFormViewModel form, Guid? listId, CancellationToken cancellationToken)
+    {
+        var name = form.Name!.Trim();
+        if (await lists.IsNameTakenAsync(name, listId, cancellationToken))
+        {
+            ModelState.AddModelError(nameof(form.Name), NameTakenMessage(name));
         }
     }
 

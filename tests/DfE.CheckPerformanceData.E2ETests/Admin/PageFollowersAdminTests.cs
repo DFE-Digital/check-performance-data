@@ -156,6 +156,89 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
     }
 
+    [Fact]
+    public async Task TheEditorsSubscribersTab_RenamesTheList_AndRefusesANameAnotherListHas()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E list name", 0);
+        var other = await PageFollowerSeedHelper.SeedAsync(conn, "E2E list name other", 0);
+        var editPath = $"/admin/pages/{seeded.PageId}/edit";
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}{editPath}");
+            await Page.GetByRole(AriaRole.Tab, new() { Name = "Subscribers", Exact = true }).ClickAsync();
+
+            var panel = Page.Locator("#subscribers");
+            await Expect(panel).ToContainTextAsync($"List name: Changes to {seeded.Title}");
+            await Expect(panel).ToContainTextAsync("(default)");
+
+            // A new name is saved and shown, and the user is back on the tab.
+            var newName = $"E2E followers {Guid.NewGuid():N}";
+            await Page.GetByLabel("Change list name").FillAsync(newName);
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Save list name" }).ClickAsync();
+
+            await Expect(Page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("#subscribers$"));
+            await Expect(panel.Locator(".govuk-notification-banner--success"))
+                .ToContainTextAsync($"List name changed to '{newName}'");
+            await Expect(panel).ToContainTextAsync($"List name: {newName}");
+            await Expect(panel).Not.ToContainTextAsync("(default)");
+
+            // The default name of another page is taken.
+            var taken = $"Changes to {other.Title}";
+            await Page.GetByLabel("Change list name").FillAsync(taken);
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Save list name" }).ClickAsync();
+
+            await Expect(panel.Locator(".govuk-error-summary"))
+                .ToContainTextAsync($"Another list is already called '{taken}'");
+            await Expect(panel.Locator(".govuk-error-summary a")).ToHaveAttributeAsync("href", "#page-list-name");
+            await Expect(panel.Locator("#page-list-name-error")).ToBeVisibleAsync();
+            await Expect(Page.GetByLabel("Change list name")).ToHaveValueAsync(taken);
+            await Expect(panel).ToContainTextAsync($"List name: {newName}");
+            await AxeChecks.ExpectNoViolationsAsync(Page, "/admin/pages/{id}/edit#subscribers (list name error)");
+
+            // A blank name goes back to the default.
+            await Page.GetByLabel("Change list name").FillAsync("");
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Save list name" }).ClickAsync();
+            await Expect(panel).ToContainTextAsync($"List name: Changes to {seeded.Title}");
+        }
+        finally
+        {
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+            await PageFollowerSeedHelper.CleanupAsync(conn, other);
+        }
+    }
+
+    // The Email sign-up test page from the development data has sign-up buttons in both modes.
+    [Fact]
+    public async Task TheSubscribeWidgetEditor_ShowsTheListName_AndFollowsTheModeSelect()
+    {
+        const string emailSignUpTestPageId = "00000000-cd94-4a01-8f01-0000000e010a";
+        await LogInAsAdminInBrowserAsync();
+        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{emailSignUpTestPageId}/edit");
+
+        var widget = Page.Locator(".cpb-widget").Filter(new() { Has = Page.Locator("[data-cpb-subscribe-mode]") }).First;
+        var nameLine = widget.Locator("[data-cpb-subscribe-listname]");
+        var pageListName = await nameLine.GetAttributeAsync("data-page-list-name");
+        Assert.False(string.IsNullOrWhiteSpace(pageListName));
+
+        await widget.Locator("summary").First.ClickAsync();
+        await Expect(nameLine).ToBeVisibleAsync();
+        await Expect(nameLine).ToHaveTextAsync(new System.Text.RegularExpressions.Regex($@"List name:\s*{System.Text.RegularExpressions.Regex.Escape(pageListName!)}"));
+        await Expect(widget.GetByRole(AriaRole.Link, new() { Name = "Change the list name on the Subscribers tab" })).ToBeVisibleAsync();
+
+        // List mode with no list chosen yet.
+        await widget.Locator("[data-cpb-subscribe-mode]").SelectOptionAsync("list");
+        await widget.Locator("[data-cpb-subscribe-listselect]").SelectOptionAsync("");
+        await Expect(nameLine).ToContainTextAsync("Choose a mailing list");
+        await Expect(widget.GetByRole(AriaRole.Link, new() { Name = "Change the list name on the Subscribers tab" })).ToBeHiddenAsync();
+
+        // Back to page mode.
+        await widget.Locator("[data-cpb-subscribe-mode]").SelectOptionAsync("page");
+        await Expect(nameLine).ToContainTextAsync(pageListName!);
+    }
+
     private async Task LogInAsAdminInBrowserAsync()
     {
         await AuthHelpers.ImpersonateAsAdminAsync(_fixture);

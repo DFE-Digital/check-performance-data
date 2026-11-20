@@ -59,6 +59,6 @@ public sealed class AutoAuditAnnotationTests
             .OrderBy(n => n)
             .ToList();
 
-        Assert.Equal(["EmailLogEntry", "NotifyServiceSettingsRow", "ProtectedKey"], excluded);
+        Assert.Equal(["EmailLogEntry", "NotifyServiceSettingsRow", "PageFollowerList", "ProtectedKey"], excluded);
     }
 }

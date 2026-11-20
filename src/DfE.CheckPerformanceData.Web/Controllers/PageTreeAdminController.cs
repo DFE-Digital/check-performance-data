@@ -776,9 +776,10 @@ public sealed class PageTreeAdminController(
     private async Task<PageFollowersTabModel> BuildSubscribersTabAsync(Guid id, string? fq, int fpage)
     {
         var count = await subscriptions.CountPageFollowersAsync(id);
+        var listName = await pageFollowers.GetPageListNameAsync(id);
         var canSee = await adminAccess.CanAccessAsync(User, AdminNavKeys.PageFollowers)
             && await adminAccess.CanAccessAsync(User, AdminNavKeys.Subscribers);
-        if (!canSee) return new PageFollowersTabModel { PageId = id, Count = count };
+        if (!canSee) return new PageFollowersTabModel { PageId = id, Count = count, ListName = listName };
 
         var filter = fq?.Trim();
         if (string.IsNullOrEmpty(filter)) filter = null;
@@ -796,9 +797,10 @@ public sealed class PageTreeAdminController(
         const string fragment = "#subscribers";
         return new PageFollowersTabModel
         {
-            PageId = id, Count = count, CanSeeFollowers = true,
+            PageId = id, Count = count, CanSeeFollowers = true, ListName = listName,
             Followers = new PageFollowersPartialModel
             {
+                ListName = listName, CanRenameList = true,
                 PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
                 PageSize = pageSize, Filter = filter, BaseUrl = baseUrl, Fragment = fragment,
                 FilterParam = SubscribersFilterParam, PageParam = SubscribersPageParam,
@@ -826,6 +828,10 @@ public sealed class PageTreeAdminController(
 
         // Every widget's editor can offer the site's pages, e.g. to limit a search to some of them.
         ViewData[PageScopePickerModel.ViewDataKey] = PageScopePickerModel.From(await pageNodeService.GetTreeAsync());
+
+        // A subscribe widget's editor shows the name of the list it feeds. Read once for every widget.
+        var subscribersTab = await BuildSubscribersTabAsync(id, fq, fpage);
+        ViewData[PageFollowersTabModel.ListNameViewDataKey] = subscribersTab.ListName;
         return View("~/Views/ContentPage/Edit.cshtml", new ContentPageEditViewModel
         {
             ActionBase        = $"/admin/pages/{id}/content",
@@ -843,7 +849,7 @@ public sealed class PageTreeAdminController(
             IsPublished       = isPublished,
             Versions          = versions,
             WatcherCount      = watchers,
-            Subscribers       = await BuildSubscribersTabAsync(id, fq, fpage)
+            Subscribers       = subscribersTab
         });
     }
 

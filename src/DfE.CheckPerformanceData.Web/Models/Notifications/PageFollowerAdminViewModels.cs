@@ -38,6 +38,12 @@ public sealed record PageFollowersPartialModel
     public string Fragment { get; init; } = "";
     public required string ReturnUrl { get; init; }
 
+    /// <summary>The name of the page's follower list. Null when it could not be read.</summary>
+    public PageListName? ListName { get; init; }
+
+    /// <summary>True when the user may change the list name. False for a deleted page.</summary>
+    public bool CanRenameList { get; init; }
+
     /// <summary>Names of the filter and page query parameters, so a screen that already uses `q` or `page` can pick others.</summary>
     public string FilterParam { get; init; } = PageFollowerUrls.DefaultFilterParam;
     public string PageParam { get; init; } = PageFollowerUrls.DefaultPageParam;
@@ -73,6 +79,12 @@ public sealed record PageFollowersTabModel
     public int Count { get; init; }
     public bool CanSeeFollowers { get; init; }
     public PageFollowersPartialModel? Followers { get; init; }
+
+    /// <summary>The name of the page's follower list, shown to every editor.</summary>
+    public PageListName? ListName { get; init; }
+
+    /// <summary>The key under which the page editor puts <see cref="ListName"/> for the widget editors.</summary>
+    public const string ListNameViewDataKey = "PageFollowerListName";
 
     /// <summary>The tab's label: the count in brackets, but only when someone follows the page.</summary>
     public string Label => Count > 0 ? $"Subscribers ({Count})" : "Subscribers";

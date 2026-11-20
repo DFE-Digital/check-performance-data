@@ -64,7 +64,7 @@ public sealed class PageFollowerAdminControllerTests
     [Fact]
     public void EveryAction_IsAlsoGatedBySubscribers_BecauseTheListsHoldPersonalData()
     {
-        Assert.Equal(3, Actions().Length);
+        Assert.Equal(4, Actions().Length);
 
         // An action with no second gate would show follower addresses to a user who holds only
         // the Pages section, so every action must carry it.
@@ -265,5 +265,112 @@ public sealed class PageFollowerAdminControllerTests
 
         Assert.Null(_tempData[PageFollowerAdminController.ResultBannerKey]);
         Assert.Equal("Those people were not following this page any more", _tempData[PageFollowerAdminController.ErrorKey]);
+    }
+
+    // -- List name -------------------------------------------------------------
+
+    [Fact]
+    public void ListName_ChecksTheAntiForgeryToken()
+    {
+        var method = typeof(PageFollowerAdminController).GetMethod(nameof(PageFollowerAdminController.ListName))!;
+        Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+        Assert.NotNull(method.GetCustomAttribute<HttpPostAttribute>());
+    }
+
+    [Fact]
+    public async Task ListName_SavesTheNameAsTheSignedInUser_AndRedirectsBackWithABanner()
+    {
+        var controller = Build();
+        _service.SetPageListNameAsync(PageId, " KS4 followers ", "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(PageListNameResult.Saved);
+        var back = $"/admin/pages/{PageId}/edit#subscribers";
+
+        var result = await controller.ListName(PageId, " KS4 followers ", back, CancellationToken.None);
+
+        var redirect = Assert.IsType<LocalRedirectResult>(result);
+        Assert.Equal(back, redirect.Url);
+        Assert.Equal("List name changed to 'KS4 followers'", _tempData[PageFollowerAdminController.ResultBannerKey]);
+        Assert.Null(_tempData[PageFollowerAdminController.ErrorKey]);
+    }
+
+    [Fact]
+    public async Task ListName_Cleared_SaysTheDefaultIsBack()
+    {
+        var controller = Build();
+        _service.SetPageListNameAsync(PageId, "", "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(PageListNameResult.Cleared);
+
+        await controller.ListName(PageId, "", null, CancellationToken.None);
+
+        Assert.Equal("The list uses its default name again", _tempData[PageFollowerAdminController.ResultBannerKey]);
+    }
+
+    [Fact]
+    public async Task ListName_Duplicate_SetsAnErrorThatLinksToTheNameField_AndKeepsWhatWasTyped()
+    {
+        var controller = Build();
+        _service.SetPageListNameAsync(PageId, "Newsletter", "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(PageListNameResult.Duplicate);
+
+        await controller.ListName(PageId, "Newsletter", null, CancellationToken.None);
+
+        Assert.Equal(PageFollowerAdminController.ListNameTakenMessage("Newsletter"), _tempData[PageFollowerAdminController.ErrorKey]);
+        Assert.Equal(PageFollowerAdminController.ListNameFieldId, _tempData[PageFollowerAdminController.ErrorFieldKey]);
+        Assert.Equal("Newsletter", _tempData[PageFollowerAdminController.ListNameAttemptKey]);
+        Assert.Null(_tempData[PageFollowerAdminController.ResultBannerKey]);
+    }
+
+    [Fact]
+    public async Task ListName_TooLong_SetsTheLengthError()
+    {
+        var controller = Build();
+        var longName = new string('x', 201);
+        _service.SetPageListNameAsync(PageId, longName, "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(PageListNameResult.TooLong);
+
+        await controller.ListName(PageId, longName, null, CancellationToken.None);
+
+        Assert.Equal(PageFollowerAdminController.ListNameTooLongMessage, _tempData[PageFollowerAdminController.ErrorKey]);
+        Assert.Equal(PageFollowerAdminController.ListNameFieldId, _tempData[PageFollowerAdminController.ErrorFieldKey]);
+    }
+
+    [Fact]
+    public async Task ListName_ReturnsNotFound_ForAMissingOrDeletedPage()
+    {
+        var controller = Build();
+        _service.SetPageListNameAsync(PageId, "x", "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(PageListNameResult.PageNotFound);
+
+        Assert.IsType<NotFoundResult>(await controller.ListName(PageId, "x", null, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("https://evil.example/steal")]
+    [InlineData("//evil.example/steal")]
+    [InlineData(null)]
+    public async Task ListName_IgnoresAReturnUrlThatIsNotLocal_AndGoesToThePageDetail(string? returnUrl)
+    {
+        var controller = Build();
+        _service.SetPageListNameAsync(PageId, "x", "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(PageListNameResult.Saved);
+
+        var result = await controller.ListName(PageId, "x", returnUrl, CancellationToken.None);
+
+        var redirect = Assert.IsType<LocalRedirectResult>(result);
+        Assert.Equal($"/admin/notifications/pages/{PageId}", redirect.Url);
+    }
+
+    [Fact]
+    public async Task Detail_PassesTheListName_AndLetsALivePageBeRenamed()
+    {
+        var controller = Build();
+        _service.GetPageListNameAsync(PageId, Arg.Any<CancellationToken>())
+            .Returns(new PageListName("Changes to Attainment 8", false));
+
+        var view = Assert.IsType<ViewResult>(await controller.Detail(PageId, null, 1, CancellationToken.None));
+
+        var model = Assert.IsType<PageFollowerDetailViewModel>(view.Model);
+        Assert.Equal(new PageListName("Changes to Attainment 8", false), model.Followers.ListName);
+        Assert.True(model.Followers.CanRenameList);
     }
 }

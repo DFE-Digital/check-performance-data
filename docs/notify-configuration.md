@@ -83,12 +83,12 @@ already.
 ### The impersonation email address (development only)
 
 Where development impersonation is available, the Email settings page has a **Development only**
-section with an **Impersonation email address**. Impersonated sessions otherwise use a synthetic
-address, so the emails sent to them never arrive anywhere. Entering your own address there makes
+section with an **Impersonation email address**. Each impersonated role (admin, editor, user, independent) is its own subscriber and otherwise uses its own synthetic
+address, such as `dev-impersonation-admin@education.gov.uk`, so the emails sent to them never arrive anywhere. Entering your own address there makes
 test emails you send to yourself, sign-up confirmations and emails about pages you follow come to
 you instead. The address is held in a cookie, so it applies only to impersonated sessions in that
 browser, and the impersonated subscriber (with their page and list subscriptions) moves to the new
-address. Removing it moves them back to the synthetic address. It never changes anyone signed in
+address. Removing it moves them back to the role's synthetic address. It never changes anyone signed in
 with DfE Sign-in, and the section is not shown on hosts without development impersonation.
 
 ## The email log

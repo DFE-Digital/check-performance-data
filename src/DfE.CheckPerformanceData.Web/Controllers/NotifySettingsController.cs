@@ -60,7 +60,7 @@ public sealed class NotifySettingsController(
             CanSendTestEmail = canSendTestEmail,
             ImpersonationEmailAvailable = impersonationEmailAvailable,
             ImpersonationEmail = impersonationEmailAvailable
-                ? DevImpersonationEmailController.ReadReplacement(Request) ?? DevImpersonationTicketBuilder.SyntheticEmail
+                ? DevImpersonationEmailController.ReadReplacement(Request) ?? DevImpersonationEmailController.DefaultEmailFor(Request)
                 : null,
             BannerHeading = TempData[BannerHeadingKey] as string,
             BannerBody = TempData[BannerBodyKey] as string,

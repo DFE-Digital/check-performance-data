@@ -27,7 +27,8 @@ public sealed class DevImpersonationEmailControllerTests
         string environmentName = "Development",
         bool devToolsEnabled = true,
         string? cookieEmail = null,
-        string authenticationType = DevImpersonationConstants.Scheme)
+        string authenticationType = DevImpersonationConstants.Scheme,
+        string? roleCookie = null)
     {
         var env = Substitute.For<IHostEnvironment>();
         env.EnvironmentName.Returns(environmentName);
@@ -49,10 +50,10 @@ public sealed class DevImpersonationEmailControllerTests
                 new Claim("organisation_name", "Kingsmead School")
             ], authenticationType))
         };
-        if (cookieEmail is not null)
-        {
-            http.Request.Headers.Cookie = $"{DevImpersonationConstants.EmailCookieName}={cookieEmail}";
-        }
+        var cookies = new List<string>();
+        if (roleCookie is not null) cookies.Add($"{DevImpersonationConstants.CookieName}={roleCookie}");
+        if (cookieEmail is not null) cookies.Add($"{DevImpersonationConstants.EmailCookieName}={cookieEmail}");
+        if (cookies.Count > 0) http.Request.Headers.Cookie = string.Join("; ", cookies);
 
         var controller = new DevImpersonationEmailController(
             config, env, _reconciler, NullLogger<DevImpersonationEmailController>.Instance)
@@ -201,6 +202,18 @@ public sealed class DevImpersonationEmailControllerTests
         Assert.Contains("expires=Thu, 01 Jan 1970", cookie, StringComparison.OrdinalIgnoreCase);
         await _reconciler.Received(1).ReconcileAsync(
             Arg.Is<SubscriberIdentity>(i => i.Email == DevImpersonationTicketBuilder.SyntheticEmail),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Remove_MovesTheSubscriberBackToTheAddressOfTheRoleBeingImpersonated()
+    {
+        var sut = Sut(cookieEmail: "jo@example.org", roleCookie: DevImpersonationConstants.AdminValue);
+
+        await sut.Remove(CancellationToken.None);
+
+        await _reconciler.Received(1).ReconcileAsync(
+            Arg.Is<SubscriberIdentity>(i => i.Email == "dev-impersonation-admin@education.gov.uk"),
             Arg.Any<CancellationToken>());
     }
 }

@@ -28,7 +28,7 @@
 <h1 class="govuk-heading-l">@ViewData["Title"]</h1>
 
 <p class="govuk-body">
-    Impersonated sessions use the address @DevImpersonationTicketBuilder.SyntheticEmail, so the
+    Impersonated sessions use the address @Model.DefaultEmail, so the
     emails sent to them never arrive anywhere. Enter your own address to receive them instead:
     test emails you send to yourself, sign-up confirmations and emails about pages you follow.
 </p>
@@ -64,7 +64,7 @@
     <form method="post" action="/admin/notifications/settings/impersonation-email/remove">
         @Html.AntiForgeryToken()
         <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit" data-prevent-double-click="true">
-            Go back to @DevImpersonationTicketBuilder.SyntheticEmail
+            Go back to @Model.DefaultEmail
         </button>
     </form>
 }

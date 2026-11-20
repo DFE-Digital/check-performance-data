@@ -24,6 +24,10 @@ public sealed class DevImpersonationEmailController(
 
     private bool IsAvailable => DevImpersonationAvailability.IsEnabled(configuration, environment);
 
+    /// <summary>The synthetic address of the role this browser is impersonating, which it uses with no replacement set.</summary>
+    public static string DefaultEmailFor(HttpRequest request) =>
+        DevImpersonationTicketBuilder.SyntheticEmailFor(request.Cookies[DevImpersonationConstants.CookieName]);
+
     /// <summary>The replacement address this browser has set, or null when it uses the synthetic one.</summary>
     public static string? ReadReplacement(HttpRequest request) =>
         request.Cookies.TryGetValue(DevImpersonationConstants.EmailCookieName, out var value)
@@ -37,7 +41,7 @@ public sealed class DevImpersonationEmailController(
         if (!IsAvailable) return NotFound();
 
         var replacement = ReadReplacement(Request);
-        return View(new DevImpersonationEmailViewModel { Email = replacement, HasReplacement = replacement is not null });
+        return View(new DevImpersonationEmailViewModel { Email = replacement, HasReplacement = replacement is not null, DefaultEmail = DefaultEmailFor(Request) });
     }
 
     [HttpPost(FormPath)]
@@ -52,6 +56,7 @@ public sealed class DevImpersonationEmailController(
             {
                 Email = email,
                 HasReplacement = ReadReplacement(Request) is not null,
+                DefaultEmail = DefaultEmailFor(Request),
                 ErrorMessage = string.IsNullOrWhiteSpace(email)
                     ? "Enter an email address"
                     : "Enter an email address in the correct format, like name@example.com"
@@ -80,9 +85,10 @@ public sealed class DevImpersonationEmailController(
         if (!IsAvailable) return NotFound();
 
         Response.Cookies.Delete(DevImpersonationConstants.EmailCookieName);
-        await MoveSubscriberAsync(DevImpersonationTicketBuilder.SyntheticEmail, cancellationToken);
+        var defaultEmail = DefaultEmailFor(Request);
+        await MoveSubscriberAsync(defaultEmail, cancellationToken);
 
-        Banner($"Impersonated sessions in this browser now use {DevImpersonationTicketBuilder.SyntheticEmail}");
+        Banner($"Impersonated sessions in this browser now use {defaultEmail}");
         return Redirect(SettingsPath);
     }
 
@@ -90,8 +96,8 @@ public sealed class DevImpersonationEmailController(
     // never signs in, so the move is made here through the same reconciler. Without it, emails for
     // pages already followed would keep going to the old address. Only for the synthetic user: a
     // real DfE Sign-in session keeps its own address. Every impersonated session shares one subject,
-    // so on a shared review app this moves that one subscriber for everyone, which is the dev-only
-    // cost of a single synthetic user.
+    // so on a shared review app this moves that role's one subscriber for everyone using it, which is the dev-only
+    // cost of a synthetic user per role.
     private async Task MoveSubscriberAsync(string email, CancellationToken cancellationToken)
     {
         if (User.Identity?.AuthenticationType != DevImpersonationConstants.Scheme) return;

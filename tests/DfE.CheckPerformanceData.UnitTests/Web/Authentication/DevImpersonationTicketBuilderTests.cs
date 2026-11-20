@@ -121,7 +121,7 @@ public sealed class DevImpersonationTicketBuilderTests
 		var ticket = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.AdminValue);
 
 		Assert.NotNull(ticket);
-		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmail, ticket!.Principal.FindFirst(ClaimTypes.Email)?.Value);
+		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmailFor(DevImpersonationConstants.AdminValue), ticket!.Principal.FindFirst(ClaimTypes.Email)?.Value);
 	}
 
 	[Fact]
@@ -145,12 +145,81 @@ public sealed class DevImpersonationTicketBuilderTests
 		var ticket = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.AdminValue, emailOverride);
 
 		Assert.NotNull(ticket);
-		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmail, ticket!.Principal.FindFirst(ClaimTypes.Email)?.Value);
+		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmailFor(DevImpersonationConstants.AdminValue), ticket!.Principal.FindFirst(ClaimTypes.Email)?.Value);
 	}
 
 	[Fact]
 	public void TryBuild_WithAnEmailOverride_StillRejectsAnUnknownImpersonationValue()
 	{
 		Assert.Null(DevImpersonationTicketBuilder.TryBuild("EDITOR", "jo@example.org"));
+	}
+
+	// --- each role is its own person, so the notification service counts them separately ---
+
+	private static readonly string[] AllRoles =
+	[
+		DevImpersonationConstants.EditorValue,
+		DevImpersonationConstants.UserValue,
+		DevImpersonationConstants.AdminValue,
+		DevImpersonationConstants.IndependentUserValue
+	];
+
+	[Fact]
+	public void TryBuild_EveryRole_HasItsOwnNameIdentifierAndEmail()
+	{
+		var ids = AllRoles
+			.Select(r => DevImpersonationTicketBuilder.TryBuild(r)!.Principal.FindFirst(ClaimTypes.NameIdentifier)!.Value)
+			.ToList();
+		var emails = AllRoles
+			.Select(r => DevImpersonationTicketBuilder.TryBuild(r)!.Principal.FindFirst(ClaimTypes.Email)!.Value)
+			.ToList();
+
+		Assert.Equal(AllRoles.Length, ids.Distinct().Count());
+		Assert.Equal(AllRoles.Length, emails.Distinct().Count());
+	}
+
+	[Fact]
+	public void TryBuild_AdminAndEditor_AreDifferentSubscribers()
+	{
+		var admin = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.AdminValue)!.Principal;
+		var editor = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.EditorValue)!.Principal;
+
+		Assert.NotEqual(admin.FindFirst(ClaimTypes.NameIdentifier)!.Value, editor.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+		Assert.Equal("dev-impersonation-admin@education.gov.uk", admin.FindFirst(ClaimTypes.Email)!.Value);
+		Assert.Equal("dev-impersonation-editor@education.gov.uk", editor.FindFirst(ClaimTypes.Email)!.Value);
+	}
+
+	[Fact]
+	public void TryBuild_SameRoleTwice_GivesTheSameIdentity()
+	{
+		var first = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.AdminValue)!.Principal;
+		var second = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.AdminValue)!.Principal;
+
+		Assert.Equal(first.FindFirst(ClaimTypes.NameIdentifier)!.Value, second.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+		Assert.Equal(first.FindFirst(ClaimTypes.Email)!.Value, second.FindFirst(ClaimTypes.Email)!.Value);
+	}
+
+	[Fact]
+	public void TryBuild_EmailOverride_StillWinsForEveryRole_ButTheIdentityStaysPerRole()
+	{
+		foreach (var role in AllRoles)
+		{
+			var plain = DevImpersonationTicketBuilder.TryBuild(role)!.Principal;
+			var overridden = DevImpersonationTicketBuilder.TryBuild(role, "jo@example.org")!.Principal;
+
+			Assert.Equal("jo@example.org", overridden.FindFirst(ClaimTypes.Email)!.Value);
+			Assert.Equal(plain.FindFirst(ClaimTypes.NameIdentifier)!.Value, overridden.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+		}
+	}
+
+	[Fact]
+	public void SyntheticEmailFor_ReturnsTheRolesOwnAddress_AndTheUserAddressForAnythingElse()
+	{
+		Assert.Equal("dev-impersonation-admin@education.gov.uk",
+			DevImpersonationTicketBuilder.SyntheticEmailFor(DevImpersonationConstants.AdminValue));
+		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmail,
+			DevImpersonationTicketBuilder.SyntheticEmailFor(DevImpersonationConstants.UserValue));
+		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmail, DevImpersonationTicketBuilder.SyntheticEmailFor(null));
+		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmail, DevImpersonationTicketBuilder.SyntheticEmailFor("nonsense"));
 	}
 }

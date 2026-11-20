@@ -7,11 +7,12 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 
 // The development-only replacement for the impersonated user's address: set from Email settings,
 // it becomes the address the impersonated session is known by everywhere (here, the page that
-// tells someone where their email updates go), and removing it puts the synthetic address back.
+// tells someone where their email updates go), and removing it puts the synthetic address of the
+// impersonated role (here admin) back.
 [Collection("E2E")]
 public sealed class ImpersonationEmailTests(PlaywrightFixture fixture) : PageTest
 {
-    private const string SyntheticEmail = "dev-impersonation-user@education.gov.uk";
+    private const string SyntheticEmail = "dev-impersonation-admin@education.gov.uk";
     private const string Replacement = "e2e-impersonation@example.org";
 
     private readonly PlaywrightFixture _fixture = fixture;

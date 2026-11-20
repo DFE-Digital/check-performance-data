@@ -60,12 +60,12 @@ public sealed record SubscriberPerson(
     DateTime? SuppressedAtUtc,
     int LiveTokenCount);
 
-/// <summary>Search across every subscriber, and read everything held about one address. Search
+/// <summary>List or search every subscriber, and read everything held about one address. Search
 /// terms and results are not audited — see the module's audit design — only the acts of turning
 /// emails off or on and erasing are.</summary>
 public interface ISubscriberDirectory
 {
-    /// <summary>A blank or too-short term returns an empty page rather than an error — the search
+    /// <summary>A blank term lists every address, ordered by email. A too-short term returns an empty page rather than an error — the search
     /// box's own validation handles the message.</summary>
     Task<SubscriberSearchPage> SearchAsync(
         string? term, int page, int pageSize, CancellationToken cancellationToken = default);

@@ -129,6 +129,40 @@ public sealed class SubscriberAdminViewRenderTests
     }
 
     [Fact]
+    public async Task Index_NoTerm_ListsEveryoneInATable_WithoutSearchWording()
+    {
+        var html = await RazorPartialRenderer.RenderAsync("/Views/SubscriberAdmin/Index.cshtml",
+            new SubscriberSearchViewModel
+            {
+                Query = SubscriberSearchQuery.Parse(null, null),
+                Rows = [new SubscriberSearchRow(Guid.NewGuid(), Email, [], 0, 0, SubscriberStatus.CanBeEmailed, null)],
+                Total = 1
+            });
+
+        var text = VisibleText(html);
+        Assert.Contains(Email, text);
+        Assert.Contains("1 subscriber", text);
+        Assert.DoesNotContain("people found", text);
+        Assert.DoesNotContain("search to find", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Index_ManyPages_UsesAnEllipsis_AndKeepsTheFilterTermInEveryLink()
+    {
+        var html = await RazorPartialRenderer.RenderAsync("/Views/SubscriberAdmin/Index.cshtml",
+            new SubscriberSearchViewModel
+            {
+                Query = SubscriberSearchQuery.Parse("smith", "10"),
+                Rows = [new SubscriberSearchRow(Guid.NewGuid(), Email, [], 0, 0, SubscriberStatus.CanBeEmailed, null)],
+                Total = 400, Page = 10, PageSize = 20
+            });
+
+        Assert.Contains("govuk-pagination__item--ellipsis", html);
+        Assert.Contains("q=smith&amp;page=11", html);
+        Assert.DoesNotContain("page=5\"", html);
+    }
+
+    [Fact]
     public async Task Index_NoResults_SaysSo()
     {
         var html = await RazorPartialRenderer.RenderAsync("/Views/SubscriberAdmin/Index.cshtml",

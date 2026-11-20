@@ -3,6 +3,7 @@ using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Controllers;
@@ -22,17 +23,19 @@ public sealed class SubscriberAdminControllerTests
     private readonly ISubscriberErasureService _erasure = Substitute.For<ISubscriberErasureService>();
     private readonly IAdminAccessPolicy _access = Substitute.For<IAdminAccessPolicy>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly ISettingService _settings = Substitute.For<ISettingService>();
 
     private SubscriberAdminController Build()
     {
         _currentUser.UserId.Returns("admin-sub");
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
         _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(true);
 
         var httpContext = new DefaultHttpContext();
         httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, "admin-sub")], "TestAuth"));
 
-        var controller = new SubscriberAdminController(_directory, _suppressions, _erasure, _access, _currentUser)
+        var controller = new SubscriberAdminController(_directory, _suppressions, _erasure, _settings, _access, _currentUser)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -115,14 +118,35 @@ public sealed class SubscriberAdminControllerTests
     // ── Search ──────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Index_Blank_RendersTheFormOnly()
+    public async Task Index_Blank_ListsEveryone_AtTheConfiguredPageSize()
     {
+        _directory.SearchAsync(null, 1, 7, Arg.Any<CancellationToken>())
+            .Returns(new SubscriberSearchPage([], 15));
         var controller = Build();
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(7);
 
         var result = await controller.Index(null, null, CancellationToken.None);
 
-        await _directory.DidNotReceiveWithAnyArgs().SearchAsync(default, default, default);
-        Assert.IsType<ViewResult>(result);
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSearchViewModel>(view.Model);
+        Assert.Equal(7, model.PageSize);
+        Assert.Equal(15, model.Total);
+        await _directory.Received(1).SearchAsync(null, 1, 7, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-3)]
+    public async Task Index_UnsetPageLength_FallsBackToTwenty(int configured)
+    {
+        _directory.SearchAsync(Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new SubscriberSearchPage([], 0));
+        var controller = Build();
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(configured);
+
+        await controller.Index("smith", "2", CancellationToken.None);
+
+        await _directory.Received(1).SearchAsync("smith", 2, 20, Arg.Any<CancellationToken>());
     }
 
     [Fact]

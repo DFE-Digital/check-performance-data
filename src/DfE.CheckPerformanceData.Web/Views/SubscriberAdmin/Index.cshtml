@@ -1,4 +1,5 @@
 @using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Common
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model SubscriberSearchViewModel
 @{
@@ -49,9 +50,9 @@
 
 <form method="get" action="/admin/notifications/subscribers">
     <div class="govuk-form-group @(hasError ? "govuk-form-group--error" : "")">
-        <label class="govuk-label" for="q">Email address or name</label>
+        <label class="govuk-label" for="q">Filter by email address or name</label>
         <div id="q-hint" class="govuk-hint">
-            Enter at least 2 characters. You can search for part of an address or a name.
+            Leave this blank to list everyone. To narrow the list, enter at least 2 characters. You can search for part of an address or a name.
         </div>
         @if (hasError)
         {
@@ -65,18 +66,25 @@
     <button class="govuk-button" data-module="govuk-button" type="submit">Search</button>
 </form>
 
-@if (Model.Query.HasSearch)
+@if (!hasError)
 {
-    if (Model.Total == 0)
+    var searching = Model.Query.HasSearch;
+    if (Model.Total == 0 && !searching)
+    {
+        <p class="govuk-body">There are no subscribers yet.</p>
+    }
+    else if (Model.Total == 0)
     {
         <p class="govuk-body">No one matches your search. Check the spelling, or search for part of the address.</p>
     }
     else
     {
-        <h2 class="govuk-heading-m">@(Model.Total == 1 ? "1 person found" : $"{Model.Total} people found")</h2>
-        <div class="app-table-scroll" role="region" tabindex="0" aria-label="Subscribers matching your search">
+        <h2 class="govuk-heading-m">@(searching
+            ? (Model.Total == 1 ? "1 person found" : $"{Model.Total} people found")
+            : (Model.Total == 1 ? "1 subscriber" : $"{Model.Total} subscribers"))</h2>
+        <div class="app-table-scroll" role="region" tabindex="0" aria-label="@(searching ? "Subscribers matching your search" : "All subscribers")">
         <table class="govuk-table">
-            <caption class="govuk-table__caption govuk-visually-hidden">Subscribers matching your search</caption>
+            <caption class="govuk-table__caption govuk-visually-hidden">@(searching ? "Subscribers matching your search" : "All subscribers")</caption>
             <thead class="govuk-table__head">
                 <tr class="govuk-table__row">
                     <th scope="col" class="govuk-table__header">Email address</th>
@@ -139,9 +147,18 @@
                 {
                     <govuk-pagination-previous href="@PageUrl(Model.Page - 1)" />
                 }
-                @for (var i = 1; i <= totalPages; i++)
+                @* First page, last page, and the current page with one either side. A null entry is an ellipsis. *@
+                @foreach (var entry in PaginationWindow.Build(Model.Page - 1, totalPages))
                 {
-                    <govuk-pagination-item href="@PageUrl(i)" current="@(i == Model.Page)">@i</govuk-pagination-item>
+                    if (entry is null)
+                    {
+                        <govuk-pagination-ellipsis />
+                    }
+                    else
+                    {
+                        var number = entry.Value + 1;
+                        <govuk-pagination-item href="@PageUrl(number)" current="@(number == Model.Page)">@number</govuk-pagination-item>
+                    }
                 }
                 @if (Model.Page < totalPages)
                 {

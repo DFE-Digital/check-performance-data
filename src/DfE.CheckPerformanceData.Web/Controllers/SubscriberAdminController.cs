@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
@@ -17,10 +18,11 @@ public sealed class SubscriberAdminController(
     ISubscriberDirectory directory,
     ISuppressionService suppressions,
     ISubscriberErasureService erasure,
+    ISettingService settings,
     IAdminAccessPolicy access,
     ICurrentUserService currentUser) : Controller
 {
-    private const int PageSize = 20;
+    private const int DefaultPageSize = 20;
     private const string ResultBannerKey = "SubscriberAdminResult";
 
     [HttpGet("/admin/notifications/subscribers")]
@@ -29,18 +31,26 @@ public sealed class SubscriberAdminController(
         [FromQuery(Name = "q")] string? q, [FromQuery] string? page, CancellationToken cancellationToken)
     {
         var query = SubscriberSearchQuery.Parse(q, page);
+        var pageSize = await ResolvePageSizeAsync();
 
-        if (!query.HasSearch)
+        // A term that fails validation shows the error and no list. A blank term lists everyone.
+        if (query.Error is not null)
         {
-            return View(new SubscriberSearchViewModel { Query = query, PageSize = PageSize });
+            return View(new SubscriberSearchViewModel { Query = query, PageSize = pageSize });
         }
 
-        var results = await directory.SearchAsync(query.Term, query.Page, PageSize, cancellationToken);
+        var results = await directory.SearchAsync(query.Term, query.Page, pageSize, cancellationToken);
 
         return View(new SubscriberSearchViewModel
         {
-            Query = query, Rows = results.Rows, Total = results.Total, Page = query.Page, PageSize = PageSize
+            Query = query, Rows = results.Rows, Total = results.Total, Page = query.Page, PageSize = pageSize
         });
+    }
+
+    private async Task<int> ResolvePageSizeAsync()
+    {
+        var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
+        return size > 0 ? size : DefaultPageSize;
     }
 
     [HttpGet("/admin/notifications/subscribers/{id:guid}")]

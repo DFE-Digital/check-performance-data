@@ -31,7 +31,8 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
         string? term, int page, int pageSize, CancellationToken cancellationToken = default)
     {
         var trimmed = (term ?? string.Empty).Trim();
-        if (trimmed.Length < MinTermLength || trimmed.Length > MaxTermLength)
+        var listEveryone = trimmed.Length == 0;
+        if (!listEveryone && (trimmed.Length < MinTermLength || trimmed.Length > MaxTermLength))
         {
             return new SubscriberSearchPage([], 0);
         }
@@ -44,12 +45,16 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
         // all. Falls through to the scan when nothing matched, in case a display name happens to
         // read as an address.
         (List<string> Emails, int Total) paged = (new List<string>(), 0);
-        if (EmailAddressNormaliser.TryNormalise(trimmed, out var exact))
+        if (listEveryone)
+        {
+            paged = await QueryPageAsync(AllMatchSql, AllCountSql, null, skip, safePageSize, cancellationToken);
+        }
+        else if (EmailAddressNormaliser.TryNormalise(trimmed, out var exact))
         {
             paged = await QueryPageAsync(ExactMatchSql, ExactCountSql, exact, skip, safePageSize, cancellationToken);
         }
 
-        if (paged.Total == 0)
+        if (!listEveryone && paged.Total == 0)
         {
             var pattern = EscapeLike(trimmed);
             paged = await QueryPageAsync(BroadMatchSql, BroadCountSql, pattern, skip, safePageSize, cancellationToken);
@@ -230,6 +235,17 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
         OFFSET @skip LIMIT @take
         """;
 
+    // No term: every address, one row each.
+    private const string AllCountSql = "SELECT count(DISTINCT email_normalised)::int FROM subscribers";
+
+    private const string AllMatchSql = """
+        SELECT email, count(*) OVER()::int AS total FROM (
+            SELECT DISTINCT email_normalised AS email FROM subscribers
+        ) matched
+        ORDER BY email COLLATE "C"
+        OFFSET @skip LIMIT @take
+        """;
+
     private const string BroadMatchCte = """
         WITH matched AS (
             SELECT email_normalised AS email
@@ -255,7 +271,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
         """;
 
     private async Task<(List<string> Emails, int Total)> QueryPageAsync(
-        string matchSql, string countSql, string term, long skip, int take, CancellationToken cancellationToken)
+        string matchSql, string countSql, string? term, long skip, int take, CancellationToken cancellationToken)
     {
         var connection = (NpgsqlConnection)_dbContext.Database.GetDbConnection();
         var opened = false;
@@ -272,7 +288,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             await using (var command = connection.CreateCommand())
             {
                 command.CommandText = matchSql;
-                command.Parameters.Add(new NpgsqlParameter("term", NpgsqlDbType.Text) { Value = term });
+                if (term is not null) command.Parameters.Add(new NpgsqlParameter("term", NpgsqlDbType.Text) { Value = term });
                 command.Parameters.Add(new NpgsqlParameter("skip", NpgsqlDbType.Bigint) { Value = skip });
                 command.Parameters.Add(new NpgsqlParameter("take", NpgsqlDbType.Integer) { Value = take });
 
@@ -304,11 +320,11 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
     }
 
     private static async Task<int> ScalarIntAsync(
-        NpgsqlConnection connection, string sql, string term, CancellationToken cancellationToken)
+        NpgsqlConnection connection, string sql, string? term, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
-        command.Parameters.Add(new NpgsqlParameter("term", NpgsqlDbType.Text) { Value = term });
+        if (term is not null) command.Parameters.Add(new NpgsqlParameter("term", NpgsqlDbType.Text) { Value = term });
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is int i ? i : 0;
     }

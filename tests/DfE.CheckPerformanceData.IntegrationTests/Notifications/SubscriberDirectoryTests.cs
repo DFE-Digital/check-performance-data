@@ -263,4 +263,48 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
         Assert.Empty(page.Rows);
         Assert.Equal(0, page.Total);
     }
+
+    // ── No term: everyone ───────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Search_NoTerm_ListsEveryone_OrderedByEmail_GroupedByAddress(string? term)
+    {
+        var marker = Guid.NewGuid().ToString("N");
+        var first = $"all-{marker}-a@example.test";
+        var second = $"all-{marker}-b@example.test";
+        var third = $"all-{marker}-c@example.test";
+        await SeedSubscriberAsync(third);
+        await SeedSubscriberAsync(first);
+        await SeedSubscriberAsync(second);
+        await SeedSubscriberAsync(second, signedIn: true);
+        await using var ctx = fixture.CreateContext();
+
+        var everyone = await Sut(ctx).SearchAsync(term, 1, 100000);
+
+        Assert.True(everyone.Total >= 3);
+        var ours = everyone.Rows.Where(r => r.Email.Contains(marker, StringComparison.Ordinal)).Select(r => r.Email).ToList();
+        Assert.Equal([first, second, third], ours);
+        Assert.Equal(everyone.Rows.Select(r => r.Email).Distinct(StringComparer.Ordinal).Count(), everyone.Rows.Count);
+    }
+
+    [Fact]
+    public async Task Search_NoTerm_PagesTheWholeTable_WithTheSameTotalOnEachPage()
+    {
+        var marker = Guid.NewGuid().ToString("N");
+        for (var i = 0; i < 5; i++) await SeedSubscriberAsync($"every-{marker}-{i}@example.test");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var firstPage = await sut.SearchAsync(null, 1, 2);
+        var secondPage = await sut.SearchAsync(null, 2, 2);
+
+        Assert.True(firstPage.Total >= 5);
+        Assert.Equal(firstPage.Total, secondPage.Total);
+        Assert.Equal(2, firstPage.Rows.Count);
+        Assert.Equal(2, secondPage.Rows.Count);
+        Assert.Empty(firstPage.Rows.Select(r => r.Email).Intersect(secondPage.Rows.Select(r => r.Email)));
+    }
 }

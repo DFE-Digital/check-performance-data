@@ -23,6 +23,22 @@ public static class NotificationSendSeedHelper
             ? cs
             : LocalFallbackConnectionString;
 
+    /// <summary>Opens the test database, or throws with the reason. For tests that must not skip silently.</summary>
+    public static async Task<NpgsqlConnection> ConnectAsync()
+    {
+        var conn = new NpgsqlConnection(ConnectionString);
+        try
+        {
+            await conn.OpenAsync();
+            return conn;
+        }
+        catch (NpgsqlException ex)
+        {
+            await conn.DisposeAsync();
+            throw new InvalidOperationException(UnavailableReason, ex);
+        }
+    }
+
     public static async Task<NpgsqlConnection?> TryConnectAsync()
     {
         var conn = new NpgsqlConnection(ConnectionString);

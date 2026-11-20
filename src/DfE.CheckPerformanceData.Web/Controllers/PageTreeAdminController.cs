@@ -10,7 +10,9 @@ using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.Guidance;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Models.PageTree;
 using DfE.CheckPerformanceData.Web.PageTree;
 using Microsoft.AspNetCore.Mvc;
@@ -34,9 +36,16 @@ public sealed class PageTreeAdminController(
     SamplePageNodeSeeder samplePageSeeder,
     ManifestContentImporter contentImporter,
     IHostEnvironment hostEnvironment,
-    INotifyRuntime notifyRuntime) : Controller
+    INotifyRuntime notifyRuntime,
+    IPageFollowerAdminService pageFollowers,
+    ISubscriptionReader subscriptions) : Controller
 {
     private const int DefaultPageLength = 20;
+    private const int MaxFollowerFilterLength = 200;
+
+    // The Subscribers tab keeps its own query names so they never clash with another part of the editor.
+    private const string SubscribersFilterParam = "fq";
+    private const string SubscribersPageParam = "fpage";
 
     [HttpGet("/admin/pages")]
     [HttpGet("/admin/pages/{id:guid}")]
@@ -390,7 +399,9 @@ public sealed class PageTreeAdminController(
     // ── Edit / Save ───────────────────────────────────────────────────────────
 
     [HttpGet("/admin/pages/{id:guid}/edit")]
-    public async Task<IActionResult> Edit(Guid id)
+    public async Task<IActionResult> Edit(
+        Guid id, [FromQuery(Name = SubscribersFilterParam)] string? fq = null,
+        [FromQuery(Name = SubscribersPageParam)] int fpage = 1)
     {
         var node = await pageNodeService.GetNodeByIdAsync(id);
         if (node is null) return NotFound();
@@ -398,7 +409,7 @@ public sealed class PageTreeAdminController(
         return node.PageType switch
         {
             "wiki"    => await WikiEditViewAsync(id, node),
-            "content" => await ContentEditViewAsync(id, node),
+            "content" => await ContentEditViewAsync(id, node, fq, fpage),
             _         => Redirect("/admin/pages")
         };
     }
@@ -759,7 +770,44 @@ public sealed class PageTreeAdminController(
         return View("WikiEdit", vm);
     }
 
-    private async Task<IActionResult> ContentEditViewAsync(Guid id, PageNodeDto node)
+    // The count is shown to every editor. The list of people (email addresses) is personal data, so it is
+    // loaded only for a user who holds both the page-followers and the subscribers sections, the same
+    // pair the unsubscribe action demands. The view only renders what this puts in the model.
+    private async Task<PageFollowersTabModel> BuildSubscribersTabAsync(Guid id, string? fq, int fpage)
+    {
+        var count = await subscriptions.CountPageFollowersAsync(id);
+        var canSee = await adminAccess.CanAccessAsync(User, AdminNavKeys.PageFollowers)
+            && await adminAccess.CanAccessAsync(User, AdminNavKeys.Subscribers);
+        if (!canSee) return new PageFollowersTabModel { PageId = id, Count = count };
+
+        var filter = fq?.Trim();
+        if (string.IsNullOrEmpty(filter)) filter = null;
+        else if (filter.Length > MaxFollowerFilterLength) filter = filter[..MaxFollowerFilterLength];
+        var pageNumber = Math.Max(1, fpage);
+        var rawSize = await settingService.GetIntAsync(SettingKeys.CmsPageLength);
+        var pageSize = rawSize > 0 ? rawSize : DefaultPageLength;
+
+        var result = await pageFollowers.GetFollowersAsync(id, filter, pageNumber, pageSize);
+
+        // Email addresses must not be cached or kept in the history.
+        Response.NoStore();
+
+        var baseUrl = $"/admin/pages/{id}/edit";
+        const string fragment = "#subscribers";
+        return new PageFollowersTabModel
+        {
+            PageId = id, Count = count, CanSeeFollowers = true,
+            Followers = new PageFollowersPartialModel
+            {
+                PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
+                PageSize = pageSize, Filter = filter, BaseUrl = baseUrl, Fragment = fragment,
+                FilterParam = SubscribersFilterParam, PageParam = SubscribersPageParam,
+                ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, pageNumber, SubscribersFilterParam, SubscribersPageParam) + fragment
+            }
+        };
+    }
+
+    private async Task<IActionResult> ContentEditViewAsync(Guid id, PageNodeDto node, string? fq, int fpage)
     {
         var json = await pageNodeService.GetWorkingOrLatestContentAsync(id) ?? "[]";
         var tree = ContentPageJson.Deserialize(json) ?? [];
@@ -794,7 +842,8 @@ public sealed class PageTreeAdminController(
             ShowInlinePublish = false,
             IsPublished       = isPublished,
             Versions          = versions,
-            WatcherCount      = watchers
+            WatcherCount      = watchers,
+            Subscribers       = await BuildSubscribersTabAsync(id, fq, fpage)
         });
     }
 

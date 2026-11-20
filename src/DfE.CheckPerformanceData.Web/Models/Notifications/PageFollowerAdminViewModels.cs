@@ -38,19 +38,42 @@ public sealed record PageFollowersPartialModel
     public string Fragment { get; init; } = "";
     public required string ReturnUrl { get; init; }
 
+    /// <summary>Names of the filter and page query parameters, so a screen that already uses `q` or `page` can pick others.</summary>
+    public string FilterParam { get; init; } = PageFollowerUrls.DefaultFilterParam;
+    public string PageParam { get; init; } = PageFollowerUrls.DefaultPageParam;
+
     public int TotalPages => PageSize > 0 ? Math.Max(1, (int)Math.Ceiling(Total / (double)PageSize)) : 1;
 
-    public string PageUrl(int page) => $"{BaseUrl}{PageFollowerUrls.Query(Filter, page)}{Fragment}";
+    public string PageUrl(int page) => $"{BaseUrl}{PageFollowerUrls.Query(Filter, page, FilterParam, PageParam)}{Fragment}";
 }
 
 public static class PageFollowerUrls
 {
     /// <summary>The query string for a filter and page number, or an empty string when both are default.</summary>
-    public static string Query(string? filter, int page)
+    public const string DefaultFilterParam = "q";
+    public const string DefaultPageParam = "page";
+
+    public static string Query(
+        string? filter, int page, string filterParam = DefaultFilterParam, string pageParam = DefaultPageParam)
     {
         var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(filter)) parts.Add($"q={Uri.EscapeDataString(filter)}");
-        if (page > 1) parts.Add($"page={page}");
+        if (!string.IsNullOrWhiteSpace(filter)) parts.Add($"{filterParam}={Uri.EscapeDataString(filter)}");
+        if (page > 1) parts.Add($"{pageParam}={page}");
         return parts.Count == 0 ? "" : "?" + string.Join("&", parts);
     }
+}
+
+/// <summary>
+/// The Subscribers tab of the page editor. Every editor sees <see cref="Count"/>; only a user who
+/// holds both the page-followers and the subscribers sections gets <see cref="Followers"/>.
+/// </summary>
+public sealed record PageFollowersTabModel
+{
+    public required Guid PageId { get; init; }
+    public int Count { get; init; }
+    public bool CanSeeFollowers { get; init; }
+    public PageFollowersPartialModel? Followers { get; init; }
+
+    /// <summary>The tab's label: the count in brackets, but only when someone follows the page.</summary>
+    public string Label => Count > 0 ? $"Subscribers ({Count})" : "Subscribers";
 }

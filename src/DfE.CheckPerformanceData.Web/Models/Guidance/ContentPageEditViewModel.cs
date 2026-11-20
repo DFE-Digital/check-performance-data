@@ -50,6 +50,9 @@ public sealed class ContentPageEditViewModel
     /// </summary>
     public int WatcherCount { get; init; }
 
+    /// <summary>The Subscribers tab. Null when there is no page node yet, so the tab is not offered.</summary>
+    public DfE.CheckPerformanceData.Web.Models.Notifications.PageFollowersTabModel? Subscribers { get; init; }
+
     // Node-tree editor: carries the page node id so the view can POST to
     // /admin/pages/{NodeId}/publish-draft and /admin/pages/{NodeId}/unpublish.
     // Empty (Guid.Empty) when the old slug-keyed content-page editor is in use (retired).

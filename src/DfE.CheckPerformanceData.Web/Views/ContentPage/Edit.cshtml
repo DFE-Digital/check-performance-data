@@ -129,7 +129,7 @@
             }
         </p>
 
-        @* Tabs: Content (default), Properties, Versions. govuk-frontend's tabs module
+        @* Tabs: Content (default), Properties, Versions, Subscribers. govuk-frontend's tabs module
            auto-activates the panel matching the URL hash on load, so redirects that end
            in #properties or #versions land the user on the right tab. *@
         <div class="govuk-tabs" data-module="govuk-tabs">
@@ -144,6 +144,12 @@
                 <li class="govuk-tabs__list-item">
                     <a class="govuk-tabs__tab" href="#versions">Versions</a>
                 </li>
+                @if (Model.Subscribers is not null)
+                {
+                    <li class="govuk-tabs__list-item">
+                        <a class="govuk-tabs__tab" href="#subscribers">@Model.Subscribers.Label</a>
+                    </li>
+                }
             </ul>
 
             @* ── Content tab ─────────────────────────────────────────────────────── *@
@@ -340,6 +346,12 @@
                     <p class="govuk-body">This page has no version history yet.</p>
                 }
             </div>
+
+            @* ── Subscribers tab ───────────────────────────────────────────────── *@
+            @if (Model.Subscribers is not null)
+            {
+                <partial name="_SubscribersTab" model="Model.Subscribers" />
+            }
         </div>
     </div>
 </div>

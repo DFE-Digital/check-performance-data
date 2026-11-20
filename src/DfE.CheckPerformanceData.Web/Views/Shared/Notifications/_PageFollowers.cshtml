@@ -43,7 +43,7 @@
 <form method="get" action="@Model.BaseUrl@Model.Fragment">
     <div class="govuk-form-group">
         <label class="govuk-label" for="page-followers-filter">Filter by email address or name</label>
-        <input class="govuk-input govuk-!-width-two-thirds" id="page-followers-filter" name="q" type="text"
+        <input class="govuk-input govuk-!-width-two-thirds" id="page-followers-filter" name="@Model.FilterParam" type="text"
                value="@Model.Filter" maxlength="200" autocomplete="off" />
     </div>
     <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Filter</button>

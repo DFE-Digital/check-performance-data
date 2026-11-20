@@ -1,0 +1,17 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model PageFollowersTabModel
+@* The body of the page editor's Subscribers tab. It sits outside every other form. Only a user who
+   holds the page-followers and subscribers sections is given the list; the controller decides. *@
+<div class="govuk-tabs__panel govuk-tabs__panel--hidden" id="subscribers">
+    <h2 class="govuk-heading-m">Subscribers</h2>
+    @if (Model.CanSeeFollowers && Model.Followers is not null)
+    {
+        <p class="govuk-body">These people get an email when this page changes and is published with notifications.</p>
+        <partial name="~/Views/Shared/Notifications/_PageFollowers.cshtml" model="Model.Followers" />
+    }
+    else
+    {
+        <p class="govuk-body">@(Model.Count == 1 ? "1 person follows this page." : $"{Model.Count} people follow this page.")</p>
+        <p class="govuk-body">You need the Subscribers permission to see who follows this page.</p>
+    }
+</div>

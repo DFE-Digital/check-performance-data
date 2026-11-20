@@ -122,4 +122,60 @@ public sealed class PageFollowerAdminViewRenderTests
         Assert.DoesNotContain("/edit\"", deleted);
         Assert.Contains("Deleted", deleted);
     }
+
+    // ── The page editor's Subscribers tab panel ─────────────────────────────
+
+    private static string EditUrl => $"/admin/pages/{PageId}/edit";
+
+    private static PageFollowersTabModel Tab(bool canSee, int count = 1) => new()
+    {
+        PageId = PageId, Count = count, CanSeeFollowers = canSee,
+        Followers = canSee
+            ? Followers(total: 60, page: 2, pageSize: 20, filter: "ann") with
+            {
+                BaseUrl = EditUrl, Fragment = "#subscribers", FilterParam = "fq", PageParam = "fpage",
+                ReturnUrl = $"{EditUrl}?fq=ann&fpage=2#subscribers"
+            }
+            : null
+    };
+
+    private static Task<string> RenderTabAsync(PageFollowersTabModel model) =>
+        RazorPartialRenderer.RenderAsync("/Views/ContentPage/_SubscribersTab.cshtml", model);
+
+    [Fact]
+    public async Task Tab_WithPermission_ShowsTheList_AndUsesTheEditorsOwnQueryNames()
+    {
+        var html = await RenderTabAsync(Tab(canSee: true));
+
+        Assert.Contains("id=\"subscribers\"", html);
+        Assert.Contains(Email, html);
+        Assert.Matches(new Regex("<input[^>]*id=\"page-followers-filter\"[^>]*name=\"fq\""), html);
+        Assert.Contains($"method=\"get\" action=\"{EditUrl}#subscribers\"", html);
+        Assert.Contains($"href=\"{EditUrl}?fq=ann&amp;fpage=3#subscribers\"", html);
+        Assert.Contains($"href=\"{EditUrl}?fq=ann#subscribers\"", html);
+        Assert.Contains($"name=\"returnUrl\" value=\"{EditUrl}?fq=ann&amp;fpage=2#subscribers\"", html);
+        Assert.Contains($"action=\"/admin/notifications/pages/{PageId}/unsubscribe\"", html);
+        Assert.DoesNotContain("You need the Subscribers permission", html);
+    }
+
+    [Fact]
+    public async Task Tab_WithoutPermission_SaysSo_AndShowsNoPersonalData()
+    {
+        var html = await RenderTabAsync(Tab(canSee: false));
+
+        Assert.Contains("id=\"subscribers\"", html);
+        Assert.Contains("You need the Subscribers permission to see who follows this page.", html);
+        Assert.DoesNotContain(Email, html);
+        Assert.DoesNotContain("Unsubscribe selected", html);
+        Assert.DoesNotContain("<form", html);
+    }
+
+    [Fact]
+    public async Task Partial_ByDefault_UsesQAndPageAsItsQueryNames()
+    {
+        var html = await RenderPartialAsync(Followers(total: 60, page: 2, pageSize: 20, filter: "ann"));
+
+        Assert.Matches(new Regex("<input[^>]*id=\"page-followers-filter\"[^>]*name=\"q\""), html);
+        Assert.Contains("?q=ann&amp;page=3", html);
+    }
 }

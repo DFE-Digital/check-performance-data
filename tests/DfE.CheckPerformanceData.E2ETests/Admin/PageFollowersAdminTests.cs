@@ -7,7 +7,7 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 
 // The Pages screens under Notifications: the list of pages that have followers, the filter, a
 // page's followers, and removing one. Followers are seeded straight into Postgres, so the tests
-// skip where the test process cannot reach the database.
+// need the test process to reach the database. They fail, not skip, when it cannot: a skipped test hides breakage.
 [Collection("E2E")]
 public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTest
 {
@@ -15,13 +15,12 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
 
     private readonly PlaywrightFixture _fixture = fixture;
 
-    [SkippableFact]
+    [Fact]
     public async Task ThePagesList_ShowsAPageWithItsFollowerCount_AndTheFilterNarrowsIt()
     {
-        await using var conn = await NotificationSendSeedHelper.TryConnectAsync();
-        Skip.IfNot(conn is not null, NotificationSendSeedHelper.UnavailableReason);
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
 
-        var seeded = await PageFollowerSeedHelper.SeedAsync(conn!, "E2E followers list", 2);
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E followers list", 2);
         try
         {
             await LogInAsAdminInBrowserAsync();
@@ -41,17 +40,16 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
         finally
         {
-            await PageFollowerSeedHelper.CleanupAsync(conn!, seeded);
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task APagesFollowers_AreListed_FilterableAndOneCanBeUnsubscribed()
     {
-        await using var conn = await NotificationSendSeedHelper.TryConnectAsync();
-        Skip.IfNot(conn is not null, NotificationSendSeedHelper.UnavailableReason);
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
 
-        var seeded = await PageFollowerSeedHelper.SeedAsync(conn!, "E2E followers detail", 2);
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E followers detail", 2);
         var detailPath = $"{ListPath}/{seeded.PageId}";
         try
         {
@@ -88,7 +86,73 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
         finally
         {
-            await PageFollowerSeedHelper.CleanupAsync(conn!, seeded);
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+        }
+    }
+
+    [Fact]
+    public async Task TheEditorsSubscribersTab_ShowsTheCountInItsLabel_AndUnsubscribingReturnsToTheTab()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E subscribers tab", 2);
+        var editPath = $"/admin/pages/{seeded.PageId}/edit";
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}{editPath}");
+
+            var tab = Page.GetByRole(AriaRole.Link, new() { Name = "Subscribers (2)", Exact = true });
+            await Expect(tab).ToBeVisibleAsync();
+            await tab.ClickAsync();
+            await Expect(Page.Locator("#subscribers table.govuk-table tbody tr")).ToHaveCountAsync(2);
+            await AxeChecks.ExpectNoViolationsAsync(Page, "/admin/pages/{id}/edit#subscribers");
+
+            // Filtering keeps the user on the tab.
+            var first = seeded.Followers[0];
+            var second = seeded.Followers[1];
+            await Page.GetByLabel("Filter by email address or name").FillAsync(first.Email);
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Filter" }).ClickAsync();
+            await Expect(Page.Locator("#subscribers")).ToBeVisibleAsync();
+            await Expect(Page.Locator("#subscribers table.govuk-table tbody tr")).ToHaveCountAsync(1);
+
+            // Unsubscribing one person brings the user back to the tab, without that person.
+            await Page.GetByLabel($"Select {first.Email}").CheckAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Unsubscribe selected" }).ClickAsync();
+
+            await Expect(Page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("#subscribers$"));
+            await Expect(Page.Locator("#subscribers")).ToBeVisibleAsync();
+            await Expect(Page.Locator("#subscribers .govuk-notification-banner--success"))
+                .ToContainTextAsync("1 person no longer follows this page");
+            await Expect(Page.Locator("#subscribers")).Not.ToContainTextAsync(first.Email);
+            await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Subscribers (1)", Exact = true })).ToBeVisibleAsync();
+
+            // Clearing the filter shows the one person left.
+            await Page.GotoAsync($"{_fixture.BaseUrl}{editPath}#subscribers");
+            await Expect(Page.Locator("#subscribers")).ToContainTextAsync(second.Email);
+        }
+        finally
+        {
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+        }
+    }
+
+    [Fact]
+    public async Task TheEditorsSubscribersTab_HasNoBrackets_WhenThePageHasNoFollowers()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E subscribers none", 0);
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{seeded.PageId}/edit");
+
+            await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Subscribers", Exact = true })).ToBeVisibleAsync();
+        }
+        finally
+        {
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
         }
     }
 

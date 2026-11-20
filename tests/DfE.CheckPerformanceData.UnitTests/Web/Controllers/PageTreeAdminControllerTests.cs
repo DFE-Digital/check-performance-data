@@ -15,6 +15,7 @@ using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.Guidance;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Models.PageTree;
 using DfE.CheckPerformanceData.Web.PageTree;
 using Microsoft.AspNetCore.Http;
@@ -68,6 +69,8 @@ public sealed class PageTreeAdminControllerTests
     private readonly IAdminAccessPolicy _adminAccess = Substitute.For<IAdminAccessPolicy>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly INotifyRuntime _notifyRuntime = Substitute.For<INotifyRuntime>();
+    private readonly IPageFollowerAdminService _followers = Substitute.For<IPageFollowerAdminService>();
+    private readonly ISubscriptionReader _subscriptions = Substitute.For<ISubscriptionReader>();
 
     // ── Publishing never notifies implicitly ────────────────────────────────
 
@@ -130,7 +133,7 @@ public sealed class PageTreeAdminControllerTests
             _publishNotifier, _adminAccess, _currentUser,
             new SamplePageNodeSeeder(_sampleStaging),
             new ManifestContentImporter(_fixtureRepository, _fixtureStaging, NullLogger<ManifestContentImporter>.Instance),
-            environment, _notifyRuntime);
+            environment, _notifyRuntime, _followers, _subscriptions);
         controller.ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext()
@@ -2326,5 +2329,84 @@ public sealed class PageTreeAdminControllerTests
         var message = Assert.IsType<string>(controller.TempData["SampleSeedResult"]);
         Assert.Contains("Refreshed the test fixture pages", message);
         Assert.Contains(DefaultPageNodeRoots.DevelopmentTestingSegment, message);
+    }
+
+    // ── Subscribers tab ─────────────────────────────────────────────────────
+
+    private Guid ContentPageWithFollowers(int count)
+    {
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _subscriptions.CountPageFollowersAsync(id, Arg.Any<CancellationToken>()).Returns(count);
+        return id;
+    }
+
+    private void Grant(params string[] sections)
+    {
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(false);
+        foreach (var section in sections)
+            _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), section).Returns(true);
+    }
+
+    private static PageFollowersTabModel TabOf(IActionResult result) =>
+        Assert.IsType<ContentPageEditViewModel>(Assert.IsType<ViewResult>(result).Model).Subscribers!;
+
+    [Fact]
+    public async Task Edit_WithBothSections_LoadsTheFollowerList_AndMarksTheResponseNoStore()
+    {
+        var id = ContentPageWithFollowers(3);
+        Grant(AdminNavKeys.PageFollowers, AdminNavKeys.Subscribers);
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(10);
+        var row = new PageFollowerRow(Guid.NewGuid(), "ann@school.test", "Ann", DateTime.UtcNow);
+        _followers.GetFollowersAsync(id, "ann", 2, 10, Arg.Any<CancellationToken>())
+            .Returns(new AdminPagedResult<PageFollowerRow>([row], 13));
+        var sut = Sut();
+
+        var tab = TabOf(await sut.Edit(id, "ann", 2));
+
+        Assert.Equal(3, tab.Count);
+        Assert.True(tab.CanSeeFollowers);
+        var list = Assert.IsType<PageFollowersPartialModel>(tab.Followers);
+        Assert.Equal(13, list.Total);
+        Assert.Equal(2, list.Page);
+        Assert.Equal(10, list.PageSize);
+        Assert.Equal("ann", list.Filter);
+        Assert.Equal($"/admin/pages/{id}/edit", list.BaseUrl);
+        Assert.Equal("#subscribers", list.Fragment);
+        Assert.Equal("fq", list.FilterParam);
+        Assert.Equal("fpage", list.PageParam);
+        Assert.Equal($"/admin/pages/{id}/edit?fq=ann&fpage=2#subscribers", list.ReturnUrl);
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
+    [Theory]
+    [InlineData(AdminNavKeys.Subscribers)]
+    [InlineData(AdminNavKeys.PageFollowers)]
+    public async Task Edit_WithOnlyOneOfTheTwoSections_ShowsTheCount_ButNeverLoadsTheList(string held)
+    {
+        var id = ContentPageWithFollowers(5);
+        Grant(held);
+
+        var tab = TabOf(await Sut().Edit(id));
+
+        Assert.Equal(5, tab.Count);
+        Assert.False(tab.CanSeeFollowers);
+        Assert.Null(tab.Followers);
+        await _followers.DidNotReceiveWithAnyArgs()
+            .GetFollowersAsync(default, default, default, default, default);
+    }
+
+    [Fact]
+    public async Task Edit_WithNoFollowers_HasZeroCount()
+    {
+        var id = ContentPageWithFollowers(0);
+        Grant();
+
+        Assert.Equal(0, TabOf(await Sut().Edit(id)).Count);
     }
 }

@@ -237,6 +237,11 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         // Back to page mode.
         await widget.Locator("[data-cpb-subscribe-mode]").SelectOptionAsync("page");
         await Expect(nameLine).ToContainTextAsync(pageListName!);
+
+        // The link opens the Subscribers tab, where the name can be changed.
+        await widget.GetByRole(AriaRole.Link, new() { Name = "Change the list name on the Subscribers tab" }).ClickAsync();
+        await Expect(Page.Locator("#subscribers")).ToBeVisibleAsync();
+        await Expect(Page.Locator("#subscribers")).ToContainTextAsync($"List name: {pageListName}");
     }
 
     private async Task LogInAsAdminInBrowserAsync()

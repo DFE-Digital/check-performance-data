@@ -56,6 +56,36 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
+    // A page's follower list is a list too, so a new mailing list cannot take its default name.
+    [Fact]
+    public async Task Admin_CannotCreateAList_WithThePageListNameOfAPage()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E list name clash", 0);
+        try
+        {
+            await SignInAsAdminOnThePageAsync();
+            var key = NewKey();
+            var taken = $"Changes to {seeded.Title}";
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists/new");
+            await Page.Locator("#Key").FillAsync(key);
+            await Page.Locator("#Name").FillAsync(taken);
+            await Page.Locator("form[action$='/new'] button[type=submit]").ClickAsync();
+
+            await Expect(Page.Locator(".govuk-error-summary")).ToContainTextAsync($"Another list is already called '{taken}'");
+            await Expect(Page.Locator("#Name-error")).ToBeVisibleAsync();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists");
+            await Expect(Page.Locator("tr", new PageLocatorOptions { HasText = key })).ToHaveCountAsync(0);
+        }
+        finally
+        {
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
     [Fact]
     public async Task SignedInJoin_ShowsUpInTheMemberTable_AndInTheExport()
     {

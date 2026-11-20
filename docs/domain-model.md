@@ -133,7 +133,7 @@ writes an audit entry with the list name, key and member count, and never an add
 
 **PageFollowerList** — the name an admin gives to the followers of one page
 (`Persistence/Entities/PageFollowerList.cs`, table `page_follower_lists`). The page id is the key.
-A page with no row uses a default name, "Changes to <page title>". The default is not stored.
+A page with no row uses a default name, `Changes to <page title>`. The default is not stored.
 Clearing the name deletes the row, and the page goes back to its default. Like `PageSubscription`,
 the row has no navigation to `PageNode`. When a page row is deleted, its name row goes too.
 
@@ -145,7 +145,7 @@ rules. Names are compared trimmed and without case. A name is taken when it equa
 - a name stored for any page's followers,
 - the default name of another live page with no stored name, with or without its path.
 
-When a page's default is taken, the page uses "Changes to <title> (/<path>)" instead. Two live pages
+When a page's default is taken, the page uses `Changes to <title> (/<path>)` instead. Two live pages
 with one title both get their path. The check runs in the service (`ListNameQueries`), because the
 names are in two tables. A unique index on `name_normalised` also stops two pages storing one name.
 The rule applies when a mailing list is created or renamed. A mailing list saved with its name

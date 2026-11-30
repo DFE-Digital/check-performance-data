@@ -79,9 +79,9 @@ This first page is usually a `PupilSearch` page (the Add journey's is not) — s
   pupil data clears the whole request state, but a user can also start a journey without that
   page. Back can lead to What to change, and other pages link to it. Without the clear, the new
   journey reads the state of the earlier request:
-  - The navigation guard reads the page history. When the history does not hold the first
-    page of the new flow and ends on a page of another flow, the guard sends the user to the
-    summary.
+  - The navigation guard reads the page history. The fault needs a history that does not
+    hold the first page of the new flow. It must also end on a page of another flow. The
+    guard then sends the user to the summary.
   - A pupil search page shows the selected pupil of the earlier request in its box.
   - A flow with no `PupilSearch` page (Add) uses the reference number of a submitted request
     and overwrites its row. The matched pupil of an abandoned Merge journey also goes into the
@@ -101,8 +101,8 @@ This first page is usually a `PupilSearch` page (the Add journey's is not) — s
 - **The transient fields.** `ClearPreviousRequest` also clears `DuplicateCheck`,
   `IncludeSearchLabel` and `IncludeMatchedPupils` (#906). The Add and Include journeys set
   them for one decision page. `JourneyController` clears `DuplicateCheck` when the user
-  selects a button of the duplicate-check page, and clears the two Include fields when an
-  Include decision page opens. A journey that stops before that keeps them.
+  continues, aborts, or moves to the Include journey. It clears the two Include fields when
+  an Include decision page opens. A journey that stops before that keeps them.
 - **The field it keeps.** `ClearPreviousRequest` keeps `SelectedNextStep`, which Check your
   pupil data sets.
 - **A new field.** When you add a field to `RequestState`, decide if `ClearPreviousRequest`
@@ -111,7 +111,7 @@ This first page is usually a `PupilSearch` page (the Add journey's is not) — s
 - **Edit modes.** A journey that starts here is not an edit of a request. The controller ends
   the bulk edit mode and the single edit mode.
 - **The GET writes.** A window type with one change type has no page to show. Each
-  `GET /WhatToChange/{windowId}` then starts a journey: it clears the previous request,
+  `GET /WhatToChange/{windowId}` then starts a journey. It clears the previous request,
   updates the session, ends the edit modes and sends `change_type_selected`. A request in
   progress on that window does not continue after it. `Back` writes nothing.
 

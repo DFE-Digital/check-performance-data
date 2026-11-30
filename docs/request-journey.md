@@ -74,15 +74,20 @@ This first page is usually a `PupilSearch` page (the Add journey's is not) — s
 - **Offered change types only.** `StartJourneyAsync` refuses a change type that the window type
   does not offer. It refuses before it changes the state. A posted form can
   carry a value that the page does not show (`docs/ks2-journeys.md`, decision 1).
-- **The previous request.** Check your pupil data clears the whole request state. A user can
-  also start a journey without that page. Back can lead to What to change, and other pages
-  link to it. A flow that has a `PupilSearch` page refreshes the request each time the user
-  selects a pupil. It sets a new reference number and selected pupil, and clears the matched
-  pupil and the selected result. A flow with no `PupilSearch` page (Add) has nothing that does
-  this, so `ClearPreviousRequest` does it. Without it, the new request uses the reference
-  number of a submitted request and overwrites its row. The matched pupil of an abandoned Merge
-  journey also goes into the Add request document (AB#297310). The check looks at the pages of
-  the flow, not at the change type. The next flow with no pupil search gets the same protection.
+- **The previous request.** A journey that starts here is a new request. `StartJourneyAsync`
+  calls `ClearPreviousRequest` for each change type that has a flow config (#945). Check your
+  pupil data clears the whole request state, but a user can also start a journey without that
+  page. Back can lead to What to change, and other pages link to it. Without the clear, the new
+  journey reads the state of the earlier request:
+  - The navigation guard reads the page history. When the history ends on a page of another
+    flow, the guard sends the user to the summary before the first page of the new flow.
+  - A pupil search page shows the selected pupil of the earlier request in its box.
+  - A flow with no `PupilSearch` page (Add) uses the reference number of a submitted request
+    and overwrites its row. The matched pupil of an abandoned Merge journey also goes into the
+    Add request document (AB#297310).
+- **A pupil search page does not protect the start.** `PupilSearchPost` sets a new reference
+  number and selected pupil, and clears the matched pupil and the selected result. It does
+  this when the user selects a pupil. The page opens before that.
 - **An unknown flow.** When the change type has no flow config, the previous request stays. A
   missing flow is not a flow with no pupil search. This case does not occur today, because the
   service offers a change type only when its flow file exists.
@@ -90,14 +95,16 @@ This first page is usually a `PupilSearch` page (the Add journey's is not) — s
   `SelectedQualification` belongs to the missing-qualification enquiry (AB#297848). The
   amendment journeys do not read it, but `ClearPreviousRequest` clears it too.
   `OriginCountryLanguageCapture` changes `OriginCountryCode` and `OriginCountryLanguages` only
-  on a page that has the country question. `ClearPreviousRequest` clears them, so a flow with
-  no pupil search does not keep the country data of an abandoned journey.
-- **The fields it leaves.** `ClearPreviousRequest` leaves three per-request fields:
-  `DuplicateCheck`, `IncludeSearchLabel` and `IncludeMatchedPupils`. `JourneyController` sets
-  and clears them in the Add and Include journeys. `ClearPreviousRequest` also leaves
-  `SelectedNextStep`, which Check your pupil data sets.
+  on a page that has the country question. `ClearPreviousRequest` clears them, so a new
+  journey does not keep the country data of an abandoned journey.
+- **The transient fields.** `ClearPreviousRequest` also clears `DuplicateCheck`,
+  `IncludeSearchLabel` and `IncludeMatchedPupils` (#906). The Add and Include journeys set
+  them for one decision page, and `JourneyController` clears them when that page is done.
+- **The field it keeps.** `ClearPreviousRequest` keeps `SelectedNextStep`, which Check your
+  pupil data sets.
 - **A new field.** When you add a field to `RequestState`, decide if `ClearPreviousRequest`
-  must clear it.
+  must clear it. `ChangeTypeSelectionServiceTests` fails for a field that a start does not
+  clear, set or keep.
 - **Edit modes.** A journey that starts here is not an edit of a request. The controller ends
   the bulk edit mode and the single edit mode.
 - **The GET writes.** A window type with one change type has no page to show. Each

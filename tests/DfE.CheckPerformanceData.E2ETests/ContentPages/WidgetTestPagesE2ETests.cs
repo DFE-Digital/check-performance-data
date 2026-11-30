@@ -593,6 +593,7 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
         Assert.Contains($"{FixtureContent.WidgetsPath}/heading-test-page", links);
         Assert.Contains($"{FixtureContent.WidgetsPath}/page-navigation-test-page", links);
         Assert.Contains($"{FixtureContent.WidgetsPath}/email-sign-up-test-page", links);
+        Assert.Contains($"{FixtureContent.WidgetsPath}/image-test-page", links);
         Assert.All(links, link => Assert.StartsWith($"{FixtureContent.WidgetsPath}/", link));
     }
 

@@ -1,0 +1,162 @@
+using System.Text.RegularExpressions;
+using DfE.CheckPerformanceData.E2ETests.Fixtures;
+using DfE.CheckPerformanceData.E2ETests.Helpers;
+using Microsoft.Playwright;
+using Microsoft.Playwright.Xunit;
+
+namespace DfE.CheckPerformanceData.E2ETests.Admin;
+
+// Creating an email template, being refused when publishing one that leaves out the required
+// unsubscribe link, and the email rules lifecycle (create, turn off, turn on, delete). Every test
+// makes its own GUID-named template, so nothing here touches the two system templates or a
+// template the real sending flow uses. A template cannot be deleted from the admin area, so each
+// test leaves its uniquely named template behind (never selected by any rule once the test ends).
+// Rules are scoped to a path no page has and are deleted in a finally block.
+[Collection("E2E")]
+public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture) : PageTest
+{
+    private readonly PlaywrightFixture _fixture = fixture;
+
+    private const string ValidBody =
+        "# {{PageTitle}} has been updated\n\n[Read the page]({{PageUrl}})\n\n[Stop these emails]({{UnsubscribeUrl}})";
+
+    private static string UniqueName(string prefix) => $"{prefix} {Guid.NewGuid():N}"[..(prefix.Length + 9)];
+
+    private async Task SignInAsAdminOnThePageAsync()
+    {
+        await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
+        var cookie = _fixture.SeedClient.ImpersonationCookieHeader;
+        if (!string.IsNullOrEmpty(cookie))
+        {
+            var parts = cookie.Split('=', 2);
+            await Page.Context.AddCookiesAsync(
+                [new Microsoft.Playwright.Cookie { Name = parts[0], Value = parts[1], Url = _fixture.BaseUrl }]);
+        }
+    }
+
+    private async Task CreateTemplateAsync(string name)
+    {
+        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/new");
+        await Page.Locator("#Name").FillAsync(name);
+        await Page.Locator("#trigger-PagePublished").CheckAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Create template" }).ClickAsync();
+        await Page.WaitForURLAsync(new Regex(@"/admin/notifications/templates/[0-9a-f-]{36}$"));
+    }
+
+    private async Task FillDraftAsync(string subject, string body)
+    {
+        await Page.Locator("#Subject").FillAsync(subject);
+        await Page.Locator("#Body").FillAsync(body);
+    }
+
+    private ILocator Banner => Page.Locator(".govuk-notification-banner__heading");
+
+    private ILocator RuleRow(string ruleName) =>
+        Page.Locator("tr.govuk-table__row", new() { HasText = ruleName });
+
+    [Fact]
+    public async Task Admin_CreatesANewEmailTemplate_AndItAppearsInTheList()
+    {
+        try
+        {
+            await SignInAsAdminOnThePageAsync();
+            var name = UniqueName("E2E template");
+
+            await CreateTemplateAsync(name);
+
+            await Expect(Banner).ToContainTextAsync($"Created {name}");
+            await Expect(Page.Locator("#Body")).ToBeVisibleAsync();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates");
+            await Expect(Page.GetByRole(AriaRole.Link, new() { Name = name })).ToBeVisibleAsync();
+            // The two system templates are still listed alongside it.
+            await Expect(Page.GetByText("Page changed").First).ToBeVisibleAsync();
+            await Expect(Page.GetByText("Mailing list confirmation").First).ToBeVisibleAsync();
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task PublishingWithoutTheUnsubscribeLink_IsRefusedWithAClearError()
+    {
+        try
+        {
+            await SignInAsAdminOnThePageAsync();
+            var name = UniqueName("E2E nolink");
+            await CreateTemplateAsync(name);
+
+            await FillDraftAsync("{{PageTitle}} changed", "# {{PageTitle}}\n\n[Read the page]({{PageUrl}})");
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Publish now" }).ClickAsync();
+
+            var summary = Page.Locator(".govuk-error-summary");
+            await Expect(summary).ToBeVisibleAsync();
+            await Expect(summary).ToContainTextAsync("{{UnsubscribeUrl}}");
+            await Expect(summary).ToContainTextAsync("stop getting these emails");
+
+            // Nothing went live: the template has no version in use.
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates");
+            var row = Page.Locator("tr", new() { HasText = name });
+            await Expect(row).ToBeVisibleAsync();
+            await Expect(row.Locator(".govuk-tag--green")).ToHaveCountAsync(0);
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task EmailRule_CanBeCreated_TurnedOff_TurnedOn_AndDeleted()
+    {
+        var ruleName = UniqueName("E2E rule");
+        try
+        {
+            await SignInAsAdminOnThePageAsync();
+            var templateName = UniqueName("E2E ruletpl");
+            await CreateTemplateAsync(templateName);
+            await FillDraftAsync("{{PageTitle}} changed", ValidBody);
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Publish now" }).ClickAsync();
+            await Expect(Banner).ToContainTextAsync("is now in use");
+
+            // Create a rule scoped to a path no page has, using that template.
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules/new");
+            await Page.Locator("#Name").FillAsync(ruleName);
+            await Page.Locator("#ScopePathPrefix").FillAsync($"e2e-no-such-page-{Guid.NewGuid():N}"[..28]);
+            await Page.Locator("#EmailTemplateKey").SelectOptionAsync(new SelectOptionValue { Label = $"{templateName} (version 1)" });
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Save rule" }).ClickAsync();
+
+            await Page.WaitForURLAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+            await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' added");
+            await Expect(RuleRow(ruleName).Locator(".govuk-tag")).ToHaveTextAsync("On");
+
+            await RuleRow(ruleName).GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
+            await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' turned off");
+            await Expect(RuleRow(ruleName).Locator(".govuk-tag")).ToHaveTextAsync("Off");
+
+            await RuleRow(ruleName).GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
+            await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' turned on");
+            await Expect(RuleRow(ruleName).Locator(".govuk-tag")).ToHaveTextAsync("On");
+
+            await DeleteRuleIfPresentAsync(ruleName);
+            await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' deleted");
+            await Expect(RuleRow(ruleName)).ToHaveCountAsync(0);
+        }
+        finally
+        {
+            try { await DeleteRuleIfPresentAsync(ruleName); } catch (PlaywrightException) { }
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    private async Task DeleteRuleIfPresentAsync(string ruleName)
+    {
+        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+        if (await RuleRow(ruleName).CountAsync() == 0) return;
+        await RuleRow(ruleName).GetByRole(AriaRole.Button, new() { Name = "Delete" }).ClickAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Yes, delete rule" }).ClickAsync();
+        await Page.WaitForURLAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+    }
+}

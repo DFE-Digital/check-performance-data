@@ -53,6 +53,11 @@ public class JourneyViewModelBuilderTests
         Questions = [new Question { Id = "evidence", Type = QuestionType.FileUpload, Title = "Upload evidence" }]
     };
 
+    private static readonly JourneyPage ResultDetailsPage = new()
+    {
+        Id = "a-result-details-page", Type = PageType.ResultDetails
+    };
+
     private static readonly QuestionFlowConfig Config = new()
     {
         FirstPageId = "select-pupil",
@@ -542,6 +547,32 @@ public class JourneyViewModelBuilderTests
         Assert.False(vm.RequireResults);
     }
 
+    [Theory]
+    [InlineData(WhatToChange.IncorrectGrade)]
+    [InlineData(WhatToChange.MissingQualification)]
+    [InlineData(WhatToChange.ResultDoesNotBelong)]
+    public void BuildPupilSearchVm_OnAResultsEnquiry_AsksForTheResultsEnquiryRow(WhatToChange change)
+    {
+        var journey = JourneyWithHistory([], CheckingWindowType.KS4Autumn);
+        journey.SelectedWhatToChange = change;
+
+        var vm = _sut.BuildPupilSearchVm(WindowId, "select-pupil", PupilSearchPageConfig, journey, Config);
+
+        Assert.Equal(PupilSuggestionStyle.ResultsEnquiry, vm.SuggestionStyle);
+    }
+
+    [Theory]
+    [InlineData(CheckingWindowType.KS4Autumn)]
+    [InlineData(CheckingWindowType.Post16)]
+    public void BuildPupilSearchVm_OnAnAmendment_AsksForTheStandardRow(CheckingWindowType windowType)
+    {
+        var journey = JourneyWithHistory([], windowType);
+
+        var vm = _sut.BuildPupilSearchVm(WindowId, "select-pupil", PupilSearchPageConfig, journey, Config);
+
+        Assert.Equal(PupilSuggestionStyle.Standard, vm.SuggestionStyle);
+    }
+
     [Fact]
     public void BuildPupilSearchVm_ForMatchKey_SetsExcludePupilIdFromSelectedPupil()
     {
@@ -725,6 +756,71 @@ public class JourneyViewModelBuilderTests
             WindowId, SyllabusQuestionPage, [], journey, false, new ModelStateDictionary());
 
         Assert.DoesNotContain(vm.QuestionModels, q => q.Question.Id == "q-syllabus-code");
+    }
+
+    [Theory]
+    [InlineData(CheckingWindowType.Post16, "result-details-late-results-inset-post16")]
+    [InlineData(CheckingWindowType.KS4Autumn, "result-details-late-results-inset-ks4autumn")]
+    public void BuildPageVm_ResultDetailsPage_NamesTheLateResultsBlockOfTheWindowType(
+        CheckingWindowType windowType, string expected)
+    {
+        var journey = JourneyWithHistory(["select-pupil"], windowType);
+
+        var vm = _sut.BuildPageVm(WindowId, ResultDetailsPage, journey.QuestionAnswers, journey,
+            fromSummary: false, modelState: new ModelStateDictionary(), config: Config);
+
+        Assert.Equal(expected, vm.LateResultsInsetKey);
+    }
+
+    [Fact]
+    public void BuildPageVm_AnotherPageType_NamesNoLateResultsBlock()
+    {
+        var journey = JourneyWithHistory(["select-pupil"], CheckingWindowType.KS4Autumn);
+
+        var vm = _sut.BuildPageVm(WindowId, ContentPage, journey.QuestionAnswers, journey,
+            fromSummary: false, modelState: new ModelStateDictionary(), config: Config);
+
+        Assert.Null(vm.LateResultsInsetKey);
+    }
+
+    [Fact]
+    public void BuildPageVm_ResultDetailsPage_WithNoWindow_NamesNoLateResultsBlock()
+    {
+        var journey = JourneyWithHistory(["select-pupil"]);
+        journey.CheckingWindow = null;
+
+        var vm = _sut.BuildPageVm(WindowId, ResultDetailsPage, journey.QuestionAnswers, journey,
+            fromSummary: false, modelState: new ModelStateDictionary(), config: Config);
+
+        Assert.Null(vm.LateResultsInsetKey);
+    }
+
+    [Theory]
+    [InlineData(CheckingWindowType.Post16, "student")]
+    [InlineData(CheckingWindowType.KS4Autumn, "pupil")]
+    public void BuildQualificationSearchVm_TakesTheLearnerNounOfTheWindow(CheckingWindowType windowType, string expected)
+    {
+        var journey = JourneyWithHistory(["select-pupil"], windowType);
+        var page = new JourneyPage { Id = "select-qualification", Type = PageType.QualificationSearch };
+
+        var vm = _sut.BuildQualificationSearchVm(
+            WindowId, "select-qualification", page, journey, Config, QualificationReferenceLookup.Empty);
+
+        Assert.Equal(expected, vm.LearnerNoun.Singular);
+    }
+
+    [Theory]
+    [InlineData(CheckingWindowType.Post16, "student")]
+    [InlineData(CheckingWindowType.KS4Autumn, "pupil")]
+    public void BuildSummaryVm_OnAMissingQualification_TakesTheLearnerNounOfTheWindow(
+        CheckingWindowType windowType, string expected)
+    {
+        var journey = JourneyWithHistory(["select-pupil"], windowType);
+        journey.SelectedWhatToChange = WhatToChange.MissingQualification;
+
+        var vm = _sut.BuildSummaryVm(WindowId, journey, Config);
+
+        Assert.Equal(expected, vm.MissingQualification!.LearnerNoun.Singular);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

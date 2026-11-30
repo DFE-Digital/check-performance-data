@@ -13,7 +13,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace DfE.CheckPerformanceData.Web.Controllers;
 
 /// <summary>
-/// The way in to a 16-19 results enquiry (AB#296648). Mirrors <see cref="WhatToChangeController"/>:
+/// The way in to a results enquiry (AB#296648). Mirrors <see cref="WhatToChangeController"/>:
 /// pick what you are reporting, and the journey engine takes it from there.
 /// </summary>
 [ServiceNavSection(ServiceNavSection.Pupils)]
@@ -23,8 +23,10 @@ public sealed class ResultIssueController(
     ILateResultsWarning lateResults,
     ICheckingExerciseService checkingExercises,
     ICurrentUserService currentUserService,
-    IAnalyticsService analytics) : Controller
+    IAnalyticsService analytics,
+    DfE.CheckPerformanceData.Application.Impersonation.IEstablishmentViewContext? viewContext = null) : Controller
 {
+    private string EstablishmentLaestab => viewContext?.OrganisationLaestab ?? currentUserService.OrganisationLaestab;
     // #318: this is the results-enquiry entry point, so it gates on that exercise rather than on
     // the outer window. A 16-19 window runs results enquiry on its own dates, and was previously
     // reachable here for as long as the window itself was open. AB#307773: open for the signed-in
@@ -44,12 +46,12 @@ public sealed class ResultIssueController(
     public async Task<IActionResult> Index(Guid windowId)
     {
         var window = await service.GetCheckingWindowAsync(windowId);
-        if (!checkingExercises.IsOpen(window.Exercises, Exercise, currentUserService.OrganisationLaestab))
+        if (!checkingExercises.IsOpen(window.Exercises, Exercise, EstablishmentLaestab))
             return this.RedirectExerciseClosed(windowId, Exercise, LearnerNoun.For(window.CheckingWindowType));
 
         // Never pre-selects: the confirmation page's "Report another issue" link lands here, and the
         // AC is that nothing carries over from the previous enquiry.
-        return View(new ResultIssueViewModel { WindowId = windowId });
+        return View(ViewModelFor(windowId, window.CheckingWindowType));
     }
 
     [HttpPost]
@@ -58,7 +60,7 @@ public sealed class ResultIssueController(
     public async Task<IActionResult> Confirm(Guid windowId, ResultIssueViewModel vm, CancellationToken ct = default)
     {
         var window = await service.GetCheckingWindowAsync(windowId);
-        if (!checkingExercises.IsOpen(window.Exercises, Exercise, currentUserService.OrganisationLaestab))
+        if (!checkingExercises.IsOpen(window.Exercises, Exercise, EstablishmentLaestab))
             return this.RedirectExerciseClosed(windowId, Exercise, LearnerNoun.For(window.CheckingWindowType));
 
         // Fail closed on anything that is not one of the options this page renders, so a forged or
@@ -79,7 +81,7 @@ public sealed class ResultIssueController(
                 ErrorCodes = [ValidationErrorCoding.NoSelection],
                 ErrorFields = [nameof(ResultIssueViewModel.IssueType)]
             });
-            return View("Index", new ResultIssueViewModel { WindowId = windowId });
+            return View("Index", ViewModelFor(windowId, window.CheckingWindowType));
         }
 
         var config = await flowService.GetConfigAsync(whatToChange.Value, window.CheckingWindowType);
@@ -165,4 +167,7 @@ public sealed class ResultIssueController(
 
         return RedirectToAction(nameof(Index), new { windowId });
     }
+
+    private static ResultIssueViewModel ViewModelFor(Guid windowId, CheckingWindowType windowType) =>
+        new() { WindowId = windowId, WindowType = windowType };
 }

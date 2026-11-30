@@ -28,11 +28,13 @@ kind-based ones.
 
 **Every clean run of a new-storage exercise is a release.** The run writes under
 `exercises/{id}/releases/{releaseId}/data/`, never over the live output. `PublishReleaseAsync` then
-records the release (with a copy of each slot's files) and makes it current in one save. Readers
-follow `CurrentReleaseId` (null = the unversioned `exercises/{id}/data/`, where seeders write). An
-admin can make an earlier release live (`ExerciseReleaseController`). `ChangeRequest` records
-`CheckingExerciseReleaseId`. Neither release pointer is a foreign key (EF cannot order the cycle).
-Full design: `docs/checking-exercise-releases.md`.
+records the release (with a copy of each slot's files) and makes it current in one save. The
+release also records the schools the run wrote per-school output for
+(`CheckingExerciseRelease.WrittenLaestabs`): the LAESTABs in digits, each once, in LAESTAB order.
+Readers follow `CurrentReleaseId` (null = the unversioned `exercises/{id}/data/`, where seeders
+write). An admin can make an earlier release live (`ExerciseReleaseController`). `ChangeRequest`
+records `CheckingExerciseReleaseId`. Neither release pointer is a foreign key (EF cannot order the
+cycle). Full design: `docs/checking-exercise-releases.md`.
 
 - **The display reads schemas from `CheckingExerciseDto.PublishedDatasets`** (the current release's
   files, or the complete slots when there is no release), **never** from `DatasetsToIngest`. An
@@ -97,6 +99,15 @@ marks as its own. Validate, Close and "Send requests for processing" are per exe
 id; **a display-only exercise has no Close or Send requests button**, because a change request only
 reaches an exercise through `WhatToChangeCheckingExerciseMap`, which maps kinds, so a data share
 can never hold one to close.
+
+**CheckingWindowSampleSchool** — a school of a window that sees sample data, not its real data
+(#936). Fields: `CheckingWindowId`, `Laestab` (7 digits), `Urn`, `AddedAt` (UTC), `AddedBy`. A
+window lists each LAESTAB once. Admins add and remove schools on the window page
+(`SampleSchoolsController`, gate `ManageWindow`). The add page has the same school search as
+impersonation (`EstablishmentDirectory`), which fills the LAESTAB and URN. The generic audit capture records each change. At
+ingress, the processor replaces the rows of each listed school with generated rows, and the release
+records the list (`CheckingExerciseRelease.SampleLaestabs`). See `docs/blob-storage.md` and
+`docs/adrs/0004-sample-data-for-chosen-schools-at-ingress.md`.
 
 **PupilRecord** — read model in `Application/CheckYourPupilData/PupilRecord.cs` for the per-school pupil JSON, matching the **confirmed supplier schema**. The supplier uses UPPER_SNAKE field names that don't map to our C# names by a uniform rule, so every property carries an explicit `[JsonPropertyName]` (e.g. `FORENAME`→`Firstname`, `DOB`→`DateOfBirth`, `P_INCL`→`Pincl`, `ENTRYDAT`→`EntryDate`, `NEWMOBILE`→`NewMobile`). A class-level `[JsonNumberHandling(AllowReadingFromString)]` makes numeric fields bind whether the supplier sends a JSON number or a quoted string (`401` or `"401"`); `NewMobile` uses `NumericBoolJsonConverter` (arrives as `0`/`1`); `DateOfBirth`/`EntryDate` are kept as raw strings because their date format is supplier-defined. `Urn` is a `long`. Unknown JSON fields are ignored. KS2 uses this record too: its schema reads its supplier columns under these names through `x-ingress.source`. Pupils are **not** in the database — they live in blob storage as one JSON file per school (see [Pupil Storage](blob-storage.md#pupil-storage)).
 
@@ -188,13 +199,16 @@ Session readiness for the journey requires only `SelectedWhatToChange` and `Chec
   `x-download.columnVariant` exports only the fields that have a column letter under that key.
   All of this lives in Application — the controller reads session, calls the service, returns the
   view. Do not move it back into Web.
-- **A summary list is paged by group, not by row.** A schema's `x-display.groups` (`[{key, title}]`,
-  in show order) and each property's `x-display.group` split the one record into sections, shown
-  as a GOV.UK multi-page guide: contents list, the current group (`section` query value), block
-  pagination labelled with the group titles. A group with no field in that file is left out. If
-  any visible field names no declared group, the schema is shown ungrouped on one page, so a typo
-  never hides a field; `ShippedSchemaGroupTests` checks the shipped schemas. The KS2 groups are the
-  supplier's website headings; the 16-19 groups were proposed from the labels.
+- **A summary list can show its fields in groups, on one page.** A schema's `x-display.groups`
+  (`[{key, title}]`, in show order) and each property's `x-display.group` split the one record
+  into sections. Each section has an `h3` heading (below the dataset's `h2`) and its own summary
+  list. Fields with no group can come first, and show above the first heading with no heading of
+  their own (KS2 shows LAESTAB and URN this way). A group with no field in that file is left out.
+  The schema shows ungrouped, in one list, when a field names a group the schema does not declare,
+  or a field with no group comes after a grouped field. Then a typo cannot hide a field.
+  `ShippedSchemaGroupTests` checks the shipped schemas. Only the KS2 summary schemas and the KS4
+  Autumn summary schema declare groups. Their groups are the "Summary Report Heading" values of
+  the summary data specification for that key stage.
 - `ExerciseDisplayService.DatasetFor` resolves which dataset a row belongs to by `DATASET`, then
   then `INCLUDED`, then best field match — and **refuses to guess on a tie**. Picking
   the first would show a school another dataset's records; a test pins the refusal. It names no
@@ -240,6 +254,11 @@ Two operations: `ConfirmRequestAsync` resolves the flow config, builds a `Reques
 
 **`ISubmittedRequestService`** — read-only view of a submitted request
 `GetAsync(windowId, referenceNumber)` loads the persisted `RequestState` via `IRequestStateBlobClient.GetAsync` plus its `QuestionFlowConfig` and projects a `SubmittedRequestView` (Q&A rows, evidence files, merge displays, and the "Submitted by" email/when/reference). It never reads the `RequestDocument` (saved at submit as `request_{ref}.json` for the close sweep). Served by `SubmittedRequestController` → `Views/SubmittedRequest/View.cshtml` (the "View" link on the Amendment Requests submitted-requests grid).
+
+**`ISampleSchoolService`** — the sample data schools of a window (#936)
+Lists, finds, checks, adds and removes the schools of a window that see sample data.
+`SampleSchoolInput.Check` accepts a LAESTAB as `933/4290` or `9334290`, and a 6-digit URN. An add
+returns `AlreadyListed` when the window lists the LAESTAB already.
 
 **`ICheckingExerciseService`** — is this checking exercise open?
 The only place in the solution that compares a checking exercise's dates against the clock. `IsOpen(exercises, type)`, `OpenCheckingExercises(exercises)` (in tab order, `ExerciseOrder.InTabOrder`) and `EndDateFor(exercises, type)` all read the `IReadOnlyList<CheckingExerciseDto>` they are given. It takes the list, not a window DTO, because two unrelated classes are named `CheckingWindowDto` (LandingPage and WindowManagement) and the second carries its own `IsOpen` property. Time comes from an injected `TimeProvider` (`GetLocalNow()`) and is never accepted from a caller. **Fails closed:** no row for that type, or an empty list, means closed — but closed means "no actions", never "no content", so an empty `OpenCheckingExercises` must not hide a card or a page. No branch in the service may depend on `CheckingWindowType`. `IsWindowShown(exercises)` decides whether schools see a window at all (see **Landing page**). Both window read paths carry the list: `LandingPageRepository.GetStartedWindowsAsync` and `CheckYourPupilDataRepository.GetCheckingWindowAsync` project `Exercises` onto the LandingPage `CheckingWindowDto`; `WindowRepository` already did for the WindowManagement one.
@@ -290,7 +309,7 @@ through `IExerciseEarlyClosureService`, then sweeps). Once it has closed, the su
 Requests page is removed.
 
 **`ICheckYourPupilDataService`** — pupil data queries (partial)
-`GetPupilSuggestionsAsync(windowId, query, PupilFilter filter, Guid? excludeId, bool requireResults)` returns up to 10 `PupilSuggestionDto(Id, Label)` records. `PupilFilter.Included` restricts to pupils stamped `INCLUDED`; `PupilFilter.All` returns all pupils for the school; `PupilFilter.Includable` restricts to pupils stamped `INCLUDABLE` and `PupilFilter.NotIncludable` to the rest (#711). `excludeId` removes a specific pupil from results (used by the match-pupil page to prevent selecting the primary pupil again). `requireResults` restricts the search to students in `IResultsClient.GetCypmdIdsWithResultsAsync` (the same cached school results file the enquiry itself reads), and is passed down to `SearchPupilsAsync` as a CYPMD id allow-list so it applies **before** the ten-suggestion cap — filtering afterwards would drop the one student who holds results whenever ten who do not sort ahead of them. Served by `PupilSuggestionsController` at `GET /pupils/suggestions`. The `WhatToChange?`-based overload no longer exists — callers must pass an explicit `PupilFilter`.
+`GetPupilSuggestionsAsync(windowId, query, PupilFilter filter, Guid? excludeId, bool requireResults, PupilSearchField searchField, PupilSuggestionStyle style)` returns up to 10 `PupilSuggestionDto(Id, Label)` records. `PupilFilter.Included` restricts to pupils stamped `INCLUDED`; `PupilFilter.All` returns all pupils for the school; `PupilFilter.Includable` restricts to pupils stamped `INCLUDABLE` and `PupilFilter.NotIncludable` to the rest (#711). `excludeId` removes a specific pupil from results (used by the match-pupil page to prevent selecting the primary pupil again). `requireResults` restricts the search to students in `IResultsClient.GetCypmdIdsWithResultsAsync` (the same cached school results file the enquiry itself reads), and is passed down to `SearchPupilsAsync` as a CYPMD id allow-list so it applies **before** the ten-suggestion cap — filtering afterwards would drop the one student who holds results whenever ten who do not sort ahead of them. `style` chooses the layout of the text of each row: a results enquiry page asks for `PupilSuggestionStyle.ResultsEnquiry` (#902), and it does not change which pupils return. Served by `PupilSuggestionsController` at `GET /pupils/suggestions`. The `WhatToChange?`-based overload no longer exists — callers must pass an explicit `PupilFilter`.
 
 **`ICountryService`** — country/autocomplete lookup
 `SearchAsync(query)` returns up to 10 `CountrySuggestionDto(Code, Name)` records matching the query against `Country.Name` (case-insensitive `ILike`). Used by `CountryController.Suggestions` to serve the `Autocomplete` question type. The underlying `Countries` table is seeded from the FCDO Geographical Names Index and is not checking-window-specific.

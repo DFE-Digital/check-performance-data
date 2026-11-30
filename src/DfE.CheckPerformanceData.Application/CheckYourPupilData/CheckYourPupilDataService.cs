@@ -51,7 +51,7 @@ public sealed class CheckYourPupilDataService : ICheckYourPupilDataService
 
     public async Task<(PupilTable Table, int TotalCount)?> GetResultsTableAsync(Guid windowId, string? search, int page, int pageSize)
     {
-        var rows = await GetResultRowsAsync(windowId);
+        var rows = await GetResultRowsAsync(windowId, await _repository.GetCheckingWindowAsync(windowId));
         if (rows is null) return null;
 
         if (!string.IsNullOrWhiteSpace(search))
@@ -69,18 +69,18 @@ public sealed class CheckYourPupilDataService : ICheckYourPupilDataService
 
     public async Task<PupilTable?> GetResultsCsvAsync(Guid windowId)
     {
-        var rows = await GetResultRowsAsync(windowId);
-        return rows is null ? null : ResultTable.Build(ResultColumnSets.Csv(), rows);
+        var window = await _repository.GetCheckingWindowAsync(windowId);
+        var rows = await GetResultRowsAsync(windowId, window);
+        return rows is null ? null : ResultTable.Build(ResultColumnSets.Csv(window.CheckingWindowType), rows);
     }
 
     /// <summary>
     /// Every result for the school, from every file the live release read, joined and sorted. Null
     /// when there is no Results tab for this window.
     /// </summary>
-    private async Task<List<ResultRow>?> GetResultRowsAsync(Guid windowId)
+    private async Task<List<ResultRow>?> GetResultRowsAsync(Guid windowId, CheckingWindowDto window)
     {
         var laestab = (_viewContext?.OrganisationLaestab ?? _currentUserService.OrganisationLaestab);
-        var window = await _repository.GetCheckingWindowAsync(windowId);
 
         if (window.Exercises.All(e => e.ExerciseType != CheckingExerciseType.ResultsEnquiry))
             return null;
@@ -110,7 +110,8 @@ public sealed class CheckYourPupilDataService : ICheckYourPupilDataService
     public Task<CheckingWindowDto> GetCheckingWindowAsync(Guid windowId)
         => _repository.GetCheckingWindowAsync(windowId);
 
-    public async Task<IReadOnlyList<PupilSuggestionDto>> GetPupilSuggestionsAsync(Guid windowId, string query, PupilFilter filter, Guid? excludeId = null, bool requireResults = false, PupilSearchField searchField = PupilSearchField.All)
+    /// <inheritdoc cref="ICheckYourPupilDataService.GetPupilSuggestionsAsync(Guid, string, PupilFilter, Guid?, bool, PupilSearchField, PupilSuggestionStyle)" />
+    public async Task<IReadOnlyList<PupilSuggestionDto>> GetPupilSuggestionsAsync(Guid windowId, string query, PupilFilter filter, Guid? excludeId = null, bool requireResults = false, PupilSearchField searchField = PupilSearchField.All, PupilSuggestionStyle style = PupilSuggestionStyle.Standard)
     {
         var laestab = (_viewContext?.OrganisationLaestab ?? _currentUserService.OrganisationLaestab);
         var urn = (_viewContext?.OrganisationUrn ?? _currentUserService.OrganisationUrn);
@@ -122,7 +123,7 @@ public sealed class CheckYourPupilDataService : ICheckYourPupilDataService
             ? await _resultsClient.GetCypmdIdsWithResultsAsync(windowId, laestab)
             : null;
 
-        return await _repository.SearchPupilsAsync(windowId, laestab, urn, query, filter, excludeId, withResults, searchField);
+        return await _repository.SearchPupilsAsync(windowId, laestab, urn, query, filter, excludeId, withResults, searchField, style);
     }
 
     public async Task<PupilDto> GetPupilAsync(Guid windowId, Guid pupilId)

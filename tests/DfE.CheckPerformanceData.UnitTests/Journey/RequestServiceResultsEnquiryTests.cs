@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Impersonation;
 using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.LandingPage;
 using DfE.CheckPerformanceData.Application.Notify;
@@ -34,6 +35,7 @@ public sealed class RequestServiceResultsEnquiryTests
     private readonly IRequestStateBlobClient _stateBlob = Substitute.For<IRequestStateBlobClient>();
     private readonly IRequestRepository _repository = Substitute.For<IRequestRepository>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly IEstablishmentViewContext _establishmentViewContext = Substitute.For<IEstablishmentViewContext>();
     private readonly IQueueService _queue = Substitute.For<IQueueService>();
     private readonly IRequestNotificationService _notifications = Substitute.For<IRequestNotificationService>();
     private readonly ICheckYourPupilDataService _pupilData = Substitute.For<ICheckYourPupilDataService>();
@@ -45,6 +47,7 @@ public sealed class RequestServiceResultsEnquiryTests
         _currentUser.UserId.Returns(UserId.ToString());
         _currentUser.OrganisationUrn.Returns("142313");
         _currentUser.OrganisationLaestab.Returns("860/4070");
+        _establishmentViewContext.OrganisationUrn.Returns("142313");
         _currentUser.DisplayName.Returns("Ada Editor");
         _currentUser.Email.Returns("ada@school.test");
         _repository.UpsertAsync(Arg.Any<ChangeRequestData>()).Returns(ChangeRequestId);
@@ -56,7 +59,7 @@ public sealed class RequestServiceResultsEnquiryTests
         _sut = new RequestService(
             _flowService, _stateBlob, Substitute.For<IRequestBlobClient>(), _repository, _currentUser,
             _logger, _queue, _notifications, _pupilData,
-            new CheckingExerciseService(TimeProvider.System));
+            new CheckingExerciseService(TimeProvider.System), null, null, _establishmentViewContext);
     }
 
     private static ResultRecord Result() => new()
@@ -99,9 +102,21 @@ public sealed class RequestServiceResultsEnquiryTests
     public void The_enquiry_reference_follows_the_agreed_format()
     {
         // Decided: CYPMD_16to19_RE_{7 hex}. The mockup's "3014023_RE10005" was confirmed illustrative.
-        var reference = new JourneyValidationService().GenerateEnquiryReference();
+        var reference = new JourneyValidationService().GenerateEnquiryReference(CheckingWindowType.Post16);
 
         Assert.Matches(new Regex("^CYPMD_16to19_RE_[0-9A-F]{7}$"), reference);
+    }
+
+    [Theory]
+    [InlineData(CheckingWindowType.Post16, "16to19")]
+    [InlineData(CheckingWindowType.KS4Autumn, "KS4")]
+    [InlineData(CheckingWindowType.KS4June, "KS4June")]
+    [InlineData(null, "Unknown")]
+    public void The_enquiry_reference_names_the_key_stage_of_the_window(CheckingWindowType? windowType, string segment)
+    {
+        var reference = new JourneyValidationService().GenerateEnquiryReference(windowType);
+
+        Assert.Matches(new Regex($"^CYPMD_{segment}_RE_[0-9A-F]{{7}}$"), reference);
     }
 
     [Fact]
@@ -109,7 +124,7 @@ public sealed class RequestServiceResultsEnquiryTests
     {
         var service = new JourneyValidationService();
 
-        var references = Enumerable.Range(0, 200).Select(_ => service.GenerateEnquiryReference()).ToHashSet();
+        var references = Enumerable.Range(0, 200).Select(_ => service.GenerateEnquiryReference(CheckingWindowType.Post16)).ToHashSet();
 
         Assert.Equal(200, references.Count);
     }
@@ -120,7 +135,7 @@ public sealed class RequestServiceResultsEnquiryTests
         // Support staff read these aloud; "RE" is how they tell an enquiry from an amendment.
         var service = new JourneyValidationService();
 
-        Assert.Contains("_RE_", service.GenerateEnquiryReference());
+        Assert.Contains("_RE_", service.GenerateEnquiryReference(CheckingWindowType.Post16));
         Assert.DoesNotContain("_RE_", service.GenerateReference(CheckingWindowType.Post16));
     }
 
@@ -313,6 +328,39 @@ public sealed class RequestServiceResultsEnquiryTests
             .Returns("CYPMD_16to19_RE_AAAAAA1");
 
         Assert.Equal("CYPMD_16to19_RE_AAAAAA1", await _sut.FindDuplicateResultsEnquiryAsync(WindowId, journey, subject));
+    }
+
+    [Fact]
+    public async Task The_duplicate_lookup_uses_the_selected_establishments_urn_during_preview()
+    {
+        _currentUser.OrganisationUrn.Returns(string.Empty);
+        _establishmentViewContext.OrganisationUrn.Returns("243546");
+        var journey = Journey();
+        var subject = EnquirySubject.ForResult(Result());
+        _repository.FindSubmittedResultsEnquiryReferenceAsync(
+            WindowId, 243546, journey.SelectedPupil!.Id, subject, journey.ReferenceNumber, Arg.Any<CancellationToken>())
+            .Returns("CYPMD_16to19_RE_BBBBBB2");
+
+        var duplicate = await _sut.FindDuplicateResultsEnquiryAsync(WindowId, journey, subject);
+
+        Assert.Equal("CYPMD_16to19_RE_BBBBBB2", duplicate);
+        await _repository.Received(1).FindSubmittedResultsEnquiryReferenceAsync(
+            WindowId, 243546, journey.SelectedPupil.Id, subject, journey.ReferenceNumber, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task The_duplicate_lookup_returns_nothing_when_neither_establishment_has_a_usable_urn()
+    {
+        _currentUser.OrganisationUrn.Returns(string.Empty);
+        _establishmentViewContext.OrganisationUrn.Returns(string.Empty);
+        var journey = Journey();
+
+        var duplicate = await _sut.FindDuplicateResultsEnquiryAsync(
+            WindowId, journey, EnquirySubject.ForResult(Result()));
+
+        Assert.Null(duplicate);
+        await _repository.DidNotReceiveWithAnyArgs().FindSubmittedResultsEnquiryReferenceAsync(
+            default, default, default, default!, default, default);
     }
 
     [Fact]
@@ -633,6 +681,23 @@ public sealed class RequestServiceResultsEnquiryTests
             d.RequestTypeDescription == "Results enquiry - Result does not belong to student" &&
             d.AmendmentType == WhatToChange.ResultDoesNotBelong &&
             d.Status == RequestStatus.Submitted));
+    }
+
+    [Fact]
+    public async Task A_ks4_autumn_result_does_not_belong_enquiry_is_described_with_pupil()
+    {
+        var journey = ResultDoesNotBelongJourney();
+        journey.CheckingWindow = new CheckingWindowDto
+        {
+            Title = "KS4 Autumn 2026", KeyStage = KeyStages.KS4,
+            CheckingWindowType = CheckingWindowType.KS4Autumn,
+            StartDate = new DateTime(2026, 10, 1), EndDate = new DateTime(2027, 3, 31)
+        };
+
+        await _sut.SubmitResultsEnquiryAsync(WindowId, journey);
+
+        await _repository.Received(1).UpsertAsync(Arg.Is<ChangeRequestData>(d =>
+            d.RequestTypeDescription == "Results enquiry - Result does not belong to pupil"));
     }
 
     [Fact]

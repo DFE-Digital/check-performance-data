@@ -16,6 +16,15 @@ public interface IFormatValidator
     /// <summary>True when <paramref name="value"/> satisfies the format rule.</summary>
     bool IsValid(string value);
 
-    /// <summary>GOV.UK-style error shown when the format rule is not satisfied.</summary>
+    /// <summary>
+    /// GOV.UK-style error shown when the format rule is not satisfied. A question's
+    /// <c>formatFailure</c> replaces it.
+    /// </summary>
     string FailureMessage { get; }
+
+    /// <summary>
+    /// The form of a valid <paramref name="value"/> that goes to the Rules Engine and Zendesk.
+    /// The default does not change the value. The school-facing pages show the typed value.
+    /// </summary>
+    string Normalise(string value) => value;
 }

@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.ResultsEnquiry;
+using DfE.CheckPerformanceData.Application.WindowManagement;
 
 namespace DfE.CheckPerformanceData.Web.Controllers.Journey;
 
@@ -22,6 +23,7 @@ public sealed class ResultsEnquirySummary
     public required string KeyStageLabel { get; init; }
     public required string EnquiryTypeLabel { get; init; }
     public required string StudentName { get; init; }
+    public LearnerNoun LearnerNoun { get; init; } = LearnerNoun.Pupil;
 
     /// <summary>True when the enquiry covers a whole cohort, which adds the count row and changes
     /// how the student row is labelled — the student is then an example, not the subject.</summary>
@@ -32,7 +34,7 @@ public sealed class ResultsEnquirySummary
 
     public ResultRecord? Result { get; init; }
 
-    /// <summary>AB#301903: the 16-19 reference entry for <see cref="Result"/>'s QAN, when it
+    /// <summary>AB#301903: the reference entry for <see cref="Result"/>'s QAN, when it
     /// resolved. Supplies the awarding organisation row and the qualification's title; null keeps
     /// the results file's own name and no AO row, exactly as the details page does.</summary>
     public QualificationReference? Qualification { get; init; }
@@ -61,14 +63,16 @@ public sealed class ResultsEnquirySummary
             };
 
             if (IsCohortWide)
-                lines.Add(Fixed("Number of students in affected cohort", CohortCount ?? string.Empty));
+                lines.Add(Fixed($"Number of {LearnerNoun.Plural} in affected cohort", CohortCount ?? string.Empty));
 
             // The label is how the summary conveys the cohort answer — there is no separate yes/no
             // row on the Figma screens.
-            lines.Add(Fixed(IsCohortWide ? "Name of a student in cohort" : "Name of student", StudentName));
+            lines.Add(Fixed(
+                IsCohortWide ? $"Name of a {LearnerNoun.Singular} in cohort" : $"Name of {LearnerNoun.Singular}",
+                StudentName));
 
             lines.Add(Fixed("CYPMD ID", Result?.CypmdId ?? string.Empty));
-            // AB#301903: the AO is known only from the 16-19 reference, so the row appears only
+            // AB#301903: the AO is known only from the qualification reference, so the row appears only
             // when the QAN resolved — labelled as the missing-qualification summary labels it.
             if (Qualification is not null)
                 lines.Add(Fixed("Awarding Organisation (AO) name", Qualification.AwardingOrganisation));

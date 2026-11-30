@@ -105,6 +105,34 @@ public sealed class JourneyAutocompleteRestoreTests(PlaywrightFixture fixture) :
         }
     }
 
+    [RetryFact]
+    public async Task CountryTypedOverWithNoRowSelected_IsNotKept()
+    {
+        await SeedHelpers.CleanupDevRequestsAsync(_fixture.SeedClient);
+        await ImpersonateInBrowserAsync();
+        await NavigateToEalDetailsPageAsync();
+
+        var input = Page.Locator(CountryInput);
+        await Expect(input).ToBeVisibleAsync();
+        await input.FillAsync("Trinidad");
+        var suggestion = Page.Locator("li[role='option']").GetByText(Country);
+        await Expect(suggestion).ToBeVisibleAsync();
+        await suggestion.ClickAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
+        await Expect(Page.Locator(".govuk-error-summary")).ToBeVisibleAsync();
+        Assert.Equal(Country, await input.InputValueAsync());
+        Assert.Equal(Country, await Page.Locator(CountryLabelField).InputValueAsync());
+
+        await input.FillAsync("Zzzz");
+        await input.PressAsync("Escape");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
+
+        await Expect(input).ToHaveValueAsync(string.Empty);
+        Assert.Equal(string.Empty, await Page.Locator(CountryLabelField).InputValueAsync());
+        await Expect(Page.Locator(".govuk-error-summary")).ToBeVisibleAsync();
+        Assert.Contains($"/page/{DetailsPageId}", Page.Url);
+    }
+
     private async Task AssertCountryRestoredAsync(string when)
     {
         var input = Page.Locator(CountryInput);

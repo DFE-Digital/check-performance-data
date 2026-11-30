@@ -94,6 +94,7 @@ else
             var hintText = @Json.Serialize(Model.Hint ?? "Start typing to see a list of names");
             var errorText = @Json.Serialize(fieldErrorMessage);
             var currentSuggestions = [];
+            var selectedPupil = { id: initialLabel ? @Json.Serialize(Model.SelectedPupilId ?? "") : '', label: initialLabel };
 
             // accessible-autocomplete owns the input's aria-describedby: it points at its own
             // generated "#{id}__assistiveHint" element and is rewritten on every re-render, so
@@ -152,10 +153,8 @@ else
                         .catch(function () { populateResults([]); });
                 },
                 onConfirm: function (value) {
-                    var hiddenField = document.getElementById('selectedPupilId');
-                    if (!value) { hiddenField.value = ''; return; }
                     var match = currentSuggestions.find(function (s) { return s.label === value; });
-                    hiddenField.value = match ? match.id : '';
+                    selectedPupil = match ? { id: match.id, label: value } : { id: '', label: '' };
                 },
                 confirmOnBlur: false
             });
@@ -168,6 +167,14 @@ else
                 document.getElementById('pupil-search').dispatchEvent(
                     new KeyboardEvent('keydown', { keyCode: 27, which: 27, key: 'Escape', bubbles: true }));
             }
+
+            var searchInput = document.getElementById('pupil-search');
+            function idOfTheRowInTheBox() {
+                return searchInput.value === selectedPupil.label ? selectedPupil.id : '';
+            }
+            searchInput.form.addEventListener('submit', function () {
+                document.getElementById('selectedPupilId').value = idOfTheRowInTheBox();
+            });
         })();
     </script>
 }

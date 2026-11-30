@@ -51,6 +51,7 @@
         var hintText = @Json.Serialize(Model.Question.Hint ?? "");
         var errorText = @Json.Serialize(Model.Error ?? "");
         var currentSuggestions = [];
+        var selectedOption = { label: initialLabel, code: initialLabel ? @Json.Serialize(Model.ExistingAnswer?.CodeValue ?? "") : '' };
 
         // accessible-autocomplete owns the input's aria-describedby (it points at its own
         // "#{id}__assistiveHint" element and rewrites it on every re-render), so passing
@@ -92,16 +93,8 @@
                     .catch(function () { populateResults([]); });
             },
             onConfirm: function (value) {
-                var labelField = document.getElementById(fieldName + '-label-value');
-                var codeField = document.getElementById(fieldName + '-code-value');
-                if (!value) {
-                    labelField.value = '';
-                    codeField.value = '';
-                    return;
-                }
                 var match = currentSuggestions.find(function (s) { return s.label === value; });
-                labelField.value = value;
-                codeField.value = match ? match.id : '';
+                selectedOption = value ? { label: value, code: match ? match.id : '' } : { label: '', code: '' };
             },
             confirmOnBlur: false
         };
@@ -120,10 +113,17 @@
         // events externally (an earlier version of this fix did that and left the
         // component's blur handling permanently desynced — AB#295434 final review).
         // Safe only because confirmOnBlur is false below: handleComponentBlur would
-        // otherwise fire onConfirm and overwrite the hidden fields with this call.
+        // otherwise fire onConfirm and clear the restored selection with this call.
         if (initialLabel) {
             document.getElementById(fieldName + '-input').dispatchEvent(
                 new KeyboardEvent('keydown', { keyCode: 27, which: 27, key: 'Escape', bubbles: true }));
         }
+
+        var input = document.getElementById(fieldName + '-input');
+        input.form.addEventListener('submit', function () {
+            var boxShowsTheSelectedOption = input.value === selectedOption.label;
+            document.getElementById(fieldName + '-label-value').value = boxShowsTheSelectedOption ? selectedOption.label : '';
+            document.getElementById(fieldName + '-code-value').value = boxShowsTheSelectedOption ? selectedOption.code : '';
+        });
     });
 </script>

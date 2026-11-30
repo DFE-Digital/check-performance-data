@@ -32,8 +32,8 @@ public sealed class ChangeTypeSelectionService(
         journey.SelectedWhatToChange = change;
         journey.CheckingWindow = window;
 
-        // A pupil search page refreshes the request state itself. An unknown flow leaves it alone.
-        if (config is not null && !config.Pages.Any(p => p.Type == PageType.PupilSearch))
+        // An unknown flow leaves the previous request alone. See docs/request-journey.md, Stage 2.
+        if (config is not null)
             ClearPreviousRequest(journey);
 
         await analytics.TrackSafeAsync(new ChangeTypeSelectedEvent
@@ -62,5 +62,8 @@ public sealed class ChangeTypeSelectionService(
         journey.OriginCountryLanguages = null;
         journey.QuestionAnswers = new();
         journey.QuestionHistory = new();
+        journey.DuplicateCheck = null;
+        journey.IncludeSearchLabel = null;
+        journey.IncludeMatchedPupils = null;
     }
 }

@@ -12,6 +12,7 @@ public sealed class PupilSearchReplacedSelectionTests(PlaywrightFixture fixture)
 {
     private static readonly Guid Ks4JuneWindowId = Guid.Parse("F34D285B-8660-4D12-9C30-787328DEAA0A");
     private static readonly Regex PupilSearchUrl = new("/pupil-search/");
+    private static readonly Regex QuestionPageUrl = new($"/Journey/{Ks4JuneWindowId}/page/", RegexOptions.IgnoreCase);
 
     private const string SurnameOfSeveralIncludedPupils = "Smith";
     private const string TextThatMatchesNoPupil = "Zzzz";
@@ -99,14 +100,13 @@ public sealed class PupilSearchReplacedSelectionTests(PlaywrightFixture fixture)
     private async Task TypeWithoutSelectingARowAsync(string text)
     {
         await SearchBox.FillAsync(text);
-        await Page.WaitForTimeoutAsync(250);
         await SearchBox.PressAsync("Escape");
     }
 
     private async Task ContinueToTheNextPageAsync()
     {
         await ContinueAsync();
-        await Expect(Page).Not.ToHaveURLAsync(PupilSearchUrl);
+        await Expect(Page).ToHaveURLAsync(QuestionPageUrl);
     }
 
     private async Task GoBackToThePupilSearchAsync()

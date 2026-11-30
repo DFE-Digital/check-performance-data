@@ -190,6 +190,19 @@ public sealed class ChangeTypeSelectionServiceTests
     }
 
     [Fact]
+    public async Task A_start_with_the_change_type_of_the_previous_request_clears_it_too()
+    {
+        _flowService.GetPupilDataChangesAsync(WindowType).Returns([WhatToChange.Remove]);
+        _flowService.GetConfigAsync(WhatToChange.Remove, WindowType).Returns(FlowWithPupilSearch);
+        var journey = StaleJourney();
+        journey.SelectedWhatToChange = WhatToChange.Remove;
+
+        await _sut.StartJourneyAsync(journey, Window, WhatToChange.Remove);
+
+        Assert.Empty(FieldsThatDifferFromANewRequest(journey).Except(FieldsThatAStartSets).Except(FieldsThatAStartKeeps));
+    }
+
+    [Fact]
     public void The_stale_journey_of_these_tests_fills_each_field()
     {
         var writableFields = typeof(RequestState).GetProperties().Where(p => p.CanWrite).Select(p => p.Name);

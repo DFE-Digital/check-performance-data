@@ -1,0 +1,230 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using DfE.CheckPerformanceData.E2ETests.Fixtures;
+using DfE.CheckPerformanceData.E2ETests.Helpers;
+using Microsoft.Playwright;
+using Npgsql;
+
+namespace DfE.CheckPerformanceData.E2ETests.ContentPages;
+
+// A signed-in visitor signs up for emails from the Email sign-up test page: following the page,
+// joining a mailing list, managing both from Email settings, and the unsubscribe link that works
+// without signing in. Every test leaves the suite's signed-in user with nothing followed or
+// joined, so the run can be repeated and does not disturb other tests.
+[Collection("E2E")]
+public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
+{
+    private const string TestPagePath = "email-sign-up-test-page";
+    private const string TestPageTitle = "Email sign-up test page";
+
+    private ILocator Content => Page.Locator(".cpb-content");
+
+    private ILocator FollowForms => Content.Locator("form[action='/notifications/page/follow']");
+
+    private ILocator UnfollowForms => Content.Locator("form[action='/notifications/page/unfollow']");
+
+    private ILocator ListForm(string action) =>
+        Content.Locator($"form[action='/notifications/list/{action}']:has(input[name=listKey][value='development-testing'])");
+
+    private Task OpenTestPageAsync() =>
+        Page.GotoAsync($"{Fixture.BaseUrl}{FixtureContent.WidgetsPath}/{TestPagePath}");
+
+    // Puts the signed-in user back to following nothing, whatever state a failed run left them in.
+    private async Task StopEverythingAsync()
+    {
+        await Page.GotoAsync($"{Fixture.BaseUrl}/notifications/stop-all");
+        var stop = Page.Locator("form[action='/notifications/stop-all'] button");
+        if (await stop.CountAsync() > 0)
+        {
+            await stop.ClickAsync();
+            await Page.WaitForURLAsync(new Regex("/notifications/?$"));
+        }
+    }
+
+    // Checklist step 1.
+    [Fact]
+    public async Task FollowingAPage_ShowsTheStopButton_AndStoppingPutsTheFollowButtonBack()
+    {
+        try
+        {
+            await StopEverythingAsync();
+            await OpenTestPageAsync();
+
+            await Expect(UnfollowForms).ToHaveCountAsync(0);
+            var firstFollow = FollowForms.First.Locator("button");
+            await Expect(firstFollow).ToContainTextAsync("Get emails about this page");
+            await firstFollow.ClickAsync();
+
+            // Every widget on the page reflects the one follow, so no follow button is left.
+            await Expect(FollowForms).ToHaveCountAsync(0);
+            await Expect(UnfollowForms.First.Locator("button")).ToContainTextAsync("Stop getting emails about this page");
+
+            await UnfollowForms.First.Locator("button").ClickAsync();
+
+            await Expect(UnfollowForms).ToHaveCountAsync(0);
+            await Expect(FollowForms.First.Locator("button")).ToContainTextAsync("Get emails about this page");
+        }
+        finally
+        {
+            await StopEverythingAsync();
+        }
+    }
+
+    // Checklist step 4.
+    [Fact]
+    public async Task AListWidgetWithItsOwnWording_OffersToJoin_ThenToLeave()
+    {
+        const string join = "Join the development testing list";
+        const string leave = "Leave the development testing list";
+
+        try
+        {
+            await StopEverythingAsync();
+            await OpenTestPageAsync();
+
+            var joinButton = ListForm("join").Locator("button", new() { HasTextString = join });
+            await Expect(joinButton).ToHaveCountAsync(1);
+            await joinButton.ClickAsync();
+
+            // Joining a list lands on Email settings; the page itself shows the new wording.
+            await Page.WaitForURLAsync(new Regex("/notifications/?$"));
+            await OpenTestPageAsync();
+
+            var leaveButton = ListForm("leave").Locator("button", new() { HasTextString = leave });
+            await Expect(leaveButton).ToHaveCountAsync(1);
+            await Expect(Content.GetByRole(AriaRole.Button, new() { Name = join })).ToHaveCountAsync(0);
+
+            await leaveButton.ClickAsync();
+            await Page.WaitForURLAsync(new Regex("/notifications/?$"));
+            await OpenTestPageAsync();
+
+            await Expect(ListForm("join").Locator("button", new() { HasTextString = join })).ToHaveCountAsync(1);
+            await Expect(Content.GetByRole(AriaRole.Button, new() { Name = leave })).ToHaveCountAsync(0);
+        }
+        finally
+        {
+            await StopEverythingAsync();
+        }
+    }
+
+    // Checklist steps 7 and 8.
+    [Fact]
+    public async Task EmailSettings_ListsWhatIsFollowedAndJoined_LetsOneBeLeft_AndStopAllEmailsClearsTheRest()
+    {
+        try
+        {
+            await StopEverythingAsync();
+            await OpenTestPageAsync();
+            await FollowForms.First.Locator("button").ClickAsync();
+            await Expect(UnfollowForms.First).ToBeVisibleAsync();
+            await ListForm("join").Locator("button").First.ClickAsync();
+            await Page.WaitForURLAsync(new Regex("/notifications/?$"));
+
+            var main = Page.Locator("main");
+            var pageRow = main.Locator("tr", new() { HasTextString = TestPageTitle });
+            var listRow = main.Locator("tr:has(form[action='/notifications/list/leave'])");
+            await Expect(main.GetByRole(AriaRole.Heading, new() { Name = "Pages you are following" })).ToBeVisibleAsync();
+            await Expect(pageRow).ToHaveCountAsync(1);
+            await Expect(main.GetByRole(AriaRole.Heading, new() { Name = "Mailing lists you have joined" })).ToBeVisibleAsync();
+            await Expect(listRow).ToHaveCountAsync(1);
+
+            // Leave the list from here: the page stays followed.
+            await listRow.GetByRole(AriaRole.Button, new() { Name = "Leave" }).ClickAsync();
+            await Expect(listRow).ToHaveCountAsync(0);
+            await Expect(main.GetByRole(AriaRole.Heading, new() { Name = "Mailing lists you have joined" })).ToHaveCountAsync(0);
+            await Expect(pageRow).ToHaveCountAsync(1);
+
+            // Join again so Stop all emails has both kinds to remove.
+            await OpenTestPageAsync();
+            await ListForm("join").Locator("button").First.ClickAsync();
+            await Page.WaitForURLAsync(new Regex("/notifications/?$"));
+            await Expect(listRow).ToHaveCountAsync(1);
+
+            await main.GetByRole(AriaRole.Link, new() { Name = "Stop all email notifications" }).ClickAsync();
+            await Expect(Page.Locator("h1")).ToHaveTextAsync("Stop all email notifications");
+            await Expect(main).ToContainTextAsync("1 page and 1 mailing list");
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Stop all email notifications" }).ClickAsync();
+
+            await Expect(main).ToContainTextAsync("You are not signed up to any email notifications");
+            await Expect(pageRow).ToHaveCountAsync(0);
+            await Expect(listRow).ToHaveCountAsync(0);
+
+            await OpenTestPageAsync();
+            await Expect(UnfollowForms).ToHaveCountAsync(0);
+            await Expect(ListForm("leave")).ToHaveCountAsync(0);
+        }
+        finally
+        {
+            await StopEverythingAsync();
+        }
+    }
+
+    // Checklist step 9: the link in an email is opened by someone who is not signed in. The token
+    // is minted the way the app does (random, stored only as a SHA-256 hash) for a seeded follower.
+    [Fact]
+    public async Task TheUnsubscribeLink_WorksWithoutSigningIn_AfterAConfirmStep()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E unsubscribe link", 1);
+        try
+        {
+            var subscriberId = seeded.Followers[0].Id;
+            var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+                .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = """
+                    INSERT INTO subscriber_tokens
+                        (id, subscriber_id, token_hash, scope, page_node_id, created_at_utc)
+                    VALUES (@id, @subscriberId, @hash, 'UnsubscribePage', @pageId, @now)
+                    """;
+                cmd.Parameters.AddWithValue("id", Guid.NewGuid());
+                cmd.Parameters.AddWithValue("subscriberId", subscriberId);
+                cmd.Parameters.AddWithValue("hash", hash);
+                cmd.Parameters.AddWithValue("pageId", seeded.PageId);
+                cmd.Parameters.AddWithValue("now", DateTime.UtcNow);
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            // A fresh context has no cookies, so nobody is signed in.
+            await using var anonymous = await Browser.NewContextAsync();
+            var visitor = await anonymous.NewPageAsync();
+            visitor.SetDefaultNavigationTimeout(60000);
+            await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/unsubscribe/{token}");
+
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Stop these emails");
+            await Assertions.Expect(visitor.Locator("main")).ToContainTextAsync(seeded.Title);
+            Assert.Equal(1, await FollowCountAsync(conn, seeded.PageId));
+
+            await visitor.GetByRole(AriaRole.Button, new() { Name = "Unsubscribe" }).ClickAsync();
+
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("You have unsubscribed");
+            Assert.Equal(0, await FollowCountAsync(conn, seeded.PageId));
+
+            // The link has been used, so opening it again says so rather than asking again.
+            await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/unsubscribe/{token}");
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("You have already unsubscribed");
+        }
+        finally
+        {
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM subscriber_tokens WHERE subscriber_id = @id";
+                cmd.Parameters.AddWithValue("id", seeded.Followers[0].Id);
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+        }
+    }
+
+    private static async Task<long> FollowCountAsync(NpgsqlConnection conn, Guid pageId)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM page_subscriptions WHERE page_node_id = @id";
+        cmd.Parameters.AddWithValue("id", pageId);
+        return (long)(await cmd.ExecuteScalarAsync())!;
+    }
+}

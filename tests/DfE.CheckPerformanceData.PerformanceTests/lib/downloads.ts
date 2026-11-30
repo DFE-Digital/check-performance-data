@@ -169,7 +169,7 @@ export function describeTargets(
  * Signs in as the dev editor, opens Check your pupil data
  * and downloads the target file from a link on that page.
  *
- * Never log a response body: the files hold pupil data.
+ * Never log a response body or ZIP entry names: the files hold pupil data.
  */
 export function runDownload(
     target: DownloadTarget,
@@ -179,6 +179,8 @@ export function runDownload(
 
     exec.vu.metrics.tags.window = target.window;
     exec.vu.metrics.tags.download = target.kind;
+
+    let link = "(not chosen)";
 
     try {
         /* k6 clears the cookie jar between iterations. */
@@ -192,20 +194,50 @@ export function runDownload(
 
         checkPage(page, profile.checkPupilDataHeading);
 
-        const links = downloadLinks(page, profile.windowId);
+        const href = chooseLink(
+            downloadLinks(page, profile.windowId),
+            target.kind,
+            fileIndex
+        );
 
-        const response = target.kind === "zip"
-            ? downloadZip(links)
-            : downloadCsv(links, fileIndex);
+        link = linkLabel(href, profile.windowId);
 
-        downloadBytes.add(bodyBytes(response).byteLength);
+        console.log(
+            `Download: ${target.window} ${target.kind} - ${link}`
+        );
+
+        const result = target.kind === "zip"
+            ? downloadZip(href)
+            : downloadCsv(href);
+
+        console.log(
+            `Downloaded (${target.kind}): ${result.fileName}, ` +
+            `${result.status}, ${result.bytes} bytes, ` +
+            `${result.durationMs.toFixed(0)} ms` +
+            (result.entries === undefined ? "" : `, ${result.entries} entries`)
+        );
+
+        downloadBytes.add(result.bytes);
         downloadsCompleted.add(1);
         downloadSuccess.add(true);
     } catch (error) {
         downloadSuccess.add(false);
 
+        console.log(
+            `Download failed (${target.kind}): ${target.window} - ${link}: ` +
+            safeForLog(error instanceof Error ? error.message : String(error))
+        );
+
         throw error;
     }
+}
+
+interface DownloadResult {
+    fileName: string;
+    status: number;
+    bytes: number;
+    durationMs: number;
+    entries?: number;
 }
 
 /* Download links that the page renders for this school, in page order. */
@@ -229,13 +261,42 @@ function isZipLink(href: string): boolean {
     return href.split("?")[0]!.endsWith("/download/all");
 }
 
-function downloadZip(links: string[]): Response {
-    const href = links.find(isZipLink);
+/* The ZIP link, or the single-file link at fileIndex. */
+function chooseLink(
+    links: string[],
+    kind: DownloadKind,
+    fileIndex: number
+): string {
+    if (kind === "zip") {
+        const href = links.find(isZipLink);
 
-    if (href === undefined) {
-        fail("The page has no Download all CSV files as a ZIP file link");
+        if (href === undefined) {
+            fail("The page has no Download all CSV files as a ZIP file link");
+        }
+
+        return href;
     }
 
+    const files = links.filter((href) => !isZipLink(href));
+
+    if (files.length === 0) {
+        fail("The page has no single-file download link");
+    }
+
+    return files[fileIndex % files.length]!;
+}
+
+/* The part of the link after /download/, for example "all" or "exercise/<id>/summary". */
+function linkLabel(
+    href: string,
+    windowId: string
+): string {
+    const prefix = `/CheckYourPupilData/${windowId}/download/`;
+
+    return safeForLog(href.split("?")[0]!.slice(prefix.length));
+}
+
+function downloadZip(href: string): DownloadResult {
     const response = getFile(href, "zip");
     const body = bodyBytes(response);
     const entries = zipEntryNames(body);
@@ -274,20 +335,17 @@ function downloadZip(links: string[]): Response {
 
     zipDownloadDuration.add(response.timings.duration);
 
-    return response;
+    return {
+        fileName: fileNameOf(response),
+        status: response.status,
+        bytes: body.byteLength,
+        durationMs: response.timings.duration,
+        entries: entries?.length ?? 0,
+    };
 }
 
-function downloadCsv(
-    links: string[],
-    fileIndex: number
-): Response {
-    const files = links.filter((href) => !isZipLink(href));
-
-    if (files.length === 0) {
-        fail("The page has no single-file download link");
-    }
-
-    const response = getFile(files[fileIndex % files.length]!, "csv");
+function downloadCsv(href: string): DownloadResult {
+    const response = getFile(href, "csv");
     const body = bodyBytes(response);
 
     const passed = check(response, {
@@ -316,7 +374,38 @@ function downloadCsv(
 
     csvDownloadDuration.add(response.timings.duration);
 
-    return response;
+    return {
+        fileName: fileNameOf(response),
+        status: response.status,
+        bytes: body.byteLength,
+        durationMs: response.timings.duration,
+    };
+}
+
+/* The file name from Content-Disposition. The RFC 5987 form wins when present. */
+function fileNameOf(response: Response): string {
+    const disposition = header(response, "Content-Disposition");
+    const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+    const plain = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
+
+    let name = plain;
+
+    if (encoded !== undefined) {
+        try {
+            name = decodeURIComponent(encoded);
+        } catch {
+            name = plain ?? encoded;
+        }
+    }
+
+    return name === undefined
+        ? "(no file name)"
+        : safeForLog(name);
+}
+
+/* Stops a header or an error message from adding lines to the log. */
+function safeForLog(text: string): string {
+    return text.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300);
 }
 
 function getFile(

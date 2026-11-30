@@ -149,25 +149,39 @@ function checkTotals(summary: SummaryData): { passes: number; total: number } {
     return { passes, total };
 }
 
-function percentOrDash(value: number | undefined): string {
-    return value === undefined ? "not recorded" : `${(value * 100).toFixed(2)}%`;
+const NOT_RECORDED = "not recorded";
+
+/* Metrics that every journey or download iteration records, whether it passes or fails. */
+const JOURNEY_RUN_METRIC = "journey_completion";
+const DOWNLOAD_RUN_METRIC = "download_success";
+
+/*
+ * "n/a" when the run has no iterations of this type, for
+ * example journey figures in a download-only run.
+ */
+function missingText(summary: SummaryData, runMetric: string): string {
+    return summary.metrics[runMetric] === undefined ? "n/a" : NOT_RECORDED;
 }
 
-function countOrDash(value: number | undefined): string {
-    return value === undefined ? "not recorded" : String(value);
+function percentOrDash(value: number | undefined, missing: string = NOT_RECORDED): string {
+    return value === undefined ? missing : `${(value * 100).toFixed(2)}%`;
+}
+
+function countOrDash(value: number | undefined, missing: string = NOT_RECORDED): string {
+    return value === undefined ? missing : String(value);
 }
 
 function msOrDash(value: number | undefined): string {
-    return value === undefined ? "not recorded" : `${value.toFixed(2)} ms`;
+    return value === undefined ? NOT_RECORDED : `${value.toFixed(2)} ms`;
 }
 
 /*
  * Shows a duration in the unit that reads best. Values in
  * milliseconds become minutes and seconds from one minute up.
  */
-function durationText(value: number | undefined): string {
+function durationText(value: number | undefined, missing: string = NOT_RECORDED): string {
     if (value === undefined) {
-        return "not recorded";
+        return missing;
     }
 
     if (value < 1000) {
@@ -189,15 +203,16 @@ function durationText(value: number | undefined): string {
 interface BusinessDuration {
     label: string;
     metric: string;
+    runMetric: string;
 }
 
 const BUSINESS_DURATIONS: BusinessDuration[] = [
-    { label: "Journey duration", metric: "journey_duration" },
-    { label: "Pupil search duration", metric: "pupil_search_duration" },
-    { label: "Evidence upload duration", metric: "evidence_upload_duration" },
-    { label: "Submission duration", metric: "submission_duration" },
-    { label: "ZIP download duration", metric: "download_zip_duration" },
-    { label: "Single CSV download duration", metric: "download_csv_duration" },
+    { label: "Journey duration", metric: "journey_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "Pupil search duration", metric: "pupil_search_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "Evidence upload duration", metric: "evidence_upload_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "Submission duration", metric: "submission_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "ZIP download duration", metric: "download_zip_duration", runMetric: DOWNLOAD_RUN_METRIC },
+    { label: "Single CSV download duration", metric: "download_csv_duration", runMetric: DOWNLOAD_RUN_METRIC },
 ];
 
 /*
@@ -224,7 +239,7 @@ function journeysCardText(summary: SummaryData): string {
     const { completed, attempted } = journeyTotals(summary);
 
     if (attempted === undefined) {
-        return countOrDash(completed);
+        return countOrDash(completed, missingText(summary, JOURNEY_RUN_METRIC));
     }
 
     return `${completed ?? 0} of ${attempted}`;
@@ -236,11 +251,12 @@ function durationRowsHtml(summary: SummaryData): string {
             const samples = valueOf(summary, row.metric, "count");
             const median = valueOf(summary, row.metric, "med");
             const p95 = valueOf(summary, row.metric, "p(95)");
+            const missing = missingText(summary, row.runMetric);
 
             return `<tr><th scope="row">${escapeHtml(row.label)}</th>` +
-                `<td>${countOrDash(samples)}</td>` +
-                `<td>${durationText(median)}</td>` +
-                `<td>${durationText(p95)}</td></tr>`;
+                `<td>${countOrDash(samples, missing)}</td>` +
+                `<td>${durationText(median, missing)}</td>` +
+                `<td>${durationText(p95, missing)}</td></tr>`;
         })
         .join("\n");
 }
@@ -332,6 +348,8 @@ export function buildHtmlReport(context: ReportContext): string {
 
     const resultText = passed ? "PASSED" : "FAILED";
     const resultClass = passed ? "result-passed" : "result-failed";
+    const noJourneys = missingText(summary, JOURNEY_RUN_METRIC);
+    const noDownloads = missingText(summary, DOWNLOAD_RUN_METRIC);
 
     const settingsHtml = context.settings
         .map((line) => `<li>${escapeHtml(line)}</li>`)
@@ -358,11 +376,11 @@ export function buildHtmlReport(context: ReportContext): string {
 
 <h2>Business metrics</h2>
 <dl class="cards">
-<div class="card"><dt>Journey success rate</dt><dd>${percentOrDash(valueOf(summary, "journey_completion", "rate"))}</dd></div>
+<div class="card"><dt>Journey success rate</dt><dd>${percentOrDash(valueOf(summary, "journey_completion", "rate"), noJourneys)}</dd></div>
 <div class="card"><dt>Journeys completed</dt><dd>${journeysCardText(summary)}</dd></div>
-<div class="card"><dt>Submissions</dt><dd>${countOrDash(valueOf(summary, "submissions", "count"))}</dd></div>
-<div class="card"><dt>Download success rate</dt><dd>${percentOrDash(valueOf(summary, "download_success", "rate"))}</dd></div>
-<div class="card"><dt>Downloads completed</dt><dd>${countOrDash(valueOf(summary, "downloads_completed", "count"))}</dd></div>
+<div class="card"><dt>Submissions</dt><dd>${countOrDash(valueOf(summary, "submissions", "count"), noJourneys)}</dd></div>
+<div class="card"><dt>Download success rate</dt><dd>${percentOrDash(valueOf(summary, "download_success", "rate"), noDownloads)}</dd></div>
+<div class="card"><dt>Downloads completed</dt><dd>${countOrDash(valueOf(summary, "downloads_completed", "count"), noDownloads)}</dd></div>
 </dl>
 <table>
 <thead><tr><th scope="col">Measure</th><th scope="col">Samples</th><th scope="col">Median</th><th scope="col">95th percentile</th></tr></thead>
@@ -428,7 +446,7 @@ export function buildConsoleSummary(
         "",
         `Run ID: ${context.runId}`,
         `Result: ${runPassed(summary) ? "PASSED" : "FAILED"}`,
-        `Journeys completed: ${countOrDash(valueOf(summary, "journeys_completed", "count"))}`,
+        `Journeys completed: ${countOrDash(valueOf(summary, "journeys_completed", "count"), missingText(summary, JOURNEY_RUN_METRIC))}`,
     ];
 
     const downloads = valueOf(summary, "downloads_completed", "count");

@@ -913,7 +913,7 @@ There are two kinds of download:
 
 The `csv` kind takes the links from the page, so it does not need exercise ids. Each pass over the targets moves on to the next link, so a long run reaches every link.
 
-The tests never log a response body. The files hold pupil data.
+The tests never log a response body or the names of the files in a ZIP. The files hold pupil data.
 
 ## Run the download profiles
 
@@ -944,6 +944,26 @@ To run downloads beside the journeys, see [Mixed load with downloads](#mixed-loa
 
 The ZIP is built in memory on the server. During load and stress runs, also watch the memory, GC and CPU of the web app.
 
+## Log output
+
+Each download writes a line when it starts, and a line when it ends. The lines come from `lib/downloads.ts`, so a mixed load run writes them too. Every line starts with `Download`.
+
+```text
+Download: ks4 zip - all
+Downloaded (zip): 142313-KS4June-2026.zip, 200, 5748 bytes, 48 ms, 2 entries
+Download: post16 csv - exercise/<exercise id>/summary
+Downloaded (csv): KS5_Summary_26-142313-Post16-2027.csv, 200, 5082 bytes, 164 ms
+Download failed (zip): ks4 - (not chosen): Authentication failed: role=editor, status=0, location=
+```
+
+- The start line gives the window, the kind and the link. The link is the part of the URL after `/download/`.
+- The success line gives the file name from the server, the status, the size and the HTTP time. A ZIP line also gives the number of entries.
+- The failure line gives the target, the link and the error. `(not chosen)` means the run failed before it chose a link, for example at sign-in. k6 then prints the same error at `level=error`.
+
+The file names hold the school URN, the window type and the year only.
+
+To keep the log of a long run, add `--console-output=reports/<RUN_ID>.log`. Report files are git-ignored.
+
 ---
 
 # Pass criteria
@@ -963,7 +983,7 @@ Successful completion also produces diagnostic output containing the submitted r
 Completed (submit): reference ...
 ```
 
-These log entries are useful for investigation and cleanup, but are not the sole pass criterion.
+These log entries are useful for investigation and cleanup, but are not the sole pass criterion. The same applies to the download log lines. See [Log output](#log-output).
 
 Current correctness thresholds include:
 
@@ -1073,7 +1093,7 @@ The business metrics section shows:
   - ZIP download duration and single CSV download duration: each file request
 - the download success rate and the number of downloads completed
 
-A measure with no samples shows "not recorded".
+A measure with no samples shows "not recorded". A measure for a type of iteration that the run does not do shows "n/a". For example, a download-only run shows "n/a" for the journey figures.
 
 The console prints the result and the two paths. 
 

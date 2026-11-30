@@ -244,6 +244,194 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         await Expect(Page.Locator("#subscribers")).ToContainTextAsync($"List name: {pageListName}");
     }
 
+    // Checklist step 81.
+    [Fact]
+    public async Task ThePagesFollowers_PageThroughMoreThanOnePage_AndUnsubscribingOneLowersTheCountOnTheList()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var pageLength = await SubscriberAdminSeedHelper.PageLengthAsync(conn);
+        Assert.InRange(pageLength, 1, 200);
+        var total = pageLength + 1;
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E followers paging", total);
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}{ListPath}?q={Uri.EscapeDataString(seeded.Title)}");
+            var listRow = Page.Locator("table.govuk-table tbody tr", new() { HasText = seeded.Title });
+            await Expect(listRow.Locator("td").Nth(2)).ToHaveTextAsync(total.ToString());
+            await listRow.GetByRole(AriaRole.Link, new() { Name = seeded.Title }).ClickAsync();
+
+            var rows = Page.Locator("table.govuk-table tbody tr");
+            await Expect(Page.Locator("main h2.govuk-heading-m").First).ToHaveTextAsync($"{total} followers");
+            await Expect(rows).ToHaveCountAsync(pageLength);
+
+            await Page.Locator(".govuk-pagination a[href*='=2']").First.ClickAsync();
+            await Expect(rows).ToHaveCountAsync(1);
+            await Expect(Page.Locator("main h2.govuk-heading-m").First).ToHaveTextAsync($"{total} followers");
+
+            // Unsubscribe the person on page 2.
+            var lastEmail = (await rows.First.Locator("td").Nth(1).InnerTextAsync()).Trim();
+            await Page.GetByLabel($"Select {lastEmail}").CheckAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Unsubscribe selected" }).ClickAsync();
+            await Expect(Page.Locator(".govuk-notification-banner--success"))
+                .ToContainTextAsync("1 person no longer follows this page");
+
+            // The count on the list of pages has gone down by one.
+            await Page.GotoAsync($"{_fixture.BaseUrl}{ListPath}?q={Uri.EscapeDataString(seeded.Title)}");
+            await Expect(Page.Locator("table.govuk-table tbody tr", new() { HasText = seeded.Title }).Locator("td").Nth(2))
+                .ToHaveTextAsync((total - 1).ToString());
+        }
+        finally
+        {
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+        }
+    }
+
+    // Checklist step 82.
+    [Fact]
+    public async Task TheEditorsSubscribersTab_PagesThroughFollowers_AndStaysOnTheTab()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var pageLength = await SubscriberAdminSeedHelper.PageLengthAsync(conn);
+        Assert.InRange(pageLength, 1, 200);
+        var total = pageLength + 1;
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E subscribers paging", total);
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{seeded.PageId}/edit");
+            await Page.GetByRole(AriaRole.Tab, new() { Name = $"Subscribers ({total})", Exact = true }).ClickAsync();
+
+            var rows = Page.Locator("#subscribers table.govuk-table tbody tr");
+            await Expect(rows).ToHaveCountAsync(pageLength);
+
+            await Page.Locator("#subscribers .govuk-pagination a[href*='=2']").First.ClickAsync();
+            await Expect(Page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("#subscribers$"));
+            await Expect(Page.Locator("#subscribers")).ToBeVisibleAsync();
+            await Expect(rows).ToHaveCountAsync(1);
+
+            var email = (await rows.First.Locator("td").Nth(1).InnerTextAsync()).Trim();
+            await Page.GetByLabel($"Select {email}").CheckAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Unsubscribe selected" }).ClickAsync();
+
+            await Expect(Page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("#subscribers$"));
+            await Expect(Page.Locator("#subscribers .govuk-notification-banner--success"))
+                .ToContainTextAsync("1 person no longer follows this page");
+            await Expect(Page.GetByRole(AriaRole.Tab, new() { Name = $"Subscribers ({total - 1})", Exact = true })).ToBeVisibleAsync();
+        }
+        finally
+        {
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+        }
+    }
+
+    // Checklist step 83: a name another page has is refused even when it is typed in different case.
+    [Fact]
+    public async Task TheEditorsSubscribersTab_RefusesAListNameAnotherPageHasInADifferentCase()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var first = await PageFollowerSeedHelper.SeedAsync(conn, "E2E case first", 0);
+        var second = await PageFollowerSeedHelper.SeedAsync(conn, "E2E case second", 0);
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+
+            var name = $"e2e shared name {Guid.NewGuid():N}";
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{first.PageId}/edit");
+            await Page.GetByRole(AriaRole.Tab, new() { Name = "Subscribers", Exact = true }).ClickAsync();
+            await Page.GetByLabel("Change list name").FillAsync(name);
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Save list name" }).ClickAsync();
+            await Expect(Page.Locator("#subscribers .govuk-notification-banner--success"))
+                .ToContainTextAsync($"List name changed to '{name}'");
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{second.PageId}/edit");
+            await Page.GetByRole(AriaRole.Tab, new() { Name = "Subscribers", Exact = true }).ClickAsync();
+            var upper = name.ToUpperInvariant();
+            await Page.GetByLabel("Change list name").FillAsync(upper);
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Save list name" }).ClickAsync();
+
+            await Expect(Page.Locator("#subscribers .govuk-error-summary"))
+                .ToContainTextAsync($"Another list is already called '{upper}'");
+            await Expect(Page.Locator("#subscribers")).ToContainTextAsync($"List name: Changes to {second.Title}");
+        }
+        finally
+        {
+            await PageFollowerSeedHelper.CleanupAsync(conn, first);
+            await PageFollowerSeedHelper.CleanupAsync(conn, second);
+        }
+    }
+
+    // Checklist step 86. The Email sign-up test page from the development data has follow buttons.
+    [Fact]
+    public async Task FollowingAPageAsAdminAndThenAsEditor_CountsTwoFollowers()
+    {
+        const string pageId = "00000000-cd94-4a01-8f01-0000000e010a";
+        const string publicPath = "/development-testing/widgets/email-sign-up-test-page";
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+
+        async Task<long> FollowersAsync()
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT count(*) FROM page_subscriptions WHERE page_node_id = @id";
+            cmd.Parameters.AddWithValue("id", Guid.Parse(pageId));
+            return (long)(await cmd.ExecuteScalarAsync())!;
+        }
+
+        async Task SignInAsync(Func<PlaywrightFixture, Task<string?>> impersonate)
+        {
+            var cookie = await impersonate(_fixture);
+            var parts = cookie!.Split('=', 2);
+            await Page.Context.AddCookiesAsync([new Microsoft.Playwright.Cookie { Name = parts[0], Value = parts[1], Url = _fixture.BaseUrl }]);
+        }
+
+        async Task StopAllAsync()
+        {
+            await Page.GotoAsync($"{_fixture.BaseUrl}/notifications/stop-all");
+            var stop = Page.Locator("form[action='/notifications/stop-all'] button");
+            if (await stop.CountAsync() > 0)
+            {
+                await stop.ClickAsync();
+                await Page.WaitForURLAsync(new System.Text.RegularExpressions.Regex("/notifications/?$"));
+            }
+        }
+
+        async Task FollowAsync()
+        {
+            await Page.GotoAsync($"{_fixture.BaseUrl}{publicPath}");
+            await Page.Locator(".cpb-content form[action='/notifications/page/follow'] button").First.ClickAsync();
+            await Expect(Page.Locator(".cpb-content form[action='/notifications/page/unfollow']").First).ToBeVisibleAsync();
+        }
+
+        try
+        {
+            await SignInAsync(AuthHelpers.ImpersonateAsAdminAsync);
+            await StopAllAsync();
+            await SignInAsync(AuthHelpers.ImpersonateAsEditorAsync);
+            await StopAllAsync();
+            var before = await FollowersAsync();
+
+            await SignInAsync(AuthHelpers.ImpersonateAsAdminAsync);
+            await FollowAsync();
+            Assert.Equal(before + 1, await FollowersAsync());
+
+            await SignInAsync(AuthHelpers.ImpersonateAsEditorAsync);
+            await FollowAsync();
+            Assert.Equal(before + 2, await FollowersAsync());
+
+            // The admin screen counts both.
+            await SignInAsync(AuthHelpers.ImpersonateAsAdminAsync);
+            await Page.GotoAsync($"{_fixture.BaseUrl}{ListPath}/{pageId}");
+            await Expect(Page.Locator("main h2.govuk-heading-m").First).ToHaveTextAsync($"{before + 2} followers");
+        }
+        finally
+        {
+            await SignInAsync(AuthHelpers.ImpersonateAsAdminAsync);
+            await StopAllAsync();
+            await SignInAsync(AuthHelpers.ImpersonateAsEditorAsync);
+            await StopAllAsync();
+        }
+    }
+
     private async Task LogInAsAdminInBrowserAsync()
     {
         await AuthHelpers.ImpersonateAsAdminAsync(_fixture);

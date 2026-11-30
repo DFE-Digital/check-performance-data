@@ -6,6 +6,7 @@ using DfE.CheckPerformanceData.Application.RequestSubmission;
 using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 using DfE.CheckPerformanceData.Application.ZendeskClient;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
+using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.Infrastructure.ZendeskClient;
 using Options = DfE.CheckPerformanceData.Application.ZendeskClient.ZendeskTicketFieldOptions;
 using Names = DfE.CheckPerformanceData.Application.ZendeskClient.ZendeskTicketFieldConstants;
@@ -37,7 +38,7 @@ internal sealed class ResultsEnquiryTicketBuilder(
             Ticket = new CreateTicketDto
             {
                 Subject = $"{message.RequestTypeCode} ({message.ReferenceNumber})",
-                Description = BuildDescription(message),
+                Comment = CreateTicketCommentDto.InternalNote(BuildDescription(message)),
                 Status = "new",
                 Type = "question",
                 Priority = "low",
@@ -57,10 +58,13 @@ internal sealed class ResultsEnquiryTicketBuilder(
         // Routing fields. The Zendesk views filter on these.
         Add(dto, Names.SituationCypmdName, Situation(enquiry.Type));
         Add(dto, Names.KeyStageName, ticketFieldService.GetOptionValue(Names.KeyStageName, message.CheckingWindowType));
-        Add(dto, Names.GradedExamCypmdName, Options.ResultsEnquiry.NotGradedExam);
+        Add(dto, Names.GradedExamCypmdName,
+            GradedExamQualifications.ForEnquiry(WindowType(message), enquiry.Qan) == true
+                ? Options.ResultsEnquiry.GradedExam
+                : Options.ResultsEnquiry.NotGradedExam);
         Add(dto, Names.TLevelExamsCypmdName,
             TLevelQualifications.Contains(enquiry.Qan) ? Options.ResultsEnquiry.TLevel : Options.ResultsEnquiry.NotTLevel);
-        Add(dto, Names.WithdrawalQualificationCypmdName, Options.ResultsEnquiry.NotWithdrawn);
+        Add(dto, Names.WithdrawalQualificationCypmdName, Withdrawal(enquiry.Type, message));
         Add(dto, Names.TypeOfOrganisationName, Options.TypeOfOrganisation.TrainingProvider);
 
         // The school and the user who submitted the enquiry.
@@ -118,6 +122,25 @@ internal sealed class ResultsEnquiryTicketBuilder(
         WhatToChange.ResultDoesNotBelong => Options.ResultsEnquiry.Situation.ResultDoesNotBelong,
         _ => throw new InvalidOperationException($"{type} is not a results enquiry type.")
     };
+
+    // The Withdrawal qualification tag (#908). An Incorrect grade or Result does not belong
+    // enquiry is "yes" when the additional information contains a form of "withdraw". The stem
+    // "withdr" also matches "withdrew" and the misspelling "withdrawl". A false positive, such as
+    // "not withdrawn", is acceptable: an operator moves the ticket by hand.
+    private static string Withdrawal(WhatToChange type, RequestDocument message) =>
+        type is WhatToChange.IncorrectGrade or WhatToChange.ResultDoesNotBelong
+        && (RawValue(message, QuestionRole.EnquiryAdditionalComments)?.Contains(WithdrawalStem, StringComparison.OrdinalIgnoreCase) ?? false)
+            ? Options.ResultsEnquiry.Withdrawn
+            : Options.ResultsEnquiry.NotWithdrawn;
+
+    private const string WithdrawalStem = "withdr";
+
+    // TryParse also accepts a number, a comma list and outer spaces. Only an exact name counts.
+    private static CheckingWindowType? WindowType(RequestDocument message) =>
+        Enum.TryParse<CheckingWindowType>(message.CheckingWindowType, out var type)
+        && type.ToString() == message.CheckingWindowType
+            ? type
+            : null;
 
     private static AnswerRecord? Answer(RequestDocument message, QuestionRole role) =>
         message.Answers.FirstOrDefault(a => a.Role == role);

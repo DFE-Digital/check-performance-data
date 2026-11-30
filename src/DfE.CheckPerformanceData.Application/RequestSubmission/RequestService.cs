@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.Impersonation;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Journey;
+using DfE.CheckPerformanceData.Application.Journey.Validators;
 using DfE.CheckPerformanceData.Application.LandingPage;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Queue;
@@ -23,8 +24,17 @@ public sealed class RequestService(
     IQueueService queueService,
     IRequestNotificationService requestNotificationService,
     ICheckYourPupilDataService checkYourPupilDataService,
- ICheckingExerciseService checkingExerciseService, ICheckingExerciseStorageResolver? storageResolver = null, IImpersonationWriteGuard? writeGuard = null) : IRequestService
+    ICheckingExerciseService checkingExerciseService,
+    ICheckingExerciseStorageResolver? storageResolver = null,
+    IImpersonationWriteGuard? writeGuard = null,
+    IEstablishmentViewContext? establishmentViewContext = null,
+    IEnumerable<IFormatValidator>? formatValidators = null) : IRequestService
 {
+    private readonly IReadOnlyList<IFormatValidator> _formatValidators = formatValidators?.ToList() ?? [];
+
+    private long? EstablishmentUrnLong => long.TryParse(
+        establishmentViewContext?.OrganisationUrn ?? currentUserService.OrganisationUrn,
+        out var urn) ? urn : null;
     private long OrganisationUrnLong => long.Parse(currentUserService.OrganisationUrn);
 
     // Empty claim → null column, never an empty string, so "unknown" reads the same on every row.
@@ -143,7 +153,8 @@ public sealed class RequestService(
         Guid windowId, RequestState journey, CancellationToken ct = default)
     {
         if (writeGuard is not null) await writeGuard.EnsureCanWriteAsync(windowId, journey);
-        if (!WhatToChangeCheckingExerciseMap.IsResultsEnquiry(journey.SelectedWhatToChange))
+        if (journey.SelectedWhatToChange is not { } enquiryType
+            || !WhatToChangeCheckingExerciseMap.IsResultsEnquiry(enquiryType))
             throw new InvalidOperationException(
                 $"SubmitResultsEnquiryAsync is the results-enquiry path; got {journey.SelectedWhatToChange}. " +
                 "Routing an amendment through here would store the wrong RequestType and skip the rules engine.");
@@ -160,17 +171,11 @@ public sealed class RequestService(
 
         // The row first: it is the record of truth, and a journey blob with no row would be invisible
         // to every admin view.
-        var requestTypeDescription = journey.SelectedWhatToChange switch
-        {
-            WhatToChange.IncorrectGrade => "Results enquiry - Incorrect grade",
-            WhatToChange.MissingQualification => "Results enquiry - Missing qualification",
-            WhatToChange.ResultDoesNotBelong => "Results enquiry - Result does not belong to student",
-            _ => throw new InvalidOperationException(
-                $"No results-enquiry description for {journey.SelectedWhatToChange}.")
-        };
+        var requestTypeDescription = EnquiryTypeLabels.DescriptionFor(
+            enquiryType, journey.LearnerNoun);
 
         var config = await flowService.GetConfigAsync(
-            journey.SelectedWhatToChange.Value, journey.CheckingWindow.CheckingWindowType);
+            enquiryType, journey.CheckingWindow.CheckingWindowType);
         if (config is null)
             throw new InvalidOperationException(
                 $"No question flow config found for {journey.SelectedWhatToChange}/{journey.CheckingWindow.CheckingWindowType}.");
@@ -197,7 +202,7 @@ public sealed class RequestService(
             Status = RequestStatus.Submitted,
             RequestType = RequestType.ResultsEnquiry,
             RequestTypeDescription = requestTypeDescription,
-            AmendmentType = journey.SelectedWhatToChange.Value,
+            AmendmentType = enquiryType,
             OrganisationLaestab = OrganisationLaestabOrNull,
             EnquirySubject = EnquirySubject.ForJourney(journey),
             // Queued for its ticket in this same write (#536): an enquiry never passes the Rules
@@ -225,9 +230,9 @@ public sealed class RequestService(
     /// <inheritdoc cref="IRequestService.FindDuplicateResultsEnquiryAsync(Guid, RequestState, EnquirySubject, CancellationToken)" />
     public async Task<string?> FindDuplicateResultsEnquiryAsync(
         Guid windowId, RequestState journey, EnquirySubject subject, CancellationToken ct = default) =>
-        journey.SelectedPupil is { } student
+        journey.SelectedPupil is { } student && EstablishmentUrnLong is { } urn
             ? await requestRepository.FindSubmittedResultsEnquiryReferenceAsync(
-                windowId, OrganisationUrnLong, student.Id, subject, journey.ReferenceNumber, ct)
+                windowId, urn, student.Id, subject, journey.ReferenceNumber, ct)
             : null;
 
     public async Task ConfirmRequestAsync(Guid windowId, RequestState journey)
@@ -422,6 +427,8 @@ public sealed class RequestService(
             },
             CheckingWindowId = context.WindowId,
             CheckingWindowStartDate = context.CheckingWindow.StartDate,
+            PupilDataExerciseStartDate = context.CheckingWindow.Exercises
+                .FirstOrDefault(e => e.ExerciseType == CheckingExerciseType.PupilData)?.StartDate,
             CheckingWindowType = context.CheckingWindow.CheckingWindowType.ToString(),
             RequestTypeCode = context.WhatToChange,
             School = new SchoolDetails
@@ -582,7 +589,7 @@ public sealed class RequestService(
         };
     }
 
-    private static AnswerRecord BuildAnswerRecord(Question question, QuestionAnswer? answer, string pupilName)
+    private AnswerRecord BuildAnswerRecord(Question question, QuestionAnswer? answer, string pupilName)
     {
         var title = JourneyTemplate.Resolve(question.Title, pupilName);
 
@@ -613,7 +620,7 @@ public sealed class RequestService(
                 ? $"{d.Day:D2}/{d.Month:D2}/{d.Year}"
                 : null,
             QuestionType.Checkbox => CheckboxAnswerDisplay.Join(question, answer),
-            _ => answer?.TextValue
+            _ => NormaliseText(question, answer?.TextValue)
         };
 
         var rawValue = question.Type switch
@@ -625,7 +632,7 @@ public sealed class RequestService(
             QuestionType.Autocomplete => answer?.CodeValue ?? answer?.TextValue,
             // The machine-readable form, the exact analogue of an Autocomplete's CodeValue.
             QuestionType.Checkbox => CheckboxAnswerDisplay.JoinValues(question, answer),
-            _ => answer?.TextValue
+            _ => NormaliseText(question, answer?.TextValue)
         };
 
         return new AnswerRecord
@@ -640,5 +647,15 @@ public sealed class RequestService(
             Value = value,
             RawValue = rawValue
         };
+    }
+
+    // The question's format validator gives the form that goes to the Rules Engine and Zendesk,
+    // for example a DfE number as 7 digits (#920). The validator is found from the question's
+    // Validator field, never from a question id. An invalid value or an unknown validator stays as typed.
+    private string? NormaliseText(Question question, string? text)
+    {
+        if (text is null || string.IsNullOrWhiteSpace(question.Validator)) return text;
+        var validator = _formatValidators.FirstOrDefault(v => v.Name == question.Validator);
+        return validator is not null && validator.IsValid(text) ? validator.Normalise(text) : text;
     }
 }

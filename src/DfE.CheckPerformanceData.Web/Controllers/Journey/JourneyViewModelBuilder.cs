@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.ResultsEnquiry;
+using DfE.CheckPerformanceData.Web.Common;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace DfE.CheckPerformanceData.Web.Controllers.Journey;
@@ -10,8 +11,10 @@ public sealed class JourneyViewModelBuilder(
     IJourneyValidationService journeyService,
     IOptionVisibilityService optionVisibilityService,
     ICurrentUserService currentUserService,
-    IQuestionOptionalityService optionalityService) : IJourneyViewModelBuilder
+    IQuestionOptionalityService optionalityService,
+    DfE.CheckPerformanceData.Application.Impersonation.IEstablishmentViewContext? viewContext = null) : IJourneyViewModelBuilder
 {
+    private string EstablishmentLaestab => viewContext?.OrganisationLaestab ?? currentUserService.OrganisationLaestab;
     public SummaryViewModel BuildSummaryVm(
         Guid windowId, RequestState journey, QuestionFlowConfig config, string? conflictError = null, string? conflictErrorLink = null, bool fromBulk = false, bool fromEdit = false)
     {
@@ -108,12 +111,11 @@ public sealed class JourneyViewModelBuilder(
 
         return new ResultsEnquirySummary
         {
-            DfeNumber = currentUserService.OrganisationLaestab,
+            DfeNumber = EstablishmentLaestab,
             KeyStageLabel = KeyStageLabelFor(journey.CheckingWindow?.CheckingWindowType),
-            EnquiryTypeLabel = kind == Application.CheckYourPupilData.WhatToChange.IncorrectGrade
-                ? "Incorrect grade"
-                : "Result does not belong to student",
+            EnquiryTypeLabel = EnquiryTypeLabels.For(kind.Value, journey.LearnerNoun),
             StudentName = pupilName,
+            LearnerNoun = journey.LearnerNoun,
             IsCohortWide = kind == Application.CheckYourPupilData.WhatToChange.IncorrectGrade
                 && string.Equals(Answer(CohortScopeQuestionId), "yes", StringComparison.OrdinalIgnoreCase),
             CohortCount = Answer(CohortCountQuestionId),
@@ -122,6 +124,8 @@ public sealed class JourneyViewModelBuilder(
             // the stray result by the reference's AO and title too, pinned by
             // A_result_does_not_belong_summary_also_names_the_qualification_from_the_reference.
             Qualification = journey.SelectedResultQualification,
+            IsGradedExam = GradedExamQualifications.ForEnquiry(
+                journey.CheckingWindow?.CheckingWindowType, journey.SelectedResult?.Qan),
             ShowRevisedGrade = kind == Application.CheckYourPupilData.WhatToChange.IncorrectGrade,
             RevisedGrade = Answer(JourneyController.RevisedGradeQuestionId),
             RevisedGradePageId = PageAsking(JourneyController.RevisedGradeQuestionId),
@@ -156,8 +160,9 @@ public sealed class JourneyViewModelBuilder(
 
         return new MissingQualificationSummary
         {
-            DfeNumber = currentUserService.OrganisationLaestab,
+            DfeNumber = EstablishmentLaestab,
             KeyStageLabel = KeyStageLabelFor(journey.CheckingWindow?.CheckingWindowType),
+            LearnerNoun = journey.LearnerNoun,
             StudentName = pupilName,
             IsCohortWide = string.Equals(Answer(CohortScopeQuestionId), "yes", StringComparison.OrdinalIgnoreCase),
             CohortCount = Answer(CohortCountQuestionId),
@@ -165,6 +170,8 @@ public sealed class JourneyViewModelBuilder(
             AwardingOrganisation = journey.SelectedQualification?.AwardingOrganisation,
             Qan = journey.SelectedQualification?.Qan,
             QualificationTitle = journey.SelectedQualification?.QualificationTitle,
+            IsGradedExam = GradedExamQualifications.ForEnquiry(
+                journey.CheckingWindow?.CheckingWindowType, journey.SelectedQualification?.Qan),
             SyllabusCode = Answer(SyllabusQuestionId),
             ShowSyllabusCode = journey.SelectedQualification?.SyllabusCodes.Count > 0,
             AwardDate = awardDate,
@@ -177,7 +184,7 @@ public sealed class JourneyViewModelBuilder(
         };
     }
 
-    // Question ids from IncorrectGrade_Post16.json. A serialization contract — see the flow tests.
+    // Question ids from the incorrect grade flow files. A serialization contract — see the flow tests.
     private const string CohortScopeQuestionId = "q-cohort-scope";
     private const string CohortCountQuestionId = "q-cohort-count";
     private const string AdditionalInfoQuestionId = "q-additional-info";
@@ -303,7 +310,11 @@ public sealed class JourneyViewModelBuilder(
             CypmdId = journey.SelectedPupil?.Cypmd_Id,
             FromSummary = fromSummary,
             PupilName = pupilName,
+            LearnerNoun = journey.LearnerNoun,
             ContentKey = contentKey,
+            LateResultsInsetKey = page.Type is PageType.ResultDetails && journey.CheckingWindow is { } window
+                ? LateResultsGuidanceBlocks.For(window.CheckingWindowType).InsetKey
+                : null,
             EvidenceContentBlocks = evidenceContentBlocks,
             Caption = page.Type is PageType.EvidenceUpload && config is not null
                 ? EvidenceCaption(config, journey)
@@ -353,6 +364,7 @@ public sealed class JourneyViewModelBuilder(
             Filter = page.PupilFilter ?? PupilFilter.Included,
             RequireResults = page.RequireResults,
             SearchField = page.PupilSearchField ?? PupilSearchField.All,
+            SuggestionStyle = PupilSuggestionStyles.For(journey.SelectedWhatToChange),
             ExcludePupilId = excludeId,
             SelectedPupilId = existingId,
             SelectedPupilLabel = existingLabel,
@@ -378,6 +390,8 @@ public sealed class JourneyViewModelBuilder(
             PageTitle = page.PageTitle,
             Hint = page.Subheading,
             Content = page.Content,
+            LearnerNoun = journey.LearnerNoun,
+            WindowType = journey.CheckingWindow?.CheckingWindowType,
             SelectedResultKey = selectedResultKey ?? journey.SelectedResult?.CompositeKey,
             AvailableResults = availableResults,
             BackPageId = backPageId,
@@ -401,6 +415,7 @@ public sealed class JourneyViewModelBuilder(
             Page = page,
             PupilName = pupilName,
             CypmdId = journey.SelectedPupil?.Cypmd_Id,
+            LearnerNoun = journey.LearnerNoun,
             AwardingOrganisations = lookup.AwardingOrganisations,
             Qualifications = [.. lookup.AwardingOrganisations.SelectMany(lookup.ForAwardingOrganisation)],
             SelectedAo = selectedAo ?? journey.SelectedQualification?.AwardingOrganisation,
@@ -442,7 +457,7 @@ public sealed class JourneyViewModelBuilder(
                 .Select(g => new QuestionOption { Value = g, Label = g })];
 
     private JourneyConditionContext BuildConditionContext(RequestState journey) =>
-        JourneyConditionContextFactory.Create(journey, currentUserService);
+        JourneyConditionContextFactory.Create(journey, currentUserService, viewContext);
 
     internal static string GetPupilName(RequestState journey) =>
         journey.SelectedPupil is { } p ? $"{p.Firstname} {p.Surname}".Trim() : string.Empty;

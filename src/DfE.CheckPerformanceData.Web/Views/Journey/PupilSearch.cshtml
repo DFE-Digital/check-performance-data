@@ -17,7 +17,7 @@
 }
 else
 {
-    <a asp-action="Index" asp-controller="WhatToChange" asp-route-windowId="@Model.WindowId" class="govuk-back-link">Back</a>
+    <a asp-action="Back" asp-controller="WhatToChange" asp-route-windowId="@Model.WindowId" class="govuk-back-link">Back</a>
 }
 
 @if (Model.ConflictAttentionHtml is not null)
@@ -87,6 +87,7 @@ else
             var filter = '@Model.Filter.ToString().ToLower()';
             var requireResults = @(Model.RequireResults ? "true" : "false");
             var searchField = '@Model.SearchField';
+            var suggestionStyle = '@(Model.SuggestionStyle == PupilSuggestionStyle.Standard ? "" : Model.SuggestionStyle.ToString())';
             var excludePupilId = '@(Model.ExcludePupilId?.ToString() ?? "")';
             var hasError = @(hasError ? "true" : "false");
             var initialLabel = @Json.Serialize(Model.SelectedPupilLabel ?? "");
@@ -129,7 +130,7 @@ else
                 // here is the only place the user sees it — the hint above is gone once they type.
                 // FLAGGED: copy needs content sign-off.
                 tNoResults: function () {
-                    return requireResults ? 'No students found with results' : 'No results found';
+                    return requireResults ? 'No @Model.LearnerNoun.Plural found with results' : 'No results found';
                 },
                 source: function (query, populateResults) {
                     var url = '/pupils/suggestions?windowId=' + windowId
@@ -140,6 +141,7 @@ else
                     // Sent only when the page config narrows the search. The endpoint defaults to All,
                     // so omitting it keeps every unconfigured page on the historical matching.
                     if (searchField !== 'All') url += '&pupilSearchField=' + searchField;
+                    if (suggestionStyle) url += '&suggestionStyle=' + suggestionStyle;
 
                     fetch(url)
                         .then(function (r) { return r.json(); })

@@ -28,11 +28,13 @@ kind-based ones.
 
 **Every clean run of a new-storage exercise is a release.** The run writes under
 `exercises/{id}/releases/{releaseId}/data/`, never over the live output. `PublishReleaseAsync` then
-records the release (with a copy of each slot's files) and makes it current in one save. Readers
-follow `CurrentReleaseId` (null = the unversioned `exercises/{id}/data/`, where seeders write). An
-admin can make an earlier release live (`ExerciseReleaseController`). `ChangeRequest` records
-`CheckingExerciseReleaseId`. Neither release pointer is a foreign key (EF cannot order the cycle).
-Full design: `docs/checking-exercise-releases.md`.
+records the release (with a copy of each slot's files) and makes it current in one save. The
+release also records the schools the run wrote per-school output for
+(`CheckingExerciseRelease.WrittenLaestabs`): the LAESTABs in digits, each once, in LAESTAB order.
+Readers follow `CurrentReleaseId` (null = the unversioned `exercises/{id}/data/`, where seeders
+write). An admin can make an earlier release live (`ExerciseReleaseController`). `ChangeRequest`
+records `CheckingExerciseReleaseId`. Neither release pointer is a foreign key (EF cannot order the
+cycle). Full design: `docs/checking-exercise-releases.md`.
 
 - **The display reads schemas from `CheckingExerciseDto.PublishedDatasets`** (the current release's
   files, or the complete slots when there is no release), **never** from `DatasetsToIngest`. An
@@ -98,6 +100,15 @@ id; **a display-only exercise has no Close or Send requests button**, because a 
 reaches an exercise through `WhatToChangeCheckingExerciseMap`, which maps kinds, so a data share
 can never hold one to close.
 
+**CheckingWindowSampleSchool** — a school of a window that sees sample data, not its real data
+(#936). Fields: `CheckingWindowId`, `Laestab` (7 digits), `Urn`, `AddedAt` (UTC), `AddedBy`. A
+window lists each LAESTAB once. Admins add and remove schools on the window page
+(`SampleSchoolsController`, gate `ManageWindow`). The add page has the same school search as
+impersonation (`EstablishmentDirectory`), which fills the LAESTAB and URN. The generic audit capture records each change. At
+ingress, the processor replaces the rows of each listed school with generated rows, and the release
+records the list (`CheckingExerciseRelease.SampleLaestabs`). See `docs/blob-storage.md` and
+`docs/adrs/0004-sample-data-for-chosen-schools-at-ingress.md`.
+
 **PupilRecord** — read model in `Application/CheckYourPupilData/PupilRecord.cs` for the per-school pupil JSON, matching the **confirmed supplier schema**. The supplier uses UPPER_SNAKE field names that don't map to our C# names by a uniform rule, so every property carries an explicit `[JsonPropertyName]` (e.g. `FORENAME`→`Firstname`, `DOB`→`DateOfBirth`, `P_INCL`→`Pincl`, `ENTRYDAT`→`EntryDate`, `NEWMOBILE`→`NewMobile`). A class-level `[JsonNumberHandling(AllowReadingFromString)]` makes numeric fields bind whether the supplier sends a JSON number or a quoted string (`401` or `"401"`); `NewMobile` uses `NumericBoolJsonConverter` (arrives as `0`/`1`); `DateOfBirth`/`EntryDate` are kept as raw strings because their date format is supplier-defined. `Urn` is a `long`. Unknown JSON fields are ignored. KS2 uses this record too: its schema reads its supplier columns under these names through `x-ingress.source`. Pupils are **not** in the database — they live in blob storage as one JSON file per school (see [Pupil Storage](blob-storage.md#pupil-storage)).
 
 The JSON Schema marks several fields nullable, so the model is hardened for null: `Pincl` is `int?` (null / absent = inclusion flag not supplied, treated as **not included**), and every string property is guaranteed non-null via `NullToEmptyStringJsonConverter` (registered on the pupil `JsonSerializerOptions`; null → `""`) so downstream `StartsWith`/`Contains` search never NREs. `DateOfBirth`/`EntryDate` are stored raw but formatted to `dd/MM/yyyy` for display/CSV via `PupilDateFormatter.ToDisplayDate` (tolerates the schema's ISO `yyyy-MM-dd`, the sample's `yyyy-MM-dd HH:mm:ss.fffffff` timestamp, and the dev seed's `dd/MM/yyyy`; unparseable input is returned unchanged). **Inclusion is the `INCLUDED` stamp, never a code.** Ingress decides it once: from the slot's file of origin (16-19 included and non-included files), or else from the schema's `x-ingress.inclusion` rule (`field`, `included` codes, `descriptionField`, `descriptions`), which also writes `P_INCL_DESC`. A rule with no `included` codes (the 16-19 included file, #841) gives the descriptions only, and the slot still decides inclusion. A schema's `x-ingress.codeDescriptions` gives the same kind of description for other fields. It is a list of rules, each with a `field`, a `descriptionField` and `descriptions`. Ingress (`CsvSchemaFileProcessor`, Infrastructure) writes both kinds with one method. The 16-19 results schemas use it for `R_INCL`, `R_INCL_EM` and `QUAL_KS4` (#843). The KS4 June schema includes 401/403/414/421/431; the KS2 schema includes 201. `PupilRecord.IsIncluded` and `Post16PupilRecord.IsIncluded` read only the stamp, and so do the exercise tabs (`PupilInclusion.IsIncluded`). No reader knows a key stage's codes. The add-back code is a different thing: an add-back pupil has P_INCL 403 (`AnswerFieldMap.AddBackPincl`). The journey condition `pupil.isAddBack`, the rules engine fact `isAddBack` and the `ZendeskConsumer` "Reason for removal" value `add_back_removal` use it.
@@ -105,6 +116,32 @@ The JSON Schema marks several fields nullable, so the model is hardened for null
 **Country** — EF entity in `Persistence/Entities/Country.cs`. Fields: `Id`, `Code` (ISO 3166-1 alpha-2, or ISO 3166-2 subdivision for UK home nations e.g. `GB-ENG`), `Name`, `OfficialName`, `Kind` (`CountryKind` enum: `Sovereign`, `HomeNation`, `CrownDependency`, `OverseasTerritory`). Seeded from the FCDO Geographical Names Index CSV (embedded resource in Persistence) plus hand-written entries for the four UK home nations and three Crown Dependencies (Isle of Man `IM`, Jersey `JE`, Guernsey `GG`). `GB` (United Kingdom) is deliberately excluded — the home nations replace it. `GB-ENG` is kept so the dataset can serve both "destination" and "country of origin" question flows.
 
 **WikiPage / ContentBlock** — CMS content entities with full version history. Changes create new version records rather than updating in place.
+
+**PageNode / PageNodeVersion** — a CMS page and its versions (`PageNodeVersions`). Each version has a GUID `Id` and a `VersionId`, the next free number for the page when the version is added. (`PageNodeId`, `VersionId`) is unique. The version history, the edit screens and the published and draft labels show `VersionId` (`PageVersionNumbering`), so no two versions of a page show the same number, and a number never changes.
+- Which version is live comes from the publish windows: the latest start that has opened and not closed wins, then the higher `VersionId` (`LiveVersionResolver`). `IsCurrent` caches the answer. The working draft is the highest-numbered version with no window.
+- `SupersededById` is a foreign key to the version that replaced this one. The embedded image move sets it on each live, scheduled or draft version that it adds a new version for. A superseded version is never live, scheduled, current or the working draft, whatever either window says, and the history shows it as "Replaced". Publishing or scheduling it again clears the marker. Copy page and content export and import keep it (the bundle names the replacing version by `VersionId`).
+
+**MediaAsset / MediaAssetVersion** — a media library image (`media_assets`) and its stored files (`media_asset_versions`, one row for each version, never changed after insert). The asset holds the file name, slug, default alt text, caption, credit, tags and `CurrentVersion`. A version holds the blob key, content type, size in pixels and bytes, the SHA-256 of the stored bytes and whether it animates. Uploads and replaces go through `IMediaUploadService`, which cleans the file first (`IMediaFileCleaner`). Replace adds a version. (`Id`, `CurrentVersion`) is a foreign key to the version rows, checked at the end of the transaction. The full reference, with serving, signed renditions, permissions, the reports and the staging format, is [media-library.md](media-library.md).
+
+**MediaFolder** — a folder of the media library (`media_folders`). It has a `Name` and a `ParentId` (null at the top of the library), and `MediaAsset.FolderId` names the folder that holds an image (null at the top). The database keeps the tree sound: a name is unique in each place, ignoring case (a stored `lower(name)` column and a unique index with nulls not distinct), a folder cannot be its own parent, a trigger refuses a move into a folder inside it, and both keys refuse to delete a folder that holds an image or a folder. `IMediaFolderService` checks the name and the move before it writes. A folder does not change an image's id or URL. See [media-library.md](media-library.md#folders).
+
+**MediaUsage** — one use of a media library image on one page version (`media_usages`). `PageNodeRepository` writes the rows in the same save as the page version, on every path that creates a version or changes its content: save draft, publish, copy, and content import. `MediaReferenceExtractor` (Application) finds the images in the content: a widget's `mediaId` prop, and an `<img>` with `data-media-id` or a `/media/{id}/` src in rich-text HTML. A wiki body is read as rich text. An image id that is not in the library is skipped, so a save never fails on it.
+- Each row pins the image version that was current when the page version was saved. A historic page version shows that file.
+- Replacing an image moves the pins of current page versions to the new file, in the same save. Current means live, scheduled or the working draft (`PageVersionStates`), and never a superseded version. Older versions keep their pins.
+- The image page lists pages whose current version uses the image, and pages where only older versions do. Any usage blocks a delete.
+- `IPageNodeRepository.RebuildMediaUsagesAsync` rebuilds every page version's rows from the content. It does not touch content block rows. It keeps existing pins, and a second run changes nothing.
+- A page version row's (`PageNodeVersionId`, `PageNodeId`) is a foreign key to the page version and its page. (`AssetId`, `AssetVersion`) is a foreign key to the image version.
+- A content block also has usages. A row belongs to a page version (with its page) or to a content block, never both (`ck_media_usages_owner`). `ContentBlockRepository` writes a block's rows in the same save as its value: a new block, an edit, a revert and content import. Only a `Content` block holds images, and its value is read as rich text. A block's rows always pin the current image version, because a block always shows the newest file. Replacing an image moves them too. The rows go when the block goes (cascade).
+- The image page lists the content blocks that use the image, with a link to each block's editor. A block usage blocks a delete.
+- A usage row does not hold a use's crop or size. `IMediaVariantService` reads them from the current content when the image page lists its "Crops and sizes". See [media-library.md](media-library.md#crops-and-sizes).
+
+- `IMediaDeletionService.DeleteUnusedAsync` deletes a listed set of unused images ("Delete unused images" on the library page). It deletes each one with the same usage check, skips an image that content uses now, and writes one `MediaUnusedDelete` audit row. Nothing else deletes an image: a content import never does.
+
+**Image widget** — the `image` content widget shows a media library image on a content page. Its props are strings: `mediaId`, `alt`, `decorative` (`"true"` or `"false"`), `caption`, `credit`, `width` (`full`, `two-thirds`, `one-half` or `one-third`), `align` (empty, `left`, `right` or `centre`), `href`, `crop` (`x,y,width,height` as fractions), `aspect` (empty, `16:9`, `4:3`, `1:1` or `3:2`) and `focal` (`x,y` as fractions). The props never hold an image version.
+- Save: `ImageWidgetValidator` (an `IWidgetPropsValidator`) checks the props when an editor saves the widget, through `PageNodeContentEditor.UpdateWidgetAsync`. The image must be in the library. Alt text is required unless the image is decorative, and a decorative image saves an empty alt. A link must pass `SafeLink`: http or https, a path that starts with one `/`, or `#`. When the check fails, nothing is saved and the editor shows the errors. Adding a widget, saving a draft, publishing and importing do not run the check.
+- Render: `IMediaVersionResolver` (one per request) chooses the version. Live, draft and preview pages show the current version. A version opened from the version history shows the version pinned in `media_usages` for that page version, or the current one when there is no pin. A page loads all its images in one call before its widgets render. `ImageWidgetViewBuilder` makes the markup values: a `<figure>` with signed rendition URLs, a `srcset`, `sizes` from the GOV.UK grid, and `width` and `height` from the shape shown. An SVG or an animation uses its original file, with no `srcset`. Bad stored values are left out, so a page never fails to render.
+- A missing image shows nothing on a public page. The editor and previews show a warning. An imported widget with no alt text (and not decorative) uses the image's library alt text.
+- The alt text, then the caption, go into the page's search text.
 
 **RequestState** — session state for an in-progress change request (`Application/Journey/RequestState.cs`). Holds the selected pupil, checking window, what-to-change, question answers, and question history. For Merge journeys, also holds `MatchedPupil` / `MatchedPupilId` / `MatchedPupilLabel` — the second record being merged. Stored in `ISession` via `SessionExtensions` (Web layer).
 
@@ -192,13 +229,16 @@ unchanged is always kept, so lists that already share a name stay as they are un
   `x-download.columnVariant` exports only the fields that have a column letter under that key.
   All of this lives in Application — the controller reads session, calls the service, returns the
   view. Do not move it back into Web.
-- **A summary list is paged by group, not by row.** A schema's `x-display.groups` (`[{key, title}]`,
-  in show order) and each property's `x-display.group` split the one record into sections, shown
-  as a GOV.UK multi-page guide: contents list, the current group (`section` query value), block
-  pagination labelled with the group titles. A group with no field in that file is left out. If
-  any visible field names no declared group, the schema is shown ungrouped on one page, so a typo
-  never hides a field; `ShippedSchemaGroupTests` checks the shipped schemas. The KS2 groups are the
-  supplier's website headings; the 16-19 groups were proposed from the labels.
+- **A summary list can show its fields in groups, on one page.** A schema's `x-display.groups`
+  (`[{key, title}]`, in show order) and each property's `x-display.group` split the one record
+  into sections. Each section has an `h3` heading (below the dataset's `h2`) and its own summary
+  list. Fields with no group can come first, and show above the first heading with no heading of
+  their own (KS2 shows LAESTAB and URN this way). A group with no field in that file is left out.
+  The schema shows ungrouped, in one list, when a field names a group the schema does not declare,
+  or a field with no group comes after a grouped field. Then a typo cannot hide a field.
+  `ShippedSchemaGroupTests` checks the shipped schemas. Only the KS2 summary schemas and the KS4
+  Autumn summary schema declare groups. Their groups are the "Summary Report Heading" values of
+  the summary data specification for that key stage.
 - `ExerciseDisplayService.DatasetFor` resolves which dataset a row belongs to by `DATASET`, then
   then `INCLUDED`, then best field match — and **refuses to guess on a tie**. Picking
   the first would show a school another dataset's records; a test pins the refusal. It names no
@@ -219,8 +259,9 @@ unchanged is always kept, so lists that already share a name stay as they are un
 **Journey / Change Request** (`JourneyController`):
 - Multi-step question flow for submitting a pupil data change request.
 - Session state (`RequestState`) tracks answers, page history, selected pupil(s), and reference number.
-- Pupil selection is an in-journey `PupilSearch` page (the first page of every flow config). `WhatToChangeController` redirects to `Journey.Page(firstPageId)` after saving the window and `WhatToChange` to session. The journey's `IsSessionReady` check requires only those two fields.
+- Pupil selection is an in-journey `PupilSearch` page (the first page of every flow config). `WhatToChangeController` (through `IChangeTypeSelectionService.StartJourneyAsync`) redirects to `Journey.Page(firstPageId)` after saving the window and `WhatToChange` to session. The journey's `IsSessionReady` check requires only those two fields.
 - **What to change offers a change only when its flow file exists** (`IQuestionFlowService.GetPupilDataChangesAsync`: Merge, Include, Remove, Add, in that order, each only when `{WhatToChange}_{CheckingWindowType}.json` exists). The view renders `WhatToChangeViewModel.AvailableChanges` and names no change or window type; the POST refuses any change outside the same list. To give a window type a journey, add its flow file. There are no window-type lists. 16-19 offers Include since #711: `Include_Post16.json`, whose search uses `pupilFilter: "Includable"` (the `INCLUDABLE` stamp — the non-included file plus the included file's P_INCL 502 students). Every 16-19 include goes to Scrutiny: the `Inclusion` rules name KS4 codes only. KS4 Autumn offers Merge since #747. `Merge_KS4Autumn.json` is a copy of the KS4 June file: the first record must be `Included`, the second may be `All` but not the first. Since #716 both pages find a pupil by name, CYPMD ID, UPN or date of birth. Every merge goes to Scrutiny (`MRG-DEF`, no window-type condition). KS4 Autumn offers Add since AB#297310. Since #749 `Add_KS4Autumn.json` is a copy of the KS4 June file. The Add journey's duplicate-check page offers Include this pupil and Switch to include only when the window type has an Include flow (`DuplicateCheckViewModel.IncludeJourneyAvailable`, from the same list). KS4 Autumn offers Include since #750. `Include_KS4Autumn.json` is a copy of the KS4 June file. Its search finds only the not-included pupils whose `P_INCL` the KS4 Autumn schema's `x-ingress.includable` rule names. The `Inclusion` rules decide each code as on KS4 June: auto accept, auto reject or scrutiny (`INC-ACC`, `INC-REJ`, `INC-DEF`, no window-type condition). Every Add goes to Scrutiny (`ADD-DEF`, no window-type condition).
+- **What to change is skipped when the window type offers one change type** (#874). The GET selects it and redirects to the first page. The journey's first-page Back links use `WhatToChangeController.Back`, which goes to Check your pupil data in that case. See `docs/ks2-journeys.md`, decision 9.
 - On submission, `IRequestService.ConfirmRequestAsync` builds the `RequestDocument` (including an optional `MatchedPupil` for Merge) and saves it to blob storage (container named by `windowId`, blob `request_{referenceNumber}.json`). The close sweep sends this saved copy.
 - The Summary page shows "First record to merge" / "Second record to merge" rows (with Change links to the respective `PupilSearchPage`) when `MatchedPupil` is set; otherwise shows the standard "Pupil name" row.
 
@@ -228,6 +269,9 @@ unchanged is always kept, so lists that already share a name stay as they are un
 
 **`IQuestionFlowService`** — config and navigation
 Owns the `QuestionFlowConfig` loaded from the shipped flow files and all logic that operates on its structure: fetch a page, determine the next page from answers, guard whether navigation to a page is valid (`GetNavigationGuard`), build a CMS content key. All methods take a `QuestionFlowConfig` as a parameter.
+
+**`IChangeTypeSelectionService`** — the change type choice
+Gets the pupil-data change types a window type offers (`GetChoiceAsync`; `OnlyChange` when there is one; throws when there is none) and starts the journey for one (`StartJourneyAsync`): refuses a change type the window type does not offer, records the change type and window on the `RequestState`, clears the previous request's state for a flow without a pupil search page, and sends `ChangeTypeSelectedEvent`. It returns a `JourneyStart`. The controller saves the session and clears the edit modes when the start is recorded.
 
 **`IJourneyValidationService`** — in-journey input validation and reference generation
 Stateless rules applied while the user moves through the journey: check whether a question is answered (`IsAnswered`), validate a question answer, validate a file upload against the page limit, enforce a page's `requireAtLeastOne` rule (`ValidateRequireAtLeastOne` → `RequireAtLeastOneResult`), generate a reference number. Does not touch config or session state.
@@ -240,6 +284,11 @@ Two operations: `ConfirmRequestAsync` resolves the flow config, builds a `Reques
 
 **`ISubmittedRequestService`** — read-only view of a submitted request
 `GetAsync(windowId, referenceNumber)` loads the persisted `RequestState` via `IRequestStateBlobClient.GetAsync` plus its `QuestionFlowConfig` and projects a `SubmittedRequestView` (Q&A rows, evidence files, merge displays, and the "Submitted by" email/when/reference). It never reads the `RequestDocument` (saved at submit as `request_{ref}.json` for the close sweep). Served by `SubmittedRequestController` → `Views/SubmittedRequest/View.cshtml` (the "View" link on the Amendment Requests submitted-requests grid).
+
+**`ISampleSchoolService`** — the sample data schools of a window (#936)
+Lists, finds, checks, adds and removes the schools of a window that see sample data.
+`SampleSchoolInput.Check` accepts a LAESTAB as `933/4290` or `9334290`, and a 6-digit URN. An add
+returns `AlreadyListed` when the window lists the LAESTAB already.
 
 **`ICheckingExerciseService`** — is this checking exercise open?
 The only place in the solution that compares a checking exercise's dates against the clock. `IsOpen(exercises, type)`, `OpenCheckingExercises(exercises)` (in tab order, `ExerciseOrder.InTabOrder`) and `EndDateFor(exercises, type)` all read the `IReadOnlyList<CheckingExerciseDto>` they are given. It takes the list, not a window DTO, because two unrelated classes are named `CheckingWindowDto` (LandingPage and WindowManagement) and the second carries its own `IsOpen` property. Time comes from an injected `TimeProvider` (`GetLocalNow()`) and is never accepted from a caller. **Fails closed:** no row for that type, or an empty list, means closed — but closed means "no actions", never "no content", so an empty `OpenCheckingExercises` must not hide a card or a page. No branch in the service may depend on `CheckingWindowType`. `IsWindowShown(exercises)` decides whether schools see a window at all (see **Landing page**). Both window read paths carry the list: `LandingPageRepository.GetStartedWindowsAsync` and `CheckYourPupilDataRepository.GetCheckingWindowAsync` project `Exercises` onto the LandingPage `CheckingWindowDto`; `WindowRepository` already did for the WindowManagement one.
@@ -290,7 +339,7 @@ through `IExerciseEarlyClosureService`, then sweeps). Once it has closed, the su
 Requests page is removed.
 
 **`ICheckYourPupilDataService`** — pupil data queries (partial)
-`GetPupilSuggestionsAsync(windowId, query, PupilFilter filter, Guid? excludeId, bool requireResults)` returns up to 10 `PupilSuggestionDto(Id, Label)` records. `PupilFilter.Included` restricts to pupils stamped `INCLUDED`; `PupilFilter.All` returns all pupils for the school; `PupilFilter.Includable` restricts to pupils stamped `INCLUDABLE` and `PupilFilter.NotIncludable` to the rest (#711). `excludeId` removes a specific pupil from results (used by the match-pupil page to prevent selecting the primary pupil again). `requireResults` restricts the search to students in `IResultsClient.GetCypmdIdsWithResultsAsync` (the same cached school results file the enquiry itself reads), and is passed down to `SearchPupilsAsync` as a CYPMD id allow-list so it applies **before** the ten-suggestion cap — filtering afterwards would drop the one student who holds results whenever ten who do not sort ahead of them. Served by `PupilSuggestionsController` at `GET /pupils/suggestions`. The `WhatToChange?`-based overload no longer exists — callers must pass an explicit `PupilFilter`.
+`GetPupilSuggestionsAsync(windowId, query, PupilFilter filter, Guid? excludeId, bool requireResults, PupilSearchField searchField, PupilSuggestionStyle style)` returns up to 10 `PupilSuggestionDto(Id, Label)` records. `PupilFilter.Included` restricts to pupils stamped `INCLUDED`; `PupilFilter.All` returns all pupils for the school; `PupilFilter.Includable` restricts to pupils stamped `INCLUDABLE` and `PupilFilter.NotIncludable` to the rest (#711). `excludeId` removes a specific pupil from results (used by the match-pupil page to prevent selecting the primary pupil again). `requireResults` restricts the search to students in `IResultsClient.GetCypmdIdsWithResultsAsync` (the same cached school results file the enquiry itself reads), and is passed down to `SearchPupilsAsync` as a CYPMD id allow-list so it applies **before** the ten-suggestion cap — filtering afterwards would drop the one student who holds results whenever ten who do not sort ahead of them. `style` chooses the layout of the text of each row: a results enquiry page asks for `PupilSuggestionStyle.ResultsEnquiry` (#902), and it does not change which pupils return. Served by `PupilSuggestionsController` at `GET /pupils/suggestions`. The `WhatToChange?`-based overload no longer exists — callers must pass an explicit `PupilFilter`.
 
 **`ICountryService`** — country/autocomplete lookup
 `SearchAsync(query)` returns up to 10 `CountrySuggestionDto(Code, Name)` records matching the query against `Country.Name` (case-insensitive `ILike`). Used by `CountryController.Suggestions` to serve the `Autocomplete` question type. The underlying `Countries` table is seeded from the FCDO Geographical Names Index and is not checking-window-specific.

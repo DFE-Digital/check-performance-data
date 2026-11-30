@@ -86,7 +86,8 @@ public sealed class AdminNavRegistryGroupingTests
 		// Plus the Notifications group, its Email templates tile, its Mailing lists tile, its
 		// Subscribers tile, its Pages tile, its Email rules tile, its Statistics tile, its Send history tile, its
 		// Email log tile and its Email settings tile. Plus the View as an establishment tile.
-		Assert.Equal(45, keys.Count);
+		// Plus the Media library tile.
+		Assert.Equal(46, keys.Count);
 		Assert.Equal(keys.Count, keys.Distinct().Count());
 	}
 

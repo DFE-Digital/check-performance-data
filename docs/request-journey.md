@@ -11,7 +11,7 @@ A change request is initiated when a school user decides they want to amend a pu
 ```
 Check Your Pupil Data
         ↓
-What Would You Like to Change?
+What Would You Like to Amend?
         ↓
 Question Flow  (starts with one or more PupilSearch pages, then config-driven questions)
         ↓
@@ -41,26 +41,68 @@ From here, the user clicks a "Request change" or equivalent link, which takes th
 
 ---
 
-## Stage 2 — What Would You Like to Change?
+## Stage 2 — What Would You Like to Amend?
 
 **URL:** `GET /WhatToChange/{windowId}`  
-**Controller:** `WhatToChangeController.Index` / `Confirm`
+**Back link target:** `GET /WhatToChange/{windowId}/back`  
+**Controller:** `WhatToChangeController.Index` / `Confirm` / `Back`
 
-The user selects what they want to change (e.g. `Remove`). On POST:
+The user selects what they want to change (e.g. `Remove`). When the window type offers one change
+type, the GET selects it and the page is not shown (#874). In both cases
+`IChangeTypeSelectionService.StartJourneyAsync` updates the session state, and the controller
+saves it:
 
 ```csharp
-HttpContext.Session.SaveRequestState(windowId, s =>
-{
-    s.SelectedWhatToChange = vm.SelectedWhatToChange;
-    s.CheckingWindow = window;          // CheckingWindowDto loaded from DB
-});
+journey.SelectedWhatToChange = change;
+journey.CheckingWindow = window;    // CheckingWindowDto loaded from DB
 ```
 
-The controller then fetches the question flow config for the selected `WhatToChange` + window type combination and redirects to the config's first page:
+The service reads the question flow config for the selected `WhatToChange` + window type
+combination. The controller redirects to the config's first page:
 
 **Redirects to:** `GET /Journey/{windowId}/page/{config.FirstPageId}`
 
-This first page is always a `PupilSearch` page — see [PupilSearch pages](#pupilsearch-pages) below.
+This first page is usually a `PupilSearch` page (the Add journey's is not) — see [PupilSearch pages](#pupilsearch-pages) below.
+
+### What the start of a journey does, and why
+
+- **The exercise check.** Each change type belongs to pupil data checking. `Index` and `Confirm`
+  check that this exercise is open for the signed-in school (#318). A saved URL still reaches
+  them after the exercise closes. A school's extension can end later than the exercise
+  (AB#307773). `Back` does not check, and it writes nothing. It redirects to What to change,
+  which checks, or to Check your pupil data, which starts no journey.
+- **Offered change types only.** `StartJourneyAsync` refuses a change type that the window type
+  does not offer. It refuses before it changes the state. A posted form can
+  carry a value that the page does not show (`docs/ks2-journeys.md`, decision 1).
+- **The previous request.** Check your pupil data clears the whole request state. A user can
+  also start a journey without that page. Back can lead to What to change, and other pages
+  link to it. A flow that has a `PupilSearch` page refreshes the request each time the user
+  selects a pupil. It sets a new reference number and selected pupil, and clears the matched
+  pupil and the selected result. A flow with no `PupilSearch` page (Add) has nothing that does
+  this, so `ClearPreviousRequest` does it. Without it, the new request uses the reference
+  number of a submitted request and overwrites its row. The matched pupil of an abandoned Merge
+  journey also goes into the Add request document (AB#297310). The check looks at the pages of
+  the flow, not at the change type. The next flow with no pupil search gets the same protection.
+- **An unknown flow.** When the change type has no flow config, the previous request stays. A
+  missing flow is not a flow with no pupil search. This case does not occur today, because the
+  service offers a change type only when its flow file exists.
+- **The cleared fields.** `SelectedResultQualification` goes with `SelectedResult` (AB#301903).
+  `SelectedQualification` belongs to the missing-qualification enquiry (AB#297848). The
+  amendment journeys do not read it, but `ClearPreviousRequest` clears it too.
+  `OriginCountryLanguageCapture` changes `OriginCountryCode` and `OriginCountryLanguages` only
+  on a page that has the country question. `ClearPreviousRequest` clears them, so a flow with
+  no pupil search does not keep the country data of an abandoned journey.
+- **The fields it leaves.** `ClearPreviousRequest` leaves three per-request fields:
+  `DuplicateCheck`, `IncludeSearchLabel` and `IncludeMatchedPupils`. `JourneyController` sets
+  and clears them in the Add and Include journeys. `ClearPreviousRequest` also leaves
+  `SelectedNextStep`, which Check your pupil data sets.
+- **A new field.** When you add a field to `RequestState`, decide if `ClearPreviousRequest`
+  must clear it.
+- **Edit modes.** A journey that starts here is not an edit of a request. The controller ends
+  the bulk edit mode and the single edit mode.
+- **The GET writes.** A window type with one change type has no page to show. Each
+  `GET /WhatToChange/{windowId}` then updates the session, ends the edit modes and sends
+  `change_type_selected`. `Back` writes nothing.
 
 **Session after this stage:**
 | Field | Value |
@@ -122,19 +164,23 @@ All flow configs begin with one or more `PupilSearch` pages. These are full-page
 |---|---|---|---|
 | `pupilFilter` | yes | `"Included"` / `"All"` / `"Includable"` / `"NotIncludable"` | `Included` limits results to pupils stamped `INCLUDED`; `All` returns every pupil for the school; `Includable` returns pupils stamped `INCLUDABLE` — the Include journey's search, which on 16-19 adds the included file's P_INCL 502 students to the non-included file (#711), and on KS4 Autumn is only the not-included codes the schema names (#750); `NotIncludable` is the rest, which the Include journey's "already included" guards look a name up in |
 | `pupilKey` | yes | `"primary"` / `"match"` | Controls which session field is populated (see below) |
-| `requireResults` | no | `true` / `false` (default) | Limits the search to students the school holds a 16-19 result for. Independent of `pupilFilter`, which selects by inclusion status. Used by the results enquiry — there is no grade to correct for a student with no result. A page that sets it must say so in its `subheading`, because the restriction hides students silently |
+| `requireResults` | no | `true` / `false` (default) | Limits the search to learners the school holds a result for (16-19 and KS4 Autumn). Independent of `pupilFilter`, which selects by inclusion status. Used by the results enquiry — there is no grade to correct for a learner with no result. A page that sets it must say so in its `subheading`, because the restriction hides learners silently |
 | `pupilSearchField` | no | `"All"` / `"CypmdId"` (default `All`) | Which field(s) the query is matched against. `All` (or absent) matches forename, surname, split names, UPN/ULN, CYPMD ID and date of birth. `CypmdId` matches **only** a trimmed, case-insensitive prefix of `Cypmd_Id` — a name, UPN or date of birth returns nothing. No shipped flow sets it. A page that sets it must say so in its `subheading`, because the narrowed search hides records silently |
 | `nextPageId` | no | page id string | Absent → redirect to Summary after selection |
 | `validationFailure` | no | string | Error shown when no pupil is submitted. Supports `{pupilName}`. Falls back to `"Enter the name of the pupil"` |
 
 `pupilSearchField` does not change the suggestion text. Each KS4 suggestion shows the CYPMD ID, UPN, date of birth and inclusion status (#623), so two duplicate records with the same name and date of birth can be told apart on every page.
 
-**Suggestions endpoint:** `GET /pupils/suggestions?windowId={id}&query={q}&filter=Included|All|Includable|NotIncludable&excludePupilId={guid}&requireResults=true&pupilSearchField=All|CypmdId`  
+A results enquiry page asks for the results enquiry row (#902): `Forename, Surname, (CYPMD ID:…, UPN:…, DOB:…, INCLUDED)`, or `NOT INCLUDED`. `JourneyViewModelBuilder` takes the style from the journey type (`PupilSuggestionStyles.For`). No flow file sets it. On a 16-19 window each page shows this row, with `ULN`.
+
+**Suggestions endpoint:** `GET /pupils/suggestions?windowId={id}&query={q}&filter=Included|All|Includable|NotIncludable&excludePupilId={guid}&requireResults=true&pupilSearchField=All|CypmdId&suggestionStyle=Standard|ResultsEnquiry`  
 Served by `PupilSuggestionsController`. Reads the school's pupils from the cached per-school-window blob through `ICheckYourPupilDataService.GetPupilSuggestionsAsync` (`CheckYourPupilDataRepository`); it does **not** query PostgreSQL — the `Pupils` table was dropped when pupil data moved to blob storage. The `match` pupil page automatically passes the primary pupil's ID as `excludePupilId` so the same pupil cannot be selected twice.
 
-`requireResults` is sent only when the page config sets it. The service resolves the school's set of CYPMD ids with results (`IResultsClient.GetCypmdIdsWithResultsAsync`, served from the same cached results file the enquiry itself reads) and passes it to `SearchPupilsAsync` as an allow-list, which applies it **before** the ten-suggestion cap — filtering afterwards would drop the one student who holds results whenever ten who do not sort ahead of them. It is a search restriction, never a permission: it can reach no pupil outside the signed-in school's own file. With it on, the autocomplete's no-match text becomes "No students found with results", so a school can tell a typo from a student who holds nothing.
+`requireResults` is sent only when the page config sets it. The service resolves the school's set of CYPMD ids with results (`IResultsClient.GetCypmdIdsWithResultsAsync`, served from the same cached results file the enquiry itself reads) and passes it to `SearchPupilsAsync` as an allow-list, which applies it **before** the ten-suggestion cap — filtering afterwards would drop the one student who holds results whenever ten who do not sort ahead of them. It is a search restriction, never a permission: it can reach no pupil outside the signed-in school's own file. With it on, the autocomplete's no-match text becomes "No students found with results" (or "No pupils found with results": the window's learner noun), so a school can tell a typo from a student who holds nothing.
 
 `pupilSearchField` is sent only when the page config narrows the search; the endpoint defaults to `All`, so omitting it leaves every unconfigured page on the historical matching. It is a search restriction, not a permission — like `requireResults`, it cannot reach a pupil outside the signed-in school's own file, and the primary pupil's `excludePupilId` is still applied, so the first record can never be offered as its own match.
+
+`suggestionStyle` is sent only on a results enquiry page; the endpoint defaults to `Standard`. It changes the text of each row and nothing else: the search returns the same pupils with or without it.
 
 **On successful pupil selection (`PupilSearchPost`):**
 
@@ -404,6 +450,18 @@ From the Summary, the user can:
 
 ---
 
+## Impersonation preview
+
+During administrator impersonation, journey answers and evidence stay in process memory. The
+preview store is scoped to the authenticated session and impersonation generation. It expires
+after 15 minutes without activity and is removed when impersonation ends. A restart or a request
+handled by another application instance can lose the preview.
+
+Preview journeys do not write draft or submission records, request blobs, evidence blobs, queue
+messages, or notifications. The final submit action shows a preview-only message. Pupil and results
+reads continue through the selected establishment and existing read-only access checks. Request
+logs carry an impersonation marker and do not include journey answers or pupil data.
+
 ## Stage 5b — Save Draft
 
 **URL:** `POST /Journey/{windowId}/draft`  
@@ -495,15 +553,18 @@ Data/QuestionFlows/
 ├── Include_KS4Autumn.json                          ← Include flow config (KS4 Autumn, #750)
 ├── Include_KS4June.json                            ← Include flow config (KS4 June)
 ├── Include_Post16.json                             ← Include flow config (16-19)
+├── IncorrectGrade_KS4Autumn.json                   ← Incorrect grade flow config (KS4 Autumn, #901)
 ├── IncorrectGrade_Post16.json                      ← Incorrect grade flow config (16-19)
 ├── Merge_KS4Autumn.json                            ← The same merge journey for KS4 Autumn (#747)
 ├── Merge_KS4June.json                              ← Merge flow config (KS4 June)
 ├── Merge_Post16.json                               ← Merge flow config (16-19)
+├── MissingQualification_KS4Autumn.json             ← Missing qualification flow config (KS4 Autumn, #900)
 ├── MissingQualification_Post16.json                ← Missing qualification flow config (16-19)
 ├── Remove_KS2.json                                 ← Remove flow config (KS2)
 ├── Remove_KS4Autumn.json                           ← Remove flow config (KS4 Autumn, #748)
 ├── Remove_KS4June.json                             ← Remove flow config (KS4 June)
 ├── Remove_Post16.json                              ← Remove flow config (16-19)
+├── ResultDoesNotBelong_KS4Autumn.json              ← Result does not belong flow config (KS4 Autumn, #901)
 └── ResultDoesNotBelong_Post16.json                 ← Result does not belong flow config (16-19)
 ```
 

@@ -12,6 +12,7 @@ using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.FileStorage;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using DfE.CheckPerformanceData.Web.Session;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -36,8 +37,15 @@ public sealed class JourneyController(
     IRequestNotificationService requestNotificationService,
     ICheckingExerciseService checkingExerciseService,
     INextStepsService nextSteps,
-    ILogger<JourneyController> logger) : Controller
+    ILogger<JourneyController> logger,
+    IImpersonationPreviewStore? previewStore = null,
+    DfE.CheckPerformanceData.Application.Impersonation.IEstablishmentViewContext? viewContext = null) : Controller
 {
+    private string EstablishmentLaestab => viewContext?.OrganisationLaestab ?? currentUserService.OrganisationLaestab;
+    private string EstablishmentUrn => viewContext?.OrganisationUrn ?? currentUserService.OrganisationUrn;
+    private JourneyConditionContext BuildConditionContext(RequestState journey) =>
+        JourneyConditionContextFactory.Create(journey, currentUserService, viewContext);
+
     internal static string FieldName(string questionId) => $"q_{questionId.Replace("-", "_")}";
 
     /// <summary>
@@ -319,7 +327,7 @@ public sealed class JourneyController(
 
         if (page.PupilKey != JourneyPage.MatchKey && !isResultsEnquiry)
         {
-            var result = await requestService.HasSubmittedRequestAsync(windowId, pupil.Id, long.Parse(currentUserService.OrganisationUrn));
+            var result = await requestService.HasSubmittedRequestAsync(windowId, pupil.Id, long.Parse(EstablishmentUrn));
             if (result is not DuplicateCheckResult.NoConflict)
             {
                 var isSelf = result is DuplicateCheckResult.SelfSubmitted;
@@ -395,9 +403,10 @@ public sealed class JourneyController(
             // AB#296648/AB#297848/AB#298704: an enquiry's reference carries an RE segment so support
             // staff can tell it from an amendment when a school reads it out. All enquiry kinds
             // share it — resolved through the exercise map, never a member list.
+            var windowType = journey.CheckingWindow?.CheckingWindowType;
             var reference = WhatToChangeCheckingExerciseMap.IsResultsEnquiry(journey.SelectedWhatToChange)
-                ? journeyService.GenerateEnquiryReference()
-                : journeyService.GenerateReference(journey.CheckingWindow?.CheckingWindowType);
+                ? journeyService.GenerateEnquiryReference(windowType)
+                : journeyService.GenerateReference(windowType);
 
             // Choosing the primary pupil discards everything that was answered ABOUT a pupil — but
             // only what came after this page. On the amendment journeys the pupil page is first, so
@@ -489,7 +498,7 @@ public sealed class JourneyController(
         {
             var validationMessage = page.ValidationFailure is not null
                 ? JourneyTemplate.Resolve(page.ValidationFailure, JourneyViewModelBuilder.GetPupilName(journey))
-                : "Enter which result is incorrect";
+                : "Select which result is incorrect";
             ModelState.AddModelError(SelectedResultKeyField, validationMessage);
             await analytics.TrackSafeAsync(new ValidationErrorEvent
             {
@@ -523,18 +532,19 @@ public sealed class JourneyController(
         // change, so the grade survives back-navigation.
         var resultChanged = journey.SelectedResult?.CompositeKey != resolved.CompositeKey;
 
-        // AB#301903: the grade page and the summary describe the qualification from the 16-19
-        // reference (title, AO, grade scale), so it is resolved once here, beside the result. The
-        // lookup is the cached QualList document — a keystroke-cheap read. A QAN the reference does
-        // not hold stores null: the grade page then says grades cannot be listed and validation
-        // holds the enquiry back; a later page re-resolves it while it is still null
-        // (HealSelectedResultQualificationAsync). A resolved entry is a snapshot for the rest of the
-        // journey — a reference refreshed mid-journey shows through only when the result is re-picked.
-        var lookup = await qualificationReferenceClient.GetLookupAsync(HttpContext.RequestAborted);
-        var qualification = lookup.Find(resolved.Qan);
+        // AB#301903: the grade page and the summary describe the result's qualification from the
+        // qualification reference documents of the window (title, AO, grade scale), so it is resolved
+        // once here, beside the result. Each lookup is a cached document — a keystroke-cheap read.
+        // A QAN the reference does not hold stores null: the grade page then says grades cannot be
+        // listed and validation holds the enquiry back; a later page re-resolves it while it is
+        // still null (HealSelectedResultQualificationAsync). A resolved entry is a snapshot for the
+        // rest of the journey — a reference refreshed mid-journey shows through only when the
+        // result is re-picked.
+        var qualification = await qualificationReferenceClient.FindHeldResultAsync(
+            journey.CheckingWindow?.CheckingWindowType, resolved.Qan, HttpContext.RequestAborted);
         if (qualification is null)
             logger.LogWarning(
-                "QAN {Qan} is not in the 16-19 qualification reference; the revised-grade picker will be " +
+                "QAN {Qan} is not in a qualification reference of this window; the revised-grade picker will be " +
                 "empty and the enquiry cannot be submitted until the reference covers it.",
                 resolved.Qan);
 
@@ -575,7 +585,8 @@ public sealed class JourneyController(
         if (nav is RedirectToJourneyPage { PageId: var navPageId })
             return RedirectToJourneyAction(config, windowId, navPageId);
 
-        var lookup = await qualificationReferenceClient.GetLookupAsync(HttpContext.RequestAborted);
+        var lookup = await qualificationReferenceClient.GetLookupAsync(
+            QualificationReferenceSets.ForSelection(journey.CheckingWindow?.CheckingWindowType), HttpContext.RequestAborted);
         return View("QualificationSearch", viewModelBuilder.BuildQualificationSearchVm(
             windowId, pageId, page, journey, config, lookup, fromSummary: fromSummary));
     }
@@ -595,7 +606,8 @@ public sealed class JourneyController(
         var page = flowService.GetPage(config, pageId);
         if (page is null || page.Type != PageType.QualificationSearch) return NotFound();
 
-        var lookup = await qualificationReferenceClient.GetLookupAsync(HttpContext.RequestAborted);
+        var lookup = await qualificationReferenceClient.GetLookupAsync(
+            QualificationReferenceSets.ForSelection(journey.CheckingWindow?.CheckingWindowType), HttpContext.RequestAborted);
 
         // Resolve server-side and fail closed: the QAN must exist AND belong to the posted AO —
         // the client-side cascade is presentation only, and a tampered pair would otherwise record
@@ -749,7 +761,7 @@ public sealed class JourneyController(
         var syllabusQuestion = detailsPage?.Questions.FirstOrDefault(q => q.Id == SyllabusQuestionId);
         var syllabusOwed = syllabusQuestion is not null
             && optionVisibilityService.IsQuestionVisible(
-                syllabusQuestion, JourneyConditionContextFactory.Create(journey, currentUserService));
+                syllabusQuestion, BuildConditionContext(journey));
 
         return Has(MissingGradeQuestionId) && (!syllabusOwed || Has(SyllabusQuestionId))
             ? null
@@ -771,8 +783,8 @@ public sealed class JourneyController(
     {
         if (journey.SelectedResult is null || journey.SelectedResultQualification is not null) return journey;
 
-        var lookup = await qualificationReferenceClient.GetLookupAsync(HttpContext.RequestAborted);
-        var qualification = lookup.Find(journey.SelectedResult.Qan);
+        var qualification = await qualificationReferenceClient.FindHeldResultAsync(
+            journey.CheckingWindow?.CheckingWindowType, journey.SelectedResult.Qan, HttpContext.RequestAborted);
         if (qualification is null) return journey;
 
         HttpContext.Session.SaveRequestState(windowId, s => s.SelectedResultQualification = qualification);
@@ -781,9 +793,9 @@ public sealed class JourneyController(
 
     /// <summary>
     /// The grade scale for the page's picker, or null when the page has no grade picker or the
-    /// qualification is not in the 16-19 reference. No blob read happens here: both enquiry
+    /// qualification is not in a reference document of the window. No blob read happens here: both enquiry
     /// journeys resolve their qualification when it is chosen (AB#297848 at qualification search,
-    /// AB#301903 at result search) and carry the QualList entry in session. A gap is a normal
+    /// AB#301903 at result search) and carry the reference entry in session. A gap is a normal
     /// state — the page tells the user grades cannot be listed yet, and validation holds the
     /// enquiry back.
     /// </summary>
@@ -811,7 +823,7 @@ public sealed class JourneyController(
         if (string.IsNullOrWhiteSpace(cypmdId)) return [];
 
         return await resultsClient.GetResultsAsync(
-            windowId, currentUserService.OrganisationLaestab, cypmdId, ct);
+            windowId, EstablishmentLaestab, cypmdId, ct);
     }
 
     private async Task<IReadOnlyList<ResultRecord>> HeldInOtherFilesAsync(
@@ -850,7 +862,7 @@ public sealed class JourneyController(
         var gradeReference = ResolveGradeReference(page, journey);
         var heldInOtherFiles = await HeldInOtherFilesAsync(windowId, page, journey);
         var isValid = true;
-        var conditionContext = JourneyConditionContextFactory.Create(journey, currentUserService);
+        var conditionContext = BuildConditionContext(journey);
         var conditionallyOptional = optionalityService.GetConditionallyOptionalQuestionIds(page, conditionContext);
         bool IsMandatory(Question q) => !q.Optional && !conditionallyOptional.Contains(q.Id) && optionVisibilityService.IsQuestionVisible(q, conditionContext);
 
@@ -925,7 +937,7 @@ public sealed class JourneyController(
                     {
                         QuestionType.GradeSelect => journeyService.ValidateGradeSelect(
                             question, answer, gradeReference, journey.SelectedResult?.Grade,
-                            resolvedValidationFailure, heldInOtherFiles),
+                            resolvedValidationFailure, heldInOtherFiles, journey.CheckingWindow?.CheckingWindowType),
                         // AB#297848: syllabus options live on the resolved qualification; a QAN
                         // with none (961 of 974 today) rejects everything and the page explains
                         // the gap. Membership is on the code alone — the title is display-only.
@@ -1221,7 +1233,9 @@ public sealed class JourneyController(
             return uploadError;
         }
 
-        var storedName = await fileStorageService.SaveAsync(windowId, bytes);
+        var storedName = IsImpersonating
+            ? PreviewStore.SaveEvidence(PreviewBinding, PreviewGeneration, windowId, bytes)
+            : await fileStorageService.SaveAsync(windowId, bytes);
         currentFiles.Add(new FileAnswer
         {
             StoredFileName = storedName,
@@ -1266,7 +1280,10 @@ public sealed class JourneyController(
         var filesBefore = currentFiles.Count;
         currentFiles.RemoveAll(f => f.StoredFileName == storedFileName);
 
-        await fileStorageService.DeleteAsync(windowId, storedFileName);
+        if (IsImpersonating)
+            PreviewStore.RemoveEvidence(PreviewBinding, PreviewGeneration, windowId, storedFileName);
+        else
+            await fileStorageService.DeleteAsync(windowId, storedFileName);
 
         HttpContext.Session.SaveRequestState(windowId, s =>
             s.QuestionAnswers[questionId] = new QuestionAnswer { FileValues = currentFiles });
@@ -1345,7 +1362,9 @@ public sealed class JourneyController(
 
         if (fileAnswer is null) return NotFound();
 
-        var bytes = await fileStorageService.GetAsync(windowId, storedFileName);
+        var bytes = IsImpersonating
+            ? PreviewStore.GetEvidence(PreviewBinding, PreviewGeneration, windowId, storedFileName)
+            : await fileStorageService.GetAsync(windowId, storedFileName);
         if (bytes is null) return NotFound();
 
         return File(bytes, "application/pdf", fileAnswer.OriginalFileName);
@@ -1390,6 +1409,8 @@ public sealed class JourneyController(
             if (incompletePage is not null)
                 return RedirectToJourneyAction(enquiryConfig!, windowId, incompletePage);
 
+            if (IsImpersonating) return PreviewSubmissionBlocked(windowId);
+
             try
             {
                 return await ConfirmResultsEnquiryAsync(windowId, journey);
@@ -1399,6 +1420,8 @@ public sealed class JourneyController(
                 return await DuplicateEnquirySummaryAsync(windowId, journey, enquiryConfig, ex.ExistingReferenceNumber);
             }
         }
+
+        if (IsImpersonating) return PreviewSubmissionBlocked(windowId);
 
         try
         {
@@ -1538,7 +1561,7 @@ public sealed class JourneyController(
             ReferenceNumber = journey.ReferenceNumber,
             // #713: the onward links follow the exercises open now, not the submitted kind.
             NextSteps = nextSteps.GetConfirmationPageSteps(
-                journey.CheckingWindow.Exercises, currentUserService.OrganisationLaestab),
+            journey.CheckingWindow.Exercises, EstablishmentLaestab),
             LearnerNoun = journey.LearnerNoun
         });
     }
@@ -1601,6 +1624,12 @@ public sealed class JourneyController(
             HttpContext.Session.SaveRequestState(windowId, s => s.QuestionHistory = journey.QuestionHistory);
         }
 
+        if (IsImpersonating)
+        {
+            // Request state remains in preview memory. Do not create a persisted draft.
+            return RedirectToAction(nameof(Summary), new { windowId });
+        }
+
         await requestService.SaveDraftAsync(windowId, journey, status);
 
         await analytics.TrackSafeAsync(new DraftSavedEvent
@@ -1634,7 +1663,7 @@ public sealed class JourneyController(
 
     private bool IsEvidencePageValid(JourneyPage page, RequestState journey, string pupilName)
     {
-        var ctx = JourneyConditionContextFactory.Create(journey, currentUserService);
+        var ctx = BuildConditionContext(journey);
         var conditionallyOptional = optionalityService.GetConditionallyOptionalQuestionIds(page, ctx);
         return journeyService.ValidateEvidencePage(page, journey, pupilName, conditionallyOptional,
             optionalityService.IsRequireAtLeastOneActive(page, ctx)) is null;
@@ -1660,12 +1689,12 @@ public sealed class JourneyController(
             ? WhatToChangeCheckingExerciseMap.CheckingExerciseFor(change)
             : CheckingExerciseType.PupilData;
         var deadline = checkingExerciseService.EndDateFor(
-            journey.CheckingWindow.Exercises, exercise, currentUserService.OrganisationLaestab)
+            journey.CheckingWindow.Exercises, exercise, EstablishmentLaestab)
             ?? journey.CheckingWindow.EndDate;
         // #713: the banner quotes that deadline, so it shows only while the exercise it belongs
         // to is still open to the school. Null hides the banner in the view.
         var exerciseOpen = checkingExerciseService.IsOpen(
-            journey.CheckingWindow.Exercises, exercise, currentUserService.OrganisationLaestab);
+            journey.CheckingWindow.Exercises, exercise, EstablishmentLaestab);
 
         var model = new ConfirmationViewModel
         {
@@ -1678,7 +1707,7 @@ public sealed class JourneyController(
             // #713: the onward links follow the exercises open now, not the submitted kind.
             // The noun comes from the journey's window, as the journey pages get it.
             NextSteps = nextSteps.GetConfirmationPageSteps(
-                journey.CheckingWindow.Exercises, currentUserService.OrganisationLaestab),
+                journey.CheckingWindow.Exercises, EstablishmentLaestab),
             LearnerNoun = journey.LearnerNoun
         };
 
@@ -1928,7 +1957,7 @@ public sealed class JourneyController(
 
         if (!isResultsEnquiry)
         {
-            var result = await requestService.HasSubmittedRequestAsync(windowId, pupil.Id, long.Parse(currentUserService.OrganisationUrn));
+            var result = await requestService.HasSubmittedRequestAsync(windowId, pupil.Id, long.Parse(EstablishmentUrn));
             if (result is not DuplicateCheckResult.NoConflict)
             {
                 var isSelf = result is DuplicateCheckResult.SelfSubmitted;
@@ -2229,7 +2258,7 @@ public sealed class JourneyController(
         !checkingExerciseService.IsOpen(
             journey.CheckingWindow.Exercises,
             WhatToChangeCheckingExerciseMap.CheckingExerciseFor(change),
-            currentUserService.OrganisationLaestab);
+            EstablishmentLaestab);
 
     /// <summary>
     /// Every bounce out of the journey. A closed exercise is explained on the page the user lands
@@ -2394,6 +2423,30 @@ public sealed class JourneyController(
         question.Type == QuestionType.Checkbox
             ? answer.SelectedValues ?? []
             : answer.TextValue is { } v ? [v] : [];
+
+    private bool IsImpersonating => HttpContext.Items[
+        DfE.CheckPerformanceData.Web.Middleware.ImpersonationContextMiddleware.ReadOnlyItemKey] is true;
+
+    private string PreviewBinding => HttpContext.Items.TryGetValue(
+            DfE.CheckPerformanceData.Web.Middleware.ImpersonationContextMiddleware.PreviewBindingItemKey,
+            out var binding) && binding is string value
+        ? value
+        : throw new InvalidOperationException("The impersonation preview session is unavailable.");
+
+    private string PreviewGeneration => HttpContext.Items.TryGetValue(
+            DfE.CheckPerformanceData.Web.Middleware.ImpersonationContextMiddleware.PreviewGenerationItemKey,
+            out var generation) && generation is string value
+        ? value
+        : throw new InvalidOperationException("The impersonation preview session is unavailable.");
+
+    private IImpersonationPreviewStore PreviewStore => previewStore
+        ?? throw new InvalidOperationException("The impersonation preview store is unavailable.");
+
+    private IActionResult PreviewSubmissionBlocked(Guid windowId)
+    {
+        ViewData["Title"] = "Preview only";
+        return View("PreviewSubmissionBlocked", windowId);
+    }
 
     private void TrimHistoryTo(RequestState journey, Guid windowId, string pageId)
     {

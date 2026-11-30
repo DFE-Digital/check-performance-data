@@ -59,6 +59,10 @@ public static class DependencyManager
         services.AddScoped<Application.Settings.ISettingRepository, Repositories.SettingRepository>();
         services.AddScoped<IContentBlockRepository, ContentBlockRepository>();
         services.AddScoped<IHomeBannerRepository, HomeBannerRepository>();
+        services.AddScoped<DfE.CheckPerformanceData.Application.Media.IMediaAssetRepository, MediaAssetRepository>();
+        services.AddScoped<DfE.CheckPerformanceData.Application.Media.Folders.IMediaFolderRepository, MediaFolderRepository>();
+        services.AddScoped<DfE.CheckPerformanceData.Application.Media.Embedded.IEmbeddedImageStore, EmbeddedImageStore>();
+        services.AddScoped<DfE.CheckPerformanceData.Application.Media.Reports.IMediaReportStore, MediaReportStore>();
         services.AddScoped<Application.ContentStaging.IContentStagingLock,
                            ContentStaging.PostgresContentStagingLock>();
         // AB#302158: only one web pod at a time runs the automatic exercise hand-over.
@@ -69,6 +73,7 @@ public static class DependencyManager
         services.AddScoped<ILandingPageRepository, LandingPageRepository>();
         services.AddScoped<IWindowRepository, WindowRepository>();
         services.AddScoped<IExerciseExtensionRepository, ExerciseExtensionRepository>();
+        services.AddScoped<Application.WindowManagement.SampleData.ISampleSchoolRepository, SampleSchoolRepository>();
         services.AddScoped<IWindowDeletionRepository, WindowDeletionRepository>();
         services.AddScoped<IExerciseDeletionRepository, ExerciseDeletionRepository>();
         services.AddScoped<ICheckingDataCatalogue, CheckingDataCatalogue>();

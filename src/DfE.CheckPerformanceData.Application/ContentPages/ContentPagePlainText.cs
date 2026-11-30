@@ -35,6 +35,8 @@ public static class ContentPagePlainText
                 // listKey is an internal identifier, and indexing it would make a search for a list
                 // name match every page that happens to carry its sign-up control.
                 "subscribe" => JoinNonEmpty(widget.GetString("text"), widget.GetString("textSubscribed")),
+                // The alt text and caption describe the image; the credit names who made it.
+                "image"     => JoinNonEmpty(widget.GetString("alt"), widget.GetString("caption")),
                 _           => null
             };
 

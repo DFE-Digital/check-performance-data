@@ -19,6 +19,8 @@ public sealed class ResultsEnquiryTicketBuilderTests
 {
     private const string Reference = "CYPMD_16to19_RE_4F9C2A1";
     private const string TLevelQan = "60369115";
+    private const string GradedExamQan = "5010648X";
+    private const string Ks4Autumn = "KS4Autumn";
 
     private readonly ZendeskTicketFieldSettings _fieldIds = AllFieldIdsSet();
     private readonly ILogger _logger = Substitute.For<ILogger>();
@@ -52,7 +54,15 @@ public sealed class ResultsEnquiryTicketBuilderTests
         Assert.Equal("question", ticket.Type);
         Assert.Equal("low", ticket.Priority);
         Assert.Contains(Reference, ticket.Subject);
-        Assert.Contains("Challenged result", ticket.Description);
+        Assert.Contains("Challenged result", ticket.Comment!.Body);
+    }
+
+    // A public comment from the API agent gets the agent signature, which looks like an email
+    // to the school.
+    [Fact]
+    public void The_ticket_text_is_an_internal_note()
+    {
+        Assert.False(Build(Message(WhatToChange.IncorrectGrade)).Comment!.Public);
     }
 
     [Theory]
@@ -101,11 +111,100 @@ public sealed class ResultsEnquiryTicketBuilderTests
         Assert.Equal(expected, Field(Build(Message(WhatToChange.IncorrectGrade, qan: qan)), Names.TLevelExamsCypmdName));
     }
 
+    // ── Withdrawal qualification (#908) ─────────────────────────────────────
+
+    [Theory]
+    [InlineData(WhatToChange.IncorrectGrade, "The student will withdraw from the course.")]
+    [InlineData(WhatToChange.IncorrectGrade, "This qualification was withdrawn.")]
+    [InlineData(WhatToChange.IncorrectGrade, "Withdrawal confirmed by the AO.")]
+    [InlineData(WhatToChange.IncorrectGrade, "THE STUDENT WITHDREW IN MAY")]
+    [InlineData(WhatToChange.IncorrectGrade, "withdrawl form sent")]
+    [InlineData(WhatToChange.IncorrectGrade, "We are withdrawing the entry.")]
+    [InlineData(WhatToChange.IncorrectGrade, "This was not withdrawn.")]
+    [InlineData(WhatToChange.ResultDoesNotBelong, "Withdrawn before the exam.")]
+    [InlineData(WhatToChange.ResultDoesNotBelong, "The student withdraws.")]
+    public void A_form_of_withdraw_in_the_additional_information_sets_withdrawal_to_yes(WhatToChange type, string comments)
+    {
+        var ticket = Build(Message(type, answers: [Answer(QuestionRole.EnquiryAdditionalComments, comments)]));
+
+        Assert.Equal("yes_withdraw_cypmd", Field(ticket, Names.WithdrawalQualificationCypmdName));
+    }
+
+    [Fact]
+    public void A_missing_qualification_never_sets_withdrawal_to_yes()
+    {
+        var ticket = Build(Message(WhatToChange.MissingQualification,
+            answers: [Answer(QuestionRole.EnquiryAdditionalComments, "This qualification was withdrawn.")]));
+
+        Assert.Equal("no_withdraw_cypmd", Field(ticket, Names.WithdrawalQualificationCypmdName));
+    }
+
+    [Theory]
+    [InlineData(WhatToChange.IncorrectGrade)]
+    [InlineData(WhatToChange.ResultDoesNotBelong)]
+    public void No_additional_information_sets_withdrawal_to_no(WhatToChange type)
+    {
+        Assert.Equal("no_withdraw_cypmd", Field(Build(Message(type)), Names.WithdrawalQualificationCypmdName));
+    }
+
+    [Fact]
+    public void Additional_information_without_the_word_sets_withdrawal_to_no()
+    {
+        var ticket = Build(Message(WhatToChange.IncorrectGrade,
+            answers: [Answer(QuestionRole.EnquiryAdditionalComments, "The AO confirmed the grade.")]));
+
+        Assert.Equal("no_withdraw_cypmd", Field(ticket, Names.WithdrawalQualificationCypmdName));
+    }
+
     [Fact]
     public void The_t_level_list_has_the_21_qans_from_dci()
     {
         Assert.Equal(21, TLevelQualifications.All.Count);
         Assert.True(TLevelQualifications.Contains("6037066x"));
+    }
+
+    [Theory]
+    [InlineData(WhatToChange.MissingQualification)]
+    [InlineData(WhatToChange.IncorrectGrade)]
+    [InlineData(WhatToChange.ResultDoesNotBelong)]
+    public void A_ks4_autumn_enquiry_for_a_qan_on_the_graded_exam_list_sends_yes_graded(WhatToChange type)
+    {
+        var ticket = Build(Message(type, qan: GradedExamQan, windowType: Ks4Autumn));
+
+        Assert.Equal("yes_graded", Field(ticket, Names.GradedExamCypmdName));
+    }
+
+    [Theory]
+    [InlineData(WhatToChange.MissingQualification)]
+    [InlineData(WhatToChange.IncorrectGrade)]
+    [InlineData(WhatToChange.ResultDoesNotBelong)]
+    public void A_ks4_autumn_enquiry_for_another_qan_sends_no_graded(WhatToChange type)
+    {
+        var ticket = Build(Message(type, windowType: Ks4Autumn));
+
+        Assert.Equal("no_graded", Field(ticket, Names.GradedExamCypmdName));
+    }
+
+    [Theory]
+    [InlineData("Post16")]
+    [InlineData("KS4June")]
+    [InlineData("NotAWindowType")]
+    public void An_enquiry_outside_ks4_autumn_sends_no_graded_for_a_qan_on_the_list(string windowType)
+    {
+        var ticket = Build(Message(WhatToChange.IncorrectGrade, qan: GradedExamQan, windowType: windowType));
+
+        Assert.Equal("no_graded", Field(ticket, Names.GradedExamCypmdName));
+    }
+
+    [Theory]
+    [InlineData("3")]
+    [InlineData(" KS4Autumn ")]
+    [InlineData("KS2, Post16")]
+    public void A_window_type_that_is_not_an_exact_name_sends_no_graded(string windowType)
+    {
+        var ticket = Build(Message(WhatToChange.IncorrectGrade, qan: GradedExamQan, windowType: windowType));
+
+        Assert.Equal("no_graded", Field(ticket, Names.GradedExamCypmdName));
     }
 
     // ── Data fields ─────────────────────────────────────────────────────────
@@ -270,14 +369,15 @@ public sealed class ResultsEnquiryTicketBuilderTests
         string qan = "60146084",
         string currentGrade = "5",
         string ao = "AQA",
-        List<AnswerRecord>? answers = null) => new()
+        List<AnswerRecord>? answers = null,
+        string windowType = "Post16") => new()
     {
         ChangeRequestId = Guid.NewGuid(),
         ReferenceNumber = Reference,
         SubmittedAt = DateTime.UtcNow,
         SubmittedBy = new UserDetails { UserId = "u", DisplayName = "Ada Editor", Email = "ada@school.test" },
         CheckingWindowId = Guid.NewGuid(),
-        CheckingWindowType = "Post16",
+        CheckingWindowType = windowType,
         RequestTypeCode = "Results enquiry - Incorrect grade",
         School = new SchoolDetails { Urn = "142313", Name = "Test School", Laestab = "860/4070" },
         Pupil = new PupilDetails

@@ -5,6 +5,9 @@ through to a reference number on screen and by email. Three journeys share the e
 submission path: incorrect grade (AB#296648, documented first below), missing qualification
 (AB#297848) and result does not belong to student (AB#298704), each with its own section.
 
+KS4 Autumn has all three journeys: incorrect grade, missing qualification and result does not belong
+to pupil. See [KS4 Autumn](#ks4-autumn).
+
 Related tickets: AB#296999 (results data), AB#297004 (student selection), AB#297130 (grade reference
 data), AB#297013, AB#297848 (missing qualification), AB#298704 (result does not belong to student).
 
@@ -31,11 +34,12 @@ after merge orphans stored enquiries. `IncorrectGradeFlowTests` pins them.
 
 ### Getting in
 
-The check-your-student-data page's "What would you like to do?" radios gain a third option for 16-19
-windows: **Report an issue with an exam result**, routed to `ResultIssueController`. The issue page
-now renders all three Figma options — *Incorrect grade*, *Missing qualification* and *Result does not
-belong to student* — each routed to its own flow. A posted value matching none of them (forged or
-otherwise unknown) is rejected as unanswered rather than starting a journey with no flow behind it.
+The Check your pupil data page's "What would you like to do?" radios gain a third option: **Report
+an issue with an exam result**, routed to `ResultIssueController`. Each window with an open results
+enquiry exercise has the option (16-19 and KS4 Autumn). The issue page renders all three Figma
+options — *Incorrect grade*, *Missing qualification* and *Result does not belong to student* (*pupil*
+on a KS4 Autumn window) — each routed to its own flow. A posted value matching none of them (forged
+or otherwise unknown) is rejected as unanswered rather than starting a journey with no flow behind it.
 
 After the pupil-data exercise closes (AB#298317) the same chooser is reached from the Yes/No question
 Check your pupil data asks in that state; the seeded window `7D3F0B21-…` is in that state locally.
@@ -71,6 +75,33 @@ results arrive another way, or a file the service has never seen, could not use 
 names no file. The migration that added it ticked it wherever the old rule showed the guidance, so
 no journey changed when it shipped. Before that, it was "does this school hold any LR2 row", which
 told a school with no late results to wait for a file that had already arrived.
+
+### The words are content blocks
+
+The lead developer decided on 25 Nov 2026 that a content designer owns these words (#901). Each
+window type has its own blocks, so KS4 Autumn and 16-19 can say different things. Each block starts
+with the 16-19 words.
+
+| Where | Block key | Type | Where to edit |
+|---|---|---|---|
+| Issue page, the Incorrect grade option | `result-issue-incorrect-grade-option-{window type}` | Plain text | Admin page |
+| Issue page, the expander summary | `result-issue-late-results-summary-{window type}` | Plain text | Admin page |
+| Issue page, the expander body | `result-issue-late-results-body-{window type}` | Rich text | On the page, or admin page |
+| `check-late-results` page, the body | `journey-{window type}-incorrectgrade` | Rich text | On the page, or admin page |
+| Grade details page, the inset | `result-details-late-results-inset-{window type}` | Plain text | Admin page |
+
+`{window type}` is the window type in lower case, for example `ks4autumn` or `post16`. The admin
+page is **Content blocks** (`/admin/content-blocks`). `LateResultsGuidanceBlocks` (Web) holds the
+keys and the default texts.
+
+- `ContentText` (a view component) shows a plain text block as encoded text. It has no element
+  around it and no edit link. The editor on the page writes a `<form>` where the block is. A form
+  cannot go in the form of the page, where the option and the inset are, or in a `<summary>`.
+- A plain text block with no text shows its default. The option always has a label.
+- The title of the `check-late-results` page stays in the flow file. The browser title and the
+  `<h1>` must have the same words.
+- A block is written one time for each key, in each environment. A content designer changes the
+  words in each environment, or moves them with a content staging bundle.
 
 ## Data seams
 
@@ -117,6 +148,20 @@ left out of the validation checksums, so the stamp goes stale until the next run
 deleted, because earlier releases name it, and it can be put back in use. Each run is a release, so
 the October, November, February and March states are four releases and any can be made live again.
 
+The KS4 files (#901):
+
+| Month | KS4 file | Tag | Label |
+|---|---|---|---|
+| Oct | Included and non-included results | `KS4_MAIN` | Main results |
+| Oct | Late results 1 | `KS4_LR1` | Late results 1 |
+| Nov | Late results 2 | `KS4_LR2` | Late results 2 |
+| Feb | Revised results (replaces the three above) | `KS4_Revised` | Revised results |
+
+A KS4 results enquiry is created with all four slots. Only main results is required. In February
+the admin fills the revised slot and retires the other three, so schools see results from the
+revised file only. No rule reads the calendar: a run reads the slots that are filled and not
+retired, and schools see the live release. KS4 Autumn has no retention file.
+
 The Data tab gives each slot a status (`CheckingExerciseDto.StatusOf`): **Live** when the live release
 read the files the slot holds now (matched by checksum), **Not validated** when the slot holds files
 the live release did not read, **Not supplied** when it lacks its CSV or schema, and **Retired**. It
@@ -145,10 +190,14 @@ name the CSV column it is read from, or a list of columns to join with `x-ingres
 **not** replace the result it corrects (decision, 2026-09-25): both show, the amendment tagged with its
 late file. Rows with a NULL `CYPMD_ID` are ignored — they match no student.
 
-Schools see the label, never the raw tag: the result dropdown reads
-*"{qualification}, QAN: {qan}, Session: {session}, Grade: {grade}, File: {label}"* (`ResultLabel`), the result
-details say *CSV file: {label}*, and the Results tab CSV's *Source file* column carries the label. The
-Results tab lists every result in the live file, not one tag's.
+A KS4 Autumn school sees the tag (#901), so that it can find the file a result came from. A school
+in a window of another type sees the label, never the raw tag: 16-19 today, and KS4 June if it gets
+a results enquiry. `ResultsSources.SchoolLabelFor` gives the text for a window type and a tag. The
+result dropdown reads
+*"{qualification}, QAN: {qan}, Session: {session}, Grade: {grade}, File: {text}"* (`ResultLabel`), the
+result details say *CSV file: {text}*, and the Results tab CSV's *Source file* column carries the
+same text. The Results tab lists every result in the live file, not one tag's. Admin pages show the
+label with the tag, for example "Main results (KS4_MAIN)" (`DatasetLabels`).
 
 Source tags (`ResultsFileTags`, verbatim from AB#296999 — a data contract with ingestion). The MAIN,
 Revised and Retention 16-19 tags are no longer offered, but blobs already written may carry them, so
@@ -179,13 +228,15 @@ emit them that way (`TolerantStringJsonConverter`).
 A result is identified by a **composite key** `QAN|SESSION|SOURCE`, not by QAN — a student can hold the
 same qualification across sessions and across source files.
 
-### Grade scale, qualification title and AO — the 16-19 qualification reference
+### Grade scale, qualification title and AO — the qualification reference
 
 Since AB#301903 the incorrect-grade journey has no reference data of its own. When the result-search
-page resolves the picked result, `ResultSearchPost` also looks its QAN up in the QualList 16-19
-qualification reference (`IQualificationReferenceClient.GetLookupAsync`, the cached document the
-missing-qualification journey already uses) and stores the `QualificationReference` in session as
-`RequestState.SelectedResultQualification`. From there:
+page resolves the picked result, `ResultSearchPost` also looks its QAN up in the qualification
+reference documents of the window (`HeldResultQualifications.FindHeldResultAsync`, which reads the
+cached documents that `QualificationReferenceSets.ForHeldResult` names, in order) and stores the
+`QualificationReference` in session as `RequestState.SelectedResultQualification`. See
+[Qualification reference](#qualification-reference--iqualificationreferenceclient) for the
+documents. From there:
 
 - the "Incorrect grade details" page and the check-answers summary show the reference's
   **qualification title** and an **Awarding Organisation (AO) name** row;
@@ -237,7 +288,8 @@ already scoped to the signed-in school's own file, so a request that forges or o
 **Because it hides students, the pages say so.** The `subheading` ends "You can only search for
 students who have results", and the autocomplete's no-match text becomes "No students found with
 results" rather than the component's default "No results found" — otherwise a school cannot tell a
-typo from a student who holds nothing. Copy on both is FLAGGED for content sign-off.
+typo from a student who holds nothing. Copy on both is FLAGGED for content sign-off. On a KS4 Autumn
+window both say "pupils" (the window's learner noun).
 
 `select-result` keeps its own empty state for the cases the restriction cannot cover — back
 navigation, a stale session, or a results file that changes mid-journey. Rather than an autocomplete
@@ -252,9 +304,10 @@ GradeOptions` drops it from the scale before the `<select>` is rendered, so the 
 JavaScript off. Rule 2 below is therefore reached only by a forged or stale post.
 
 The picker does offer a grade that another results file holds for the same result. Rule 4 refuses
-that grade when the user selects Continue (#844). The message names the file's label
-(`ResultsSources.LabelFor`), never its tag. `HeldResults.InOtherFiles` finds the other copies of the
-result: the student's results with the same `EnquirySubject`, minus the selected result itself.
+that grade when the user selects Continue (#844). The message names the file as the school sees it
+(`ResultsSources.SchoolLabelFor`): the tag on KS4 Autumn, the label on each other window type.
+`HeldResults.InOtherFiles` finds the other copies of the result: the student's results with the
+same `EnquirySubject`, minus the selected result itself.
 `JourneyController.PagePost` reads them from the student's cached results.
 
 Server-authoritative, in this order (`JourneyValidationService.ValidateGradeSelect`):
@@ -266,7 +319,7 @@ Server-authoritative, in this order (`JourneyValidationService.ValidateGradeSele
    `{file label} already has grade {grade} for this result. Select a different grade`
    (`JourneyValidationService.RevisedGradeAlreadyHeldMessage`). When two files hold the grade, the
    message names the first in the student's results order.
-5. QAN absent from the 16-19 qualification reference → the picker is empty, the page says
+5. QAN absent from each qualification reference of the window → the picker is empty, the page says
    `We cannot list grades for this qualification yet`, a warning was logged when the result was chosen,
    and validation can never pass. Any later journey page or the summary re-resolves a qualification
    that is still `null` if the reference has since caught up; the heal logs nothing on a repeat miss,
@@ -308,7 +361,8 @@ remove it.
 Both enum columns are `HasConversion<string>()` capped at 20 characters; `ResultsEnquiry` (14) and
 `IncorrectGrade` (14) fit, which is why **no migration was needed**.
 
-Reference format: `CYPMD_16to19_RE_{7 hex}` (`GenerateEnquiryReference`). The `RE` segment lets support
+Reference format: `CYPMD_{key stage}_RE_{7 hex}` (`GenerateEnquiryReference`). The key stage part is
+`16to19` for a 16-19 window and `KS4` for a KS4 Autumn window (#903). The `RE` segment lets support
 staff tell an enquiry from an amendment when a school reads one out. The confirmation mockup's
 `3014023_RE10005` was confirmed illustrative.
 
@@ -415,6 +469,7 @@ correct Zendesk view. The prod Zendesk views are the source of truth.
 | `group_id` | `SchoolCheckingExercise__GroupId`. Never the Scrutiny group: the enquiry views accept only this group. |
 | `brand_id` | `SchoolCheckingExercise__BrandId` |
 | Status, type, priority | `new`, `question`, `low` |
+| Ticket text | `comment` with `public: false` (an internal note), so Zendesk does not add the agent signature. See [rules-engine.md](rules-engine.md#current-state). |
 
 Routing fields (the views filter on these tag values):
 
@@ -422,9 +477,9 @@ Routing fields (the views filter on these tag values):
 | --- | --- |
 | Situation (CYPMD) | `missing_qualification_1`, `incorrect_grade` or `query_result`, from `Enquiry.Type` |
 | Key stage | `16-18` |
-| Graded exam (CYPMD) | Always `no_graded` |
+| Graded exam (CYPMD) | A KS4 Autumn enquiry: `yes_graded` when the QAN is on the graded exam list, else `no_graded`. Every other enquiry: `no_graded`. |
 | T Level Exams (CYPMD) | `yes_tlevel_cypmd` when the QAN is on the T Level list, else `no_tlevel_cypmd` |
-| Withdrawal qualification (CYPMD) | Always `no_withdraw_cypmd`. DCI agents change it by hand. |
+| Withdrawal qualification (CYPMD) | `yes_withdraw_cypmd` for an Incorrect grade or Result does not belong enquiry whose additional information contains a form of "withdraw" (#908). Else `no_withdraw_cypmd`. See [Withdrawal qualification](#withdrawal-qualification). |
 | Type of Organisation | Always `training_provider` |
 | Whole cohort affected? (CYPMD) | `yes_re` or `no_re`, from the meaning of the answer with role `Enquiry.CohortScope`. Left out when there is no such answer (Result does not belong). |
 
@@ -450,9 +505,39 @@ Data fields:
 - The field ids are `ZendeskTicketFields__*Id` settings. The non-production config files hold the
   pre-prod ids. `production.yml` holds 0 until the prod ids are confirmed.
 
+#### Withdrawal qualification
+
+The prod view "RE – Withdrawn qualification" needs Withdrawal qualification = yes. The Incorrect
+grade and Result does not belong views need it to be no. The ticket builder sets the field from
+the answer with role `Enquiry.AdditionalComments` (#908):
+
+- The enquiry type is Incorrect grade or Result does not belong, and the answer contains `withdr`
+  in any case → `yes_withdraw_cypmd`. The stem matches every form of the word, for example
+  "withdrawn", "withdrawal", "withdrew" and the misspelling "withdrawl".
+- In all other cases, including every Missing qualification enquiry → `no_withdraw_cypmd`.
+
+The match is a simple word match. Text such as "not withdrawn" also gives "yes". This is
+acceptable: the ticket still goes to Zendesk, and an operator moves it out of the view by hand.
+The ticket does not set the separate Withdrawal (CYPMD) checkbox.
+
 **The T Level list** is `Application/ResultsEnquiry/Data/t-level-qans.csv`, an embedded resource
 that `TLevelQualifications` reads. It holds the 21 T Levels that DCI gave for 2026. When DCI
 updates the list, update the CSV file.
+
+**The graded exam list** is `Application/ResultsEnquiry/Data/graded-exam-qans.csv`, an embedded
+resource that `GradedExamQualifications` reads. It holds the 33 KS4 graded exams that #859 lists
+from the "Results Enquiry Form Spec 2026" workbook. When DCI updates the list, update the CSV file.
+
+`GradedExamQualifications.ForEnquiry` gives the graded exam answer for an enquiry (#899). For a KS4
+Autumn window, the answer is yes when the QAN is on the list, else no. Every other window type
+has no answer. Two places call it:
+
+- `ResultsEnquiryTicketBuilder` sends `yes_graded` for a yes. It sends `no_graded` for a no, and
+  when there is no answer.
+- The check-answers summary of a KS4 Autumn enquiry shows the row "Graded Exam" with "Yes" or "No".
+  The row comes after "Qualification name and subject". A summary with no answer has no such row.
+
+The KS4 Autumn incorrect grade and result does not belong to pupil journeys show the row (#901).
 
 How a school sees its own enquiries is designed: AB#298325 added an Issues tab
 beside Requests on the Amendment request summary page (`AmendmentRequestsService.GetAmendmentRequestsAsync`,
@@ -503,13 +588,23 @@ deliberate:
 
 ### Qualification reference — `IQualificationReferenceClient`
 
-Container `rules-config`, blob `qualification-reference.json`, beside `rules.json` — same
-seed-if-missing (`If-None-Match: *`), same 5-minute cache, same empty-lookup degrade on a missing
-blob. Since AB#301903 this is the only reference document the results-enquiry journeys read: the
-incorrect-grade journey resolves its picked result's QAN against it too (see "Grade scale,
-qualification title and AO" above).
+There are two reference documents in the `rules-config` container, beside `rules.json`:
+`qualification-reference.json` (16-19) and `qualification-reference-ks4.json` (key stage 4).
+`QualificationReferenceSet` names them (`Post16`, `Ks4`), and
+`ResultsEnquiryBlobPaths.QualificationReferenceBlobNameFor` gives the blob name of each. Each has the
+same seed-if-missing rule (`If-None-Match: *`), its own 5-minute cache entry, and the same
+empty-lookup degrade on a missing blob. Each has a bundled copy in `Web/Data/QualificationReference/`
+with the same name, and web startup uploads a copy when its blob is absent.
 
-Seeded from `src/DfE.CheckPerformanceData.Web/Data/QualificationReference/qualification-reference.json`,
+Which document a journey reads depends on the window type:
+
+- `QualificationReferenceSets.ForSelection` gives the document of the Missing qualification dropdowns:
+  the key stage 4 document on a KS4 Autumn window, the 16-19 document on each other window.
+- `QualificationReferenceSets.ForHeldResult` gives the documents that describe a held result: on a
+  KS4 Autumn window the key stage 4 document first, then the 16-19 document; on each other window the
+  16-19 document. `FindHeldResultAsync` gives the first entry.
+
+The 16-19 document is seeded from `src/DfE.CheckPerformanceData.Web/Data/QualificationReference/qualification-reference.json`,
 generated by `scripts/Convert-QualListToReference.ps1` merging two supplier exports:
 
 - **QualList.xlsx** — 974 QANs across 25 awarding organisations, with grades per QAN. Grade order is
@@ -525,14 +620,32 @@ of the challenge line are omitted to match. The Figma summary's "Syllabus code: 
 "NA / not applicable" fallback may be intended; that is a spec decision, not implemented here.
 Regenerate the seed via the script when a fuller SyllabusCodes export arrives.
 
-QualList's "Included in KS4" column is ignored — no ticket instructs filtering the AO/QAN dropdowns
-by it, so all 974 QANs are offered.
+The 16-19 document does not change. It still ignores its "Included in KS4" column, so all 974 QANs
+are offered.
+
+The key stage 4 document comes from the sheet named `KS4` of "Dynamic form QAN list 2026 v1" (309
+qualifications, 12 awarding organisations) and from the rows of "CYPMD Syllabus Codes 2026 Final"
+where the `KS4` column is 1 (60 qualifications have a syllabus code). 203 of the 309 are not in the
+16-19 document. The script writes it with `-KeyStage KS4 -QualListSheet KS4`. With no `-KeyStage` it
+writes the 16-19 file as before. The two example commands are in the help text of the script:
+
+```
+pwsh scripts/Convert-QualListToReference.ps1 `
+    -QualList '<folder>\QualList.xlsx' `
+    -SyllabusCodes '<folder>\SyllabusCodes.xlsx'
+
+pwsh scripts/Convert-QualListToReference.ps1 -KeyStage KS4 -QualListSheet KS4 `
+    -QualList '<folder>\Dynamic form QAN list 2026 v1.xlsx' `
+    -SyllabusCodes '<folder>\CYPMD Syllabus Codes 2026 Final.xlsx'
+```
+
+The script refuses a sheet that is the list of the other key stage, and it finds each column by its header.
 
 ### Qualification search — AO then QAN, resolved server-side
 
 `QualificationSearchPage`/`QualificationSearchPost` mirror `ResultSearchPage`/`ResultSearchPost`: the
 posted AO and QAN are a claim, not a fact. The server re-resolves the QAN against the reference
-lookup and rejects it (fails closed, exactly as an unresolvable result key does) unless it also
+lookup of the window and rejects it (fails closed, exactly as an unresolvable result key does) unless it also
 belongs to the posted AO — the client-side JS cascade that narrows the QAN `<select>` to the chosen
 AO is presentation only, and a tampered pair must not record an AO the qualification does not belong
 to. The QAN `<select>` renders every option grouped by `<optgroup>` per AO, so the page works with
@@ -551,7 +664,7 @@ field.
 Both enquiry journeys' grade pickers get their scale without a blob call on the page: the
 missing-qualification picker (`q-missing-grade`, `QuestionType.GradeSelect`) reuses the existing
 `GradeSelect` engine machinery, but its scale comes from `QualificationReference.
-ToGradeReference()` — the QAN's grades from the QualList entry already resolved at qualification
+ToGradeReference()` — the QAN's grades from the qualification reference entry already resolved at qualification
 selection. Every grade is offered as a "pass" grade (the QualList export has no pass/fail split, and
 the missing grade is the user's claim, not a ranked correction against a held result), and the
 must-differ rule does not apply — there is no current grade to differ from.
@@ -615,7 +728,8 @@ result. A matching submitted enquiry for the same result puts the error on the r
 
 ### Summary and completeness gap
 
-Reuses `ResultsEnquirySummary`: `EnquiryTypeLabel = "Result does not belong to student"`,
+Reuses `ResultsEnquirySummary`: `EnquiryTypeLabel = "Result does not belong to student"`
+(from `EnquiryTypeLabels`; "pupil" on KS4 Autumn),
 `IsCohortWide = false` always, and `ShowRevisedGrade = false` — the row and its Change link are
 omitted entirely rather than rendered empty, since this journey has no grade step.
 
@@ -633,7 +747,8 @@ hard prerequisite (additional info is optional), found via `PageType.ResultSearc
 
 Shares `SubmitResultsEnquiryAsync` with the other two kinds. A row persists with
 `AmendmentType = WhatToChange.ResultDoesNotBelong`,
-`RequestTypeDescription = "Results enquiry - Result does not belong to student"`, same
+`RequestTypeDescription = "Results enquiry - Result does not belong to student"`
+(`EnquiryTypeLabels.DescriptionFor`; "pupil" on KS4 Autumn), same
 `RequestType.ResultsEnquiry` / `Status.Submitted` shape, same dispatch at submit (see "Downstream processing"), same
 `QuestionFlowOutcomeKeyAlignmentTests` exclusion from rules-engine routing. The guard that used to list
 the two live enquiry members by name (`is IncorrectGrade or MissingQualification`) is now
@@ -646,14 +761,91 @@ is added to the map.
 - The student-search subheading reuses the sibling enquiry pages' richer copy ("Start typing to search
   by name, ULN, CYPMD ID or date of birth...") rather than Figma f04's bare "Start typing to see a list
   of names".
-- Validation-failure messages (`Enter the name of the student the result does not belong to`, `Enter
-  which result does not belong to {pupilName}`) are not in the captured Figma frames; they follow the
-  GDS "Enter…" pattern.
+- The validation-failure message `Enter the name of the student the result does not belong to` is not
+  in the captured Figma frames; it follows the GDS "Enter…" pattern. The result page says `Select
+  which result does not belong to {pupilName}`, because the control is a dropdown (lead developer,
+  25 Nov 2026).
 - The summary's student row keeps the existing "Name of student" label; Figma f07 says "Student name".
   One label serves all three enquiry kinds until content decides otherwise.
 - `ResultSearch.cshtml`'s empty-state copy ("We hold no results for this student, so there is no grade
   to correct") is still worded for incorrect grade — a stray result has no "grade to correct" either,
   but the empty state is shared and untouched by this ticket.
+
+## KS4 Autumn
+
+Epic #903. The KS4 Autumn results enquiry works as the 16-19 one does, with the differences below.
+#901 added the two journeys that have a result search. #900 added Missing qualification.
+
+| Journey | Flow file | State |
+|---|---|---|
+| Incorrect grade | `IncorrectGrade_KS4Autumn.json` | Built (#901) |
+| Result does not belong to pupil | `ResultDoesNotBelong_KS4Autumn.json` | Built (#901) |
+| Missing qualification | `MissingQualification_KS4Autumn.json` | Built (#900) |
+
+Each KS4 Autumn flow file has the pages, page types, question ids, roles and option values of its
+16-19 file. The differences are:
+
+- **Wording.** The texts say "pupil", and the pupil search hint names the UPN, not the ULN (#902).
+- **Pupil search page ids.** They are `select-pupil-cohort`, `select-pupil-single` and `select-pupil`.
+  A page id is in the address of the page, and a KS4 school must not read "student" there.
+- **The cohort count.** The question sets `formatFailure`, because the `WholeNumber` validator's own
+  message says "students" (see `docs/question-flows.md`).
+
+In `MissingQualification_KS4Autumn.json`, neither pupil search page sets `requireResults`, as on 16-19,
+and for the same reason. The award date rule is the 16-19 rule: not in the future, and on or after
+1 September 2023.
+
+The code differences, all from the window type:
+
+- **The learner noun.** The issue page, the result search empty state, the grade details page, the
+  summary rows and the pupil search no-match text take "student" or "pupil" from `LearnerNoun`. The
+  Missing qualification pages take "Student name" or "Pupil name", and the three summary row labels,
+  from `LearnerNoun`.
+  `EnquiryTypeLabels` names the enquiry types, so the third type is "Result does not belong to pupil"
+  on the issue page, on the summary and in the stored description (`Results enquiry - Result does not
+  belong to pupil`). The Results Enquiries tab shows the name, and the Zendesk ticket subject shows
+  the description.
+- **The results file.** A KS4 Autumn school sees the tag, for example "File: KS4_MAIN" (see
+  [The results files over the year](#the-results-files-over-the-year)).
+- **The reference.** `CYPMD_KS4_RE_{7 hex}`.
+- **The qualification reference.** A KS4 Autumn school selects a missing qualification from the key
+  stage 4 document. The qualification of a held result comes from the key stage 4 document first, and
+  then from the 16-19 document. See
+  [Qualification reference](#qualification-reference--iqualificationreferenceclient).
+- **Graded exam.** The summary and the ticket state it (#899). See
+  [The enquiry ticket (#859)](#the-enquiry-ticket-859).
+
+One difference comes from the journey type, not from the window type (#902). On a results enquiry
+page, a pupil search row reads `Alice, Smith, (CYPMD ID:000001, UPN:A86040700001B, DOB:01/01/2010,
+INCLUDED)`. A pupil from the not-included data ends `NOT INCLUDED)`. This is the 16-19 row with
+`UPN` in place of `ULN`. The other KS4 Autumn journeys keep the row from #623.
+`PupilSuggestionStyles.For` gives the style for a journey. The page sends it to
+`/pupils/suggestions` as `suggestionStyle`, and `PupilSuggestionFormat.Label` writes the row. A
+Missing qualification page gets the same row.
+
+Not changed for KS4 Autumn:
+
+- The result page is the same plain dropdown. It lists each result the pupil holds in the live
+  release. A user cannot type part of a subject or a QAN to search.
+- The pupil search error says "Enter the name of …", as on 16-19. #902 asks for an error that tells
+  the user to select a pupil.
+- The late results guidance starts with the 16-19 words. A content designer changes them for this
+  window in its content blocks (see [The words are content blocks](#the-words-are-content-blocks)).
+
+Locally, the seeded window "Key Stage 4 Autumn" (`7d2e9a14-5c38-4b6f-a0e1-3f8b6c2d4a97`,
+`SeedKs4AutumnSamples`) holds main results and late results 1 for Kingsmead. Alice Smith (CYPMD ID
+`000001`) holds four results: mathematics in two sessions, and English language in the main file
+and in late results 1.
+
+Decided by the lead developer on 25 Nov 2026:
+
+- The result page stays a dropdown with no type-ahead.
+- The KS4 learner noun is "pupil", in the inset on the result page too.
+- The issue page kept Missing qualification before #900 added its flow.
+- No rule reads the calendar to choose the files.
+- KS4 June shows file labels, not tags.
+- Main results is one file.
+- The late results guidance is in content blocks. A content designer writes the words for KS4 Autumn.
 
 ## Confirmation email
 
@@ -817,7 +1009,8 @@ ingress run that fill these blobs, is #324); drafts (decided against).
 
 | Item | Owner |
 |---|---|
-| Copy sign-off: the must-differ message; the held-grade message and the two duplicate-enquiry messages (FLAGGED, #844); "We cannot list grades for this qualification yet"; the issue page's expander body (never captured in Figma); the result label's appended session; the result page's hint, now "Results are listed by subject and QAN" since the type-ahead went (the designs' "Start typing to search" described a control the page no longer has); the "Enter which result is incorrect" validation copy, which still says Enter for what is now a dropdown; the "Awarding Organisation (AO) name" row label, now the one label on both journeys' details pages and summaries (AB#301903) | Content designer |
+| Copy sign-off: the must-differ message; the held-grade message and the two duplicate-enquiry messages (FLAGGED, #844); "We cannot list grades for this qualification yet"; the issue page's expander body (never captured in Figma); the result label's appended session; the result page's hint, now "Results are listed by subject and QAN" since the type-ahead went (the designs' "Start typing to search" described a control the page no longer has); the "Awarding Organisation (AO) name" row label, now the one label on both journeys' details pages and summaries (AB#301903) | Content designer |
 | Whether to keep or delete `/results/suggestions` | Dev team |
 | Breadcrumb: the designs show `Check your student data - 16 to 19 and result enquiry`, but no journey view in the service renders a breadcrumb. Worth doing across the whole 16-19 journey at once rather than on one page | Design / dev |
 | `PupilSearch.cshtml` is still JavaScript-dependent (pre-existing). A server-rendered `<select>`, enhanced or not, would fix it — the roll is too long to list unenhanced, so this one needs the `enhanceSelectElement` pattern the other pickers have now dropped | Dev team |
+| KS4 Autumn (#901): the words of the late results guidance for this window. The blocks hold the 16-19 words ("late November") until a content designer changes them, in each environment | Content designer |

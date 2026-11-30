@@ -117,7 +117,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
 
             // Searching by the address keeps the row, and only rows for that address.
             await Page.GetByLabel("Search by email address, subject or content").FillAsync(recipient.ToUpperInvariant());
-            await Page.GetByRole(AriaRole.Button, new() { Name = "Search" }).ClickAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Search", Exact = true }).ClickAsync();
             await Expect(Page.Locator($"a[href^='{LogPath}/{id}']").First).ToBeVisibleAsync();
             var rows = Page.Locator("table.govuk-table tbody tr");
             var count = await rows.CountAsync();
@@ -138,6 +138,102 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
     }
 
     [Fact]
+    public async Task SearchingTheLog_BySubject_AndByTextOnlyInTheBody_ShowsOnlyTheMatchingEmail()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var run = Guid.NewGuid().ToString("N");
+        var domain = $"e2e-search-{run}.test";
+        var subjectWord = $"subjectword{run}";
+        var bodyWord = $"bodyword{run}";
+        try
+        {
+            await SendStopAndSuppressionSeedHelper.SeedEmailLogEntryAsync(
+                conn, $"aaa-{run}@{domain}", $"Update {subjectWord}", "Nothing special here", "NotSent");
+            await SendStopAndSuppressionSeedHelper.SeedEmailLogEntryAsync(
+                conn, $"bbb-{run}@{domain}", "Plain subject", $"The page changed {bodyWord} today", "NotSent");
+            await SendStopAndSuppressionSeedHelper.SeedEmailLogEntryAsync(
+                conn, $"ccc-{run}@{domain}", "Another subject", "Another body", "NotSent");
+
+            await LogInAsAdminInBrowserAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
+
+            // Part of an address, a word from a subject, then a word that is only in a body.
+            await SearchAndExpectOnlyAsync($"bbb-{run}", $"bbb-{run}@{domain}");
+            await SearchAndExpectOnlyAsync(subjectWord.ToUpperInvariant(), $"aaa-{run}@{domain}");
+            await SearchAndExpectOnlyAsync(bodyWord, $"bbb-{run}@{domain}");
+
+            // The run's shared address domain finds all three, so the search is not just matching one.
+            await SearchAndExpectOnlyAsync(domain, $"aaa-{run}@{domain}", $"bbb-{run}@{domain}", $"ccc-{run}@{domain}");
+        }
+        finally
+        {
+            await SendStopAndSuppressionSeedHelper.CleanupEmailLogByRecipientDomainAsync(conn, domain);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task ASearch_StaysApplied_WhenTheStatusFilterChanges_AndOnPageTwo()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var run = Guid.NewGuid().ToString("N");
+        var domain = $"e2e-paging-{run}.test";
+        var term = $"pagingword{run}";
+        const int failed = 25; // more than one page (the default is 20 rows) of one status
+        const int notSent = 3;
+        try
+        {
+            for (var i = 0; i < failed; i++)
+            {
+                await SendStopAndSuppressionSeedHelper.SeedEmailLogEntryAsync(
+                    conn, $"f{i:D2}-{run}@{domain}", $"Failed {term}", "Body", "Failed");
+            }
+            for (var i = 0; i < notSent; i++)
+            {
+                await SendStopAndSuppressionSeedHelper.SeedEmailLogEntryAsync(
+                    conn, $"n{i:D2}-{run}@{domain}", $"Not sent {term}", "Body", "NotSent");
+            }
+
+            await LogInAsAdminInBrowserAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
+            var search = Page.GetByLabel("Search by email address, subject or content");
+            var rows = Page.Locator("table.govuk-table tbody tr");
+
+            await search.FillAsync(term);
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Search", Exact = true }).ClickAsync();
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync($"{failed + notSent} emails match your search.");
+
+            // Changing the status filter keeps the search: only that status's emails match it.
+            await Page.Locator("#status").SelectOptionAsync("failed");
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Search", Exact = true }).ClickAsync();
+            await Expect(search).ToHaveValueAsync(term);
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync($"{failed} emails match your search.");
+            await Expect(Page.Locator("#status")).ToHaveValueAsync("failed");
+
+            // Page 2 keeps both the search and the status, and holds the rest of the matches.
+            await Page.Locator("nav.govuk-pagination a.govuk-pagination__link[aria-label='Page 2']").ClickAsync();
+            await Expect(Page).ToHaveURLAsync(new Regex($"q={term}"));
+            await Expect(Page).ToHaveURLAsync(new Regex("page=2"));
+            await Expect(Page).ToHaveURLAsync(new Regex("status=failed"));
+            await Expect(search).ToHaveValueAsync(term);
+            await Expect(Page.Locator("#status")).ToHaveValueAsync("failed");
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync($"{failed} emails match your search.");
+            var pageTwoRows = await rows.CountAsync();
+            Assert.True(pageTwoRows is > 0 and < 20, $"Expected a partial second page, got {pageTwoRows} rows.");
+            for (var i = 0; i < pageTwoRows; i++)
+            {
+                await Expect(rows.Nth(i)).ToContainTextAsync(term);
+                await Expect(rows.Nth(i)).ToContainTextAsync("Failed");
+            }
+        }
+        finally
+        {
+            await SendStopAndSuppressionSeedHelper.CleanupEmailLogByRecipientDomainAsync(conn, domain);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
     public async Task EmailLog_AsEditor_Is404()
     {
         // Admin only by default: the log shows full addresses and the journey emails to schools.
@@ -147,6 +243,19 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
         var response = await _fixture.SeedClient.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    // Searches for the text and expects exactly the rows with these addresses, no others.
+    private async Task SearchAndExpectOnlyAsync(string text, params string[] recipients)
+    {
+        await Page.GetByLabel("Search by email address, subject or content").FillAsync(text);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Search", Exact = true }).ClickAsync();
+        var rows = Page.Locator("table.govuk-table tbody tr");
+        await Expect(rows).ToHaveCountAsync(recipients.Length);
+        foreach (var recipient in recipients)
+        {
+            await Expect(rows.Filter(new() { HasText = recipient })).ToHaveCountAsync(1);
+        }
     }
 
     private static async Task<Guid> RowIdAsync(ILocator row)

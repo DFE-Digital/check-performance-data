@@ -1,0 +1,122 @@
+using System.Text.RegularExpressions;
+using DfE.CheckPerformanceData.E2ETests.Fixtures;
+using DfE.CheckPerformanceData.E2ETests.Helpers;
+using Microsoft.Playwright;
+using Microsoft.Playwright.Xunit;
+
+namespace DfE.CheckPerformanceData.E2ETests.Admin;
+
+// Two admin actions that each go through a confirmation page: stopping a send that is still going,
+// and lifting the suppression on an address. Both use rows seeded straight into Postgres. The
+// seeded send's waiting rows are not due for 30 days and the people on it use a reserved .test
+// address, so nothing can be handed to Notify. The seeded rows are deleted afterwards.
+[Collection("E2E")]
+public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) : PageTest
+{
+    private readonly PlaywrightFixture _fixture = fixture;
+
+    private async Task SignInAsAdminAsync()
+    {
+        await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
+        var cookie = _fixture.SeedClient.ImpersonationCookieHeader;
+        if (!string.IsNullOrEmpty(cookie))
+        {
+            var parts = cookie.Split('=', 2);
+            await Page.Context.AddCookiesAsync(
+                [new Microsoft.Playwright.Cookie { Name = parts[0], Value = parts[1], Url = _fixture.BaseUrl }]);
+        }
+    }
+
+    [Fact]
+    public async Task StoppingASendThatIsStillGoing_AsksFirst_ThenStopsTheWaitingEmails()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var send = await SendStopAndSuppressionSeedHelper.SeedWaitingSendAsync(conn, "E2E stop send", waiting: 3);
+        try
+        {
+            await SignInAsAdminAsync();
+
+            // The send is still going, so it offers a stop.
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/sends/{send.SendId}");
+            await Expect(Page.Locator("main.admin-main strong.govuk-tag").First).ToContainTextAsync("Sending");
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync("3 emails are still waiting to be sent.");
+
+            // The confirmation page repeats the figures and does nothing until it is confirmed.
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/sends/{send.SendId}/stop");
+            await Expect(Page.Locator("h1")).ToHaveTextAsync("Stop sending this email?");
+            await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "Email" }).First)
+                .ToContainTextAsync(send.Subject);
+            await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "Still waiting" }))
+                .ToContainTextAsync("3");
+            await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "Already sent" }))
+                .ToContainTextAsync("1");
+            await AxeChecks.ExpectNoViolationsAsync(Page, "/admin/notifications/sends/{id}/stop");
+            Assert.Equal((false, 3L), await SendStopAndSuppressionSeedHelper.SendStateAsync(conn, send.SendId));
+
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Yes, stop sending" }).ClickAsync();
+
+            // Back on the send, which says it stopped, and the waiting emails will not go.
+            await Page.WaitForURLAsync(new Regex($"/admin/notifications/sends/{send.SendId}$"));
+            await Expect(Page.Locator(".govuk-notification-banner--success"))
+                .ToContainTextAsync("Sending stopped. 3 emails will not be sent.");
+            await Expect(Page.Locator("main.admin-main strong.govuk-tag").First).ToContainTextAsync("Stopped");
+            await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "Stopped" }).First).ToBeVisibleAsync();
+            await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Stop this send" })).ToHaveCountAsync(0);
+            Assert.Equal((true, 0L), await SendStopAndSuppressionSeedHelper.SendStateAsync(conn, send.SendId));
+
+            // A stopped send cannot be stopped again: its confirmation page goes back to the send.
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/sends/{send.SendId}/stop");
+            await Expect(Page).ToHaveURLAsync(new Regex($"/admin/notifications/sends/{send.SendId}$"));
+        }
+        finally
+        {
+            await SendStopAndSuppressionSeedHelper.CleanupSendAsync(conn, send);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task LiftingASuppression_AsksFirst_ThenEmailsTheAddressAgain()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var (subscriberId, email) = await SendStopAndSuppressionSeedHelper.SeedSuppressedSubscriberAsync(conn);
+        try
+        {
+            await SignInAsAdminAsync();
+
+            // The address is listed as suppressed, with a link to lift it.
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/suppressions");
+            var row = Page.Locator("table.govuk-table tbody tr", new() { HasText = email });
+            await Expect(row).ToHaveCountAsync(1);
+            await row.GetByRole(AriaRole.Link, new() { Name = "Lift" }).ClickAsync();
+
+            // The confirmation page names the address and the reason.
+            await Page.WaitForURLAsync(new Regex($"/admin/notifications/suppressions/{subscriberId}/lift$"));
+            await Expect(Page.Locator("h1")).ToHaveTextAsync("Lift suppression?");
+            await Expect(Page.Locator(".govuk-summary-list__row", new() { Has = Page.GetByText("Email address", new() { Exact = true }) }))
+                .ToContainTextAsync(email);
+            await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "Reason" }))
+                .ToContainTextAsync("Email address does not exist (permanent failure)");
+            await AxeChecks.ExpectNoViolationsAsync(Page, "/admin/notifications/suppressions/{id}/lift");
+            Assert.True(await SendStopAndSuppressionSeedHelper.IsSuppressedAsync(conn, subscriberId));
+
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Lift suppression" }).ClickAsync();
+
+            // The list says it is lifted, the address has gone from it, and sending will include it.
+            await Page.WaitForURLAsync(new Regex("/admin/notifications/suppressions$"));
+            await Expect(Page.Locator(".govuk-notification-banner--success"))
+                .ToContainTextAsync($"Suppression lifted for {email}. They will be included in the next send.");
+            await Expect(Page.Locator("table.govuk-table tbody tr", new() { HasText = email })).ToHaveCountAsync(0);
+            Assert.False(await SendStopAndSuppressionSeedHelper.IsSuppressedAsync(conn, subscriberId));
+
+            // Nothing is left to lift, so its confirmation page is gone.
+            var again = await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/suppressions/{subscriberId}/lift");
+            Assert.Equal(404, again!.Status);
+        }
+        finally
+        {
+            await SendStopAndSuppressionSeedHelper.CleanupSubscriberAsync(conn, subscriberId);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+}

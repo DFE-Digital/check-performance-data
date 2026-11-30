@@ -147,6 +147,22 @@ public sealed class SubscribeWidgetRenderTests
         Assert.Contains("/notifications/list/join", html);
     }
 
+    [Theory]
+    [InlineData(false, "/notifications/list/join")]
+    [InlineData(true, "/notifications/list/leave")]
+    public async Task ListMode_SignedIn_JoinAndLeave_ReturnToThePageTheyWereOn(bool onList, string action)
+    {
+        var reader = Reader(following: onList, list: new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true
+        });
+
+        var html = await RenderAsync(Widget(("mode", "list"), ("listKey", "ks4-updates")), true, reader);
+
+        Assert.Contains(action, html);
+        Assert.Contains($"name=\"returnPath\" value=\"{HostPagePath}\"", html);
+    }
+
     [Fact]
     public async Task ListMode_SignedOut_StillOffersToJoin()
     {
@@ -243,6 +259,8 @@ public sealed class SubscribeWidgetRenderTests
         Assert.Contains("Get emails about KS4 updates", html);
     }
 
+    private const string HostPagePath = "/ks4/subscribe-host-page";
+
     // ── Harness ──────────────────────────────────────────────────────────────
 
     private static ISubscriptionReader Reader(bool following, MailingListDto? list = null)
@@ -293,6 +311,7 @@ public sealed class SubscribeWidgetRenderTests
         var tempDataProvider = sp.GetRequiredService<ITempDataProvider>();
 
         var httpContext = new DefaultHttpContext { RequestServices = sp };
+        httpContext.Request.Path = HostPagePath;
         if (signedIn)
         {
             httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(

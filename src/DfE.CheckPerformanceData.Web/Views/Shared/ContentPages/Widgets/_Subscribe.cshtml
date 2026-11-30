@@ -100,7 +100,11 @@
                     IsForm = !needsNamePage,
                     Action = joined ? "/notifications/list/leave" : "/notifications/list/join",
                     Href = needsNamePage ? $"/notifications/lists/{Uri.EscapeDataString(list.Key)}/join" : null,
-                    HiddenFields = needsNamePage ? [] : [("listKey", list.Key)],
+                    // Join and leave come back to this page, as following a page does. The
+                    // controller accepts only a local path here.
+                    HiddenFields = needsNamePage
+                        ? []
+                        : [("listKey", list.Key), ("returnPath", $"{Context.Request.PathBase}{Context.Request.Path}")],
                     ShowBell = showBell,
                     Hint = !joined && list.NameCollection == NameCollection.Required
                         ? "We'll ask for your name if your DfE Sign-in account does not already give it."

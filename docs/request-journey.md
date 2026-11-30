@@ -171,6 +171,8 @@ All flow configs begin with one or more `PupilSearch` pages. These are full-page
 
 `pupilSearchField` does not change the suggestion text. Each KS4 suggestion shows the CYPMD ID, UPN, date of birth and inclusion status (#623), so two duplicate records with the same name and date of birth can be told apart on every page.
 
+The page posts `selectedPupilId` only when the search box shows the row that the user selected. If the user changes the text and selects no row, the id posts empty. `PupilSearchPost` then shows the page's `validationFailure`, and the box shows the pupil that the request holds.
+
 A results enquiry page asks for the results enquiry row (#902): `Forename, Surname, (CYPMD ID:…, UPN:…, DOB:…, INCLUDED)`, or `NOT INCLUDED`. `JourneyViewModelBuilder` takes the style from the journey type (`PupilSuggestionStyles.For`). No flow file sets it. On a 16-19 window each page shows this row, with `ULN`.
 
 **Suggestions endpoint:** `GET /pupils/suggestions?windowId={id}&query={q}&filter=Included|All|Includable|NotIncludable&excludePupilId={guid}&requireResults=true&pupilSearchField=All|CypmdId&suggestionStyle=Standard|ResultsEnquiry`  

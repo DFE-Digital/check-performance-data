@@ -36,7 +36,7 @@ public sealed class AutocompleteSelectionAtSubmitViewSourceTests
     public void Autocomplete_starts_from_the_answer_that_the_page_restores()
     {
         Assert.Contains(
-            "var selectedOption = { label: initialLabel, code: @Json.Serialize(Model.ExistingAnswer?.CodeValue ?? \"\") };",
+            "var selectedOption = { label: initialLabel, code: initialLabel ? @Json.Serialize(Model.ExistingAnswer?.CodeValue ?? \"\") : '' };",
             ViewSource("_Autocomplete.cshtml"));
     }
 

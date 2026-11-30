@@ -60,14 +60,17 @@ import {
 } from "../lib/workload.ts";
 
 import {
-    buildConsoleSummary,
-    buildHtmlReport,
+    summaryOutputs,
 } from "../lib/report.ts";
 
 import type {
-    ReportContext,
     SummaryData,
 } from "../lib/report.ts";
+
+import {
+    downloadFor,
+    runDownload,
+} from "../lib/downloads.ts";
 
 import type {
     Pupil,
@@ -416,6 +419,23 @@ export default function (
 }
 
 /*
+ * The downloads scenario of PROFILE=load, which runs beside
+ * the journeys when DOWNLOAD_RATE_PER_MINUTE is set.
+ */
+export function downloads(): void {
+    const targets = workload.downloadTargets;
+
+    if (targets === undefined || targets.length === 0) {
+        throw new Error("The downloads scenario has no download targets");
+    }
+
+    const { target, fileIndex } =
+        downloadFor(targets, exec.scenario.iterationInTest);
+
+    runDownload(target, fileIndex);
+}
+
+/*
  * setup_data holds the pupil lists, which are personal
  * data. The report copies only the run ID and the metrics.
  */
@@ -426,35 +446,5 @@ export function handleSummary(
 ): Record<string, string> {
     const runId = reportRunId(data.setup_data?.runId);
 
-    const htmlPath = `reports/${runId}-summary.html`;
-    const jsonPath = `reports/${runId}-summary.json`;
-
-    const context: ReportContext = {
-        runId,
-        generatedAt: new Date().toISOString(),
-        settings: workload.describe(),
-        summary: {
-            metrics: data.metrics,
-            root_group: data.root_group,
-        },
-    };
-
-    const json = JSON.stringify(
-        {
-            runId,
-            profile: workload.profile,
-            generatedAt: context.generatedAt,
-            settings: context.settings,
-            metrics: data.metrics,
-            rootGroup: data.root_group,
-        },
-        null,
-        2
-    );
-
-    return {
-        [htmlPath]: buildHtmlReport(context),
-        [jsonPath]: json,
-        stdout: buildConsoleSummary(context, htmlPath, jsonPath),
-    };
+    return summaryOutputs(runId, workload.profile, workload.describe(), data);
 }

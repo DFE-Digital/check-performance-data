@@ -53,6 +53,25 @@ export const submissionDuration =
     new Trend("submission_duration");
 
 /*
+ * Download metrics. One sample per download request. The
+ * durations are the HTTP timings of the file request only.
+ */
+export const downloadSuccess =
+    new Rate("download_success");
+
+export const downloadsCompleted =
+    new Counter("downloads_completed");
+
+export const zipDownloadDuration =
+    new Trend("download_zip_duration", true);
+
+export const csvDownloadDuration =
+    new Trend("download_csv_duration", true);
+
+export const downloadBytes =
+    new Trend("download_bytes");
+
+/*
  * Runs fn and adds its elapsed time, in milliseconds, to the
  * trend. A sample is recorded only when fn returns, so a
  * failed step adds no sample.

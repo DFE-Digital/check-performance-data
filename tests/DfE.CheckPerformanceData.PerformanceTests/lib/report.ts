@@ -62,6 +62,7 @@ function valueOf(
 }
 
 function formatValue(
+    name: string,
     metric: SummaryMetric,
     key: string,
     value: number
@@ -76,6 +77,10 @@ function formatValue(
 
     if (key === "count") {
         return String(value);
+    }
+
+    if (name.endsWith("_bytes")) {
+        return `${value.toFixed(0)} bytes`;
     }
 
     if (metric.type === "trend") {
@@ -191,6 +196,8 @@ const BUSINESS_DURATIONS: BusinessDuration[] = [
     { label: "Pupil search duration", metric: "pupil_search_duration" },
     { label: "Evidence upload duration", metric: "evidence_upload_duration" },
     { label: "Submission duration", metric: "submission_duration" },
+    { label: "ZIP download duration", metric: "download_zip_duration" },
+    { label: "Single CSV download duration", metric: "download_csv_duration" },
 ];
 
 /*
@@ -246,7 +253,7 @@ function metricRowsHtml(summary: SummaryData): string {
             const metric = summary.metrics[name];
             const values = Object.keys(metric.values)
                 .map((key) => {
-                    const text = formatValue(metric, key, metric.values[key]);
+                    const text = formatValue(name, metric, key, metric.values[key]);
                     return `${escapeHtml(key)}: ${escapeHtml(text)}`;
                 })
                 .join("<br>");
@@ -354,6 +361,8 @@ export function buildHtmlReport(context: ReportContext): string {
 <div class="card"><dt>Journey success rate</dt><dd>${percentOrDash(valueOf(summary, "journey_completion", "rate"))}</dd></div>
 <div class="card"><dt>Journeys completed</dt><dd>${journeysCardText(summary)}</dd></div>
 <div class="card"><dt>Submissions</dt><dd>${countOrDash(valueOf(summary, "submissions", "count"))}</dd></div>
+<div class="card"><dt>Download success rate</dt><dd>${percentOrDash(valueOf(summary, "download_success", "rate"))}</dd></div>
+<div class="card"><dt>Downloads completed</dt><dd>${countOrDash(valueOf(summary, "downloads_completed", "count"))}</dd></div>
 </dl>
 <table>
 <thead><tr><th scope="col">Measure</th><th scope="col">Samples</th><th scope="col">Median</th><th scope="col">95th percentile</th></tr></thead>
@@ -361,7 +370,7 @@ export function buildHtmlReport(context: ReportContext): string {
 ${durationRowsHtml(summary)}
 </tbody>
 </table>
-<p class="note">Durations use successful steps only. Journey duration covers the journey from its start to submission. It excludes authentication and cleanup.</p>
+<p class="note">Durations use successful steps only. Journey duration covers the journey from its start to submission. It excludes authentication and cleanup. Download durations cover the file request only. They exclude sign-in and the Check your pupil data page.</p>
 
 <h2>Run settings</h2>
 <ul>
@@ -420,8 +429,15 @@ export function buildConsoleSummary(
         `Run ID: ${context.runId}`,
         `Result: ${runPassed(summary) ? "PASSED" : "FAILED"}`,
         `Journeys completed: ${countOrDash(valueOf(summary, "journeys_completed", "count"))}`,
-        `Checks passed: ${totals.passes} of ${totals.total}`,
     ];
+
+    const downloads = valueOf(summary, "downloads_completed", "count");
+
+    if (downloads !== undefined) {
+        lines.push(`Downloads completed: ${downloads}`);
+    }
+
+    lines.push(`Checks passed: ${totals.passes} of ${totals.total}`);
 
     for (const row of failed) {
         lines.push(`Failed threshold: ${row.metric} ${row.expression}`);
@@ -432,4 +448,48 @@ export function buildConsoleSummary(
     lines.push("");
 
     return lines.join("\n");
+}
+
+/**
+ * Returns the handleSummary() outputs: the HTML report, the
+ * JSON summary and the console text. Pass the metrics only:
+ * setup data can hold personal data.
+ */
+export function summaryOutputs(
+    runId: string,
+    profile: string,
+    settings: string[],
+    data: SummaryData
+): Record<string, string> {
+    const htmlPath = `reports/${runId}-summary.html`;
+    const jsonPath = `reports/${runId}-summary.json`;
+
+    const context: ReportContext = {
+        runId,
+        generatedAt: new Date().toISOString(),
+        settings,
+        summary: {
+            metrics: data.metrics,
+            root_group: data.root_group,
+        },
+    };
+
+    const json = JSON.stringify(
+        {
+            runId,
+            profile,
+            generatedAt: context.generatedAt,
+            settings,
+            metrics: data.metrics,
+            rootGroup: data.root_group,
+        },
+        null,
+        2
+    );
+
+    return {
+        [htmlPath]: buildHtmlReport(context),
+        [jsonPath]: json,
+        stdout: buildConsoleSummary(context, htmlPath, jsonPath),
+    };
 }

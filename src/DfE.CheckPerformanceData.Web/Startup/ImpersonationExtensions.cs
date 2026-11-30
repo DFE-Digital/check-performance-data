@@ -12,6 +12,7 @@ public static class ImpersonationExtensions
     public static IServiceCollection AddEstablishmentImpersonation(this IServiceCollection services)
     {
         services.AddScoped<ImpersonationSessionService>();
+        services.AddScoped<ImpersonationAccessPolicy>();
         services.AddScoped<IEstablishmentViewContext>(sp => sp.GetRequiredService<ImpersonationSessionService>());
         services.AddScoped<IImpersonationWriteGuard>(sp => sp.GetRequiredService<ImpersonationSessionService>());
         services.AddScoped<IImpersonationSessionStore, DistributedImpersonationSessionStore>();

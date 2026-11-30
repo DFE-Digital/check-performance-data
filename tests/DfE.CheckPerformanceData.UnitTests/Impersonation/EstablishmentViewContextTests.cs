@@ -126,19 +126,22 @@ public sealed class EstablishmentViewContextTests
         Assert.NotEqual(before, view.ResolveBinding(context));
     }
 
+    // #931: the grid decides who may use Search for a school. The helper grants it to Super Admin.
+    // A dev impersonation identity and an anonymous identity are refused whatever the grid says.
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, true)]
     [InlineData(false, true, false)]
     [InlineData(true, true, true)]
-    public void Administrator_role_is_required(bool admin, bool impersonation, bool allowed)
+    public async Task The_grid_decides_and_dev_impersonation_is_refused(bool admin, bool otherRole, bool allowed)
     {
         var claims = new List<Claim>();
         if (admin) claims.Add(new(ClaimTypes.Role, "cypmd_admin"));
-        if (impersonation) claims.Add(new(ClaimTypes.Role, "cypmd_impersonation"));
-        Assert.Equal(allowed, ImpersonationAccessPolicy.CanAccess(new(new ClaimsIdentity(claims, "Cookies"))));
-        Assert.False(ImpersonationAccessPolicy.CanAccess(new(new ClaimsIdentity(claims, "DevImpersonation"))));
-        Assert.False(ImpersonationAccessPolicy.CanAccess(new(new ClaimsIdentity(claims))));
+        if (otherRole) claims.Add(new(ClaimTypes.Role, "cypmd_impersonation"));
+        var policy = TestImpersonationAccess.SuperAdminOnly();
+        Assert.Equal(allowed, await policy.CanAccessAsync(new(new ClaimsIdentity(claims, "Cookies"))));
+        Assert.False(await policy.CanAccessAsync(new(new ClaimsIdentity(claims, "DevImpersonation"))));
+        Assert.False(await policy.CanAccessAsync(new(new ClaimsIdentity(claims))));
     }
 
     private sealed class TestSession : ISession

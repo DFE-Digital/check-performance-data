@@ -105,13 +105,13 @@ public sealed class MediaDeleteUnusedTests(PlaywrightFixture fixture) : SeedingP
     }
 
     [Fact]
-    public async Task AUserWithoutTheMediaSection_GetsNotFound()
+    public async Task AUserWithoutTheMediaSection_IsRefused()
     {
         try
         {
             await AuthHelpers.ImpersonateAsUnprivilegedUserAsync(Fixture);
 
-            Assert.Equal(HttpStatusCode.NotFound, await StatusAsync("/admin/media/delete-unused"));
+            Assert.Equal(HttpStatusCode.Redirect, await StatusAsync("/admin/media/delete-unused"));
         }
         finally
         {

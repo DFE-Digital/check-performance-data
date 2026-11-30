@@ -11,6 +11,9 @@ public class WindowViewModel(IReadOnlyList<WindowListItem> windows)
 
     /// <summary>The user holds the new-window section, so the page offers the New window button.</summary>
     public bool CanCreateWindow { get; init; }
+
+    /// <summary>The user holds the manage-window section, so each row offers the Edit link.</summary>
+    public bool CanManageWindow { get; init; }
 }
 
 public class WindowListItem

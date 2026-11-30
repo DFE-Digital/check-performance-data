@@ -39,6 +39,7 @@ public static class DependencyManager
         services.AddScoped<HomeBanners.IHomeBannerService, HomeBanners.HomeBannerService>();
         services.AddScoped<ISiteSearchService, SiteSearchService>();
         services.AddScoped<IAdminAccessPolicy, AdminAccessPolicy>();
+        services.AddScoped<IAdminStartPageService, AdminStartPageService>();
         services.AddScoped<DefaultAdminAccessSeeder>();
         services.AddScoped<IPageNodeService, PageNodeService>();
         // Media library uploads. The raster cleaner (IRasterImageCleaner) is Skia, registered by the host.

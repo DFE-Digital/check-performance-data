@@ -178,9 +178,9 @@ public sealed class AdminNavTreeRenderTests
 	{
 		var src = ReadAdminLayout();
 
-		Assert.Contains("class=\"admin-layout\"", src);
+		Assert.Contains("class=\"admin-layout admin-layout--wide\"", src);
 		Assert.Contains("class=\"admin-rail\"", src);
-		Assert.Contains("class=\"admin-main\"", src);
+		Assert.Contains("\"admin-main admin-main--fill\" : \"admin-main\"", src);
 	}
 
 	// --- AdminLayout_Invokes_AdminNavTree_Partial ---

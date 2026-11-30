@@ -10,6 +10,7 @@
 @inject Microsoft.Extensions.Configuration.IConfiguration Configuration
 @inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
 @inject DfE.CheckPerformanceData.Web.Impersonation.ImpersonationSessionService Impersonation
+@inject DfE.CheckPerformanceData.Web.Impersonation.ImpersonationAccessPolicy ImpersonationAccess
 @{
     Layout = "_GovUkPageTemplate";
     // "Real DfE auth" = any authenticated identity that isn't the synthetic dev
@@ -27,10 +28,10 @@
     var showSignOut = hasRealDfeAuth || hasEditorImpersonation || hasAdminImpersonation;
     // AB#298317: shared with Check your pupil data's sign-out answer — see SignOutLink.
     var signOutHref = SignOutLink.For(Context, Url);
-    // CMS editors now reach the admin surface too — they land on the pages tree, blocks,
-    // and content-staging screens (gated per-section by the role-access grid). Show the
-    // Admin link for both roles so editors don't have to know the URL by heart.
-    var showAdminLink = !Impersonation.IsImpersonating && (User.IsInRole(WikiConstants.AdminRole) || User.IsInRole(WikiConstants.EditorRole));
+    // #931: each of the four admin roles gets the Admin link. The role-access grid decides what
+    // each one can open there. Search for a school shows to a role that the grid lets use it.
+    var showAdminLink = !Impersonation.IsImpersonating && DfE.CheckPerformanceData.Application.Admin.AdminRoles.IsAdmin(User);
+    var showSearchForASchoolLink = !Impersonation.IsImpersonating && await ImpersonationAccess.CanAccessAsync(User);
 
     // The label shows no name. Only a dev impersonation adds a suffix, so a tester can
     // see which role is in play.
@@ -91,7 +92,7 @@
          - Real DfE auth:                  "Sign out"                            -> DfeSignOut
          - Real DfE auth + impersonation:  "Sign out (impersonating CMS admin)"  -> DfeSignOut
          - Synthetic editor impersonation: "Sign out (impersonating CMS admin)"  -> /dev/impersonate/clear (deletes cookie, true anonymous)
-         - Anonymous (or non-editor synthetic): "Sign in" + caret dropdown for "As CMS admin" (non-prod only) *@
+         - Anonymous (or non-editor synthetic): "Sign in" + caret dropdown with one item per admin role (non-prod only) *@
     @{
         Func<object?, IHtmlContent> accountNav =
             @<nav class="app-header__account" aria-label="Account">
@@ -110,8 +111,11 @@
                                     <svg class="sign-in-nav-item__caret" width="10" height="6" viewBox="0 0 10 6" fill="currentColor" aria-hidden="true" focusable="false"><path d="M0 0 L5 6 L10 0 Z"/></svg>
                                 </button>
                                 <ul id="sign-in-dropdown-menu" class="sign-in-dropdown-menu" hidden>
-                                    <li><a class="sign-in-dropdown-menu__item" href="/dev/impersonate/editor" title="Take on the CMS editor role for this session. Useful when your real account doesn't have the editor role assigned, or when browsing anonymously, and you want to test editor-only CMS features.">As CMS Editor</a></li>
-                                    <li><a class="sign-in-dropdown-menu__item" href="/dev/impersonate/admin" title="Take on the admin role for this session. Use this when testing admin-only surfaces.">As CMS Admin</a></li>
+                                    @* #931: one sign-in for each admin role. Each session has that role only. *@
+                                    @foreach (var session in DevImpersonationConstants.AdminRoleSessions)
+                                    {
+                                        <li><a class="sign-in-dropdown-menu__item" href="/dev/impersonate/session/@session.Slug" title="Sign in with the @session.Label role only, for this session.">As @session.Label</a></li>
+                                    }
                                 </ul>
                             }
                         }
@@ -165,6 +169,12 @@
                                DfE Analytics records on the guidance page view. *@
                             <a class="govuk-service-navigation__link" href="/guidance" target="_blank" rel="noopener">Guidance (opens in new tab)</a>
                         </li>
+                        @if (showSearchForASchoolLink)
+                        {
+                            <li class="govuk-service-navigation__item">
+                                <a class="govuk-service-navigation__link" href="/admin/impersonation">Search for a school</a>
+                            </li>
+                        }
                         @if (showAdminLink)
                         {
                             <li class="govuk-service-navigation__item admin-link-nav-item">

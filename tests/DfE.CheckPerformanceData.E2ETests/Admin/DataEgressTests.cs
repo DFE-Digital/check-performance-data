@@ -77,12 +77,12 @@ public sealed class DataEgressTests(PlaywrightFixture fixture) : SeedingPageTest
     }
 
     [Fact]
-    public async Task A_school_user_gets_404_from_the_egress_section()
+    public async Task A_school_user_is_refused_the_egress_section()
     {
         try
         {
             await AuthHelpers.ImpersonateAsUnprivilegedUserAsync(Fixture);
-            await GetAsync("/admin/egress", HttpStatusCode.NotFound);
+            await GetAsync("/admin/egress", HttpStatusCode.Redirect);
         }
         finally { await AuthHelpers.ImpersonateAsEditorAsync(Fixture); }
     }
@@ -309,12 +309,12 @@ public sealed class DataEgressTests(PlaywrightFixture fixture) : SeedingPageTest
     // ---------------------------------------------------------------- Runs history (AB#294590)
 
     [Fact]
-    public async Task A_school_user_gets_404_from_the_runs_history()
+    public async Task A_school_user_is_refused_the_runs_history()
     {
         try
         {
             await AuthHelpers.ImpersonateAsUnprivilegedUserAsync(Fixture);
-            await GetAsync("/admin/egress/runs", HttpStatusCode.NotFound);
+            await GetAsync("/admin/egress/runs", HttpStatusCode.Redirect);
         }
         finally { await AuthHelpers.ImpersonateAsEditorAsync(Fixture); }
     }

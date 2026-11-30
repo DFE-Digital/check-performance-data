@@ -1,0 +1,22 @@
+@{
+    ViewData["Title"] = "You do not have access to this page";
+}
+
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        <h1 class="govuk-heading-xl">You do not have access to this page</h1>
+
+        <p class="govuk-body">
+            You are signed in, but your role does not let you use this page.
+        </p>
+
+        <p class="govuk-body">
+            If you need to use this page, ask the person who manages access to this service
+            to change your role.
+        </p>
+
+        <p class="govuk-body">
+            <a class="govuk-link" href="@Url.Action("Index", "LandingPage")">Go to your start page</a>
+        </p>
+    </div>
+</div>

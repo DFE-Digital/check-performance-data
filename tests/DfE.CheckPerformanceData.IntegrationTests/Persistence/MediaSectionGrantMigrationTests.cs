@@ -19,6 +19,8 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Persistence;
 public sealed class MediaSectionGrantMigrationTests : IAsyncLifetime
 {
     private const string BeforeGrant = "20261121011831_AddContentBlockMediaUsages";
+    // Later migrations change the grants too (ApplyAdminRoleMatrix, #931), so the first test stops here.
+    private const string Grant = "20261121142633_GrantMediaSection";
     private const string Media = "media";
 
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder()
@@ -79,7 +81,7 @@ public sealed class MediaSectionGrantMigrationTests : IAsyncLifetime
         await MakeAnOldDatabaseAsync();
 
         await using (var ctx = CreateContext())
-            await ctx.Database.MigrateAsync();
+            await ctx.Database.GetService<IMigrator>().MigrateAsync(Grant);
 
         Assert.Contains(Media, await SectionsOfAsync(DefaultAdminAccessSeeder.EditorRole));
         Assert.Contains(Media, await SectionsOfAsync(DefaultAdminAccessSeeder.AdminRole));

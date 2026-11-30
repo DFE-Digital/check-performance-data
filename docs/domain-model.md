@@ -317,6 +317,8 @@ Requests page is removed.
 
 ## Other patterns
 
+**Admin roles (#931):** There are four admin roles. `AdminRoles` (Application) holds their DfE Sign-in codes: Super Admin `cypmd_admin`, Content Admin `cypmd_content_access_user`, Ops Admin `cypmd_ops_admin` and Support Admin `cypmd_support_admin`. The Role settings grid (`AdminSectionAccess`) decides what each role can open. `DefaultAdminAccessSeeder` gives Super Admin every section on each start, and writes `DefaultGrants` for the other three on an empty database. The `ApplyAdminRoleMatrix` migration gave a populated database the same defaults one time. Search for a school is the `impersonation` section; `ImpersonationAccessPolicy` (Web) also refuses a dev impersonation identity. `AdminStartPageService` sends every admin to the Administration page after sign-in. A refused signed-in user goes to `/Account/NoAccess`, which shows the `NoPageAccess` view.
+
 **Authentication:** Controlled by config. Local dev uses `AddFakeSignInAuthentication()` (hardcoded claims). Production uses `AddDfeSignInAuthentication()` (OpenID Connect against DfE SignIn).
 
 **Database:** PostgreSQL via EF Core with Npgsql. Fluent API configurations live in `Persistence/Configurations/`. Local dev uses docker-compose for the database.

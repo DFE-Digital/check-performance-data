@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.LandingPage;
 // Aliased, not imported: WindowManagement also declares a CheckingWindowDto, which would make the
 // LandingPage one ambiguous here.
@@ -23,11 +24,21 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 public sealed class LandingPageController(
     ILogger<LandingPageController> logger,
     ILandingPageService landingPageService,
-    ICheckingExerciseService checkingExercises) : Controller
+    ICheckingExerciseService checkingExercises,
+    IAdminStartPageService adminStartPage) : Controller
 {
     public async Task<IActionResult> Index(CancellationToken cancellationToken)
     {
         HttpContext.Session.ClearSelectedWindow();
+
+        // #931: an admin starts on the Administration page, not a school's landing page. A dev
+        // impersonation identity keeps the school page, because it plays a school.
+        if (User.Identity?.AuthenticationType != DevImpersonationConstants.Scheme
+            && adminStartPage.Get(User) == AdminStartPage.Administration)
+        {
+            return RedirectToAction("Index", "Admin");
+        }
+
         var result = await landingPageService.GetLandingPageDataAsync(cancellationToken);
 
         if (result == null)

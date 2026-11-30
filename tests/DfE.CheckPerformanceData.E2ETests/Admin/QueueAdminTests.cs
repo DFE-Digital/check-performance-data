@@ -10,10 +10,10 @@ public sealed class QueueAdminTests(PlaywrightFixture fixture)
 {
     private readonly PlaywrightFixture _fixture = fixture;
 
-    // --- Non-admin gets 404 (obfuscated) from the queue admin surface ---
+    // --- Non-admin goes to the no access page from the queue admin surface ---
 
     [Fact]
-    public async Task QueueAdmin_AsNonAdmin_Returns_NotFound()
+    public async Task QueueAdmin_AsNonAdmin_IsRefused()
     {
         try
         {
@@ -25,7 +25,7 @@ public sealed class QueueAdminTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {
@@ -182,8 +182,7 @@ public sealed class QueueAdminTests(PlaywrightFixture fixture)
     //
     // The antiforgery failure surfaces as a 404 rather than the ASP.NET default 400 because
     // `UseStatusCodePagesWithReExecute("/Home/NotFound")` re-executes empty-body 4xx/5xx
-    // through the NotFound page — matching the RequireAdminSection obfuscation pattern
-    // documented in the sibling admin-403 tests. The invariant this test pins is only
+    // through the NotFound page. The invariant this test pins is only
     // "the CSRF guard fires"; whether the outward code is 400 or 404 is a middleware
     // decision, not a security contract.
     [Fact]

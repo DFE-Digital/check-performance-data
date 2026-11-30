@@ -1,5 +1,7 @@
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.Logging;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using DfE.CheckPerformanceData.Web.Diagnostics;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -24,8 +26,8 @@ namespace DfE.CheckPerformanceData.Web.Admin;
 //                                                           see the sidebar filtered to the
 //                                                           sections they actually have.
 //
-// Non-editor / non-admin roles with zero grants get NotFound so the admin surface is
-// invisible to them (the URL 404s instead of returning 403 → discourages URL discovery).
+// A refused signed-in user goes to the no access page (#931). The page tells them what to do
+// next.
 //
 // A refused signed-in user is logged under AccessRefusalLog.AccessRefused (#612) — see that class.
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
@@ -33,6 +35,9 @@ public sealed class RequireAdminSectionAttribute : Attribute, IAsyncAuthorizatio
 {
     public RequireAdminSectionAttribute() { }
     public RequireAdminSectionAttribute(string sectionKey) => SectionKey = sectionKey;
+
+    /// <summary>Where a refused signed-in user goes (AccountController.NoAccess).</summary>
+    public const string NoAccessPath = "/Account/NoAccess";
 
     /// <summary>The section-key from AdminNavKeys/DefaultAdminAccessSeeder that gates this action.</summary>
     public string? SectionKey { get; init; }
@@ -51,34 +56,26 @@ public sealed class RequireAdminSectionAttribute : Attribute, IAsyncAuthorizatio
             return;
         }
 
-        if (SectionKey == "impersonation")
-        {
-            if (!DfE.CheckPerformanceData.Web.Impersonation.ImpersonationAccessPolicy.CanAccess(user))
-                context.Result = new ForbidResult();
-            return;
-        }
-
-        if (AllowAnyGrantedSection && DfE.CheckPerformanceData.Web.Impersonation.ImpersonationAccessPolicy.CanAccess(user))
-            return;
-
-        var policy = context.HttpContext.RequestServices.GetService<IAdminAccessPolicy>();
-        if (policy is null)
-        {
-            // Fail-closed: if the policy service isn't wired, nobody gets in.
-            context.Result = new NotFoundResult();
-            return;
-        }
-
         bool allowed;
-        if (AllowAnyGrantedSection)
+        if (SectionKey == AdminNavKeys.Impersonation)
+        {
+            // The grid decides, but a dev impersonation identity is always refused. The policy
+            // knows both rules. Fail closed if it is not registered.
+            var impersonation = context.HttpContext.RequestServices.GetService<ImpersonationAccessPolicy>();
+            allowed = impersonation is not null && await impersonation.CanAccessAsync(user);
+        }
+        else if (context.HttpContext.RequestServices.GetService<IAdminAccessPolicy>() is not { } policy)
+        {
+            // Fail closed: if the policy service is not registered, nobody gets in.
+            allowed = false;
+        }
+        else if (AllowAnyGrantedSection)
         {
             var grants = await policy.GetAllGrantsAsync();
-            var userRoles = grants
+            allowed = grants
                 .Select(g => g.RoleName)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Where(user.IsInRole)
-                .ToList();
-            allowed = userRoles.Count > 0;
+                .Any(user.IsInRole);
         }
         else if (!string.IsNullOrWhiteSpace(SectionKey))
         {
@@ -105,9 +102,8 @@ public sealed class RequireAdminSectionAttribute : Attribute, IAsyncAuthorizatio
                     AllowAnyGrantedSection ? AccessRefusalLog.AnyGrantedSection : SectionKey!,
                     context.HttpContext.Request.Path);
 
-            // NotFound rather than Forbid — hides the admin surface from users who lack any
-            // grant. An admin looking for a routing bug can still see the endpoint in code.
-            context.Result = new NotFoundResult();
+            // A redirect, not a 403: the status-code pages would show a 403 as "Page not found".
+            context.Result = new RedirectResult(NoAccessPath);
         }
     }
 }

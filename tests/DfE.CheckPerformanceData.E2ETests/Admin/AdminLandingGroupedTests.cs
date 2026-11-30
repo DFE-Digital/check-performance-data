@@ -66,7 +66,8 @@ public sealed class AdminLandingGroupedTests(PlaywrightFixture fixture) : Seedin
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
             var body = await response.Content.ReadAsStringAsync();
-            Assert.Contains("class=\"admin-layout\"", body);
+            // Admin pages are wide by default, so the shell also has admin-layout--wide.
+            Assert.Contains("class=\"admin-layout ", body);
             Assert.Contains("class=\"admin-rail\"", body);
             Assert.Contains("class=\"admin-main\"", body);
             Assert.Contains("id=\"main-content\"", body);

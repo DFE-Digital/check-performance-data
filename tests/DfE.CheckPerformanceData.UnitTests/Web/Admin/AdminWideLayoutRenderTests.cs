@@ -61,6 +61,25 @@ public sealed class AdminWideLayoutRenderTests
         Assert.Contains("aria-expanded", src);
     }
 
+    // The shell always docks the nav on the left. The content fills the row only when the page
+    // sets AdminWide; otherwise CSS keeps it at the GOV.UK page width.
+    [Fact]
+    public void AdminLayout_Fills_The_Row_Only_When_The_Page_Asks()
+    {
+        var src = ReadShared("_AdminLayout.cshtml");
+        var css = ReadCss("site.css");
+
+        Assert.Contains("var adminWide = ViewData[\"AdminWide\"] is true;", src);
+        Assert.Contains("admin-main admin-main--fill", src);
+        Assert.Contains(".admin-layout--wide .admin-main:not(.admin-main--fill)", css);
+    }
+
+    [Theory]
+    [InlineData("WindowAdmin")]
+    [InlineData("AdminRequests")]
+    public void The_window_table_pages_fill_the_row(string folder)
+        => Assert.Contains("ViewData[\"AdminWide\"] = true;", ReadView(folder, "Index.cshtml"));
+
     // --- AdminLayout_Includes_The_Collapse_Script_When_Wide ---
 
     [Fact]

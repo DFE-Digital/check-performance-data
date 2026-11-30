@@ -233,34 +233,40 @@ public sealed class AdminNavNodeViewModel
         var result = new List<AdminNavNodeViewModel>();
         foreach (var node in forest)
         {
-            var filtered = FilterNode(node, canAccessSection);
+            var filtered = FilterNode(node, canAccessSection, parentAllowed: false);
             if (filtered is not null) result.Add(filtered);
         }
         return result;
     }
 
+    // parentAllowed is the grant of the nearest linked node above this one. A synthetic page
+    // entry has no section of its own, so it takes that grant.
     private static AdminNavNodeViewModel? FilterNode(
         AdminNavNodeViewModel node,
-        Func<string, bool> canAccessSection)
+        Func<string, bool> canAccessSection,
+        bool parentAllowed)
     {
         var isSynthetic = node.Entry is PageTreeNavEntry or ContentBlockPageNavEntry;
+        var hasUrl = !string.IsNullOrEmpty(node.Entry.Url);
+        var linkAllowed = isSynthetic ? parentAllowed : hasUrl && canAccessSection(node.Entry.Key);
+
         var filteredChildren = new List<AdminNavNodeViewModel>();
         foreach (var child in node.Children)
         {
-            var kept = FilterNode(child, canAccessSection);
+            var kept = FilterNode(child, canAccessSection, hasUrl ? linkAllowed : parentAllowed);
             if (kept is not null) filteredChildren.Add(kept);
         }
 
-        // Navigable leaves: keep if the section is granted (synthetic entries always pass —
-        // access to them follows the parent group's grant, not their own).
+        // Navigable leaves: keep if the section is granted. A synthetic page entry follows the
+        // grant of the linked node it hangs under (#931: else a role without "Content pages"
+        // sees the page tree, and with it the "CMS administration" group).
         // Containers (no URL): keep only when at least one descendant survived — an empty
         // group would render as a bare heading with nothing under it.
         // A media folder follows the Media section, so it never keeps a node the user cannot reach.
-        var hasUrl = !string.IsNullOrEmpty(node.Entry.Url);
         var selfAllowed = node.Entry is MediaFolderNavEntry
             ? canAccessSection(AdminNavKeys.Media)
             : hasUrl
-                ? (isSynthetic || canAccessSection(node.Entry.Key))
+                ? linkAllowed
                 : filteredChildren.Count > 0;
         if (node.Entry is MediaFolderNavEntry && !selfAllowed) return null;
         if (node.Entry.Key == AdminNavKeys.Media && !selfAllowed) return null;

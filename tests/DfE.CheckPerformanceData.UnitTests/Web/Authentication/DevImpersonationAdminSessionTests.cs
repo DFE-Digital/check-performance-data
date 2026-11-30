@@ -77,4 +77,47 @@ public sealed class DevImpersonationAdminSessionTests
 		Assert.IsType<NotFoundResult>(result);
 		await _authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
 	}
+
+	// #931: a dev sign-in for each admin role. Each session has that role only, through the real
+	// cookie scheme (not the dev scheme), so Search for a school works for it.
+	[Theory]
+	[InlineData("super-admin", "cypmd_admin")]
+	[InlineData("content-admin", "cypmd_content_access_user")]
+	[InlineData("ops-admin", "cypmd_ops_admin")]
+	[InlineData("support-admin", "cypmd_support_admin")]
+	public async Task RoleSession_SignsInWithThatRoleOnly_AndGoesToAdmin(string slug, string role)
+	{
+		var sut = CreateSut(Environments.Development);
+
+		var result = await sut.RoleSession(slug);
+
+		Assert.Equal("/admin", Assert.IsType<RedirectResult>(result).Url);
+		await _authentication.Received(1).SignInAsync(
+			Arg.Any<HttpContext>(),
+			CookieAuthenticationDefaults.AuthenticationScheme,
+			Arg.Is<ClaimsPrincipal>(p =>
+				p.FindAll(ClaimTypes.Role).Select(c => c.Value).SequenceEqual(new[] { role })
+				&& p.Identity!.AuthenticationType == CookieAuthenticationDefaults.AuthenticationScheme),
+			Arg.Any<AuthenticationProperties?>());
+	}
+
+	[Fact]
+	public async Task RoleSession_IsNotFound_ForAnUnknownRole()
+	{
+		var sut = CreateSut(Environments.Development);
+
+		Assert.IsType<NotFoundResult>(await sut.RoleSession("school-user"));
+		await _authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+	}
+
+	[Theory]
+	[InlineData("Production", true)]
+	[InlineData("Development", false)]
+	public async Task RoleSession_IsNotFound_WhenDevToolsAreOff(string environmentName, bool devToolsEnabled)
+	{
+		var sut = CreateSut(environmentName, devToolsEnabled);
+
+		Assert.IsType<NotFoundResult>(await sut.RoleSession("super-admin"));
+		await _authentication.DidNotReceiveWithAnyArgs().SignInAsync(default!, default, default!, default);
+	}
 }

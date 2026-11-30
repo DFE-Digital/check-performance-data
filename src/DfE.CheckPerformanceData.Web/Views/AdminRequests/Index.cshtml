@@ -4,6 +4,8 @@
 @using DfE.CheckPerformanceData.Web.Controllers.WindowAdmin
 @model WindowRequestsResult
 @{
+    // A wide table: let the content fill the row beside the admin nav.
+    ViewData["AdminWide"] = true;
     // Matches the <h1> below, which names the window this page is scoped to.
     ViewData["Title"] = $"Requests for {Model.WindowTitle}";
 

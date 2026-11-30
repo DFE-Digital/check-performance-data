@@ -92,14 +92,14 @@ public sealed class ImpersonationChoicesOutcomeTests
         await session.InitialiseAsync(Binding, CancellationToken.None);
 
         return new ImpersonationController(session, Substitute.For<IImpersonationAuditWriter>(), original,
-            new EstablishmentDirectory(), windows, summaries, Substitute.For<ILogger<ImpersonationController>>())
+            new EstablishmentDirectory(), windows, summaries, DfE.CheckPerformanceData.Application.UnitTests.Impersonation.TestImpersonationAccess.SuperAdminOnly(), Substitute.For<ILogger<ImpersonationController>>())
         {
             ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext
                 {
                     User = new ClaimsPrincipal(new ClaimsIdentity(
-                        [new Claim(ClaimTypes.Role, ImpersonationAccessPolicy.AdminRole)], "Test"))
+                        [new Claim(ClaimTypes.Role, DfE.CheckPerformanceData.Application.Admin.AdminRoles.SuperAdmin)], "Test"))
                 }
             }
         };

@@ -8,7 +8,9 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
 
-[RequireAdminSection(AdminNavKeys.ManageWindow)]
+// The windows list. #931: it is read only, so it uses ViewWindowRequests. Ops Admin and Support
+// Admin open it to reach each window's requests. Every edit page keeps ManageWindow.
+[RequireAdminSection(AdminNavKeys.ViewWindowRequests)]
 public sealed class WindowAdminController(
     IWindowService windowService,
     ICheckingExerciseService checkingExercises,
@@ -36,7 +38,8 @@ public sealed class WindowAdminController(
         // starts it is only shown to a user who can finish it.
         return View(new WindowViewModel(windows)
         {
-            CanCreateWindow = await accessPolicy.CanAccessAsync(User, AdminNavKeys.NewWindow)
+            CanCreateWindow = await accessPolicy.CanAccessAsync(User, AdminNavKeys.NewWindow),
+            CanManageWindow = await accessPolicy.CanAccessAsync(User, AdminNavKeys.ManageWindow)
         });
     }
 }

@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Controllers.ViewModels;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
@@ -13,7 +14,8 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 [RequireAdminSection(AllowAnyGrantedSection = true)]
 public sealed class AdminController(
     IEnumerable<IAdminNavEntry> navEntries,
-    IAdminAccessPolicy accessPolicy) : Controller
+    IAdminAccessPolicy accessPolicy,
+    ImpersonationAccessPolicy impersonationAccess) : Controller
 {
     [HttpGet("admin")]
     public async Task<IActionResult> Index()
@@ -27,8 +29,8 @@ public sealed class AdminController(
         // window-administration pages their role does not have.
         var access = new Dictionary<string, bool>(StringComparer.Ordinal);
         foreach (var key in AdminNavNodeViewModel.CollectEntries(roots).Select(e => e.Key).Distinct(StringComparer.Ordinal))
-            access[key] = key == "impersonation"
-                ? DfE.CheckPerformanceData.Web.Impersonation.ImpersonationAccessPolicy.CanAccess(User)
+            access[key] = key == AdminNavKeys.Impersonation
+                ? await impersonationAccess.CanAccessAsync(User)
                 : await accessPolicy.CanAccessAsync(User, key);
 
         var visible = AdminNavNodeViewModel.FilterByAccess(roots, key => access.TryGetValue(key, out var ok) && ok);

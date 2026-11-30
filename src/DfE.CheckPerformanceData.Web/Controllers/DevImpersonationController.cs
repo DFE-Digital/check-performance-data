@@ -72,6 +72,21 @@ public sealed class DevImpersonationController(IConfiguration configuration, IHo
         return RedirectToReferrer();
     }
 
+    // #931: signs in as one admin role (super-admin, content-admin, ops-admin or support-admin)
+    // through the real cookie scheme, like AdminSession. The session has that role only, so a
+    // tester sees what the role's grants allow, Search for a school included. It lands on /admin,
+    // where every admin starts.
+    [HttpGet("dev/impersonate/session/{role}")]
+    [HttpPost("dev/impersonate/session/{role}")]
+    public async Task<IActionResult> RoleSession(string role)
+    {
+        if (!IsAllowed) return NotFound();
+        if (DevImpersonationTicketBuilder.TryBuildAdminRoleSession(role) is not { } principal) return NotFound();
+        Response.Cookies.Delete(DevImpersonationConstants.CookieName);
+        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
+        return Redirect("/admin");
+    }
+
     // Same editor role as /editor, but a GIAS establishment type of "11" (independent school).
     // Journey conditions read organisation_type_id through CurrentUserService, and the two
     // independent-related removal reasons are gated on it in opposite polarities — so without

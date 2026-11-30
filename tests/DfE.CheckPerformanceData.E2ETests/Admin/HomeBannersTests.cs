@@ -178,14 +178,14 @@ public sealed partial class HomeBannersTests(PlaywrightFixture fixture)
     }
 
     [Fact]
-    public async Task HomeBanners_AsUnprivileged_Returns404()
+    public async Task HomeBanners_AsUnprivileged_IsRefused()
     {
         try
         {
             await AuthHelpers.ImpersonateAsUnprivilegedUserAsync(_fixture);
             using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/home-banners");
             var response = await _fixture.SeedClient.SendAsync(request);
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

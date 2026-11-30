@@ -51,10 +51,10 @@ public sealed class ShareLinkTests(PlaywrightFixture fixture)
         Assert.NotEqual(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
-    // --- A non-admin cannot reach the token-management surface (obfuscated as 404) ---
+    // --- A non-admin cannot reach the token-management surface (the no access page) ---
 
     [Fact]
-    public async Task ShareAdmin_AsNonAdmin_Returns_NotFound()
+    public async Task ShareAdmin_AsNonAdmin_IsRefused()
     {
         try
         {
@@ -66,7 +66,7 @@ public sealed class ShareLinkTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

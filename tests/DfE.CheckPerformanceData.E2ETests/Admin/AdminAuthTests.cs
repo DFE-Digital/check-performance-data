@@ -36,14 +36,12 @@ public sealed class AdminAuthTests(PlaywrightFixture fixture)
         }
     }
 
-    // --- Admin_AsNonAdmin_Returns_NotFound ---
+    // --- Admin_AsNonAdmin_IsRefused ---
 
     [Fact]
-    public async Task Admin_AsNonAdmin_Returns_NotFound()
+    public async Task Admin_AsNonAdmin_IsRefused()
     {
-        // Users with no section grants get 404 rather than 302 to AccessDenied. The admin
-        // surface is deliberately obfuscated from URL discovery when the caller has no reason
-        // to know it exists.
+        // Users with no section grants go to the no access page (#931).
         try
         {
             await AuthHelpers.ImpersonateAsUnprivilegedUserAsync(_fixture);
@@ -54,7 +52,7 @@ public sealed class AdminAuthTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

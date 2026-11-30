@@ -45,6 +45,17 @@ public sealed class LayoutRenderTests
 		Assert.Contains("DevImpersonationConstants.Scheme", view);
 	}
 
+	// #931: the Admin link shows to each admin role. Search for a school shows to a role that the
+	// grid lets use it. Neither shows while an admin views as a school.
+	[Fact]
+	public void Layout_ServiceNavigation_ShowsAdminLinksByRoleAndGrid()
+	{
+		var view = ReadLayout();
+		Assert.Contains("var showAdminLink = !Impersonation.IsImpersonating && DfE.CheckPerformanceData.Application.Admin.AdminRoles.IsAdmin(User);", view);
+		Assert.Contains("var showSearchForASchoolLink = !Impersonation.IsImpersonating && await ImpersonationAccess.CanAccessAsync(User);", view);
+		Assert.Contains("href=\"/admin/impersonation\">Search for a school</a>", view);
+	}
+
 	[Fact]
 	public void Layout_DetectsEditorImpersonationByCookieValue()
 	{
@@ -90,27 +101,21 @@ public sealed class LayoutRenderTests
 	[Fact]
 	public void Layout_SignInDropdown_GatedOnNonProduction()
 	{
-		// Pins the !IsProduction() guard so the "As CMS admin" affordance can never
+		// Pins the !IsProduction() guard so the dev sign-in menu can never
 		// leak into prod-rendered output, even if other branch conditions evolve.
 		var view = ReadLayout();
 		Assert.Contains("!HostEnvironment.IsProduction()", view);
 		Assert.Contains("showImpersonateDropdown", view);
 	}
 
+	// #931: one item for each admin role, each to that role's dev session sign-in.
 	[Fact]
-	public void Layout_SignInDropdown_TargetsImpersonateEditorEndpoint()
+	public void Layout_SignInDropdown_ListsEachAdminRoleSession()
 	{
 		var view = ReadLayout();
-		Assert.Contains("/dev/impersonate/editor", view);
-		Assert.Contains("As CMS Editor", view);
-	}
-
-	[Fact]
-	public void Layout_SignInDropdown_TargetsImpersonateAdminEndpoint()
-	{
-		var view = ReadLayout();
-		Assert.Contains("/dev/impersonate/admin", view);
-		Assert.Contains("As CMS Admin", view);
+		Assert.Contains("@foreach (var session in DevImpersonationConstants.AdminRoleSessions)", view);
+		Assert.Contains("href=\"/dev/impersonate/session/@session.Slug\"", view);
+		Assert.Contains(">As @session.Label</a>", view);
 	}
 
 	[Fact]
@@ -122,8 +127,8 @@ public sealed class LayoutRenderTests
 		Assert.Contains("sign-in-dropdown-menu", view);
 		Assert.Contains("aria-expanded=\"false\"", view);
 		Assert.Contains("aria-controls=\"sign-in-dropdown-menu\"", view);
-		// Tooltip text on the As CMS Admin menu item.
-		Assert.Contains("Take on the admin role for this session.", view);
+		// Tooltip text on each admin role menu item.
+		Assert.Contains("Sign in with the @session.Label role only, for this session.", view);
 	}
 
 	[Fact]

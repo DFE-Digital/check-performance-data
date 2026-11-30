@@ -11,13 +11,9 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 [RequireAdminSection(Admin.Nav.AdminNavKeys.RoleSettings)]
 public sealed class RoleSettingsController(IAdminAccessPolicy accessPolicy) : Controller
 {
-    // Any role that appears in a grant, or the two well-known defaults, becomes a column.
+    // Any role that appears in a grant, or one of the four admin roles (#931), becomes a column.
     // Editors can then add a new column by typing a new role name into the "Add role" input.
-    private static readonly string[] WellKnownRoles =
-    [
-        DefaultAdminAccessSeeder.AdminRole,
-        DefaultAdminAccessSeeder.EditorRole,
-    ];
+    private static readonly IReadOnlyList<string> WellKnownRoles = AdminRoles.All;
 
     // Sentinel section written for every registered role so the row persists in the DB even
     // when every real section is unchecked. That's how the "Register a new role" flow puts a

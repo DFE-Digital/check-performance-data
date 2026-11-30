@@ -373,14 +373,14 @@ address, so the first list is the whole library, as before.
 - The **`media`** admin section manages the library: the library page, image pages, metadata,
   replace, delete, the reports and the embedded-image move.
 - The **picker** (`/admin/media/picker`, its preview and `/admin/media/picker/upload`) is also
-  gated on **`media`**. A user without it gets 404 from these endpoints.
+  gated on **`media`**. A user without it goes to the no access page from these endpoints.
 - The picker dialog (`_MediaPicker.cshtml`) checks the grant itself. The page, wiki and
   content-block editors show no picker to a user without `media`.
 - **The editors work without the picker.** The Image widget keeps its "Image ID" field, so an
   editor can type the id of an image that someone gives them. The link to the library is not
   shown. The rich text editor takes no pasted or dropped images.
-- A new database gives `media` to the admin role (`cypmd_admin`) and to the editor role
-  (`cypmd_content_access_user`).
+- A new database gives `media` to Super Admin (`cypmd_admin`), Content Admin
+  (`cypmd_content_access_user`) and Ops Admin (`cypmd_ops_admin`).
 - A database made before the media library gets `media` for both roles from the
   `GrantMediaSection` migration. EF runs a migration only once. So if an admin later removes Media
   from the editor role in Role settings, it stays removed.

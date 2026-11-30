@@ -1347,9 +1347,11 @@ Use *View as an establishment* to see the service as one school or college sees 
 
 ### Who can use it
 
-Only the `cypmd_admin` role can use *View as an establishment*, and only when you are signed in through DfE Sign-In. It is not an admin section, so it does not appear on *Role settings* and an administrator cannot give it to another role. A sign-in made with the development tools (**As CMS Admin**) cannot use it.
+A role can use *View as an establishment* when it has the `impersonation` section on *Role settings*. By default, Super Admin, Ops Admin and Support Admin have it. The service navigation calls it *Search for a school*.
 
-If your role cannot use it, the service refuses you. The browser address changes to `/Account/AccessDenied`, and the *Page not found* screen appears.
+On a development computer, use the *Sign in* menu to sign in as one admin role: **As Super Admin**, **As Content Admin**, **As Ops Admin** or **As Support Admin**. Each of these can use *View as an establishment* when its role has the section. The older development sign-ins (**/dev/impersonate/admin** and **/dev/impersonate/editor**) cannot use it.
+
+If your role cannot use it, the service shows *You do not have access to this page*.
 
 ### Starting
 

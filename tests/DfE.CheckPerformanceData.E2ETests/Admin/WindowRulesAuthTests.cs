@@ -6,8 +6,7 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 
 // #800: the auth matrix for the new per-window rules page (/admin/windows/{id}/rules). It is
 // gated by both the manage-window grant (class level) and the rules-config grant (method
-// level), so every non-admin principal sees 404 — the same obfuscation as the other admin
-// pages, which hide their existence from URL discovery.
+// level), so every non-admin principal goes to the no access page, like the other admin pages.
 [Trait("Category", "FullRegression")]
 [Collection("Http")]
 public sealed class WindowRulesAuthTests(PlaywrightFixture fixture)
@@ -45,12 +44,12 @@ public sealed class WindowRulesAuthTests(PlaywrightFixture fixture)
         }
     }
 
-    // --- WindowRules_AsNonAdmin_Returns_NotFound ---
+    // --- WindowRules_AsNonAdmin_IsRefused ---
 
     [Fact]
-    public async Task WindowRules_AsNonAdmin_Returns_NotFound()
+    public async Task WindowRules_AsNonAdmin_IsRefused()
     {
-        // A user with no admin section grants gets 404 rather than a redirect to AccessDenied.
+        // A user with no admin section grants goes to the no access page (#931).
         try
         {
             await AuthHelpers.ImpersonateAsUnprivilegedUserAsync(_fixture);
@@ -61,7 +60,7 @@ public sealed class WindowRulesAuthTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {
@@ -69,12 +68,12 @@ public sealed class WindowRulesAuthTests(PlaywrightFixture fixture)
         }
     }
 
-    // --- WindowRules_AsEditorOnly_Returns_NotFound ---
+    // --- WindowRules_AsEditorOnly_IsRefused ---
 
     [Fact]
-    public async Task WindowRules_AsEditorOnly_Returns_NotFound()
+    public async Task WindowRules_AsEditorOnly_IsRefused()
     {
-        // The editor holds no manage-window and no rules-config grant, so the page is a 404 —
+        // The editor holds no manage-window and no rules-config grant, so it is refused —
         // the rules-config gate is admin-only in DefaultAdminAccessSeeder.
         try
         {
@@ -86,7 +85,7 @@ public sealed class WindowRulesAuthTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

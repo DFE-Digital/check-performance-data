@@ -36,6 +36,21 @@ public sealed class AdminRouteGateTests
             + string.Join(", ", ungated));
     }
 
+    // #931: Ops Admin and Support Admin have view-window-requests, not manage-window. So only the
+    // two read-only pages may use that key. A window edit page that used it would let them edit.
+    [Fact]
+    public void Only_The_Windows_List_And_The_Requests_Page_Use_The_Read_Only_Window_Key()
+    {
+        var readOnly = AdminRoutedControllers
+            .Where(t => t.GetCustomAttribute<RequireAdminSectionAttribute>(inherit: true)?.SectionKey
+                == DfE.CheckPerformanceData.Web.Admin.Nav.AdminNavKeys.ViewWindowRequests)
+            .Select(t => t.Name)
+            .Order()
+            .ToList();
+
+        Assert.Equal([nameof(AdminRequestsController), nameof(WindowAdminController)], readOnly);
+    }
+
     // Class-level only: an action-level gate leaves every sibling action open, and the wizard
     // controllers have a GET and a POST per step.
     private static bool IsGated(Type controller)

@@ -171,7 +171,7 @@ ProcessingStatus: (null) → Decided → TicketQueued → TicketCreating → Tic
 
 ## 8. Admin area
 
-Access is gated per section by `[RequireAdminSection]` (`Web/Admin/RequireAdminSectionAttribute.cs`) against a DB-backed **role × section grant grid** (`AdminSectionAccess`, cached 1 min). No grant → **404** (not 403; the admin surface is undiscoverable). Defaults (`DefaultAdminAccessSeeder`): `cypmd_admin` → every section (force-rewritten server-side on every save); `cypmd_content_access_user` → content sections only. Grid editable at `/admin/system/roles`.
+Access is gated per section by `[RequireAdminSection]` (`Web/Admin/RequireAdminSectionAttribute.cs`) against a DB-backed **role × section grant grid** (`AdminSectionAccess`, cached 1 min). No grant → a redirect to the no access page (`/Account/NoAccess`), logged as `AccessRefused`. There are four admin roles (`AdminRoles`, #931): Super Admin `cypmd_admin` → every section (force-rewritten server-side on every save); Content Admin `cypmd_content_access_user`, Ops Admin `cypmd_ops_admin` and Support Admin `cypmd_support_admin` → `DefaultAdminAccessSeeder.DefaultGrants`. Grid editable at `/admin/system/roles`.
 
 | Section | URL | Purpose | Grant key |
 |---|---|---|---|

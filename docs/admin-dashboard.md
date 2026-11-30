@@ -1,11 +1,8 @@
 # Admin dashboard — engagement & amendment metrics (PBI 288143)
 
 `/admin/dashboard` shows CYPMD admins nine aggregated figures for a selected **open**
-checking window. Access is gated by the `dashboard` admin section grant
-(`RequireAdminSection`), so users without the grant receive a 404 — the codebase's standard
-behaviour for admin surfaces. The PBI's "Access Denied" acceptance criterion is met in
-substance (no metric data is reachable) but deliberately not rendered as a visible
-"Access Denied" page, to keep the admin surface hidden from URL discovery.
+checking window. The `dashboard` admin section grant gates access (`RequireAdminSection`).
+A signed-in user without the grant goes to the no access page, like every admin section.
 
 ## Metric definitions
 

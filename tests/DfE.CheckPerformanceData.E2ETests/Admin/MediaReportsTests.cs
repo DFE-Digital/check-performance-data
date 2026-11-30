@@ -128,11 +128,11 @@ public sealed class MediaReportsTests(PlaywrightFixture fixture) : SeedingPageTe
         await Expect(Page).ToHaveURLAsync(new Regex($"/admin/media/{id}$"));
     }
 
-    // A signed-in user with no media grant gets 404 for both reports, as for the library itself.
+    // A signed-in user with no media grant goes to the no access page for both reports, as for the library itself.
     [Theory]
     [InlineData(AltTextUrl)]
     [InlineData(SizeUrl)]
-    public async Task UserWithoutTheMediaSection_GetsNotFound(string path)
+    public async Task UserWithoutTheMediaSection_IsRefused(string path)
     {
         try
         {
@@ -140,7 +140,7 @@ public sealed class MediaReportsTests(PlaywrightFixture fixture) : SeedingPageTe
 
             using var response = await Fixture.SeedClient.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"{Fixture.BaseUrl}{path}"));
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

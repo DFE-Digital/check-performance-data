@@ -215,8 +215,12 @@ When the code cannot decide, it shows nothing and allows no action:
 - **Every controller routed under `admin/` has a class-level `[RequireAdminSection(...)]`.**
   The fallback policy only requires a signed-in user, and every school user is signed in.
   `AdminRouteGateTests` fails for a controller without a gate.
-- Create-flow controllers gate on `NewWindow`. Controllers that read or edit an existing window
-  gate on `ManageWindow`.
+- Create-flow controllers gate on `NewWindow`. Controllers that edit an existing window gate on
+  `ManageWindow`. Only the windows list and the requests page gate on the read-only
+  `ViewWindowRequests`. `AdminRouteGateTests` checks this.
+- A refused signed-in user goes to the no access page (`/Account/NoAccess`), not a 404.
+- The four admin roles are in `AdminRoles`. Give a role access in the Role settings grid, not with
+  a role check in code.
 
 ### Journeys
 

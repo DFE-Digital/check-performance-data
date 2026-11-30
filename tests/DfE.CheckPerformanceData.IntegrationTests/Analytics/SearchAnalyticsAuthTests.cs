@@ -23,7 +23,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Analytics;
 
 // HTTP-level assertions on the search-analytics admin landing route. The RequireAdminSection
 // filter chains anonymous requests through the standard sign-in challenge (302 to /sign-in),
-// short-circuits editor-only users to 404 (hides the URL from discovery), and passes admins
+// sends editor-only users to the no access page (#931), and passes admins
 // through. This test class asserts the two rejection branches at the pipeline level so a future
 // refactor cannot silently open the URL to unauthenticated or under-granted users. The
 // admin-pass-through branch is covered by SearchAnalyticsControllerTests, which exercises the
@@ -57,17 +57,18 @@ public sealed class SearchAnalyticsAuthTests
             $"Expected a 302-family redirect but got {(int)response.StatusCode}.");
     }
 
-    // --- Editor-only users get 404 (hides the URL from discovery) ---
+    // --- Editor-only users go to the no access page ---
 
     [Fact]
-    public async Task EditorOnlyRequest_Returns404()
+    public async Task EditorOnlyRequest_GoesToNoAccess()
     {
         using var host = await BuildHostAsync(TestPrincipal.EditorOnly);
         var client = host.GetTestClient();
 
         using var response = await client.GetAsync("/admin/Search/");
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/Account/NoAccess", response.Headers.Location?.OriginalString);
     }
 
     private enum TestPrincipal

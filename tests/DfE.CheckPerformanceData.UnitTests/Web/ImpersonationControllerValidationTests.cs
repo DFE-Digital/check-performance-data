@@ -106,7 +106,7 @@ public sealed class ImpersonationControllerValidationTests
         var http = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity(
-                [new Claim(ClaimTypes.Role, ImpersonationAccessPolicy.AdminRole)], "Test"))
+                [new Claim(ClaimTypes.Role, DfE.CheckPerformanceData.Application.Admin.AdminRoles.SuperAdmin)], "Test"))
         };
         http.Session = new TestSession();
         var accessor = Substitute.For<IHttpContextAccessor>();
@@ -118,6 +118,7 @@ public sealed class ImpersonationControllerValidationTests
         http.Items[AuthenticatedSessionBinding.ItemKey] = "test-binding";
         var controller = new ImpersonationController(session, audit, original, directory,
             Substitute.For<IWindowRepository>(), Substitute.For<IIngressSummaryStore>(),
+            DfE.CheckPerformanceData.Application.UnitTests.Impersonation.TestImpersonationAccess.SuperAdminOnly(),
             Substitute.For<ILogger<ImpersonationController>>())
         {
             ControllerContext = new ControllerContext { HttpContext = http }

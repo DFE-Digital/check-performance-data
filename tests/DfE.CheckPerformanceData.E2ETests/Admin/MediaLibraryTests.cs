@@ -36,9 +36,9 @@ public sealed class MediaLibraryTests(PlaywrightFixture fixture)
         }
     }
 
-    // A signed-in user with no media grant gets 404, the same as every other admin section.
+    // A signed-in user with no media grant goes to the no access page, like every admin section.
     [Fact]
-    public async Task UserWithoutTheMediaSection_GetsNotFound()
+    public async Task UserWithoutTheMediaSection_IsRefused()
     {
         try
         {
@@ -46,7 +46,7 @@ public sealed class MediaLibraryTests(PlaywrightFixture fixture)
 
             using var response = await _fixture.SeedClient.SendAsync(new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/media"));
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

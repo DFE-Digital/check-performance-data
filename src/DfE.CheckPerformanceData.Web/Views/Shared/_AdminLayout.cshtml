@@ -16,6 +16,7 @@
 @inject IContentBlockService ContentBlockService
 @inject DfE.CheckPerformanceData.Application.Media.Folders.IMediaFolderService MediaFolderService
 @inject IAdminAccessPolicy AdminAccessPolicy
+@inject DfE.CheckPerformanceData.Web.Impersonation.ImpersonationAccessPolicy ImpersonationAccess
 @*
     Admin chrome — black-banded header and "Administration" wordmark
     to make the admin context unambiguous. The public Beta phase banner
@@ -91,7 +92,9 @@
         bool CanAccess(string key)
         {
             if (accessCache.TryGetValue(key, out var cached)) return cached;
-            var allowed = key == "impersonation" ? DfE.CheckPerformanceData.Web.Impersonation.ImpersonationAccessPolicy.CanAccess(User) : AdminAccessPolicy.CanAccessAsync(User, key).GetAwaiter().GetResult();
+            var allowed = key == AdminNavKeys.Impersonation
+                ? ImpersonationAccess.CanAccessAsync(User).GetAwaiter().GetResult()
+                : AdminAccessPolicy.CanAccessAsync(User, key).GetAwaiter().GetResult();
             accessCache[key] = allowed;
             return allowed;
         }
@@ -117,9 +120,9 @@
         Context.Request.QueryString.Value,
         AdminNavNodeViewModel.CollectEntries(adminNavTreeModel));
 
-    // Wide mode (Pipeline dashboard + Debug pipeline): drop the GDS max-width container so
-    // the admin grid runs edge-to-edge, and surface a collapse toggle between the rail and
-    // the content. Other admin pages keep the standard centred, fixed-width layout.
+    // The admin shell always runs edge-to-edge, with the nav docked on the left. The content
+    // keeps the GOV.UK page width, so forms and summaries stay readable. A page with a wide
+    // table or board sets ViewData["AdminWide"] = true to let its content fill the row.
     var adminWide = ViewData["AdminWide"] is true;
 
     // See the matching note in _Layout.cshtml — "Error: " title prefix on a failed submission.
@@ -173,8 +176,11 @@
                                         <svg class="sign-in-nav-item__caret" width="10" height="6" viewBox="0 0 10 6" fill="currentColor" aria-hidden="true" focusable="false"><path d="M0 0 L5 6 L10 0 Z"/></svg>
                                     </button>
                                     <ul id="sign-in-dropdown-menu" class="sign-in-dropdown-menu" hidden>
-                                        <li><a class="sign-in-dropdown-menu__item" href="/dev/impersonate/editor" title="Take on the CMS editor role for this session.">As CMS Editor</a></li>
-                                        <li><a class="sign-in-dropdown-menu__item" href="/dev/impersonate/admin" title="Take on the admin role for this session.">As CMS Admin</a></li>
+                                        @* #931: one sign-in for each admin role. Each session has that role only. *@
+                                        @foreach (var session in DevImpersonationConstants.AdminRoleSessions)
+                                        {
+                                            <li><a class="sign-in-dropdown-menu__item" href="/dev/impersonate/session/@session.Slug" title="Sign in with the @session.Label role only, for this session.">As @session.Label</a></li>
+                                        }
                                     </ul>
                                 }
                             }
@@ -191,7 +197,8 @@
                     </span>
                     <nav aria-label="Menu" class="govuk-service-navigation__wrapper">
                         <ul class="govuk-service-navigation__list" id="govuk-service-navigation-list">
-                            @if (User.IsInRole(WikiConstants.AdminRole))
+                            @* The badge counts messages, so it shows only to a role that can open them. *@
+                            @if (await AdminAccessPolicy.CanAccessAsync(User, AdminNavKeys.MessagesInbox))
                             {
                                 @await Component.InvokeAsync("MessagesBadge")
                             }
@@ -206,49 +213,28 @@
 @* The nonce has to be passed by hand: this layout defines its own BodyEnd, so the page
    template's nonce-aware default branch never runs (#611). *@
 @Html.GovUkFrontendJsEnabledScript(CspNonce.Get(Context))
-@* The nav is collapsible on every admin page. AdminWide only chooses whether the shell is
-   edge-to-edge (dashboards, grids) or bounded by govuk-width-container (default). *@
+@* The nav is collapsible on every admin page. AdminWide only chooses whether the content
+   fills the row (tables, dashboards) or keeps the GOV.UK page width (default). *@
 @* A page's breadcrumbs go before <main>, as on the public layout. *@
 @if (IsSectionDefined("Breadcrumbs"))
 {
-    <div class="@(adminWide ? "admin-breadcrumbs admin-breadcrumbs--wide" : "govuk-width-container admin-breadcrumbs")">
+    <div class="admin-breadcrumbs admin-breadcrumbs--wide">
         @RenderSection("Breadcrumbs", required: false)
     </div>
 }
-@if (adminWide)
-{
-    <div class="admin-layout admin-layout--wide" data-admin-nav-collapse-root>
-        <aside class="admin-rail" id="admin-rail" aria-label="Administration sidebar">
-            @await Html.PartialAsync("_AdminNavTree", adminNavTreeModel)
-        </aside>
-        <button type="button" class="admin-nav-collapse" data-admin-nav-collapse
-                aria-expanded="true" aria-controls="admin-rail"
-                aria-label="Collapse navigation" title="Collapse navigation">
-            <span class="admin-nav-collapse__chevron" aria-hidden="true"></span>
-        </button>
-        <main class="admin-main" id="main-content">
-            @RenderBody()
-        </main>
-    </div>
-}
-else
-{
-    <div class="govuk-width-container">
-        <div class="admin-layout" data-admin-nav-collapse-root>
-            <aside class="admin-rail" id="admin-rail" aria-label="Administration sidebar">
-                @await Html.PartialAsync("_AdminNavTree", adminNavTreeModel)
-            </aside>
-            <button type="button" class="admin-nav-collapse" data-admin-nav-collapse
-                    aria-expanded="true" aria-controls="admin-rail"
-                    aria-label="Collapse navigation" title="Collapse navigation">
-                <span class="admin-nav-collapse__chevron" aria-hidden="true"></span>
-            </button>
-            <main class="admin-main" id="main-content">
-                @RenderBody()
-            </main>
-        </div>
-    </div>
-}
+<div class="admin-layout admin-layout--wide" data-admin-nav-collapse-root>
+    <aside class="admin-rail" id="admin-rail" aria-label="Administration sidebar">
+        @await Html.PartialAsync("_AdminNavTree", adminNavTreeModel)
+    </aside>
+    <button type="button" class="admin-nav-collapse" data-admin-nav-collapse
+            aria-expanded="true" aria-controls="admin-rail"
+            aria-label="Collapse navigation" title="Collapse navigation">
+        <span class="admin-nav-collapse__chevron" aria-hidden="true"></span>
+    </button>
+    <main class="@(adminWide ? "admin-main admin-main--fill" : "admin-main")" id="main-content">
+        @RenderBody()
+    </main>
+</div>
 @Html.GovUkFrontendScriptImports(CspNonce.Get(Context))
 
 @section Footer {

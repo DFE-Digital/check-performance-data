@@ -85,14 +85,15 @@ public sealed class MessagesInboxTests
     }
 
     [Fact]
-    public async Task InboxHttp_EditorOnlyRequest_Returns404()
+    public async Task InboxHttp_EditorOnlyRequest_GoesToNoAccess()
     {
         using var host = await BuildHostAsync(TestPrincipal.EditorOnly);
         var client = host.GetTestClient();
 
         using var response = await client.GetAsync("/admin/Messages/Inbox");
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/Account/NoAccess", response.Headers.Location?.OriginalString);
     }
 
     // --- Sort/filter/paginate + view model ---

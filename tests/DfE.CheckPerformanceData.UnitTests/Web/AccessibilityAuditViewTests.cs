@@ -368,6 +368,17 @@ public sealed class AccessibilityAuditViewTests
 	}
 
 	[Fact]
+	public void NoPageAccess_TitleMatchesItsHeading()
+	{
+		// #931: a signed-in user refused one admin page sees this page.
+		var view = ReadView("Views", "Account", "NoPageAccess.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = \"You do not have access to this page\";", view);
+		Assert.Contains("<h1 class=\"govuk-heading-xl\">You do not have access to this page</h1>", view);
+		Assert.Equal(1, CountOccurrences(view, "<h1"));
+	}
+
+	[Fact]
 	public void SendRequestsPage_TitleMatchesItsHeading()
 	{
 		// AB#301022: same rule as the Close page — the title and the <h1> are the same words.

@@ -7,7 +7,7 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 
 // AB#294592 acceptance criteria over HTTP: a real transfer appears in the audit log as Data egress /
 // Success with its window, output types and person; the three filters narrow cumulatively; the
-// CSV export carries the same filters; a school user gets 404. Audit rows can never be deleted, so
+// CSV export carries the same filters; a school user is refused. Audit rows can never be deleted, so
 // every assertion is keyed on this walk's own run id.
 [Trait("Category", "FullRegression")]
 [Collection("E2E")]
@@ -68,13 +68,13 @@ public sealed class AuditLogTests(PlaywrightFixture fixture) : SeedingPageTest(f
     }
 
     [Fact]
-    public async Task A_school_user_gets_404_from_the_audit_log_and_its_export()
+    public async Task A_school_user_is_refused_the_audit_log_and_its_export()
     {
         try
         {
             await AuthHelpers.ImpersonateAsUnprivilegedUserAsync(Fixture);
-            await GetAsync("/admin/audit-log", HttpStatusCode.NotFound);
-            await GetAsync("/admin/audit-log/export", HttpStatusCode.NotFound);
+            AccessAssert.IsRefused(await SendGetAsync("/admin/audit-log"));
+            AccessAssert.IsRefused(await SendGetAsync("/admin/audit-log/export"));
         }
         finally { await AuthHelpers.ImpersonateAsEditorAsync(Fixture); }
     }

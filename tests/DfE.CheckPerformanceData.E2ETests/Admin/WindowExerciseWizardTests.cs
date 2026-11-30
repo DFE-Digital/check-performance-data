@@ -51,7 +51,7 @@ public sealed class WindowExerciseWizardTests(PlaywrightFixture fixture) : Seedi
             string checkAnswers = await Page.Locator("body").InnerTextAsync();
             Assert.Contains("Pupil data checking dates", checkAnswers);
             Assert.Contains("Results enquiry dates", checkAnswers);
-            await Page.ClickAsync("button[type='submit']");
+            await Page.ClickAsync("main.admin-main button[type='submit']");
 
             // The summary derives the window's own dates as the union of the two exercises.
             await Expect(Page.Locator("h1")).ToContainTextAsync(title);
@@ -96,7 +96,7 @@ public sealed class WindowExerciseWizardTests(PlaywrightFixture fixture) : Seedi
 
             // Straight to check answers — one exercise means one date page, not two.
             await Expect(Page.Locator("h1")).ToContainTextAsync("Check your answers");
-            await Page.ClickAsync("button[type='submit']");
+            await Page.ClickAsync("main.admin-main button[type='submit']");
 
             await Expect(Page.Locator("h1")).ToContainTextAsync(title);
             string summary = await Page.Locator("body").InnerTextAsync();
@@ -131,10 +131,10 @@ public sealed class WindowExerciseWizardTests(PlaywrightFixture fixture) : Seedi
     {
         await Page.GotoAsync($"{Fixture.BaseUrl}/admin/windows/new");
         await Page.FillAsync("input[name='Title']", title);
-        await Page.ClickAsync("button[type='submit']");
+        await Page.ClickAsync("main.admin-main button[type='submit']");
 
         await Page.CheckAsync($"input[name='WindowType'][value='{windowType}']");
-        await Page.ClickAsync("button[type='submit']");
+        await Page.ClickAsync("main.admin-main button[type='submit']");
     }
 
     // Both ends of one exercise's range live on a single page.
@@ -146,6 +146,6 @@ public sealed class WindowExerciseWizardTests(PlaywrightFixture fixture) : Seedi
         await Page.FillAsync("input[name='EndDate.Day']", end.Day.ToString());
         await Page.FillAsync("input[name='EndDate.Month']", end.Month.ToString());
         await Page.FillAsync("input[name='EndDate.Year']", end.Year.ToString());
-        await Page.ClickAsync("button[type='submit']");
+        await Page.ClickAsync("main.admin-main button[type='submit']");
     }
 }

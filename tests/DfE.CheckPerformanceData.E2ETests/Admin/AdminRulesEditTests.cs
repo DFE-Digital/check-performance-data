@@ -19,9 +19,8 @@ public sealed class AdminRulesEditTests(PlaywrightFixture fixture)
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 $"{_fixture.BaseUrl}/admin/rules/outcomes/Inclusion/branches/INC-1/edit");
             var response = await _fixture.SeedClient.SendAsync(request);
-            // Non-admin users get 404 rather than 302 to AccessDenied — the admin surface
-            // is obfuscated from users with no section grant.
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            // A user with no section grant goes to the no access page (#931).
+            AccessAssert.IsRefused(response);
         }
         finally { await AuthHelpers.ImpersonateAsEditorAsync(_fixture); }
     }

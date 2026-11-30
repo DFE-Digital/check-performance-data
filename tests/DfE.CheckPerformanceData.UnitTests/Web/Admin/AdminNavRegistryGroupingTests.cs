@@ -38,7 +38,7 @@ public sealed class AdminNavRegistryGroupingTests
 		Assert.DoesNotContain("storage-admin", groupKeys);
 		Assert.Contains("danger-zone", groupKeys);
 		Assert.DoesNotContain("window-admin", groupKeys);
-		Assert.Contains("manage-window", groupKeys);
+		Assert.Contains("view-window-requests", groupKeys);
 		Assert.Contains("messages-group", groupKeys);
 		Assert.Contains("egress-group", groupKeys);
 		Assert.Contains("audit-log", groupKeys);

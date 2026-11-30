@@ -18,4 +18,16 @@ public static class DevImpersonationConstants
     /// value is a type "1" school. Dev-only, like the whole scheme.
     /// </summary>
     public const string IndependentUserValue = "independent";
+
+    /// <summary>
+    /// #931: the dev sign-in for each admin role, by URL slug (/dev/impersonate/session/{slug}).
+    /// The menu lists them in this order.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Slug, string Label, string Role)> AdminRoleSessions =
+    [
+        ("super-admin", "Super Admin", DfE.CheckPerformanceData.Application.Admin.AdminRoles.SuperAdmin),
+        ("content-admin", "Content Admin", DfE.CheckPerformanceData.Application.Admin.AdminRoles.ContentAdmin),
+        ("ops-admin", "Ops Admin", DfE.CheckPerformanceData.Application.Admin.AdminRoles.OpsAdmin),
+        ("support-admin", "Support Admin", DfE.CheckPerformanceData.Application.Admin.AdminRoles.SupportAdmin),
+    ];
 }

@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.LandingPage;
 using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.Web.Controllers;
@@ -34,6 +35,7 @@ public sealed class LandingPageControllerTests
     }
 
     private readonly ILandingPageService _service = Substitute.For<ILandingPageService>();
+    private readonly IAdminStartPageService _startPage = Substitute.For<IAdminStartPageService>();
     private readonly LandingPageController _sut;
 
     public LandingPageControllerTests()
@@ -44,10 +46,24 @@ public sealed class LandingPageControllerTests
         _sut = new LandingPageController(
             Substitute.For<ILogger<LandingPageController>>(),
             _service,
-            new CheckingExerciseService(new FixedTimeProvider(Now)))
+            new CheckingExerciseService(new FixedTimeProvider(Now)),
+            _startPage)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
+    }
+
+    // #931: an admin goes to the Administration page, and the school data is not read.
+    [Fact]
+    public async Task Index_SendsAnAdminToTheAdministrationPage()
+    {
+        _startPage.Get(Arg.Any<System.Security.Claims.ClaimsPrincipal>()).Returns(AdminStartPage.Administration);
+
+        var result = Assert.IsType<RedirectToActionResult>(await _sut.Index(CancellationToken.None));
+
+        Assert.Equal("Admin", result.ControllerName);
+        Assert.Equal("Index", result.ActionName);
+        await _service.DidNotReceive().GetLandingPageDataAsync(Arg.Any<CancellationToken>());
     }
 
     private static CheckingExerciseDto Exercise(CheckingExerciseType type, DateTime start, DateTime end, int sortOrder) =>

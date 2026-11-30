@@ -58,7 +58,7 @@ public sealed class MediaPickerTests(PlaywrightFixture fixture)
     [Theory]
     [InlineData("/admin/media/picker")]
     [InlineData("/admin/media/picker/preview")]
-    public async Task AUserWithNoAdminSection_GetsNotFound(string path)
+    public async Task AUserWithNoAdminSection_IsRefused(string path)
     {
         try
         {
@@ -66,7 +66,7 @@ public sealed class MediaPickerTests(PlaywrightFixture fixture)
 
             using var response = await GetAsync(path);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

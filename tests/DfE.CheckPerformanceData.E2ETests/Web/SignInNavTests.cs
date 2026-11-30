@@ -6,15 +6,13 @@ using DfE.CheckPerformanceData.E2ETests.Retrying;
 
 namespace DfE.CheckPerformanceData.E2ETests.Web;
 
-// Round-trip coverage for the split-button sign-in cluster in _Layout.cshtml:
-// anonymous → dropdown → impersonate as CMS admin → sign-out → anonymous.
+// Coverage for the split-button sign-in cluster in _Layout.cshtml:
+// anonymous → dropdown → sign in as one admin role → the admin page with a Sign out link.
 //
 // The unit-level LayoutRenderTests pin the Razor source (the branches exist).
 // This test runs the same scenarios through real HTTP + Chromium to catch
 // regressions where the branches exist but the integration is wrong — e.g. the
-// dropdown JS doesn't toggle, the /dev/impersonate/clear endpoint doesn't
-// actually delete the cookie, the claims transformer doesn't apply the editor
-// role, or the server-side rendering misreads the cookie value.
+// dropdown JS doesn't toggle, or the role sign-in does not create a session.
 [Trait("Category", "Smoke")]
 [Collection("E2E")]
 public sealed class SignInNavTests(PlaywrightFixture fixture) : PageTest
@@ -28,7 +26,7 @@ public sealed class SignInNavTests(PlaywrightFixture fixture) : PageTest
     // fires in <200ms — so retry the whole scenario, matching the suite's xRetry
     // convention (see GovUkAssetsTests) rather than masking a product defect.
     [RetryFact]
-    public async Task SignInCluster_RoundTrips_ThroughImpersonationAndSignOut()
+    public async Task SignInCluster_SignsInAsAnAdminRole_FromTheDropdown()
     {
         try
         {
@@ -44,35 +42,23 @@ public sealed class SignInNavTests(PlaywrightFixture fixture) : PageTest
             var menu = Page.Locator("#sign-in-dropdown-menu");
             await Expect(menu).ToBeHiddenAsync();
 
-            // 2. Click caret → dropdown opens, "As CMS Editor" visible.
+            // 2. Click caret → dropdown opens with one sign-in for each admin role (#931).
             await toggle.ClickAsync();
             await Expect(menu).ToBeVisibleAsync();
-            await Expect(menu).ToContainTextAsync("As CMS Editor");
+            foreach (var role in new[] { "Super Admin", "Content Admin", "Ops Admin", "Support Admin" })
+                await Expect(menu).ToContainTextAsync($"As {role}");
 
-            // 3. Click "As CMS Editor" → impersonation cookie set, page reloads, nav flips.
-            await menu.Locator("a", new() { HasTextString = "As CMS Editor" }).ClickAsync();
+            // 3. Click "As Content Admin" → a real cookie session with that role, on /admin.
+            await menu.Locator("a", new() { HasTextString = "As Content Admin" }).ClickAsync();
             await Page.StabiliseAsync();
+            Assert.EndsWith("/admin", new Uri(Page.Url).AbsolutePath);
 
-            await Expect(signInLi).ToContainTextAsync("Sign out (impersonating CMS editor)");
-            // Caret + dropdown disappear once a sign-out is showing.
-            await Expect(toggle).ToHaveCountAsync(0);
-
-            // 4. Click sign-out (the only anchor in the cluster now). The href targets
-            //    /dev/impersonate/clear, which removes the cookie outright rather than
-            //    leaving a synthetic "user" principal authenticated.
-            var signOutLink = signInLi.Locator("a").First;
-            await Expect(signOutLink).ToHaveAttributeAsync("href", "/dev/impersonate/clear");
-            await signOutLink.ClickAsync();
-            await Page.StabiliseAsync();
-
-            // 5. Back to anonymous: "Sign in" + caret + dropdown.
-            await Expect(signInLi).ToContainTextAsync("Sign in");
-            await Expect(toggle).ToBeVisibleAsync();
-            await Expect(menu).ToBeHiddenAsync();
-
-            // 6. Cookie really gone (not just flipped to "user").
-            var cookies = await Page.Context.CookiesAsync();
-            Assert.DoesNotContain(cookies, c => c.Name == "cypd-dev-impersonation");
+            // 4. The session is a real cookie session, so sign-out goes through DfE Sign-in, and
+            //    the dev menu is gone.
+            var signOutLink = Page.Locator(".sign-in-nav-item a").First;
+            await Expect(signOutLink).ToHaveTextAsync("Sign out");
+            await Expect(signOutLink).ToHaveAttributeAsync("href", "/Account/DfeSignOut");
+            await Expect(Page.Locator(".sign-in-nav-item__toggle")).ToHaveCountAsync(0);
         }
         finally
         {

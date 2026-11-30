@@ -3,6 +3,9 @@ using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.Logging;
 using DfE.CheckPerformanceData.Application.UnitTests.Common;
 using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Authentication;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
@@ -14,12 +17,12 @@ using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Admin;
 
-// A signed-in user who reaches an admin URL without the grant is answered 404 (the surface is
-// hidden, see the attribute's remarks) — and since #612 that refusal is also logged, because
+// A signed-in user who reaches an admin URL without the grant goes to the no access page (#931),
+// and the refusal is logged (#612), because
 // OWASP A01/A09 ask that access-control failures leave a trace with enough user context to
 // investigate and to alert on. These facts pin the trace: one Warning, the one AccessRefused
 // event, the user id + section + path in the message, and nothing personal beyond the id. The
-// 404 and the challenge are pinned too, so the logging cannot change the responses.
+// redirect and the challenge are pinned too, so the logging cannot change the responses.
 public sealed class RequireAdminSectionAttributeTests
 {
     private const string UserId = "4f1c9d0e-user-id";
@@ -32,14 +35,14 @@ public sealed class RequireAdminSectionAttributeTests
     private readonly RecordingLogger<RequireAdminSectionAttribute> _logger = new();
 
     [Fact]
-    public async Task SignedInUserWithoutTheGrant_Gets404_AndOneAccessRefusedWarning()
+    public async Task SignedInUserWithoutTheGrant_GoesToNoAccess_AndOneAccessRefusedWarning()
     {
         _policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Section).Returns(false);
         var context = Context(SignedIn());
 
         await new RequireAdminSectionAttribute(Section).OnAuthorizationAsync(context);
 
-        Assert.IsType<NotFoundResult>(context.Result);
+        AssertNoAccess(context);
         var entry = Assert.Single(_logger.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Equal(AccessRefusalLog.AccessRefused, entry.EventId);
@@ -103,17 +106,62 @@ public sealed class RequireAdminSectionAttributeTests
 
         await new RequireAdminSectionAttribute { AllowAnyGrantedSection = true }.OnAuthorizationAsync(context);
 
-        Assert.IsType<NotFoundResult>(context.Result);
+        AssertNoAccess(context);
         var entry = Assert.Single(_logger.Entries);
         Assert.Equal(AccessRefusalLog.AccessRefused, entry.EventId);
         Assert.Contains(AccessRefusalLog.AnyGrantedSection, entry.Message);
         Assert.Contains(UserId, entry.Message);
     }
 
+    // #931: Search for a school is a grid section too. The impersonation policy also refuses a
+    // dev impersonation identity, whatever its grants.
+    [Theory]
+    [InlineData("test", true, true)]
+    [InlineData("test", false, false)]
+    [InlineData(DevImpersonationConstants.Scheme, true, false)]
+    public async Task Impersonation_IsDecidedByTheGrid_AndRefusesDevImpersonation(string scheme, bool granted, bool allowed)
+    {
+        _policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.Impersonation).Returns(granted);
+        var context = Context(SignedIn(scheme: scheme));
+
+        await new RequireAdminSectionAttribute(AdminNavKeys.Impersonation).OnAuthorizationAsync(context);
+
+        if (allowed)
+        {
+            Assert.Null(context.Result);
+            Assert.Empty(_logger.Entries);
+        }
+        else
+        {
+            AssertNoAccess(context);
+            Assert.Contains(AdminNavKeys.Impersonation, Assert.Single(_logger.Entries).Message);
+        }
+    }
+
+    // Fail closed: with no policy registered, nobody gets in.
+    [Fact]
+    public async Task NoPolicyRegistered_RefusesEveryone()
+    {
+        var http = new DefaultHttpContext
+        {
+            User = SignedIn(),
+            RequestServices = new ServiceCollection().BuildServiceProvider()
+        };
+        var context = new AuthorizationFilterContext(new ActionContext(http, new RouteData(), new ActionDescriptor()), []);
+
+        await new RequireAdminSectionAttribute(Section).OnAuthorizationAsync(context);
+
+        AssertNoAccess(context);
+    }
+
+    private static void AssertNoAccess(AuthorizationFilterContext context) =>
+        Assert.Equal(RequireAdminSectionAttribute.NoAccessPath, Assert.IsType<RedirectResult>(context.Result).Url);
+
     private AuthorizationFilterContext Context(ClaimsPrincipal user)
     {
         var services = new ServiceCollection()
             .AddSingleton(_policy)
+            .AddSingleton(new ImpersonationAccessPolicy(_policy))
             .AddSingleton<ILogger<RequireAdminSectionAttribute>>(_logger)
             .BuildServiceProvider();
         var http = new DefaultHttpContext { User = user, RequestServices = services };
@@ -123,7 +171,7 @@ public sealed class RequireAdminSectionAttributeTests
         return new AuthorizationFilterContext(action, []);
     }
 
-    private static ClaimsPrincipal SignedIn(string[]? roles = null)
+    private static ClaimsPrincipal SignedIn(string[]? roles = null, string scheme = "test")
     {
         var claims = new List<Claim>
         {
@@ -133,6 +181,6 @@ public sealed class RequireAdminSectionAttributeTests
         };
         foreach (var role in roles ?? [])
             claims.Add(new Claim(ClaimTypes.Role, role));
-        return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: "test"));
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: scheme));
     }
 }

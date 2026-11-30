@@ -221,6 +221,12 @@ public sealed class ImpersonationSessionTests
         landingPage.GetLandingPageDataAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<DfE.CheckPerformanceData.Application.LandingPage.LandingPageResult?>(null));
         builder.Services.AddSingleton(landingPage);
         builder.Services.AddScoped<ImpersonationSessionService>();
+        // #931: the grid gives "impersonation" to Super Admin, as the default grid does.
+        var grid = Substitute.For<DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy>();
+        grid.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>())
+            .Returns(call => call.Arg<ClaimsPrincipal>().IsInRole("cypmd_admin"));
+        builder.Services.AddSingleton(grid);
+        builder.Services.AddScoped<ImpersonationAccessPolicy>();
         builder.Services.AddScoped<IImpersonationSessionStore, DistributedImpersonationSessionStore>();
         builder.Services.AddSingleton<IImpersonationSessionLock, SerialTestGate>();
         builder.Services.AddSingleton(sp => (SerialTestGate)sp.GetRequiredService<IImpersonationSessionLock>());
@@ -255,9 +261,10 @@ public sealed class ImpersonationSessionTests
             Results.Json(new ReadState(session.IsImpersonating, session.OrganisationLaestab, session.OrganisationUrn, original.OrganisationUrn,
                 session.CreateStamp(), antiforgery.GetAndStoreTokens(context).RequestToken)))
             .WithMetadata(Action("CheckYourPupilData", "Index"));
-        app.MapPost("/start", async (HttpContext context, ImpersonationSessionService session, IAntiforgery antiforgery) =>
+        app.MapPost("/start", async (HttpContext context, ImpersonationSessionService session, IAntiforgery antiforgery,
+            ImpersonationAccessPolicy access) =>
         {
-            if (!ImpersonationAccessPolicy.CanAccess(context.User)) return Results.StatusCode(403);
+            if (!await access.CanAccessAsync(context.User)) return Results.StatusCode(403);
             try { await antiforgery.ValidateRequestAsync(context); }
             catch (AntiforgeryValidationException) { return Results.BadRequest(); }
             var target = context.Request.Query["target"].ToString();

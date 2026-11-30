@@ -63,6 +63,7 @@ public sealed class ImpersonationPickerControllerTests
             var audit = Substitute.For<IImpersonationAuditWriter>();
             var controller = new ImpersonationController(session, audit, original, directory,
                 Substitute.For<IWindowRepository>(), Substitute.For<IIngressSummaryStore>(),
+                DfE.CheckPerformanceData.Application.UnitTests.Impersonation.TestImpersonationAccess.SuperAdminOnly(),
                 Substitute.For<ILogger<ImpersonationController>>())
             {
                 ControllerContext = new ControllerContext
@@ -72,7 +73,7 @@ public sealed class ImpersonationPickerControllerTests
                         User = new ClaimsPrincipal(new ClaimsIdentity(
                         [
                             new Claim(ClaimTypes.NameIdentifier, "original-admin"),
-                            new Claim(ClaimTypes.Role, ImpersonationAccessPolicy.AdminRole)
+                            new Claim(ClaimTypes.Role, DfE.CheckPerformanceData.Application.Admin.AdminRoles.SuperAdmin)
                         ], "Test"))
                     }
                 }

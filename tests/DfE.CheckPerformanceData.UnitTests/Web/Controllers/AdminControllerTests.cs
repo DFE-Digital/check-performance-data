@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Impersonation;
 using System.Reflection;
 using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Admin;
@@ -144,7 +145,7 @@ public sealed class AdminControllerTests
 		policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), "new-window").Returns(true);
 		policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), "manage-window").Returns(false);
 
-		var sut = new AdminController(new List<IAdminNavEntry> { group, granted, denied }, policy);
+		var sut = new AdminController(new List<IAdminNavEntry> { group, granted, denied }, policy, new ImpersonationAccessPolicy(policy));
 		sut.ControllerContext = new ControllerContext
 		{
 			HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) }
@@ -162,7 +163,7 @@ public sealed class AdminControllerTests
 	{
 		var policy = Substitute.For<IAdminAccessPolicy>();
 		policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(true);
-		return new AdminController(entries, policy)
+		return new AdminController(entries, policy, new ImpersonationAccessPolicy(policy))
 		{
 			ControllerContext = new ControllerContext
 			{

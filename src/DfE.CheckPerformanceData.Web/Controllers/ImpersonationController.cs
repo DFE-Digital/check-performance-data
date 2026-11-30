@@ -22,24 +22,28 @@ public sealed class ImpersonationController(
     EstablishmentDirectory establishments,
     IWindowRepository windows,
     IIngressSummaryStore summaries,
+    ImpersonationAccessPolicy access,
     ILogger<ImpersonationController> logger) : Controller
 {
     [HttpGet("admin/impersonation")]
-    public IActionResult Index() => ImpersonationAccessPolicy.CanAccess(User) && session.IsInitialised
+    public async Task<IActionResult> Index() => await CanUseAsync()
         ? View(new ImpersonationViewModel()) : Forbid();
 
     [HttpGet("admin/impersonation/search")]
-    public IActionResult Search([FromQuery] string? query)
+    public async Task<IActionResult> Search([FromQuery] string? query)
     {
-        if (!ImpersonationAccessPolicy.CanAccess(User) || !session.IsInitialised) return Forbid();
+        if (!await CanUseAsync()) return Forbid();
         return Json(establishments.Search(query));
     }
+
+    // The class gate checks access too. This second check keeps defence in depth.
+    private async Task<bool> CanUseAsync() => session.IsInitialised && await access.CanAccessAsync(User);
 
     [HttpPost("admin/impersonation")]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Start(ImpersonationViewModel model)
     {
-        if (!ImpersonationAccessPolicy.CanAccess(User) || !session.IsInitialised || session.IsImpersonating) return Forbid();
+        if (!await CanUseAsync() || session.IsImpersonating) return Forbid();
         if (!ModelState.IsValid) return View("Index", model);
         var selection = new EstablishmentSelection(model.Laestab!, model.Urn!, model.LowestAge!.Value, model.HighestAge!.Value);
         await session.SetPendingSelectionAsync(selection, HttpContext.RequestAborted);
@@ -49,7 +53,7 @@ public sealed class ImpersonationController(
     [HttpGet("admin/impersonation/choices")]
     public async Task<IActionResult> Choices()
     {
-        if (!ImpersonationAccessPolicy.CanAccess(User) || !session.IsInitialised || session.IsImpersonating) return Forbid();
+        if (!await CanUseAsync() || session.IsImpersonating) return Forbid();
         if (session.PendingSelection is not { } selection) return RedirectToAction(nameof(Index));
         return View(await BuildChoicesAsync(selection, HttpContext.RequestAborted));
     }
@@ -58,7 +62,7 @@ public sealed class ImpersonationController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Begin(ImpersonationBeginViewModel model)
     {
-        if (!ImpersonationAccessPolicy.CanAccess(User) || !session.IsInitialised || session.IsImpersonating) return Forbid();
+        if (!await CanUseAsync() || session.IsImpersonating) return Forbid();
         if (session.PendingSelection is not { } selection) return RedirectToAction(nameof(Index));
 
         if (model.WindowId.HasValue != model.ExerciseId.HasValue || !ModelState.IsValid)

@@ -114,7 +114,7 @@ public sealed class ExerciseExtensionTests(PlaywrightFixture fixture) : SeedingP
         // keep their time, and the extension stays open on the card.
         await Button($"Close {Exercise}").ClickAsync();
         await Expect(Page.Locator("h1")).ToHaveTextAsync($"Close {Exercise} early?");
-        await Expect(Page.Locator("main")).ToContainTextAsync("Schools in an open extension keep their extra time.");
+        await Expect(Page.Locator("main.admin-main")).ToContainTextAsync("Schools in an open extension keep their extra time.");
         await Page.FillAsync("#confirm-window-name", title);
         await Button($"Close {Exercise}").ClickAsync();
         await Page.WaitForURLAsync($"**/admin/windows/summary/{windowId}");
@@ -324,12 +324,12 @@ public sealed class ExerciseExtensionTests(PlaywrightFixture fixture) : SeedingP
     {
         await Page.GotoAsync($"{Fixture.BaseUrl}/admin/windows/title");
         await Page.FillAsync("input[name='Title']", title);
-        await Page.ClickAsync("button[type='submit']");
+        await Page.ClickAsync("main.admin-main button[type='submit']");
 
         // Since #466 the type step gives the draft its default exercises (KS4 June: pupil data
         // checking only), so the wizard goes straight to its dates.
         await Page.CheckAsync("input[name='WindowType'][value='KS4June']");
-        await Page.ClickAsync("button[type='submit']");
+        await Page.ClickAsync("main.admin-main button[type='submit']");
 
         // The site rejects a start date before today in the UK (#535), so "today" is the UK date.
         DateTime start = UkNow().Date;
@@ -341,10 +341,10 @@ public sealed class ExerciseExtensionTests(PlaywrightFixture fixture) : SeedingP
         await Page.FillAsync("input[name='EndDate.Day']", end.Day.ToString());
         await Page.FillAsync("input[name='EndDate.Month']", end.Month.ToString());
         await Page.FillAsync("input[name='EndDate.Year']", end.Year.ToString());
-        await Page.ClickAsync("button[type='submit']");
+        await Page.ClickAsync("main.admin-main button[type='submit']");
 
         await Expect(Page.Locator("h1")).ToContainTextAsync("Check your answers");
-        await Page.ClickAsync("button[type='submit']");
+        await Page.ClickAsync("main.admin-main button[type='submit']");
 
         await Expect(Page.Locator("h1")).ToContainTextAsync(title);
         var match = Regex.Match(Page.Url, "/admin/windows/summary/([0-9a-fA-F-]{36})");

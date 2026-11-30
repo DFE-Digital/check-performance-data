@@ -9,11 +9,15 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 public sealed class AccountController
     : Controller
 {
-    // Shown when a user authenticates with DfE Sign-in but has no organisation
-    // or no role/access record for this service. Must allow anonymous because the
-    // OIDC sign-in is aborted (no auth cookie) before redirecting here.
+    // Two cases come here:
+    //   * Sign-in failed: the user has no organisation, or no role for this service. The OIDC
+    //     sign-in is aborted (no auth cookie) before the redirect, so this allows anonymous.
+    //   * A signed-in user opened an admin page that their role cannot use (#931).
+    // Each case gets its own words, so the user knows what to do next.
     [AllowAnonymous]
-    public IActionResult NoAccess() => View();
+    public IActionResult NoAccess() => User.Identity?.IsAuthenticated == true
+        ? View("NoPageAccess")
+        : View();
 
     public async Task<IActionResult> DfeSignOut()
     {

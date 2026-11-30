@@ -11,9 +11,9 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 //
 // Reached from the Requests link on each row of /admin/windows, not from the admin nav: a
 // service-wide list of every request in every window could not answer the question an admin
-// actually has, which is always about one window. Gated on the manage-window section for the
-// same reason - whoever may see the windows table may follow its links.
-[RequireAdminSection(AdminNavKeys.ManageWindow)]
+// actually has, which is always about one window. Gated on the same read-only section as the
+// windows table (#931): whoever may see the table may follow its Requests links.
+[RequireAdminSection(AdminNavKeys.ViewWindowRequests)]
 public sealed class AdminRequestsController(IAdminRequestsService service) : Controller
 {
     [HttpGet("admin/windows/{windowId}/requests")]

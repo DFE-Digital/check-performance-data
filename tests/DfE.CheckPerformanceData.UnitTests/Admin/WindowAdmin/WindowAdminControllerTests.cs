@@ -134,6 +134,24 @@ public class WindowAdminControllerTests
         Assert.Equal(allowed, Assert.IsType<WindowViewModel>(result.Model).CanCreateWindow);
     }
 
+    // #931: Ops Admin and Support Admin open the list to reach the requests, but only a user with
+    // manage-window gets the Edit link.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Index_offers_the_edit_link_only_to_a_user_who_may_manage_windows(bool allowed)
+    {
+        var service = Substitute.For<IWindowService>();
+        service.GetAllDataAsync(Arg.Any<CancellationToken>()).Returns(new PageResult { Windows = [] });
+        var policy = Substitute.For<IAdminAccessPolicy>();
+        policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.ManageWindow).Returns(allowed);
+        var controller = Controller(service, Substitute.For<ICheckingExerciseService>(), policy);
+
+        var result = Assert.IsType<ViewResult>(await controller.Index(CancellationToken.None));
+
+        Assert.Equal(allowed, Assert.IsType<WindowViewModel>(result.Model).CanManageWindow);
+    }
+
     private static WindowAdminController Controller(IWindowService service,
         ICheckingExerciseService checkingExercises, IAdminAccessPolicy policy) =>
         new(service, checkingExercises, policy)

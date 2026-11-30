@@ -46,10 +46,10 @@ public sealed class ContentBlockCrudTests(PlaywrightFixture fixture)
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
     }
 
-    // --- PostSave_AsNonEditor_Returns_NotFound ---
+    // --- PostSave_AsNonEditor_IsRefused ---
 
     [Fact]
-    public async Task PostSave_AsNonEditor_Returns_NotFound()
+    public async Task PostSave_AsNonEditor_IsRefused()
     {
         var unique = $"e2e-{Guid.NewGuid():N}";
         var key = $"{unique}-block";
@@ -80,9 +80,8 @@ public sealed class ContentBlockCrudTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            // Non-editor gets 404 rather than 302 to AccessDenied — content-block edit surface
-            // is obfuscated from users with no ContentBlocks section grant.
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            // A user with no ContentBlocks section grant goes to the no access page (#931).
+            AccessAssert.IsRefused(response);
         }
         finally
         {
@@ -90,10 +89,10 @@ public sealed class ContentBlockCrudTests(PlaywrightFixture fixture)
         }
     }
 
-    // --- PostRevert_AsNonEditor_Returns_NotFound ---
+    // --- PostRevert_AsNonEditor_IsRefused ---
 
     [Fact]
-    public async Task PostRevert_AsNonEditor_Returns_NotFound()
+    public async Task PostRevert_AsNonEditor_IsRefused()
     {
         var (token, cookie) = await AntiforgeryHelpers.ScrapeAsync(_fixture.SeedClient, "/dev/antiforgery-token");
 
@@ -117,9 +116,8 @@ public sealed class ContentBlockCrudTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            // Non-editor gets 404 rather than 302 to AccessDenied — content-block edit surface
-            // is obfuscated from users with no ContentBlocks section grant.
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            // A user with no ContentBlocks section grant goes to the no access page (#931).
+            AccessAssert.IsRefused(response);
         }
         finally
         {
@@ -127,14 +125,13 @@ public sealed class ContentBlockCrudTests(PlaywrightFixture fixture)
         }
     }
 
-    // --- Versions_AsNonEditor_Returns_NotFound ---
+    // --- Versions_AsNonEditor_IsRefused ---
 
     [Fact]
-    public async Task Versions_AsNonEditor_Returns_NotFound()
+    public async Task Versions_AsNonEditor_IsRefused()
     {
-        // RequireAdminSection runs before the action body and short-circuits with 404 for
-        // users without the ContentBlocks section grant, so we never reach the "missing key"
-        // 404 the controller would otherwise return. GET — no antiforgery scrape needed.
+        // RequireAdminSection runs before the action body and sends a user without the
+        // ContentBlocks section grant to the no access page, before the "missing key" 404. GET — no antiforgery scrape needed.
         var key = $"e2e-{Guid.NewGuid():N}-block";
 
         try
@@ -147,7 +144,7 @@ public sealed class ContentBlockCrudTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

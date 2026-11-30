@@ -46,12 +46,18 @@ public static class AdminNavKeys
 
     // Window administration. All three are in DefaultAdminAccessSeeder.AllSections: FilterByAccess
     // checks each tile's own Key, so without a grant the entry stays invisible in the sidebar.
-    // Only ManageWindow has a nav entry now (a top-level link); WindowAdmin no longer names a
-    // group and NewWindow gates the create steps only. ManageWindow additionally gates the
-    // per-window requests page (AdminRequestsController), which is reached from that table.
+    // WindowAdmin no longer names a group. NewWindow gates the create steps only. ManageWindow
+    // gates every page that edits a window.
     public const string WindowAdmin = "window-admin";
     public const string NewWindow = "new-window";
     public const string ManageWindow = "manage-window";
+
+    // #931: the windows list and the requests page, read only. The "Manage windows" sidebar entry
+    // uses this key, so Ops Admin and Support Admin see it. Each edit page still needs ManageWindow.
+    public const string ViewWindowRequests = "view-window-requests";
+
+    // #931: Search for a school (the impersonation page). A section in the grid like the others.
+    public const string Impersonation = "impersonation";
 
     // Search-analytics admin surface. Downstream plans hang [RequireAdminSection] off
     // this const, so the seeder MUST have a matching entry in AllSections or the gate

@@ -39,7 +39,7 @@ public sealed class ImpersonationContextMiddlewareTests
         var context = new DefaultHttpContext();
         context.Features.Set<ISessionFeature>(new SessionFeature { Session = session });
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, original.UserId), new Claim(ClaimTypes.Role, ImpersonationAccessPolicy.AdminRole)],
+            [new Claim(ClaimTypes.NameIdentifier, original.UserId), new Claim(ClaimTypes.Role, DfE.CheckPerformanceData.Application.Admin.AdminRoles.SuperAdmin)],
             "Cookies"));
         context.Items[AuthenticatedSessionBinding.ItemKey] = "authenticated-session";
         context.Request.Method = HttpMethods.Post;
@@ -66,7 +66,8 @@ public sealed class ImpersonationContextMiddlewareTests
         var middleware = new ImpersonationContextMiddleware(_ =>
             sessionService.SetSelectionAsync(null, CancellationToken.None));
 
-        await middleware.InvokeAsync(context, sessionService, new NoOpSessionLock(), audit, original);
+        await middleware.InvokeAsync(context, sessionService, new NoOpSessionLock(), audit, original,
+            TestImpersonationAccess.SuperAdminOnly());
 
         Assert.False(preview.TryGet(binding, generation, "request_window", out _));
         Assert.Null((await store.GetAsync(binding, default))?.Selection);

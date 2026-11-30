@@ -7,7 +7,7 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 
 // The media picker needs the media section. The test takes Media away from the editor role in
 // Role settings, then checks as the editor that:
-// - the picker endpoints give 404;
+// - the picker endpoints go to the no access page;
 // - the page editor renders no picker dialog and no link to the library, but keeps the Image
 //   widget's image id field;
 // - the Image widget still saves with a typed image id.
@@ -74,9 +74,9 @@ public sealed partial class MediaPickerGrantTests(PlaywrightFixture fixture)
             await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
 
             using (var picker = await GetAsync("/admin/media/picker"))
-                Assert.Equal(HttpStatusCode.NotFound, picker.StatusCode);
+                AccessAssert.IsRefused(picker);
             using (var preview = await GetAsync($"/admin/media/picker/preview?mediaId={sample.Id}"))
-                Assert.Equal(HttpStatusCode.NotFound, preview.StatusCode);
+                AccessAssert.IsRefused(preview);
 
             await CmsSeedHelpers.UpdateWidgetAsync(_fixture.SeedClient, pageId, "0.0", "image",
                 [new("mediaId", sample.Id.ToString()), new("alt", "Typed by id")]);

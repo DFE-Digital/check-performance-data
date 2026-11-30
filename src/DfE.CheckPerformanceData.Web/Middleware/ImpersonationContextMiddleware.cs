@@ -15,7 +15,8 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
     public const string PreviewGenerationItemKey = "CPD.Impersonation.PreviewGeneration";
 
     public async Task InvokeAsync(HttpContext context, ImpersonationSessionService session,
-        IImpersonationSessionLock gate, IImpersonationAuditWriter audit, ICurrentUserService original)
+        IImpersonationSessionLock gate, IImpersonationAuditWriter audit, ICurrentUserService original,
+        ImpersonationAccessPolicy access)
     {
         var binding = session.ResolveBinding(context);
         if (binding is null) { await next(context); return; }
@@ -39,7 +40,7 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
                     sessionFeature.Session, previewStore, activeBinding, activeState.Generation);
             }
         }
-        if (session.IsImpersonating && !ImpersonationAccessPolicy.CanAccess(context.User))
+        if (session.IsImpersonating && !await access.CanAccessAsync(context.User))
         {
             await audit.RecordAsync(new(original.UserId, session.OrganisationLaestab,
                 session.OrganisationUrn, "Exit", DateTime.UtcNow), context.RequestAborted);

@@ -15,10 +15,10 @@ The [admin user guide (PDF)](https://github.com/DFE-Digital/check-performance-da
 - **Dashboard**: school engagement and amendment request figures for an open checking window.
 - **System administration**: the rules engine (pipeline dashboard, queues, decision rules), system settings, application logs and role settings.
 - **Messages**: search feedback from users and the dead-letter queue.
-- **Manage windows**: create and manage checking windows and their checking exercises, load and validate data files, close exercises and review requests. It is a single link, not a group.
+- **Manage windows**: create and manage checking windows and their checking exercises, load and validate data files, close exercises and review requests. It is a single link, not a group. A role with `view-window-requests` only sees the list and each window's requests. To edit a window, a role also needs `manage-window`.
 - **Data egress**: pull approved decisions from Zendesk, prepare them and transfer them to LDS.
 - **Audit log**: a record of administrative activity with CSV export.
-- **View as an establishment**: see the service as one school or college sees it, in read-only mode. Only the `cypmd_admin` role can use it. It is a single link, not a group, and it is not a section you can give to a role.
+- **View as an establishment**: see the service as one school or college sees it, in read-only mode. It is a single link, not a group. The `impersonation` section gives it to a role. The service navigation calls it "Search for a school".
 - **Danger zone**: reset seed data (not in production) and the blob storage browser.
 
 ## Where the two guides meet

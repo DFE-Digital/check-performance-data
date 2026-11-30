@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using DfE.CheckPerformanceData.Web.Controllers;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 
 namespace DfE.CheckPerformanceData.Web.Authentication;
 
@@ -73,5 +74,32 @@ public static class DevImpersonationTicketBuilder
         var identity = new ClaimsIdentity(claims, DevImpersonationConstants.Scheme);
         var principal = new ClaimsPrincipal(identity);
         return new AuthenticationTicket(principal, DevImpersonationConstants.Scheme);
+    }
+
+    /// <summary>
+    /// #931: a principal for one admin role, for a sign-in through the real cookie scheme. It has
+    /// that role only, and a synthetic DfE organisation with no school. Its identity is not the
+    /// dev impersonation scheme, so Search for a school works. Null for an unknown slug.
+    /// </summary>
+    public static ClaimsPrincipal? TryBuildAdminRoleSession(string slug)
+    {
+        var index = DevImpersonationConstants.AdminRoleSessions.ToList().FindIndex(s => s.Slug == slug);
+        if (index < 0) return null;
+        var (_, label, role) = DevImpersonationConstants.AdminRoleSessions[index];
+
+        var claims = new List<Claim>
+        {
+            // A different id for each role, so the audit log shows which dev role acted.
+            new(ClaimTypes.NameIdentifier, $"00000000-0000-0000-0000-0000000009{index:D2}"),
+            new(ClaimTypes.Name, $"Dev {label}"),
+            new(ClaimTypes.Email, $"dev-{slug}@education.gov.uk"),
+            new("organisation_id", "dev-admin-organisation"),
+            new("organisation_name", "Department for Education (dev)"),
+            new("organisation_urn", string.Empty),
+            new("organisation_laestab", string.Empty),
+            new("organisation_type_id", string.Empty),
+            new(ClaimTypes.Role, role),
+        };
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
     }
 }

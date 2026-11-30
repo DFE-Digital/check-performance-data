@@ -36,13 +36,12 @@ public sealed class AdminRulesAuthTests(PlaywrightFixture fixture)
         }
     }
 
-    // --- Rules_AsNonAdmin_Returns_NotFound ---
+    // --- Rules_AsNonAdmin_IsRefused ---
 
     [Fact]
-    public async Task Rules_AsNonAdmin_Returns_NotFound()
+    public async Task Rules_AsNonAdmin_IsRefused()
     {
-        // Users with no section grants get 404 rather than 302 to AccessDenied — admin
-        // surface is deliberately obfuscated from URL discovery.
+        // Users with no section grants go to the no access page (#931).
         try
         {
             await AuthHelpers.ImpersonateAsUnprivilegedUserAsync(_fixture);
@@ -53,7 +52,7 @@ public sealed class AdminRulesAuthTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {
@@ -61,13 +60,13 @@ public sealed class AdminRulesAuthTests(PlaywrightFixture fixture)
         }
     }
 
-    // --- Rules_AsEditorOnly_Returns_NotFound ---
+    // --- Rules_AsEditorOnly_IsRefused ---
 
     [Fact]
-    public async Task Rules_AsEditorOnly_Returns_NotFound()
+    public async Task Rules_AsEditorOnly_IsRefused()
     {
         // The rules-config section is admin-only in DefaultAdminAccessSeeder, so an editor
-        // without the extra grant sees 404 — same obfuscation as any other ungranted role.
+        // without the extra grant goes to the no access page, like any other ungranted role.
         try
         {
             await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
@@ -78,7 +77,7 @@ public sealed class AdminRulesAuthTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

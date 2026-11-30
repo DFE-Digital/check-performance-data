@@ -7,7 +7,6 @@ using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
-using DfE.CheckPerformanceData.Web.Impersonation;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -58,7 +57,7 @@ public sealed class DevE2eSupportController(
             new Claim("organisation_urn", string.Empty),
             new Claim("organisation_laestab", string.Empty),
             new Claim("organisation_type_id", string.Empty),
-            new Claim(ClaimTypes.Role, ImpersonationAccessPolicy.AdminRole),
+            new Claim(ClaimTypes.Role, WikiConstants.AdminRole),
             new Claim(ClaimTypes.Role, WikiConstants.EditorRole)
         };
 

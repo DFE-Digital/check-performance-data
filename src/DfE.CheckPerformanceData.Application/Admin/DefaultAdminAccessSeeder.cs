@@ -1,16 +1,14 @@
 namespace DfE.CheckPerformanceData.Application.Admin;
 
-// Populates the initial role-section-access grid on an empty database:
-//   * Admin (cypmd_admin)  →  every well-known section
-//   * Editor (cypmd_content_access_user)  →  the CMS-authoring set: content-pages,
-//     content-blocks, home-banners, media, content-staging, deleted-pages, seed-sample-pages (see below)
-// Additional grants added through the settings UI are preserved; the seeder never overwrites
-// existing rows. A database made before the media library got "media" for both roles once, from
-// the GrantMediaSection migration, so a later removal from the editor role sticks.
+// Populates the role-section-access grid (#931):
+//   * Super Admin (cypmd_admin) gets every section, on every start.
+//   * Content Admin, Ops Admin and Support Admin get DefaultGrants, on an empty database only.
+// Grants that admins change on the Role settings page stay. The seeder never overwrites a row.
+// The ApplyAdminRoleMatrix migration gave a populated database the same defaults one time.
 public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repository)
 {
-    public const string AdminRole = "cypmd_admin";
-    public const string EditorRole = "cypmd_content_access_user";
+    public const string AdminRole = AdminRoles.SuperAdmin;
+    public const string EditorRole = AdminRoles.ContentAdmin;
 
     // Every section reachable from the admin left-nav. Kept in sync with AdminNavKeys — anything
     // added there that should be grantable also needs to appear here so the settings page has a
@@ -65,7 +63,46 @@ public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repos
         // Own-key grant for the search-data seed tile so FilterByAccess (which checks each
         // tile's own Key when it has a Url) shows the tile in the sidebar for admins.
         "seed-sample-search-data",
+        // #931: the windows list and the requests page, read only. Editing a window needs
+        // manage-window.
+        "view-window-requests",
+        // #931: Search for a school (the impersonation page). It was checked in code before.
+        "impersonation",
     };
+
+    private static readonly string[] ContentAdminSections =
+    [
+        "dashboard",
+        "content-pages",
+        "content-blocks",
+        "home-banners",
+        "media",
+        "deleted-pages",
+        "content-staging",
+        "search-analytics",
+    ];
+
+    /// <summary>
+    /// The default grants for each admin role except Super Admin, from the "Who can see what"
+    /// matrix in #931.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultGrants =
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [AdminRoles.ContentAdmin] = ContentAdminSections,
+            [AdminRoles.OpsAdmin] =
+            [
+                .. ContentAdminSections,
+                "messages-inbox",
+                "dead-letter-queue",
+                "view-window-requests",
+                "egress",
+                "egress-runs",
+                "audit-log",
+                "impersonation",
+            ],
+            [AdminRoles.SupportAdmin] = ["view-window-requests", "impersonation"],
+        };
 
     public async Task SeedIfEmptyAsync()
     {
@@ -77,19 +114,12 @@ public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repos
         // admin without waiting for someone to re-save the role settings page.
         var grants = AllSections.Select(s => new RoleSectionAccessGrant(AdminRole, s)).ToList();
 
-        // Editor defaults are user-editable; only apply them on a fresh DB so any subsequent
-        // grant changes made from the role settings page stick. The CMS-authoring set covers
-        // every surface an editor needs to build the site: pages, blocks, import/export bundles,
-        // deleted-page restore, and the sample-seed helper.
+        // The other roles' defaults can be changed on the Role settings page. So write them on an
+        // empty database only, and a later change stays.
         if (wasEmpty)
         {
-            grants.Add(new RoleSectionAccessGrant(EditorRole, "content-pages"));
-            grants.Add(new RoleSectionAccessGrant(EditorRole, "content-blocks"));
-            grants.Add(new RoleSectionAccessGrant(EditorRole, "home-banners"));
-            grants.Add(new RoleSectionAccessGrant(EditorRole, "media"));
-            grants.Add(new RoleSectionAccessGrant(EditorRole, "content-staging"));
-            grants.Add(new RoleSectionAccessGrant(EditorRole, "deleted-pages"));
-            grants.Add(new RoleSectionAccessGrant(EditorRole, "seed-sample-pages"));
+            foreach (var (role, sections) in DefaultGrants)
+                grants.AddRange(sections.Select(s => new RoleSectionAccessGrant(role, s)));
         }
 
         // Repository SeedAsync is idempotent — skips rows that already exist — so re-running

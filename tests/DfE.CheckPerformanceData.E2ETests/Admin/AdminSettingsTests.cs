@@ -38,13 +38,12 @@ public sealed class AdminSettingsTests(PlaywrightFixture fixture)
         }
     }
 
-    // --- Settings_AsUnprivileged_Returns_NotFound ---
+    // --- Settings_AsUnprivileged_IsRefused ---
 
     [Fact]
-    public async Task Settings_AsUnprivileged_Returns_NotFound()
+    public async Task Settings_AsUnprivileged_IsRefused()
     {
-        // Users with no section grants get 404 rather than 302 to AccessDenied — admin
-        // surface is obfuscated from URL discovery.
+        // Users with no section grants go to the no access page (#931).
         try
         {
             await AuthHelpers.ImpersonateAsUnprivilegedUserAsync(_fixture);
@@ -55,7 +54,7 @@ public sealed class AdminSettingsTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {
@@ -63,10 +62,10 @@ public sealed class AdminSettingsTests(PlaywrightFixture fixture)
         }
     }
 
-    // --- Settings_Save_AsUnprivileged_Returns_NotFound ---
+    // --- Settings_Save_AsUnprivileged_IsRefused ---
 
     [Fact]
-    public async Task Settings_Save_AsUnprivileged_Returns_NotFound()
+    public async Task Settings_Save_AsUnprivileged_IsRefused()
     {
         try
         {
@@ -78,7 +77,7 @@ public sealed class AdminSettingsTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

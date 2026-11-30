@@ -26,10 +26,10 @@ public sealed class ObservabilityBoardTests(PlaywrightFixture fixture)
         "Zendesk ticket",
     };
 
-    // --- A non-admin cannot reach the dashboard (obfuscated as 404) ---
+    // --- A non-admin cannot reach the dashboard (the no access page) ---
 
     [Fact]
-    public async Task Dashboard_AsNonAdmin_Returns_NotFound()
+    public async Task Dashboard_AsNonAdmin_IsRefused()
     {
         try
         {
@@ -41,7 +41,7 @@ public sealed class ObservabilityBoardTests(PlaywrightFixture fixture)
 
             var response = await _fixture.SeedClient.SendAsync(request);
 
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            AccessAssert.IsRefused(response);
         }
         finally
         {

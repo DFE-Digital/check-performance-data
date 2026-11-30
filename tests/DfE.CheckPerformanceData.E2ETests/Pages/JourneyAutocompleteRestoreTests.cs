@@ -105,6 +105,43 @@ public sealed class JourneyAutocompleteRestoreTests(PlaywrightFixture fixture) :
         }
     }
 
+    [RetryFact]
+    public async Task CountryTypedOverWithNoRowSelected_IsNotKept()
+    {
+        await SeedHelpers.CleanupDevRequestsAsync(_fixture.SeedClient);
+        await ImpersonateInBrowserAsync();
+        await NavigateToEalDetailsPageAsync();
+
+        var input = Page.Locator(CountryInput);
+        await Expect(input).ToBeVisibleAsync();
+        await input.FillAsync("Trinidad");
+        var suggestion = Page.Locator("li[role='option']").GetByText(Country);
+        await Expect(suggestion).ToBeVisibleAsync();
+        await suggestion.ClickAsync();
+        await Page.FillAsync("input[name='q_date_pupil_started_day']", "1");
+        await Page.FillAsync("input[name='q_date_pupil_started_month']", "9");
+        await Page.FillAsync("input[name='q_date_pupil_started_year']", "2023");
+        await Page.FillAsync("input[name='q_date_pupil_started_school_in_england_day']", "1");
+        await Page.FillAsync("input[name='q_date_pupil_started_school_in_england_month']", "9");
+        await Page.FillAsync("input[name='q_date_pupil_started_school_in_england_year']", "2022");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
+        await Page.WaitForURLAsync($"**/Journey/{SeededWindowId}/page/evidence");
+
+        await Page.Locator(".govuk-back-link").ClickAsync();
+        await Page.WaitForURLAsync($"**/Journey/{SeededWindowId}/page/{DetailsPageId}");
+        Assert.Equal(Country, await input.InputValueAsync());
+
+        await input.FillAsync("Zzzz");
+        await Page.WaitForTimeoutAsync(250);
+        await input.PressAsync("Escape");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
+
+        await Expect(Page.Locator(".govuk-error-summary")).ToBeVisibleAsync();
+        Assert.Contains($"/page/{DetailsPageId}", Page.Url);
+        Assert.Equal(string.Empty, await Page.Locator(CountryInput).InputValueAsync());
+        Assert.Equal(string.Empty, await Page.Locator(CountryLabelField).InputValueAsync());
+    }
+
     private async Task AssertCountryRestoredAsync(string when)
     {
         var input = Page.Locator(CountryInput);

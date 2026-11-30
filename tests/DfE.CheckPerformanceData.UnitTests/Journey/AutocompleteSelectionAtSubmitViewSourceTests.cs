@@ -32,6 +32,34 @@ public sealed class AutocompleteSelectionAtSubmitViewSourceTests
         Assert.Single(Regex.Matches(view, @"getElementById\('selectedPupilId'\)"));
     }
 
+    [Fact]
+    public void Autocomplete_starts_from_the_answer_that_the_page_restores()
+    {
+        Assert.Contains(
+            "var selectedOption = { label: initialLabel, code: @Json.Serialize(Model.ExistingAnswer?.CodeValue ?? \"\") };",
+            ViewSource("_Autocomplete.cshtml"));
+    }
+
+    [Fact]
+    public void Autocomplete_posts_the_answer_only_when_the_box_shows_the_selected_option()
+    {
+        var view = ViewSource("_Autocomplete.cshtml");
+
+        Assert.Contains("input.form.addEventListener('submit', function () {", view);
+        Assert.Contains("var boxShowsTheSelectedOption = input.value === selectedOption.label;", view);
+        Assert.Contains("document.getElementById(fieldName + '-label-value').value = boxShowsTheSelectedOption ? selectedOption.label : '';", view);
+        Assert.Contains("document.getElementById(fieldName + '-code-value').value = boxShowsTheSelectedOption ? selectedOption.code : '';", view);
+    }
+
+    [Fact]
+    public void Autocomplete_writes_its_hidden_fields_in_one_place()
+    {
+        var view = ViewSource("_Autocomplete.cshtml");
+
+        Assert.DoesNotContain("labelField", view);
+        Assert.DoesNotContain("codeField", view);
+    }
+
     private static string ViewSource(string viewName) =>
         File.ReadAllText(Path.Combine(
             RepoRoot, "src", "DfE.CheckPerformanceData.Web", "Views", "Journey", viewName));

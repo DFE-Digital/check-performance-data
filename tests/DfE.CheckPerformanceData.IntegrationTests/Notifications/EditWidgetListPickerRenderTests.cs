@@ -1,3 +1,6 @@
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.Media.Serving;
+using DfE.CheckPerformanceData.Application.Media.Widget;
 using System.Text.Json.Nodes;
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.Notifications;
@@ -119,6 +122,10 @@ public sealed class EditWidgetListPickerRenderTests
                         .AddApplicationPart(typeof(PageController).Assembly);
                     services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
                     services.AddSingleton(reader);
+                    // The edit form also offers the media library picker, which these tests do not exercise.
+                    services.AddSingleton(Substitute.For<IMediaVersionResolver>());
+                    services.AddSingleton(Substitute.For<IMediaUrlBuilder>());
+                    services.AddSingleton(Substitute.For<IAdminAccessPolicy>());
                 });
                 web.Configure(_ => { });
             })

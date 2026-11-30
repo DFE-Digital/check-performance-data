@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Security.Claims;
@@ -180,6 +181,8 @@ public sealed class ImageWidgetEditorRenderTests
                     services.AddGovUkFrontend();
                     services.AddSingleton(_resolver);
                     services.AddSingleton(_access);
+                    // The edit form also serves the Email sign-up widget, which these tests do not exercise.
+                    services.AddSingleton(Substitute.For<ISubscriptionReader>());
                     services.AddSingleton<IMediaUrlBuilder>(new MediaUrlBuilder(new MediaUrlSigner(new FixedKey())));
                 });
                 web.Configure(_ => { });

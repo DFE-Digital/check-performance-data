@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Media.Folders;
 using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
@@ -93,6 +94,10 @@ public static class AdminPageRenderer
                     services.AddHttpContextAccessor();
                     services.AddSingleton(Substitute.For<ICurrentUserService>());
                     services.AddSingleton(Substitute.For<IImpersonationSessionStore>());
+                    // The admin nav grafts the media library folders under its node.
+                    var mediaFolders = Substitute.For<IMediaFolderService>();
+                    mediaFolders.GetTreeAsync(Arg.Any<CancellationToken>()).Returns(MediaFolderTree.Empty);
+                    services.AddSingleton(mediaFolders);
                     services.AddSingleton(Substitute.For<ICheckYourPupilDataRepository>());
                     services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
                     services.AddScoped<ImpersonationSessionService>();

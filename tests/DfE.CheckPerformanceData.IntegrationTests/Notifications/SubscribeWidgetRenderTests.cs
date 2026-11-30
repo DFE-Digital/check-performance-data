@@ -1,3 +1,6 @@
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.Media.Serving;
+using DfE.CheckPerformanceData.Application.Media.Widget;
 using System.Security.Claims;
 using System.Text.Json.Nodes;
 using DfE.CheckPerformanceData.Application.Common;
@@ -275,6 +278,10 @@ public sealed class SubscribeWidgetRenderTests
                     // assertion, which is a confusing way to learn the harness is incomplete.
                     services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
                     services.AddSingleton(reader);
+                    // The page can hold an Image widget too; these tests render none.
+                    services.AddSingleton(Substitute.For<IMediaVersionResolver>());
+                    services.AddSingleton(Substitute.For<IMediaUrlBuilder>());
+                    services.AddSingleton(Substitute.For<IAdminAccessPolicy>());
                 });
                 web.Configure(_ => { });
             })

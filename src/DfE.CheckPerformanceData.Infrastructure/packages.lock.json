@@ -774,6 +774,7 @@
           "DfE.CheckPerformanceData.Domain": "[1.0.0, )",
           "DfeAnalytics.Core": "[0.7.0, )",
           "DfeAnalytics.EFCore": "[0.7.0, )",
+          "Microsoft.AspNetCore.DataProtection.Abstractions": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
           "Microsoft.Extensions.Configuration.Abstractions": "[10.0.15, )",

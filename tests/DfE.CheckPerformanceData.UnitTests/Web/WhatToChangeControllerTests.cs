@@ -216,15 +216,10 @@ public sealed class WhatToChangeControllerTests
         AssertStaleIdentityIntact(_session.GetRequestState(WindowId));
     }
 
-    // AB#297310: starting a fresh journey must not inherit a previous one's identity.
-    //
-    // Every flow that opens with a pupil search is protected by PupilSearchPost, which
-    // unconditionally regenerates the reference and the selected pupil and nulls the matched
-    // pupil and result. A flow WITHOUT one — the Add journey is the first — has nothing that
-    // refreshes any of it, so a reference and pupil left in session by an already-submitted
-    // request in the same browser session would be silently reused for a brand-new one (the
-    // upsert then overwrites the submitted row), and an abandoned Merge journey's matched pupil
-    // would surface on the Add summary as "Second record to merge".
+    // AB#297310: a journey that starts here must not use the identity of an earlier request. The
+    // reference number of a submitted request would go into the new request, and the upsert then
+    // overwrites the submitted row. The matched pupil of an abandoned Merge journey would show on
+    // the Add summary as "Second record to merge".
     [Fact]
     public async Task Confirm_ForAFlowWithNoPupilSearchPage_ClearsEveryPerRequestIdentityField()
     {
@@ -255,11 +250,8 @@ public sealed class WhatToChangeControllerTests
         Assert.Empty(journey.QuestionHistory);
     }
 
-    // The other side of the same rule: Remove/Include/Merge/IncorrectGrade all open with a pupil
-    // search that does this refresh itself, and re-entering one of those mid-journey must keep
-    // behaving exactly as it did before the Add journey existed.
     [Fact]
-    public async Task Confirm_ForAFlowWithAPupilSearchPage_LeavesTheSessionIdentityAlone()
+    public async Task Confirm_ForAFlowWithAPupilSearchPage_ClearsThePreviousRequest()
     {
         _service.GetCheckingWindowAsync(WindowId).Returns(Ks4JuneWindow());
         _flowService.GetConfigAsync(WhatToChange.Merge, CheckingWindowType.KS4June)
@@ -269,7 +261,14 @@ public sealed class WhatToChangeControllerTests
         await _sut.Confirm(WindowId,
             new WhatToChangeViewModel { WindowId = WindowId, SelectedWhatToChange = WhatToChange.Merge });
 
-        AssertStaleIdentityIntact(_session.GetRequestState(WindowId));
+        var journey = _session.GetRequestState(WindowId);
+        Assert.Equal(WhatToChange.Merge, journey.SelectedWhatToChange);
+        Assert.Null(journey.ReferenceNumber);
+        Assert.Null(journey.SelectedPupil);
+        Assert.Null(journey.SelectedPupilId);
+        Assert.Null(journey.MatchedPupil);
+        Assert.Empty(journey.QuestionAnswers);
+        Assert.Empty(journey.QuestionHistory);
     }
 
     // ── Include on KS4June ──

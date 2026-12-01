@@ -23,7 +23,7 @@ public interface IChangeTypeSelectionService
     /// <summary>
     /// Starts the journey for <paramref name="change"/> on <paramref name="journey"/>. When the
     /// window type offers the change type, it records the change type and the window, clears the
-    /// previous request's state when the flow has no pupil search page, and sends
+    /// previous request's state when the change type has a flow config, and sends
     /// <c>ChangeTypeSelectedEvent</c>. An analytics failure does not stop it. When the window type
     /// does not offer the change type, it changes nothing and sends no event.
     /// </summary>

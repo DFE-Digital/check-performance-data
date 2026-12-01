@@ -5,6 +5,7 @@
   "description": "One row of the supplier's (LDS) KS2 September pupil file, transcribed from the KS2 field specification. This is the pupil data checking exercise's file: it feeds the journeys. The December file replaces it in the same exercise, but does not feed the journeys (pupils-december_schema.json). Field references are the CSV headers. The download's headings are the spec's \"Column heading provided on file\" values. MATCHREF is in the file but not in the download. Four supplier columns are read under the names the journeys read (x-ingress.source): P_INCL <- PINCL_Flag, SEX <- Sex, SENF <- SEN, ETHNIC <- ETHNICITY.",
   "type": "object",
   "additionalProperties": false,
+  "required": ["URN"],
   "x-ingress": {
     "collection": "pupils",
     "pageTab": "pupils",
@@ -78,10 +79,7 @@
       }
     },
     "URN": {
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": "integer",
       "description": "6-digit school unique reference number",
       "minimum": 0,
       "maximum": 999999,

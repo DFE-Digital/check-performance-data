@@ -341,6 +341,7 @@
           "type": "Radio",
           "title": "What is {pupilName}'s first language?",
           "summaryTitle": "First language",
+          "hint": "Select one option",
           "validationFailure": "Select {pupilName}'s first language",
           "options": [
             {
@@ -380,8 +381,8 @@
         {
           "id": "country-originally-from",
           "type": "Autocomplete",
-          "title": "What country is {pupilName} originally from?",
-          "hint": "Start typing to see a list of countries",
+          "title": "Which country is {pupilName} originally from?",
+          "hint": "Type to search for a country",
           "summaryTitle": "Country of origin",
           "validationFailure": "Enter the country {pupilName} is originally from",
           "dataSource" : "countries"
@@ -469,7 +470,7 @@
           "id": "country-moved-to",
           "type": "Autocomplete",
           "title": "What country did {pupilName} move to?",
-          "hint": "Start typing to see a list of countries",
+          "hint": "Type to search for a country",
           "summaryTitle": "Country moved to",
           "validationFailure": "Enter the country {pupilName} moved to",
           "dataSource" : "countries"
@@ -499,6 +500,7 @@
           "type": "Radio",
           "title": "Which severe health issue has had a profound effect on {pupilName} and their ability to access education?",
           "summaryTitle": "Health issue",
+          "hint": "Select one option",
           "validationFailure": "Select the severe health issue that has had a profound effect on {pupilName}",
           "options": [
             {
@@ -520,6 +522,7 @@
           "type": "Radio",
           "title": "Has {pupilName} sat any exams as a year 11 pupil?",
           "summaryTitle": "Sat exams as year 11",
+          "hint": "Select one option",
           "validationFailure": "Select yes if {pupilName} has sat any exams as a year 11 pupil",
           "options": [
             {
@@ -543,6 +546,7 @@
           "type": "Radio",
           "title": "Is {pupilName} being moved to a year group higher or lower than year 11?",
           "summaryTitle": "Higher or lower year group",
+          "hint": "Select one option",
           "validationFailure": "Select whether {pupilName} is being moved to a higher or lower year group than year 11",
           "options": [
             {
@@ -570,6 +574,7 @@
           "type": "Radio",
           "title": "Which higher year group should {pupilName} be moved to?",
           "summaryTitle": "Year group moved to",
+          "hint": "Select one option",
           "validationFailure": "Select the year group {pupilName} should be moved to",
           "options": [
             {
@@ -603,6 +608,7 @@
           "type": "Radio",
           "title": "Which lower year group should {pupilName} be moved to?",
           "summaryTitle": "Year group moved to",
+          "hint": "Select one option",
           "validationFailure": "Select the year group {pupilName} should be moved to",
           "options": [
             {
@@ -678,6 +684,7 @@
           "type": "Radio",
           "title": "Has {pupilName} sat any exams as a year 11 pupil?",
           "summaryTitle": "Sat exams as year 11",
+          "hint": "Select one option",
           "validationFailure": "Select yes if {pupilName} has sat any exams as a year 11 pupil",
           "options": [
             {

@@ -332,6 +332,181 @@ public class ExerciseDisplayServiceTests
         Assert.Empty(view.Sections);
     }
 
+    [Fact]
+    public void Vertical_view_shows_sub_groups_under_their_group_in_declared_order()
+    {
+        // A group that declares sub-groups shows one sub-heading per sub-group, in the order
+        // the schema lists them.
+        var definition = SubGroupedDefinition("""
+            [
+              { "key": "cohort", "title": "Cohort", "subgroups": [
+                { "key": "pupils", "title": "Pupils" },
+                { "key": "boys", "title": "Boys" } ] },
+              { "key": "progress", "title": "Progress", "subgroups": [
+                { "key": "score", "title": "Score" } ] }
+            ]
+            """,
+            ("PUPILS", "cohort", "pupils"),
+            ("SCORE", "progress", "score"),
+            ("BOYS", "cohort", "boys"));
+        var rows = new List<Dictionary<string, string>>
+        {
+            new() { ["PUPILS"] = "30", ["SCORE"] = "1.10", ["BOYS"] = "14" }
+        };
+
+        var view = Service().BuildVertical(rows, definition);
+
+        Assert.Equal(["Cohort", "Progress"], view.Sections.Select(s => s.Title));
+        Assert.Equal(["Pupils", "Boys"], view.Sections[0].SubSections.Select(s => s.Title));
+        Assert.Equal(["PUPILS"], view.Sections[0].SubSections[0].Fields.Select(f => f.Label));
+        Assert.Equal(["BOYS"], view.Sections[0].SubSections[1].Fields.Select(f => f.Label));
+        Assert.Equal(["SCORE"], view.Sections[1].SubSections[0].Fields.Select(f => f.Label));
+    }
+
+    [Fact]
+    public void Vertical_view_collects_fields_by_sub_group_key_not_schema_position()
+    {
+        // A field shows under the sub-group it names, wherever it sits in the schema.
+        var definition = SubGroupedDefinition("""
+            [ { "key": "cohort", "title": "Cohort", "subgroups": [
+              { "key": "pupils", "title": "Pupils" },
+              { "key": "boys", "title": "Boys" } ] } ]
+            """,
+            ("BOYS", "cohort", "boys"),
+            ("PUPILS", "cohort", "pupils"),
+            ("GIRLS", "cohort", "boys"));
+        var rows = new List<Dictionary<string, string>>
+        {
+            new() { ["BOYS"] = "14", ["PUPILS"] = "30", ["GIRLS"] = "16" }
+        };
+
+        var view = Service().BuildVertical(rows, definition);
+
+        Assert.Equal([("Pupils", ["PUPILS"]), ("Boys", ["BOYS", "GIRLS"])],
+            view.Sections[0].SubSections.Select(s => (s.Title, s.Fields.Select(f => f.Label).ToList())));
+    }
+
+    [Fact]
+    public void Vertical_view_leaves_out_a_sub_group_with_no_field()
+    {
+        var definition = SubGroupedDefinition("""
+            [ { "key": "cohort", "title": "Cohort", "subgroups": [
+              { "key": "pupils", "title": "Pupils" },
+              { "key": "boys", "title": "Boys" } ] } ]
+            """,
+            ("PUPILS", "cohort", "pupils"));
+
+        var view = Service().BuildVertical([new() { ["PUPILS"] = "30" }], definition);
+
+        Assert.Equal(["Pupils"], view.Sections[0].SubSections.Select(s => s.Title));
+    }
+
+    [Fact]
+    public void Vertical_view_leaves_out_a_group_whose_sub_groups_have_no_field()
+    {
+        var definition = SubGroupedDefinition("""
+            [
+              { "key": "cohort", "title": "Cohort", "subgroups": [
+                { "key": "pupils", "title": "Pupils" } ] },
+              { "key": "progress", "title": "Progress", "subgroups": [
+                { "key": "score", "title": "Score" } ] }
+            ]
+            """,
+            ("SCORE", "progress", "score"));
+
+        var view = Service().BuildVertical([new() { ["SCORE"] = "1.10" }], definition);
+
+        Assert.Equal(["Progress"], view.Sections.Select(s => s.Title));
+    }
+
+    [Fact]
+    public void Vertical_view_keeps_a_one_level_group_flat()
+    {
+        var definition = GroupedDefinition(("LAESTAB", null), ("PUPILS", "cohort"), ("SCORE", "progress"));
+
+        var view = Service().BuildVertical(
+            [new() { ["LAESTAB"] = "8412009", ["PUPILS"] = "30", ["SCORE"] = "1.10" }], definition);
+
+        Assert.Empty(view.Sections[1].SubSections);
+        Assert.Equal(["PUPILS"], view.Sections[1].Fields.Select(f => f.Label));
+    }
+
+    [Fact]
+    public void Vertical_view_shows_ungrouped_lead_fields_above_the_first_sub_grouped_section()
+    {
+        // The school's identifiers show first, with no title, like KS4 Autumn.
+        var definition = SubGroupedDefinition("""
+            [ { "key": "cohort", "title": "Cohort", "subgroups": [
+              { "key": "pupils", "title": "Pupils" } ] } ]
+            """,
+            ("LAESTAB", null, null),
+            ("CAMPID", null, null),
+            ("PUPILS", "cohort", "pupils"));
+        var rows = new List<Dictionary<string, string>>
+        {
+            new() { ["LAESTAB"] = "8412009", ["CAMPID"] = "101", ["PUPILS"] = "30" }
+        };
+
+        var view = Service().BuildVertical(rows, definition);
+
+        Assert.Equal([null, "Cohort"], view.Sections.Select(s => s.Title));
+        Assert.Equal(["LAESTAB", "CAMPID"], view.Sections[0].Fields.Select(f => f.Label));
+        Assert.Empty(view.Sections[0].SubSections);
+        Assert.Equal(["Pupils"], view.Sections[1].SubSections.Select(s => s.Title));
+    }
+
+    [Fact]
+    public void Vertical_view_is_ungrouped_when_a_field_names_a_sub_group_the_group_does_not_declare()
+    {
+        // Fail closed: a typo in a sub-group key must not hide the field.
+        var definition = SubGroupedDefinition("""
+            [ { "key": "cohort", "title": "Cohort", "subgroups": [
+              { "key": "pupils", "title": "Pupils" } ] } ]
+            """,
+            ("PUPILS", "cohort", "pupils"),
+            ("SCORE", "cohort", "progress"));
+
+        var view = Service().BuildVertical([new() { ["PUPILS"] = "30", ["SCORE"] = "1.10" }], definition);
+
+        Assert.Empty(definition.Groups);
+        Assert.Empty(view.Sections);
+        Assert.Equal(["PUPILS", "SCORE"], view.Fields.Select(f => f.Label));
+    }
+
+    [Fact]
+    public void Vertical_view_is_ungrouped_when_a_field_names_a_sub_group_without_a_group()
+    {
+        var definition = SubGroupedDefinition("""
+            [ { "key": "cohort", "title": "Cohort", "subgroups": [
+              { "key": "pupils", "title": "Pupils" } ] } ]
+            """,
+            ("PUPILS", "cohort", "pupils"),
+            ("SCORE", null, "pupils"));
+
+        var view = Service().BuildVertical([new() { ["PUPILS"] = "30", ["SCORE"] = "1.10" }], definition);
+
+        Assert.Empty(definition.Groups);
+        Assert.Empty(view.Sections);
+        Assert.Equal(["PUPILS", "SCORE"], view.Fields.Select(f => f.Label));
+    }
+
+    [Fact]
+    public void Vertical_view_is_ungrouped_when_a_field_under_a_sub_grouped_group_names_no_sub_group()
+    {
+        var definition = SubGroupedDefinition("""
+            [ { "key": "cohort", "title": "Cohort", "subgroups": [
+              { "key": "pupils", "title": "Pupils" } ] } ]
+            """,
+            ("PUPILS", "cohort", "pupils"),
+            ("SCORE", "cohort", null));
+
+        var view = Service().BuildVertical([new() { ["PUPILS"] = "30", ["SCORE"] = "1.10" }], definition);
+
+        Assert.Empty(definition.Groups);
+        Assert.Empty(view.Sections);
+        Assert.Equal(["PUPILS", "SCORE"], view.Fields.Select(f => f.Label));
+    }
+
     // Each field's label is its name. The fields are in display order.
     private static ExerciseDataset GroupedDefinition(params (string Field, string? Group)[] fields)
     {
@@ -345,6 +520,29 @@ public class ExerciseDisplayServiceTests
               "x-display": { "section": "Summary", "groups": [
                 { "key": "cohort", "title": "Cohort" },
                 { "key": "progress", "title": "Progress" } ] },
+              "properties": { {{properties}} }
+            }
+            """;
+        using var json = JsonDocument.Parse(schema);
+        return Service().ParseDefinition("summary", null, json.RootElement);
+    }
+
+    // As GroupedDefinition, but each field may also name a sub-group, and the groups list is
+    // given whole, so a test declares its sub-groups.
+    private static ExerciseDataset SubGroupedDefinition(string groups,
+        params (string Field, string? Group, string? SubGroup)[] fields)
+    {
+        var properties = string.Join(",", fields.Select((f, i) =>
+        {
+            var display = $"\"label\": \"{f.Field}\", \"order\": {i}";
+            if (f.Group is not null) display += $", \"group\": \"{f.Group}\"";
+            if (f.SubGroup is not null) display += $", \"subgroup\": \"{f.SubGroup}\"";
+            return $"\"{f.Field}\": {{ \"x-display\": {{ {display} }} }}";
+        }));
+        var schema = $$"""
+            {
+              "x-ingress": { "collection": "summary" },
+              "x-display": { "section": "Summary", "groups": {{groups}} },
               "properties": { {{properties}} }
             }
             """;

@@ -206,9 +206,17 @@ Session readiness for the journey requires only `SelectedWhatToChange` and `Chec
   their own (KS2 shows LAESTAB and URN this way). A group with no field in that file is left out.
   The schema shows ungrouped, in one list, when a field names a group the schema does not declare,
   or a field with no group comes after a grouped field. Then a typo cannot hide a field.
-  `ShippedSchemaGroupTests` checks the shipped schemas. Only the KS2 summary schemas and the KS4
-  Autumn summary schema declare groups. Their groups are the "Summary Report Heading" values of
-  the summary data specification for that key stage.
+- **A group can show its fields in sub-groups, one level deeper.** A group entry may declare
+  `subgroups` (`[{key, title}]`, in show order); a key is scoped to its group, so two groups may
+  reuse a key. A property under such a group names its sub-group with `x-display.subgroup`. The
+  group shows one `h4` per sub-group (below the group's `h3`), and each sub-group shows its own
+  list. A sub-group with no field in that file is left out. The schema shows ungrouped, in one
+  list, when a field names a sub-group its group does not declare, a field under a sub-grouped
+  group names no sub-group, or a field names a sub-group without a group. Then a typo cannot hide
+  a field or leave an empty sub-heading.
+  `ShippedSchemaGroupTests` checks the shipped schemas. The KS2 summary schemas and the KS4
+  Autumn summary schema declare one-level groups. The four 16-19 summary schemas declare groups
+  with sub-groups, in the heading and sub-heading order of the 1618 Summary Data specification.
 - `ExerciseDisplayService.DatasetFor` resolves which dataset a row belongs to by `DATASET`, then
   then `INCLUDED`, then best field match — and **refuses to guess on a tie**. Picking
   the first would show a school another dataset's records; a test pins the refusal. It names no

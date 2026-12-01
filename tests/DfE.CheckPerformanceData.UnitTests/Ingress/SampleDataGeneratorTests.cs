@@ -91,7 +91,6 @@ public sealed class SampleDataGeneratorTests
         });
     }
 
-    // #989: a schema can require a property. A generated row with no value there fails the run.
     [Theory]
     [MemberData(nameof(SchemasThatNameAGenerator))]
     public void A_generator_gives_a_value_to_each_property_that_its_schema_requires(string file)

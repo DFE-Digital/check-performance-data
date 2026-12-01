@@ -36,7 +36,7 @@ public enum SampleRowKind
 /// <para>
 /// A value that breaks the property's pattern, enum or range becomes blank, and text is cut to
 /// its maximum length. Most properties of a supplier schema can be null, so a blank value is valid
-/// there. A schema can require a property (<c>URN</c> in a KS2 or KS4 pupil file): the generator
+/// there. A schema can require a property (<c>URN</c> in a KS4 pupil file): the generator
 /// must give it a value.
 /// </para>
 /// </remarks>

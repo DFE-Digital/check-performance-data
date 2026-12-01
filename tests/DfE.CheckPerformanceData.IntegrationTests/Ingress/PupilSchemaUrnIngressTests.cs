@@ -18,9 +18,7 @@ using Newtonsoft.Json.Schema;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
 
-// #989: a pupil file with an empty URN must fail validation, because PupilRecord cannot read it.
-// The tests read every shipped schema that PupilRecord reads. The rows of each file come from the
-// sample generator that the schema names, so the tests pin no window's content.
+// The rows of each file come from the sample generator that the schema names.
 [Collection(nameof(AzuriteCollection))]
 public sealed class PupilSchemaUrnIngressTests(AzuriteFixture fixture)
 {

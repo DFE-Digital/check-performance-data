@@ -7,9 +7,7 @@ using Newtonsoft.Json.Linq;
 
 namespace DfE.CheckPerformanceData.UnitTests.Ingress;
 
-// #989: PupilRecord reads URN as a number that cannot be null. A schema that lets URN be null
-// publishes a file that no school can open. These tests read every shipped schema, so a new pupil
-// schema is checked with no change here. They pin no window's content.
+// Reads every shipped schema, so a new pupil schema is checked with no change here.
 public sealed class PupilRecordSchemaTests
 {
     private static readonly string IngressFolder = Path.Combine(AppContext.BaseDirectory, "Data", "Ingress");

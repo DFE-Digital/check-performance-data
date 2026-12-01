@@ -1,9 +1,35 @@
 # Mockoon
 
-Download in install mockoon from mockoon.com.
+Mockoon provides a local mock of DfE Sign-In.
 
-[https://mockoon.com/download](https://mockoon.com/download)
+## Host application
 
-Click on File> Open Local Environment and browse the dsi.json file.
+Use `dsi.json` when you run the web application on the host.
 
-Click on the Start Server button and this will start the server.
+1. Download and install Mockoon from [mockoon.com](https://mockoon.com/download).
+2. Select **File > Open Local Environment**.
+3. Open `dsi.json` from this folder.
+4. Select **Start Server**.
+
+The server listens on port `8000`.
+
+## Docker application
+
+Use `dsi-docker.json` when you run the web application in Docker.
+
+1. Open `dsi-docker.json` from this folder in Mockoon.
+2. Select **Start Server**.
+3. Set `DFESIGNIN_METADATAADDRESS` in your local `.env` file:
+
+   ```text
+   DFESIGNIN_METADATAADDRESS=http://host.docker.internal:8000/.well-known/openid-configuration
+   ```
+
+4. Start the Docker application:
+
+   ```sh
+   docker compose up --build -d
+   ```
+
+Docker Desktop must use Windows or macOS for `host.docker.internal` to work.
+Do not expose or commit real pupil data in Mockoon responses.

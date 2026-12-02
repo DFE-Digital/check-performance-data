@@ -123,6 +123,13 @@ The original row is marked as resent and can't be resent again; the new attempt 
 own with its own outcome, so if that one doesn't go either, resend the newer row. A Sent email has
 nothing to resend.
 
+**Delivery** says whether a sent email reached the inbox, as far as Notify has told us. The worker
+asks Notify about the emails every 15 minutes, up to 50 by message id on each run. Until then the
+column reads Waiting. The values are Delivered, Failed: address does not exist, Failed: inbox not
+accepting, Failed: technical problem, and Unknown. Unknown means Notify had no answer within its
+7-day retention. An email that was not sent reads Not sent. The column is for information only: it
+does not stop emails to an address, and it does not send an email again.
+
 **Delete** removes a single row after a confirmation page. It doesn't affect anything else: the
 email's send history and statistics are kept separately.
 

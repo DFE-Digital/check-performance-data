@@ -119,6 +119,24 @@ public static class EmailLogDisplay
     public static string SentByLabel(string? sentBy) =>
         string.IsNullOrWhiteSpace(sentBy) ? "Service (automatic)" : RecipientMask.MaskIdentity(sentBy)!;
 
+    /// <summary>Whether the email reached the inbox, as far as GOV.UK Notify has told us. An email
+    /// that did not go out has no delivery to report; one that did reads "Waiting" until the worker
+    /// has looked it up.</summary>
+    public static string DeliveryLabel(EmailLogOutcome outcome, string? deliveryStatus)
+    {
+        if (outcome != EmailLogOutcome.Sent) return "Not sent";
+        if (string.IsNullOrEmpty(deliveryStatus)) return "Waiting";
+
+        return deliveryStatus switch
+        {
+            NotifyDeliveryStatus.Delivered => "Delivered",
+            NotifyDeliveryStatus.PermanentFailure => "Failed: address does not exist",
+            NotifyDeliveryStatus.TemporaryFailure => "Failed: inbox not accepting",
+            NotifyDeliveryStatus.TechnicalFailure => "Failed: technical problem",
+            _ => "Unknown"
+        };
+    }
+
     public static string StatusLabel(EmailLogOutcome outcome) => outcome switch
     {
         EmailLogOutcome.Sent => "Sent",

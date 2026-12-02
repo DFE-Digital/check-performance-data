@@ -20,6 +20,7 @@ public sealed class DeliveryStatusRoutingTests(PostgresFixture fixture) : IAsync
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly List<Guid> _subscriberIds = [];
     private readonly List<Guid> _sendIds = [];
+    private readonly List<Guid> _logIds = [];
 
     public async Task InitializeAsync()
     {
@@ -38,6 +39,7 @@ public sealed class DeliveryStatusRoutingTests(PostgresFixture fixture) : IAsync
         await using var ctx = fixture.CreateContext();
         await ctx.NotificationSendRecipients.Where(r => _sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.EmailLogEntries.Where(e => _logIds.Contains(e.Id)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
     }
@@ -162,5 +164,72 @@ public sealed class DeliveryStatusRoutingTests(PostgresFixture fixture) : IAsync
         var page = await fake.GetEmailStatusesByReferenceAsync(sendId.ToString(), null);
 
         Assert.Empty(page.Messages);
+    }
+
+    // ── By message id ───────────────────────────────────────────────────────
+
+    private async Task<string> SeedLogAsync(PortalDbContext ctx, string recipient)
+    {
+        var messageId = Guid.NewGuid().ToString();
+        var entryId = Guid.NewGuid();
+        ctx.EmailLogEntries.Add(new EmailLogEntry
+        {
+            Id = entryId, CreatedAtUtc = DateTime.UtcNow, Source = "Module", TemplateKey = "Generic",
+            Recipient = recipient, Subject = "Subject", Outcome = "Sent", NotifyMessageId = messageId
+        });
+        await ctx.SaveChangesAsync();
+        _logIds.Add(entryId);
+        return messageId;
+    }
+
+    [Theory]
+    [InlineData("perm-fail@simulator.notify", "permanent-failure")]
+    [InlineData("temp-fail@simulator.notify", "temporary-failure")]
+    [InlineData("technical-fail@simulator.notify", "technical-failure")]
+    [InlineData("someone@school.test", "delivered")]
+    public async Task Simulator_ById_ReadsTheEmailLogRecipient(string recipient, string expected)
+    {
+        await using var ctx = fixture.CreateContext();
+        var messageId = await SeedLogAsync(ctx, recipient);
+
+        var status = await new FakeNotifyDeliveryStatusClient(ctx).GetEmailStatusByIdAsync(messageId);
+
+        Assert.NotNull(status);
+        Assert.Equal(expected, status.Status);
+        Assert.Equal(messageId, status.Id);
+    }
+
+    [Fact]
+    public async Task Simulator_ById_UnknownId_IsNull()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await new FakeNotifyDeliveryStatusClient(ctx).GetEmailStatusByIdAsync("no-such-id"));
+    }
+
+    [Fact]
+    public async Task ById_WhenSendingIsMocked_IsResolvedByTheSimulator()
+    {
+        await using var ctx = fixture.CreateContext();
+        var messageId = await SeedLogAsync(ctx, "perm-fail@simulator.notify");
+        var (sut, real) = Sut(ctx, keyAvailable: false);
+
+        var status = await sut.GetEmailStatusByIdAsync(messageId);
+
+        Assert.Equal("permanent-failure", status!.Status);
+        await real.DidNotReceive().GetEmailStatusByIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ById_WhenAKeyIsAvailable_GoesToTheRealClient()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sut, real) = Sut(ctx, keyAvailable: true);
+        real.GetEmailStatusByIdAsync("real-id", Arg.Any<CancellationToken>())
+            .Returns(new NotifyMessageStatus("real-id", "delivered", null));
+
+        var status = await sut.GetEmailStatusByIdAsync("real-id");
+
+        Assert.Equal("delivered", status!.Status);
     }
 }

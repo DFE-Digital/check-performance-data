@@ -150,6 +150,16 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
     // real client. A reference with no entry returns an empty page (nothing outstanding resolves).
     private sealed class RecordingStatusClient : INotifyDeliveryStatusClient
     {
+        public readonly Dictionary<string, NotifyMessageStatus?> ById = new();
+        public readonly ConcurrentQueue<string> ByIdCalls = new();
+
+        public Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
+            string notifyId, CancellationToken cancellationToken = default)
+        {
+            ByIdCalls.Enqueue(notifyId);
+            return Task.FromResult(ById.GetValueOrDefault(notifyId));
+        }
+
         public readonly Dictionary<string, List<NotifyMessageStatus>> Statuses = new();
         public readonly ConcurrentQueue<(string Reference, string? OlderThanId)> Calls = new();
         public TimeSpan Delay { get; set; } = TimeSpan.Zero;
@@ -287,6 +297,10 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
     // regardless of what it is asked for — an API that never signals it has run out.
     private sealed class RunawayStatusClient : INotifyDeliveryStatusClient
     {
+        public Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
+            string notifyId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<NotifyMessageStatus?>(null);
+
         public int Calls { get; private set; }
 
         public Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(
@@ -324,6 +338,10 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
 
     private sealed class StuckCursorStatusClient : INotifyDeliveryStatusClient
     {
+        public Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
+            string notifyId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<NotifyMessageStatus?>(null);
+
         private readonly NotifyMessageStatus _fixedMessage =
             new(Guid.NewGuid().ToString(), NotifyDeliveryStatus.Delivered, DateTime.UtcNow);
 

@@ -48,6 +48,11 @@ public sealed class EmailLogEntry
     /// page-change send. Null for an email the service sent on its own.</summary>
     public string? SentBy { get; set; }
 
+    /// <summary>What GOV.UK Notify reported once the message resolved: a terminal Notify status,
+    /// or "unknown-after-retention". Null while the outcome is not known yet.</summary>
+    public string? DeliveryStatus { get; set; }
+    public DateTime? DeliveryStatusAtUtc { get; set; }
+
     /// <summary>Set on the row a resend wrote: the entry it was a resend of. Cleared if that entry
     /// is deleted.</summary>
     public Guid? ResendOfId { get; set; }

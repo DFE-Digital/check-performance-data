@@ -1682,6 +1682,15 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
 
+                    b.Property<string>("DeliveryStatus")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("delivery_status");
+
+                    b.Property<DateTime?>("DeliveryStatusAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivery_status_at_utc");
+
                     b.Property<string>("NotifyMessageId")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")

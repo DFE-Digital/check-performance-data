@@ -550,6 +550,10 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
 
     private sealed class RecordingClient : INotifyDeliveryStatusClient
     {
+        public Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
+            string notifyId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<NotifyMessageStatus?>(null);
+
         public readonly Dictionary<string, List<NotifyMessageStatus>> Statuses = new();
 
         public Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(

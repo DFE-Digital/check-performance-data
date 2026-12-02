@@ -66,6 +66,7 @@ else
                 <th scope="col" class="govuk-table__header">Sent by</th>
                 <th scope="col" class="govuk-table__header">Type</th>
                 <th scope="col" class="govuk-table__header">Status</th>
+                <th scope="col" class="govuk-table__header">Delivery</th>
                 <th scope="col" class="govuk-table__header">Actions</th>
             </tr>
         </thead>
@@ -115,6 +116,7 @@ else
                             <div class="govuk-hint govuk-!-font-size-16 govuk-!-margin-bottom-0 govuk-!-margin-top-1">Resent @entry.ResentAtUtc.ToLondonString(LondonTime.Friendly)</div>
                         }
                     </td>
+                    <td class="govuk-table__cell">@EmailLogDisplay.DeliveryLabel(entry.Outcome, entry.DeliveryStatus)</td>
                     <td class="govuk-table__cell">
                         <ul class="govuk-list govuk-!-font-size-16 govuk-!-margin-bottom-0">
                             <li>

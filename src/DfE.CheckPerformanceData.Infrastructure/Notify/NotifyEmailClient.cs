@@ -176,4 +176,31 @@ public sealed class NotifyEmailClient : INotifyEmailClient, INotifyDeliveryStatu
                 pair => pair.Key,
                 pair => (IReadOnlyDictionary<string, string>)pair.Value)
         };
+
+    public async Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
+        string notifyId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var n = await _inner.GetNotificationByIdAsync(notifyId);
+            return n is null ? null : new NotifyMessageStatus(n.id, n.status, ParseCompletedAt(n.completedAt));
+        }
+        catch (Exception ex) when (IsNotFound(ex))
+        {
+            // Notify keeps a message for seven days. Past that it answers 404, which is "no
+            // record", not a fault.
+            return null;
+        }
+    }
+
+    // The SDK does not expose the status code, so the message text is the only signal. Authenticated
+    // calls can wrap the failure in an AggregateException (see NotifyAuthExceptionUnwrapper).
+    private static bool IsNotFound(Exception ex) => ex switch
+    {
+        global::Notify.Exceptions.NotifyClientException c =>
+            c.Message.Contains("404", StringComparison.Ordinal) ||
+            c.Message.Contains("NoResultFound", StringComparison.OrdinalIgnoreCase),
+        AggregateException a => a.Flatten().InnerExceptions.Any(IsNotFound),
+        _ => false
+    };
 }

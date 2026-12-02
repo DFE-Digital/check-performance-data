@@ -283,6 +283,41 @@ public class NotifyEmailClientTests
         Assert.Null(unparseable.CompletedAtUtc);
     }
 
+    // ── GetEmailStatusByIdAsync ─────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetStatusById_MapsTheNotification()
+    {
+        _sdk.GetNotificationByIdAsync("msg-1")
+            .Returns(Notify("msg-1", "permanent-failure", "2026-09-20T10:15:30.000Z"));
+
+        var status = await Sut().GetEmailStatusByIdAsync("msg-1");
+
+        Assert.NotNull(status);
+        Assert.Equal("msg-1", status.Id);
+        Assert.Equal("permanent-failure", status.Status);
+        Assert.Equal(new DateTime(2026, 9, 20, 10, 15, 30, DateTimeKind.Utc), status.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task GetStatusById_WhenNotifyHasNoRecord_ReturnsNull()
+    {
+        _sdk.GetNotificationByIdAsync("gone").Returns<Notification>(_ => throw
+            new global::Notify.Exceptions.NotifyClientException("Status code 404. NoResultFound: No result found"));
+
+        Assert.Null(await Sut().GetEmailStatusByIdAsync("gone"));
+    }
+
+    [Fact]
+    public async Task GetStatusById_AnyOtherFailure_Propagates()
+    {
+        _sdk.GetNotificationByIdAsync("msg-1").Returns<Notification>(_ => throw
+            new global::Notify.Exceptions.NotifyClientException("Status code 500. Exception: boom"));
+
+        await Assert.ThrowsAsync<global::Notify.Exceptions.NotifyClientException>(
+            () => Sut().GetEmailStatusByIdAsync("msg-1"));
+    }
+
     [Theory]
     [InlineData(250, "next-link", true)]
     [InlineData(250, null, false)]

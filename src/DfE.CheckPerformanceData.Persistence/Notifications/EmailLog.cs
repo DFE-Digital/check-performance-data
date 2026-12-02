@@ -180,6 +180,7 @@ public sealed class EmailLog : IEmailLog
         ResentAtUtc = e.ResentAtUtc is { } resent ? DateTime.SpecifyKind(resent, DateTimeKind.Utc) : null,
         ResentBy = e.ResentBy,
         SentBy = e.SentBy,
+        DeliveryStatus = e.DeliveryStatus,
         ResendOfId = e.ResendOfId
     };
 

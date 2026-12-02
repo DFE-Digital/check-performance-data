@@ -30,6 +30,11 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // A message that never resolves within Notify's own retention window is written
 // "unknown-after-retention" rather than left blank — an honest terminal value, and one that stops
 // this reconciler asking Notify about it again.
+//
+// The same pass also records Notify's answer on the email log. Page-change emails take it from the
+// per-send loop above; every other sent email is looked up by message id, a bounded number per run.
+// That part is display only: it never suppresses an address and never re-queues a message, and its
+// writes are conditional on delivery_status IS NULL, so overlapping passes are safe.
 public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 {
     private static readonly TimeSpan RetentionWindow = TimeSpan.FromDays(7);
@@ -99,7 +104,17 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             }
         }
 
-        var summary = new ReconcileSummary(sendsExamined, apiCalls, recorded, suppressed, requeued, expired);
+        var (logChecked, logRecorded) = await ReconcileEmailLogByIdAsync(nowUtc, cancellationToken);
+
+        var summary = new ReconcileSummary(
+            sendsExamined, apiCalls, recorded, suppressed, requeued, expired, logChecked, logRecorded);
+
+        if (logChecked > 0)
+        {
+            _logger.LogInformation(
+                "Email log delivery status: {Checked} email(s) looked up by id, {Recorded} status(es) recorded.",
+                logChecked, logRecorded);
+        }
 
         if (sendsExamined > 0)
         {
@@ -153,6 +168,107 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             .ToListAsync(cancellationToken);
     }
 
+    // ── Email log ───────────────────────────────────────────────────────────
+
+    // Looked up one by one per run, oldest first. Small on purpose: this is display only.
+    private const int MaxEmailLogLookupsPerPass = 50;
+
+    // A client reference that is a send id. Those rows are written from the send's own page loop.
+    private const string SendIdPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+
+    // Copies terminal statuses onto the email log rows that carry the same Notify message id. One
+    // statement for the whole page. Conditional on delivery_status IS NULL, so a repeat or an
+    // overlapping pass writes each row once.
+    private async Task MirrorToEmailLogAsync(
+        IReadOnlyList<NotifyMessageStatus> messages, DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        if (messages.Count == 0) return;
+
+        var ids = messages.Select(m => m.Id).ToArray();
+        var statuses = messages.Select(m => m.Status).ToArray();
+        var times = messages
+            .Select(m => DateTime.SpecifyKind(m.CompletedAtUtc ?? nowUtc, DateTimeKind.Utc))
+            .ToArray();
+
+        await _dbContext.Database.ExecuteSqlAsync($"""
+            UPDATE email_log_entries e
+            SET delivery_status = v.status, delivery_status_at_utc = v.at_utc
+            FROM unnest({ids}::text[], {statuses}::text[], {times}::timestamptz[]) AS v(id, status, at_utc)
+            WHERE e.notify_message_id = v.id AND e.delivery_status IS NULL
+            """, cancellationToken);
+    }
+
+    // The emails that do not belong to a send: confirmations, tests, previews, journey emails and
+    // resends. Asks Notify by message id for a bounded number of them per run. Display only — it
+    // never suppresses an address and never re-queues anything.
+    private async Task<(int Checked, int Recorded)> ReconcileEmailLogByIdAsync(
+        DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        var cutoff = nowUtc - RetentionWindow;
+
+        await _dbContext.Database.ExecuteSqlAsync($"""
+            UPDATE email_log_entries
+            SET delivery_status = {NotifyDeliveryStatus.UnknownAfterRetention}, delivery_status_at_utc = {nowUtc}
+            WHERE outcome = 'Sent' AND notify_message_id IS NOT NULL AND delivery_status IS NULL
+              AND created_at_utc < {cutoff}
+              AND (client_reference IS NULL OR client_reference !~* {SendIdPattern})
+            """, cancellationToken);
+
+        var due = await _dbContext.Database.SqlQuery<EmailLogLookupRow>($"""
+            SELECT id AS "Id", notify_message_id AS "NotifyMessageId"
+            FROM email_log_entries
+            WHERE outcome = 'Sent' AND notify_message_id IS NOT NULL AND delivery_status IS NULL
+              AND created_at_utc >= {cutoff}
+              AND (client_reference IS NULL OR client_reference !~* {SendIdPattern})
+            ORDER BY created_at_utc, id
+            LIMIT {MaxEmailLogLookupsPerPass}
+            """).ToListAsync(cancellationToken);
+
+        int looked = 0, recorded = 0, consecutiveFailures = 0;
+
+        foreach (var row in due)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            try
+            {
+                looked++;
+                var status = await _statusClient.GetEmailStatusByIdAsync(row.NotifyMessageId, cancellationToken);
+                consecutiveFailures = 0;
+
+                if (status is null || !NotifyDeliveryStatus.IsTerminalFromNotify(status.Status)) continue;
+
+                var at = status.CompletedAtUtc ?? nowUtc;
+                var written = await _dbContext.EmailLogEntries
+                    .Where(e => e.Id == row.Id && e.DeliveryStatus == null)
+                    .ExecuteUpdateAsync(set => set
+                        .SetProperty(e => e.DeliveryStatus, status.Status)
+                        .SetProperty(e => e.DeliveryStatusAtUtc, at), cancellationToken);
+                recorded += written;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // One failed look-up must not stop the others. Three in a row mean Notify is not
+                // answering, so the rest wait for the next run.
+                _logger.LogWarning(ex,
+                    "Could not look up the delivery status of email log entry {EntryId}.", row.Id);
+                if (++consecutiveFailures >= 3) break;
+            }
+        }
+
+        return (looked, recorded);
+    }
+
+    private sealed class EmailLogLookupRow
+    {
+        public Guid Id { get; set; }
+        public string NotifyMessageId { get; set; } = string.Empty;
+    }
+
     // ── Per-send reconciliation ─────────────────────────────────────────────
 
     private async Task<SendOutcome> ReconcileSendAsync(
@@ -203,6 +319,13 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
                 if (page.Messages.Count == 0) break;
 
+                // Every terminal message Notify returns for this send goes on the email log, not only
+                // the ones still outstanding on a recipient: an earlier attempt of a re-queued
+                // message has its own log row.
+                await MirrorToEmailLogAsync(
+                    page.Messages.Where(m => NotifyDeliveryStatus.IsTerminalFromNotify(m.Status)).ToList(),
+                    nowUtc, cancellationToken);
+
                 foreach (var message in page.Messages)
                 {
                     if (!stillLive.Contains(message.Id)) continue;
@@ -240,6 +363,14 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.DeliveryStatus, NotifyDeliveryStatus.UnknownAfterRetention)
                 .SetProperty(r => r.DeliveryStatusAtUtc, nowUtc), cancellationToken);
+
+        var sendReference = sendId.ToString();
+        await _dbContext.EmailLogEntries
+            .Where(e => e.ClientReference == sendReference && e.Outcome == "Sent" && e.NotifyMessageId != null
+                     && e.DeliveryStatus == null && e.CreatedAtUtc < nowUtc - RetentionWindow)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(e => e.DeliveryStatus, NotifyDeliveryStatus.UnknownAfterRetention)
+                .SetProperty(e => e.DeliveryStatusAtUtc, nowUtc), cancellationToken);
 
         var isHeld = await _dbContext.NotificationSendRecipients.AnyAsync(
             r => r.NotificationSendId == sendId && (r.Status == "Pending" || r.Status == "Sending"),

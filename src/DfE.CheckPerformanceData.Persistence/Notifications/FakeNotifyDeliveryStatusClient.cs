@@ -85,4 +85,19 @@ public sealed class FakeNotifyDeliveryStatusClient : INotifyDeliveryStatusClient
         TechnicalFailureAddress => NotifyDeliveryStatus.TechnicalFailure,
         _ => NotifyDeliveryStatus.Delivered
     };
+
+    // Reads our own email log: the address the message went to decides the outcome, the same way as
+    // for a send. An id the log does not hold is unknown here, as it would be to Notify.
+    public async Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
+        string notifyId, CancellationToken cancellationToken = default)
+    {
+        var row = await _dbContext.EmailLogEntries
+            .Where(e => e.NotifyMessageId == notifyId)
+            .Select(e => new { e.Recipient, e.CreatedAtUtc })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return row is null
+            ? null
+            : new NotifyMessageStatus(notifyId, StatusFor(row.Recipient), row.CreatedAtUtc.AddSeconds(1));
+    }
 }

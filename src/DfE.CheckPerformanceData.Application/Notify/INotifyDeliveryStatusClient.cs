@@ -26,4 +26,11 @@ public interface INotifyDeliveryStatusClient
     /// </summary>
     Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(
         string reference, string? olderThanId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The current status of one notification, by its Notify id. Null when Notify has no record of
+    /// it, which is the case once the message is past Notify's retention window.
+    /// </summary>
+    Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
+        string notifyId, CancellationToken cancellationToken = default);
 }

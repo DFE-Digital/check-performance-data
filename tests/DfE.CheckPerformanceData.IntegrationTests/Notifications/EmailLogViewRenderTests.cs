@@ -425,4 +425,33 @@ public sealed class EmailLogViewRenderTests
         Assert.DoesNotContain("jane.admin@education.gov.uk", admin);
         Assert.Contains("Service (automatic)", automatic);
     }
+
+    [Fact]
+    public async Task Index_ShowsADeliveryColumn_WithTheTextForEachState()
+    {
+        var html = await RenderAsync("Index", IndexOf(
+            Entry(EmailLogOutcome.Sent) with { DeliveryStatus = "delivered" },
+            Entry(EmailLogOutcome.Sent) with { DeliveryStatus = "permanent-failure" },
+            Entry(EmailLogOutcome.Sent),
+            Entry(EmailLogOutcome.NotSent)));
+
+        Assert.Contains(">Delivery</th>", html);
+        Assert.Contains("Delivered", html);
+        Assert.Contains("Failed: address does not exist", html);
+        Assert.Contains("Waiting", html);
+    }
+
+    [Fact]
+    public async Task Detail_ShowsTheDeliveryRow()
+    {
+        var delivered = await RenderAsync("Detail", new EmailLogDetailViewModel
+        {
+            Entry = Entry(EmailLogOutcome.Sent) with { DeliveryStatus = "temporary-failure" }
+        });
+        var waiting = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = Entry(EmailLogOutcome.Sent) });
+
+        Assert.Contains("Delivery", delivered);
+        Assert.Contains("Failed: inbox not accepting", delivered);
+        Assert.Contains("Waiting", waiting);
+    }
 }

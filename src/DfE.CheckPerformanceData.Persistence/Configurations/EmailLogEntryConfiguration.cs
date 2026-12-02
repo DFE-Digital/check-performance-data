@@ -20,6 +20,7 @@ internal sealed class EmailLogEntryConfiguration : IEntityTypeConfiguration<Emai
     internal const int NotifyMessageIdLength = 100;
     internal const int ResentByLength = 200;
     internal const int SentByLength = 200;
+    internal const int DeliveryStatusLength = 50;
 
     public void Configure(EntityTypeBuilder<EmailLogEntry> builder)
     {
@@ -55,6 +56,10 @@ internal sealed class EmailLogEntryConfiguration : IEntityTypeConfiguration<Emai
             .HasColumnName("resent_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.ResentBy).HasColumnName("resent_by").HasMaxLength(ResentByLength);
         builder.Property(x => x.SentBy).HasColumnName("sent_by").HasMaxLength(SentByLength);
+        builder.Property(x => x.DeliveryStatus)
+            .HasColumnName("delivery_status").HasMaxLength(DeliveryStatusLength);
+        builder.Property(x => x.DeliveryStatusAtUtc)
+            .HasColumnName("delivery_status_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.ResendOfId).HasColumnName("resend_of_id");
 
         // Deleting the original must neither delete nor block the resend; it just loses the link.

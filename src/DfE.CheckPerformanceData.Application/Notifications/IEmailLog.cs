@@ -70,6 +70,10 @@ public sealed record EmailLogEntryView
     /// the service sent on its own. Mask it with <see cref="RecipientMask.MaskIdentity"/> to show it.</summary>
     public string? SentBy { get; init; }
 
+    /// <summary>What Notify reported for the message: a status from <see cref="NotifyDeliveryStatus"/>.
+    /// Null until it is known.</summary>
+    public string? DeliveryStatus { get; init; }
+
     /// <summary>Set on the row a resend wrote: the entry that was resent. Null for a first send, and
     /// for a resend whose original has since been deleted.</summary>
     public Guid? ResendOfId { get; init; }

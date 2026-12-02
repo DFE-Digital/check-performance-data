@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
@@ -50,4 +51,19 @@ public sealed class EmailLogDisplayTests
         Assert.Equal("j•••@e•••.uk", EmailLogDisplay.SentByLabel("jane@education.gov.uk"));
         Assert.Equal("Jane Admin", EmailLogDisplay.SentByLabel("Jane Admin"));
     }
+
+    [Theory]
+    [InlineData(EmailLogOutcome.NotSent, null, "Not sent")]
+    [InlineData(EmailLogOutcome.NotSent, "delivered", "Not sent")]
+    [InlineData(EmailLogOutcome.Failed, null, "Not sent")]
+    [InlineData(EmailLogOutcome.Sent, null, "Waiting")]
+    [InlineData(EmailLogOutcome.Sent, "delivered", "Delivered")]
+    [InlineData(EmailLogOutcome.Sent, "permanent-failure", "Failed: address does not exist")]
+    [InlineData(EmailLogOutcome.Sent, "temporary-failure", "Failed: inbox not accepting")]
+    [InlineData(EmailLogOutcome.Sent, "technical-failure", "Failed: technical problem")]
+    [InlineData(EmailLogOutcome.Sent, "unknown-after-retention", "Unknown")]
+    [InlineData(EmailLogOutcome.Sent, "something-new", "Unknown")]
+    public void DeliveryLabel_ReadsTheOutcomeAndTheNotifyStatus(
+        EmailLogOutcome outcome, string? status, string expected) =>
+        Assert.Equal(expected, EmailLogDisplay.DeliveryLabel(outcome, status));
 }

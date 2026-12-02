@@ -354,4 +354,41 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
             await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
         }
     }
+
+    [Fact]
+    public async Task ATestEmailShowsADeliveryValueOnTheListAndTheEntry()
+    {
+        Guid? id = null;
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+
+            var templateId = await FindMailingListConfirmationTemplateIdAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
+            await Page.Locator("#send-to-me").ClickAsync();
+            await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='test-send-banner-title'], .govuk-error-summary").First).ToBeVisibleAsync();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
+            await Expect(Page.Locator("table.govuk-table thead th", new() { HasText = "Delivery" })).ToHaveCountAsync(1);
+            var newest = Page.Locator("table.govuk-table tbody tr").First;
+            id = await RowIdAsync(newest);
+
+            // A sent email reads Waiting until the worker has looked it up, then Delivered with the
+            // simulator; never an empty cell.
+            var deliveryCell = newest.Locator("td").Nth(6);
+            await Expect(deliveryCell).ToHaveTextAsync(new System.Text.RegularExpressions.Regex(
+                @"^\s*(Waiting|Delivered|Failed: .+|Unknown|Not sent)\s*$"));
+
+            await newest.Locator("td").Nth(2).Locator($"a[href^='{LogPath}/{id}']").ClickAsync();
+            var deliveryRow = Page.Locator(".govuk-summary-list__row", new() { HasText = "Delivery" });
+            await Expect(deliveryRow).ToHaveCountAsync(1);
+            await Expect(deliveryRow).ToContainTextAsync(new System.Text.RegularExpressions.Regex(
+                "Waiting|Delivered|Failed: |Unknown|Not sent"));
+        }
+        finally
+        {
+            await DeleteQuietlyAsync(id);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
 }

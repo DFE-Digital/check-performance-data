@@ -5,6 +5,7 @@
     // One record per school, pivoted: a label/value row per visible schema field. No dataset
     // selector, search or paging — there is one record, and each would only add tab stops.
     // When the schema groups its fields, each group shows under an h3 with its own summary list.
+    // A group that declares sub-groups shows one h4 per sub-group, each with its own list.
     // The fields with no group show first, with no heading.
     var summary = Model.Vertical!;
 }
@@ -35,6 +36,17 @@ else
         {
             <h3 class="govuk-heading-m">@group.Title</h3>
         }
-        <partial name="_VerticalSummaryList" model="group.Fields" />
+        @if (group.SubSections.Count > 0)
+        {
+            @foreach (var subSection in group.SubSections)
+            {
+                <h4 class="govuk-heading-s">@subSection.Title</h4>
+                <partial name="_VerticalSummaryList" model="subSection.Fields" />
+            }
+        }
+        else
+        {
+            <partial name="_VerticalSummaryList" model="group.Fields" />
+        }
     }
 }

@@ -90,7 +90,7 @@ else
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">@send.QueuedAtUtc.ToString("d MMM yyyy, HH:mm")</td>
                     <td class="govuk-table__cell">
-                        <a class="govuk-link" href="/admin/notifications/sends/@send.Id">@send.Subject</a>
+                        <a class="govuk-link" href="@(Model.PageFilterId is { } sendFilterId ? $"/admin/notifications/sends/{send.Id}?pageId={sendFilterId}" : $"/admin/notifications/sends/{send.Id}")">@send.Subject</a>
                         <div class="govuk-hint govuk-!-font-size-16">
                             @NotificationSendDisplay.KindLabel(send.Kind)@(send.TemplateName is not null ? $" · {send.TemplateName} version {send.TemplateVersion}" : "")
                         </div>

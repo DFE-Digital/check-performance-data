@@ -257,6 +257,27 @@ public sealed class NotificationSendsViewRenderTests
     }
 
     [Fact]
+    public async Task Index_PageFilter_KeepsThePageIdInTheLinkToEachSend()
+    {
+        var live = Guid.NewGuid();
+        var model = FilterModel(live, 1, 1, 1, new NotificationSendPageOption(live, "KS4 guidance", false));
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Matches($"href=\"/admin/notifications/sends/[0-9a-f-]{{36}}\\?pageId={live}\"", html);
+    }
+
+    [Fact]
+    public async Task Index_NoPageFilter_LinksToEachSendWithoutAPageId()
+    {
+        var model = FilterModel(null, 1, 1, 1);
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Matches("href=\"/admin/notifications/sends/[0-9a-f-]{36}\"", html);
+    }
+
+    [Fact]
     public async Task Index_PageFilter_WithNoSends_ShowsAFilterEmptyState_AndStillShowsTheFilter()
     {
         var live = Guid.NewGuid();

@@ -80,4 +80,29 @@ public sealed class SendHistoryPageFilterTests(PlaywrightFixture fixture) : Page
         await Expect(Page.Locator("h1")).ToHaveTextAsync("Send history");
         await Expect(Page.Locator("main.admin-main")).Not.ToContainTextAsync("for this page");
     }
+
+    [Fact]
+    public async Task ThePageFollowersDetail_ListsThePagesSends_AndLinksToTheFilteredHistory()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var send = await NotificationSendSeedHelper.SeedSentSendAsync(conn, "E2E page detail");
+        try
+        {
+            var pageId = await PageIdOfAsync(conn, send);
+            await SignInAsAdminAsync();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/pages/{pageId}");
+
+            await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Emails sent about this page" })).ToBeVisibleAsync();
+            var table = Page.Locator("#page-sends ~ div table.govuk-table");
+            await Expect(table).ToContainTextAsync(send.ToString("N"));
+            await Page.GetByRole(AriaRole.Link, new() { Name = "See all emails sent about this page" }).ClickAsync();
+            await Expect(Page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex($"/admin/notifications/sends[?]pageId={pageId}"));
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync("1 send for this page");
+        }
+        finally
+        {
+            await NotificationSendSeedHelper.CleanupAsync(conn, send);
+        }
+    }
 }

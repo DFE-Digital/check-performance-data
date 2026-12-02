@@ -1,6 +1,8 @@
 using System.Reflection;
+using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
@@ -25,12 +27,16 @@ public sealed class PageFollowerAdminControllerTests
     private readonly IPageFollowerAdminService _service = Substitute.For<IPageFollowerAdminService>();
     private readonly ISettingService _settings = Substitute.For<ISettingService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly INotificationSendHistory _history = Substitute.For<INotificationSendHistory>();
+    private readonly IAdminAccessPolicy _access = Substitute.For<IAdminAccessPolicy>();
     private readonly TempDataDictionary _tempData =
         new(new DefaultHttpContext(), Substitute.For<ITempDataProvider>());
 
-    private PageFollowerAdminController Build(int pageSize = 20)
+    private PageFollowerAdminController Build(int pageSize = 20, bool canSeeSends = true)
     {
         _currentUser.UserId.Returns("admin-sub");
+        _access.CanAccessAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), AdminNavKeys.NotificationSends).Returns(canSeeSends);
+        _history.ListAsync(1, 10, PageId, Arg.Any<CancellationToken>()).Returns(new NotificationSendPage([], 0));
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(pageSize);
         _service.ListPagesAsync(Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new AdminPagedResult<PageFollowerPageRow>([], 0));
@@ -40,7 +46,7 @@ public sealed class PageFollowerAdminControllerTests
             .Returns(new PageFollowerPageInfo(PageId, "Attainment 8", "/attainment-8", false, 2));
 
         var httpContext = new DefaultHttpContext();
-        return new PageFollowerAdminController(_service, _settings, _currentUser)
+        return new PageFollowerAdminController(_service, _settings, _currentUser, _history, _access)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
             TempData = _tempData,
@@ -165,6 +171,39 @@ public sealed class PageFollowerAdminControllerTests
         Assert.Equal($"/admin/notifications/pages/{PageId}", followers.BaseUrl);
         Assert.Equal("", followers.Fragment);
         Assert.Equal($"/admin/notifications/pages/{PageId}?q=ann&page=2", followers.ReturnUrl);
+    }
+
+    [Fact]
+    public async Task Detail_LoadsTheNewestTenSendsForThePage_WhenTheAdminCanSeeSends()
+    {
+        var controller = Build();
+        var send = new NotificationSendSummary
+        {
+            Id = Guid.NewGuid(), QueuedAtUtc = DateTime.UtcNow, Subject = "Changed", Kind = "PageChanged",
+            RecipientCount = 3, Counts = new NotificationSendCounts(0, 0, 3, 0, 0, 0, new DeliveryBreakdown(3, 0, 0))
+        };
+        _history.ListAsync(1, 10, PageId, Arg.Any<CancellationToken>())
+            .Returns(new NotificationSendPage([send], 14));
+
+        var result = await controller.Detail(PageId, null, 1, CancellationToken.None);
+
+        var model = Assert.IsType<PageFollowerDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.CanSeeSends);
+        Assert.Same(send, Assert.Single(model.RecentSends));
+        Assert.Equal(14, model.TotalSends);
+    }
+
+    [Fact]
+    public async Task Detail_DoesNotReadTheSends_WhenTheAdminLacksTheGrant()
+    {
+        var controller = Build(canSeeSends: false);
+
+        var result = await controller.Detail(PageId, null, 1, CancellationToken.None);
+
+        var model = Assert.IsType<PageFollowerDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.CanSeeSends);
+        Assert.Empty(model.RecentSends);
+        await _history.DidNotReceiveWithAnyArgs().ListAsync(default, default, default, default);
     }
 
     // -- Unsubscribe ---------------------------------------------------------

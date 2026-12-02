@@ -1,0 +1,31 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class NotificationSendDisplayTests
+{
+    [Fact]
+    public void DeliveryText_IsNotStarted_WhenNothingHasBeenTried()
+    {
+        var counts = new NotificationSendCounts(0, 0, 0, 0, 0, 0, new DeliveryBreakdown(0, 0, 0));
+
+        Assert.Equal("Not started", NotificationSendDisplay.DeliveryText(counts));
+    }
+
+    [Fact]
+    public void DeliveryText_ListsTheParts_AndAddsWaitingAndNotSentOnlyWhenPresent()
+    {
+        var counts = new NotificationSendCounts(2, 1, 5, 0, 4, 0, new DeliveryBreakdown(3, 1, 1));
+
+        Assert.Equal("3 delivered · 1 failed · 1 unknown · 3 waiting · 4 not sent",
+            NotificationSendDisplay.DeliveryText(counts));
+    }
+
+    [Theory]
+    [InlineData("PageChanged", "Page changed")]
+    [InlineData("Other", "Other")]
+    public void KindLabel_MapsKnownKinds(string kind, string expected) =>
+        Assert.Equal(expected, NotificationSendDisplay.KindLabel(kind));
+}

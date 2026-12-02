@@ -1,27 +1,11 @@
 @using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Application.Notifications.Statistics
+@using DfE.CheckPerformanceData.Web.Models.Notifications
 @model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationSendsIndexViewModel
 @{
     ViewData["Title"] = "Send history";
     var flash = TempData["SendHistoryResult"] as string;
     var flashKind = TempData["SendHistoryResultKind"] as string;
-
-    string DeliveryText(DfE.CheckPerformanceData.Application.Notifications.NotificationSendCounts counts)
-    {
-        if (counts.Delivery.Attempted == 0 && counts.Waiting + counts.InFlight == 0) return "Not started";
-        var parts = new List<string>
-        {
-            $"{counts.Delivery.Delivered:N0} delivered",
-            $"{counts.Delivery.Failed:N0} failed",
-            $"{counts.Delivery.Unknown:N0} unknown"
-        };
-        var waiting = counts.Waiting + counts.InFlight;
-        if (waiting > 0) parts.Add($"{waiting:N0} waiting");
-        if (counts.Skipped > 0) parts.Add($"{counts.Skipped:N0} not sent");
-        return string.Join(" · ", parts);
-    }
-
-    string KindLabel(string kind) => kind switch { "PageChanged" => "Page changed", _ => kind };
 }
 
 @section BackLink {
@@ -108,7 +92,7 @@ else
                     <td class="govuk-table__cell">
                         <a class="govuk-link" href="/admin/notifications/sends/@send.Id">@send.Subject</a>
                         <div class="govuk-hint govuk-!-font-size-16">
-                            @KindLabel(send.Kind)@(send.TemplateName is not null ? $" · {send.TemplateName} version {send.TemplateVersion}" : "")
+                            @NotificationSendDisplay.KindLabel(send.Kind)@(send.TemplateName is not null ? $" · {send.TemplateName} version {send.TemplateVersion}" : "")
                         </div>
                         @if (Model.CanOpenEmailLog)
                         {
@@ -137,7 +121,7 @@ else
                     </td>
                     <td class="govuk-table__cell">@(send.SentBy ?? "Unknown")</td>
                     <td class="govuk-table__cell govuk-table__cell--numeric">@send.RecipientCount.ToString("N0")</td>
-                    <td class="govuk-table__cell">@DeliveryText(send.Counts)</td>
+                    <td class="govuk-table__cell">@NotificationSendDisplay.DeliveryText(send.Counts)</td>
                     <td class="govuk-table__cell">
                         <strong class="govuk-tag @NotificationSendProgresses.TagModifier(send.Progress)">
                             @NotificationSendProgresses.Label(send.Progress)

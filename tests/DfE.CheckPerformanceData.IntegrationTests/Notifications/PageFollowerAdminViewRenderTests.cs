@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 
@@ -235,5 +236,58 @@ public sealed class PageFollowerAdminViewRenderTests
 
         Assert.Contains("List name:", html);
         Assert.DoesNotContain("/list-name", html);
+    }
+
+    private static readonly Guid SendId = Guid.Parse("44444444-4444-4444-4444-444444444444");
+
+    private static NotificationSendSummary Send() => new()
+    {
+        Id = SendId, QueuedAtUtc = new DateTime(2026, 11, 3, 14, 5, 0, DateTimeKind.Utc),
+        Subject = "Attainment 8 has changed", Kind = "PageChanged", SentBy = "an***@example.test",
+        PageNodeId = PageId, PageTitle = "Attainment 8", RecipientCount = 12,
+        Counts = new NotificationSendCounts(0, 0, 12, 0, 0, 0, new DeliveryBreakdown(10, 1, 1))
+    };
+
+    private static Task<string> RenderDetailAsync(
+        bool canSeeSends, IReadOnlyList<NotificationSendSummary>? sends = null, int total = 0) =>
+        RazorPartialRenderer.RenderAsync("/Views/PageFollowerAdmin/Detail.cshtml",
+            new PageFollowerDetailViewModel
+            {
+                Page = new PageFollowerPageInfo(PageId, "Attainment 8", "/attainment-8", false, 1),
+                Followers = Followers(), CanSeeSends = canSeeSends, RecentSends = sends ?? [], TotalSends = total
+            });
+
+    [Fact]
+    public async Task Detail_ListsTheRecentSends_WithTheSameCellsAsTheSendHistory()
+    {
+        var html = await RenderDetailAsync(true, [Send()], 1);
+
+        Assert.Contains("Emails sent about this page", html);
+        Assert.Contains($"<a class=\"govuk-link\" href=\"/admin/notifications/sends/{SendId}\">Attainment 8 has changed</a>", html);
+        Assert.Contains("3 Nov 2026, 14:05", html);
+        Assert.Contains("an***@example.test", html);
+        Assert.Contains("10 delivered &#xB7; 1 failed &#xB7; 1 unknown", html);
+        Assert.Contains("Page changed", html);
+        Assert.Contains("Times are UTC.", html);
+        Assert.Contains($"href=\"/admin/notifications/sends?pageId={PageId}\"", html);
+        Assert.Contains("See all emails sent about this page", html);
+    }
+
+    [Fact]
+    public async Task Detail_WithNoSends_ShowsTheEmptyMessage_AndNoTable()
+    {
+        var html = await RenderDetailAsync(true);
+
+        Assert.Contains("No emails have been sent about this page.", html);
+        Assert.DoesNotContain("Emails sent about this page</caption>", html);
+    }
+
+    [Fact]
+    public async Task Detail_WithoutTheSendsGrant_HidesTheWholeSection()
+    {
+        var html = await RenderDetailAsync(false, [Send()], 1);
+
+        Assert.DoesNotContain("Emails sent about this page", html);
+        Assert.DoesNotContain("/admin/notifications/sends", html);
     }
 }

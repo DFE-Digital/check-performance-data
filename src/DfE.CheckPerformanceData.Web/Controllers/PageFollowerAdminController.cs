@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -15,7 +16,9 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 public sealed class PageFollowerAdminController(
     IPageFollowerAdminService followers,
     ISettingService settings,
-    ICurrentUserService currentUser) : Controller
+    ICurrentUserService currentUser,
+    INotificationSendHistory sendHistory,
+    IAdminAccessPolicy access) : Controller
 {
     public const string ResultBannerKey = "PageFollowerAdminResult";
     public const string ErrorKey = "PageFollowerAdminError";
@@ -34,6 +37,7 @@ public sealed class PageFollowerAdminController(
 
     private const int DefaultPageSize = 20;
     private const int MaxFilterLength = 200;
+    private const int RecentSendCount = 10;
 
     [HttpGet("/admin/notifications/pages")]
     [RequireAdminSection(AdminNavKeys.Subscribers)]
@@ -69,10 +73,15 @@ public sealed class PageFollowerAdminController(
         var result = await followers.GetFollowersAsync(id, filter, pageNumber, pageSize, cancellationToken);
         var listName = await followers.GetPageListNameAsync(id, cancellationToken);
 
+        var canSeeSends = await access.CanAccessAsync(User, AdminNavKeys.NotificationSends);
+        var sends = canSeeSends
+            ? await sendHistory.ListAsync(1, RecentSendCount, id, cancellationToken)
+            : new NotificationSendPage([], 0);
+
         var baseUrl = DetailUrl(id);
         return View(new PageFollowerDetailViewModel
         {
-            Page = info,
+            Page = info, CanSeeSends = canSeeSends, RecentSends = sends.Sends, TotalSends = sends.Total,
             Followers = new PageFollowersPartialModel
             {
                 PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,

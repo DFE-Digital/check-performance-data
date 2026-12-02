@@ -809,7 +809,7 @@ public sealed class PageTreeAdminController(
             PageId = id, Count = count, CanSeeFollowers = true, ListName = listName,
             Followers = new PageFollowersPartialModel
             {
-                ListName = listName, CanRenameList = true,
+                ListName = listName, CanRenameList = true, CanOpenSubscribers = true,
                 PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
                 PageSize = pageSize, Filter = filter, BaseUrl = baseUrl, Fragment = fragment,
                 FilterParam = SubscribersFilterParam, PageParam = SubscribersPageParam,

@@ -41,6 +41,7 @@ public sealed record MailingListDetailViewModel
     public required int Page { get; init; }
     public required int PageSize { get; init; }
     public required bool CanExport { get; init; }
+    public bool CanOpenSubscribers { get; init; }
     public required string ExportUrl { get; init; }
     public MailingListFilterOptions FilterOptions { get; init; } =
         new() { OrganisationTypeIds = [], LocalAuthorities = [] };

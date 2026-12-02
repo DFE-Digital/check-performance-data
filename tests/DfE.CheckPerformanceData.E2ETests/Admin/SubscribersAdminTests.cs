@@ -127,6 +127,33 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
+    [Fact]
+    public async Task TheEmailLogAndTheMailingListLinkAPersonThroughToTheirPage()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var person = await SubscriberAdminSeedHelper.SeedPersonAsync(conn, NewToken());
+        try
+        {
+            await SignInAsAdminAsync();
+
+            // The email log row for this person links to their page, by id.
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/email-log?q={Uri.EscapeDataString(person.Email)}");
+            var row = Page.Locator("table.govuk-table tbody tr", new() { HasText = person.EmailSubject });
+            await row.GetByRole(AriaRole.Link, new() { Name = person.Email }).ClickAsync();
+            await Page.WaitForURLAsync(new Regex($"{IndexPath}/{person.Id}$"));
+            await Expect(Page.Locator("h1")).ToHaveTextAsync(person.Email);
+
+            // The mailing list page links each member to their page.
+            await Page.GetByRole(AriaRole.Link, new() { Name = person.ListName }).ClickAsync();
+            await Page.GetByRole(AriaRole.Link, new() { Name = person.Email }).ClickAsync();
+            await Page.WaitForURLAsync(new Regex($"{IndexPath}/{person.Id}$"));
+        }
+        finally
+        {
+            await SubscriberAdminSeedHelper.CleanupAsync(conn, [], [person]);
+        }
+    }
+
     // Checklist step 65.
     [Fact]
     public async Task TurningEmailsOffThenOn_AsksFirst_AndShowsTheStatusEachTime()

@@ -112,6 +112,7 @@ public sealed class MailingListAdminController(
         if (summary is null) return NotFound();
 
         var canExport = await access.CanAccessAsync(User, AdminNavKeys.MailingListExport);
+        var canOpenSubscribers = await access.CanAccessAsync(User, AdminNavKeys.Subscribers);
         var exportUrl = $"/admin/notifications/lists/{summary.Key}/export.csv{query.ToQueryString()}";
         var pageSize = await ResolvePageSizeAsync();
 
@@ -125,7 +126,7 @@ public sealed class MailingListAdminController(
             {
                 Summary = summary, Query = query, Errors = errors,
                 Total = 0, Page = query.PageNumber, PageSize = pageSize,
-                CanExport = canExport, ExportUrl = exportUrl, FilterOptions = filterOptions
+                CanExport = canExport, CanOpenSubscribers = canOpenSubscribers, ExportUrl = exportUrl, FilterOptions = filterOptions
             });
         }
 
@@ -145,7 +146,7 @@ public sealed class MailingListAdminController(
             Summary = summary, Query = query, Errors = [],
             Members = membersPage.Members, Total = membersPage.Total,
             Page = pageNumber, PageSize = pageSize,
-            CanExport = canExport, ExportUrl = exportUrl, FilterOptions = filterOptions
+            CanExport = canExport, CanOpenSubscribers = canOpenSubscribers, ExportUrl = exportUrl, FilterOptions = filterOptions
         });
     }
 

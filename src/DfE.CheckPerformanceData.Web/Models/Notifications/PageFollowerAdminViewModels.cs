@@ -44,6 +44,9 @@ public sealed record PageFollowersPartialModel
     /// <summary>True when the user may change the list name. False for a deleted page.</summary>
     public bool CanRenameList { get; init; }
 
+    /// <summary>True when the viewer may open the subscriber page, so each address links to it.</summary>
+    public bool CanOpenSubscribers { get; init; }
+
     /// <summary>Names of the filter and page query parameters, so a screen that already uses `q` or `page` can pick others.</summary>
     public string FilterParam { get; init; } = PageFollowerUrls.DefaultFilterParam;
     public string PageParam { get; init; } = PageFollowerUrls.DefaultPageParam;

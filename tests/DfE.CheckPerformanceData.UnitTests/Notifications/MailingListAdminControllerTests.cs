@@ -538,6 +538,24 @@ public sealed class MailingListAdminControllerTests
         Assert.IsType<NotFoundResult>(result);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Detail_CarriesTheSubscribersGrant(bool granted)
+    {
+        _access.CanAccessAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), AdminNavKeys.Subscribers).Returns(granted);
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.GetFilterOptionsAsync(ListId, Arg.Any<CancellationToken>())
+            .Returns(new MailingListFilterOptions { OrganisationTypeIds = [], LocalAuthorities = [] });
+        _lists.GetMembersPageAsync(ListId, Arg.Any<MailingListMemberFilter>(), 1, 20, Arg.Any<CancellationToken>())
+            .Returns(new MailingListMemberPage { Members = [], Total = 0 });
+
+        var result = await Build().Detail("ks4", new MailingListFilterQuery(), CancellationToken.None);
+
+        var model = Assert.IsType<MailingListDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(granted, model.CanOpenSubscribers);
+    }
+
     [Fact]
     public async Task Detail_PassesTheParsedFilterAndPageToTheService()
     {

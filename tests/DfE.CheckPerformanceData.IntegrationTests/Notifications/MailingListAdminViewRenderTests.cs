@@ -335,9 +335,23 @@ public sealed class MailingListAdminViewRenderTests
 
     // ── Harness ──────────────────────────────────────────────────────────────
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Detail_LinksEachMemberToThePersonPage_OnlyWhenTheViewerMayOpenSubscribers(bool allowed)
+    {
+        var memberId = Guid.NewGuid();
+        var html = await RenderAsync("Detail", DetailModel(
+            members: [new MailingListMember { SubscriberId = memberId, Email = "member@school.test", JoinedAtUtc = DateTime.UtcNow, Confirmed = true, Suppressed = false }],
+            total: 1, canOpenSubscribers: allowed));
+
+        Assert.Equal(allowed, html.Contains($"href=\"/admin/notifications/subscribers/{memberId}\""));
+        Assert.Contains("member@school.test", html);
+    }
+
     private static MailingListDetailViewModel DetailModel(
         IReadOnlyList<MailingListMember>? members = null, int total = 0, int page = 1, int pageSize = 20,
-        bool canExport = false, string exportUrl = "/admin/notifications/lists/ks4/export.csv",
+        bool canExport = false, bool canOpenSubscribers = false, string exportUrl = "/admin/notifications/lists/ks4/export.csv",
         MailingListFilterQuery? query = null, IReadOnlyList<FilterError>? errors = null) => new()
         {
             Summary = Summary(),
@@ -348,6 +362,7 @@ public sealed class MailingListAdminViewRenderTests
             Page = page,
             PageSize = pageSize,
             CanExport = canExport,
+            CanOpenSubscribers = canOpenSubscribers,
             ExportUrl = exportUrl,
             FilterOptions = new MailingListFilterOptions { OrganisationTypeIds = [], LocalAuthorities = [] }
         };

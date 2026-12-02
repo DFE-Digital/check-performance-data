@@ -129,7 +129,16 @@ else
                                     </div>
                                 </div>
                             </td>
-                            <td class="govuk-table__cell">@row.Email</td>
+                            <td class="govuk-table__cell">
+                                @if (Model.CanOpenSubscribers)
+                                {
+                                    <a class="govuk-link" href="/admin/notifications/subscribers/@row.SubscriberId">@row.Email</a>
+                                }
+                                else
+                                {
+                                    @row.Email
+                                }
+                            </td>
                             <td class="govuk-table__cell">
                                 @if (!string.IsNullOrWhiteSpace(row.DisplayName))
                                 {

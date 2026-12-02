@@ -78,7 +78,7 @@ public sealed class PageFollowerAdminController(
                 PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
                 PageSize = pageSize, Filter = filter, BaseUrl = baseUrl,
                 ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, pageNumber),
-                ListName = listName, CanRenameList = !info.PageDeleted
+                ListName = listName, CanRenameList = !info.PageDeleted, CanOpenSubscribers = true
             }
         });
     }

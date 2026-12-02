@@ -42,6 +42,17 @@ public sealed class PageFollowerAdminViewRenderTests
     }
 
     [Fact]
+    public async Task Partial_LinksTheAddressToThePersonPageById_OnlyWhenAllowed()
+    {
+        var allowed = await RenderPartialAsync(Followers() with { CanOpenSubscribers = true });
+        var denied = await RenderPartialAsync(Followers());
+
+        Assert.Contains($"href=\"/admin/notifications/subscribers/{FollowerId}\">{Email}</a>", allowed);
+        Assert.DoesNotContain("/admin/notifications/subscribers/", denied);
+        Assert.Contains(Email, denied);
+    }
+
+    [Fact]
     public async Task Partial_NeverNestsForms()
     {
         var html = await RenderPartialAsync(Followers(total: 60, pageSize: 20));

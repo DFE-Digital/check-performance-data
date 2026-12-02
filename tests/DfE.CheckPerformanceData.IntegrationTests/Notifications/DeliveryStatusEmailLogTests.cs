@@ -223,7 +223,7 @@ public sealed class DeliveryStatusEmailLogTests(PostgresFixture fixture) : IAsyn
         Assert.Equal(NotifyDeliveryStatus.Delivered, (await LoadAsync(deliveredLog)).DeliveryStatus);
         Assert.Equal(NotifyDeliveryStatus.TechnicalFailure, (await LoadAsync(technicalLog)).DeliveryStatus);
         Assert.Null((await LoadAsync(sendingLog)).DeliveryStatus);
-        Assert.Null((await LoadAsync(unknownLog)).DeliveryStatus);
+        Assert.Equal(NotifyDeliveryStatus.UnknownAfterRetention, (await LoadAsync(unknownLog)).DeliveryStatus);
         Assert.Null((await LoadAsync(notSentLog)).DeliveryStatus);
         Assert.Null((await LoadAsync(sendRefLog)).DeliveryStatus);
         Assert.DoesNotContain(notSent, client.ByIdCalls);
@@ -295,5 +295,28 @@ public sealed class DeliveryStatusEmailLogTests(PostgresFixture fixture) : IAsyn
         await using (var ctx = fixture.CreateContext()) await Sut(ctx, client).ReconcileDueAsync(now);
 
         Assert.Equal(NotifyDeliveryStatus.Delivered, (await LoadAsync(fineLog)).DeliveryStatus);
+    }
+
+    [Fact]
+    public async Task ByIdPass_AMessageNotifyHasNoRecordOf_IsResolved_AndNoLongerBlocksNewerRows()
+    {
+        var now = DateTime.UtcNow;
+        var notFoundLogs = new List<Guid>();
+        for (var i = 0; i < 55; i++)
+        {
+            notFoundLogs.Add(await SeedLogAsync(Guid.NewGuid().ToString(), null, now.AddDays(-3).AddSeconds(i)));
+        }
+        var newer = Guid.NewGuid().ToString();
+        var newerLog = await SeedLogAsync(newer, null, now.AddHours(-1));
+        var client = new StatusClient();
+        client.ById[newer] = new(newer, NotifyDeliveryStatus.Delivered, now);
+
+        // The first run gives the not-found rows their answer; the second reaches the newer row.
+        await using (var ctx = fixture.CreateContext()) await Sut(ctx, client).ReconcileDueAsync(now);
+        await using (var ctx = fixture.CreateContext()) await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.All(notFoundLogs, id => Assert.Equal(
+            NotifyDeliveryStatus.UnknownAfterRetention, LoadAsync(id).Result.DeliveryStatus));
+        Assert.Equal(NotifyDeliveryStatus.Delivered, (await LoadAsync(newerLog)).DeliveryStatus);
     }
 }

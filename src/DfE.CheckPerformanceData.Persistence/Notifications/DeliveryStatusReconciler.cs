@@ -236,13 +236,16 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 var status = await _statusClient.GetEmailStatusByIdAsync(row.NotifyMessageId, cancellationToken);
                 consecutiveFailures = 0;
 
-                if (status is null || !NotifyDeliveryStatus.IsTerminalFromNotify(status.Status)) continue;
+                // Notify has no record: it answers this way for an id it never held as well as one
+                // past its retention. Written as unknown so the row stops taking a slot every run.
+                if (status is not null && !NotifyDeliveryStatus.IsTerminalFromNotify(status.Status)) continue;
 
-                var at = status.CompletedAtUtc ?? nowUtc;
+                var newStatus = status?.Status ?? NotifyDeliveryStatus.UnknownAfterRetention;
+                var at = status?.CompletedAtUtc ?? nowUtc;
                 var written = await _dbContext.EmailLogEntries
                     .Where(e => e.Id == row.Id && e.DeliveryStatus == null)
                     .ExecuteUpdateAsync(set => set
-                        .SetProperty(e => e.DeliveryStatus, status.Status)
+                        .SetProperty(e => e.DeliveryStatus, newStatus)
                         .SetProperty(e => e.DeliveryStatusAtUtc, at), cancellationToken);
                 recorded += written;
             }

@@ -61,7 +61,7 @@ public sealed class RoutingNotifyDeliveryStatusClient : INotifyDeliveryStatusCli
 
     // A message id carries no hint of how it was sent, so this goes by the mode in effect now:
     // the database-backed fake when sending is mocked, otherwise the real client. A message the
-    // other mode sent comes back as "no record" and is left blank, then ends as unknown.
+    // other mode sent comes back as "no record" and is written as unknown.
     public async Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
         string notifyId, CancellationToken cancellationToken = default)
     {

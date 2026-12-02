@@ -23,6 +23,14 @@
             <p class="govuk-body">
                 Every email we send you will have an unsubscribe link at the bottom.
             </p>
+            @if (Model.ManagePath is not null)
+            {
+                <p class="govuk-body">
+                    You can see and stop these emails at any time from
+                    <a class="govuk-link" href="@Model.ManagePath">your email notifications page</a>.
+                    Every email we send you also links to it. Keep the link to yourself.
+                </p>
+            }
         }
         else
         {

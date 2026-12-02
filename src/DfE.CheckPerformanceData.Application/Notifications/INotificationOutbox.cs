@@ -19,6 +19,12 @@ public sealed record ClaimedRecipient
     public required int Attempts { get; init; }
 
     /// <summary>
+    /// True when the subscriber has a DfE Sign-in account. A follower with none gets a link to a
+    /// preferences page of their own in place of the signed-in settings page.
+    /// </summary>
+    public bool SignedIn { get; init; } = true;
+
+    /// <summary>
     /// Whether the subscriber is suppressed as of the claim, not as of the enqueue. A bounce
     /// recorded against an earlier send can land in the gap between the two.
     /// </summary>

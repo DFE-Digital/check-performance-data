@@ -122,14 +122,15 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         return services.BuildServiceProvider();
     }
 
-    private async Task<Guid> SeedSendAsync(int watchers = 2)
+    private async Task<Guid> SeedSendAsync(
+        int watchers = 2, bool signedIn = true, string body = "We updated {{PageTitle}}. {{UnsubscribeUrl}}")
     {
         await using var ctx = fixture.CreateContext();
         var templates = new EmailTemplateService(ctx);
         await templates.GetOrCreateDraftAsync(_templateId, "admin");
         await templates.SaveDraftAsync(
             _templateId, "{{PageTitle}} has changed",
-            "We updated {{PageTitle}}. {{UnsubscribeUrl}}", "admin");
+            body, "admin");
         await templates.PublishDraftAsync(_templateId, "admin");
 
         for (var i = 0; i < watchers; i++)
@@ -138,8 +139,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             _subscriberIds.Add(id);
             ctx.Subscribers.Add(new Subscriber
             {
-                Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = $"{id:N}@school.test",
-                Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+                Id = id, UserSub = signedIn ? $"dsi-{id:N}" : null, EmailNormalised = $"{id:N}@school.test",
+                Origin = signedIn ? "SignedIn" : "Anonymous", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
             });
             ctx.PageSubscriptions.Add(new PageSubscription
             {
@@ -400,6 +401,49 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.True(await new SubscriberTokenService(ctx).RedeemAsync(token));
         Assert.False(await ctx.PageSubscriptions.AnyAsync(
             s => s.PageNodeId == _pageId && _subscriberIds.Contains(s.SubscriberId)));
+    }
+
+    // A follower who confirmed by email cannot sign in, so "Manage your email updates" opens their
+    // preferences by a link of their own instead of the signed-in settings page.
+    [Fact]
+    public async Task AFollowerWhoIsNotSignedIn_GetsAManageLinkToTheirOwnPreferences_AndAWorkingUnsubscribeLink()
+    {
+        await SeedSendAsync(watchers: 1, signedIn: false, body: "Manage: {{ManageUrl}} Stop: {{UnsubscribeUrl}}");
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var call = _mailer.ReceivedCalls()
+            .Single(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync));
+        var body = (string)call.GetArguments()[2]!;
+        var match = System.Text.RegularExpressions.Regex.Match(body, @"/notifications/preferences/([A-Za-z0-9_-]+)");
+        Assert.True(match.Success, body);
+
+        await using var ctx = fixture.CreateContext();
+        var prefs = await new TokenPreferencesService(ctx).GetAsync(match.Groups[1].Value);
+        Assert.Equal(_pageId, Assert.Single(prefs!.Pages).Id);
+
+        var unsubscribe = ((string)call.GetArguments()[3]!).Split('/').Last();
+        Assert.True(await new SubscriberTokenService(ctx).RedeemAsync(unsubscribe));
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(
+            s => s.PageNodeId == _pageId && _subscriberIds.Contains(s.SubscriberId)));
+    }
+
+    [Fact]
+    public async Task ASignedInFollower_GetsTheSignedInSettingsLink_AndNoPreferencesToken()
+    {
+        await SeedSendAsync(watchers: 1, body: "Manage: {{ManageUrl}} Stop: {{UnsubscribeUrl}}");
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var call = _mailer.ReceivedCalls()
+            .Single(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync));
+        var body = (string)call.GetArguments()[2]!;
+        Assert.Contains("Manage: /notifications ", body);
+        await using var ctx = fixture.CreateContext();
+        Assert.False(await ctx.SubscriberTokens.AnyAsync(
+            t => _subscriberIds.Contains(t.SubscriberId) && t.Scope == "ManagePreferences"));
     }
 
     [Fact]

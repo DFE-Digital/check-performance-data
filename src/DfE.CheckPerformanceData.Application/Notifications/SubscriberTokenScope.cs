@@ -22,5 +22,12 @@ public enum SubscriberTokenScope
     /// it grants joining a list, so a leaked link is worth something, whereas an unsubscribe link
     /// only ever takes something away.
     /// </summary>
-    ConfirmAddress
+    ConfirmAddress,
+
+    /// <summary>
+    /// Open the preferences page of a subscriber with no DfE Sign-in account, and stop each page or
+    /// list from it. Appended last for the same reason as <see cref="ConfirmAddress"/>. It does not
+    /// expire and is not single-use, like an unsubscribe link, because it travels in emails too.
+    /// </summary>
+    ManagePreferences
 }

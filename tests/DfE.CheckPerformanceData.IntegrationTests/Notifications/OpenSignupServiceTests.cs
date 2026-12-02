@@ -576,7 +576,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Equal("Zebedee", membership.FirstName);
         Assert.Equal("Quennell", membership.LastName);
 
-        var tokenRow = await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == subscriber.Id);
+        var tokenRow = await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == subscriber.Id && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress));
         Assert.Null(tokenRow.PendingFirstName);
         Assert.Null(tokenRow.PendingLastName);
     }

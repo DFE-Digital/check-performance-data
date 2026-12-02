@@ -220,11 +220,21 @@ public sealed class NotificationOutboxJob : BackgroundService
             pageNodeId: recipient.PageNodeId, cancellationToken: cancellationToken);
         var unsubscribeUrl = $"/notifications/unsubscribe/{token}";
 
+        // A follower with no DfE Sign-in account cannot open the signed-in settings page, so their
+        // "manage" link opens a preferences page of their own.
+        string? managePath = null;
+        if (!recipient.SignedIn)
+        {
+            var manageToken = await tokens.MintAsync(
+                recipient.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken);
+            managePath = $"/notifications/preferences/{manageToken}";
+        }
+
         // Rendered from the version recorded on the send, not the currently published one, so a
         // reword part-way through a fan-out cannot give half the audience different words.
         var rendered = await templates.RenderVersionByIdAsync(
             recipient.EmailTemplateVersionId.Value,
-            PageChangedEmailValues.For(page.Title, page.Path, unsubscribeUrl, notifySettings.Value.LinkBaseUrl),
+            PageChangedEmailValues.For(page.Title, page.Path, unsubscribeUrl, notifySettings.Value.LinkBaseUrl, managePath),
             cancellationToken);
 
         if (rendered is null)

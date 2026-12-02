@@ -256,6 +256,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                         s.page_node_id              AS "PageNodeId",
                         s.created_by                AS "SentBy",
                         r.attempts                  AS "Attempts",
+                        sub.user_sub IS NOT NULL    AS "SignedIn",
                         EXISTS (
                             SELECT 1 FROM subscribers x
                             WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
@@ -274,6 +275,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                     PageNodeId = r.PageNodeId,
                     SentBy = r.SentBy,
                     Attempts = r.Attempts,
+                    SignedIn = r.SignedIn,
                     Suppressed = r.Suppressed
                 })
                 .ToList();
@@ -607,6 +609,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         public Guid? PageNodeId { get; set; }
         public string? SentBy { get; set; }
         public int Attempts { get; set; }
+        public bool SignedIn { get; set; }
         public bool Suppressed { get; set; }
     }
 

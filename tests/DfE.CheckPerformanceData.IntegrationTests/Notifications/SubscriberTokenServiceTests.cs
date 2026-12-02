@@ -90,6 +90,27 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         return id;
     }
 
+    // ── Tokens that are not unsubscribe links ───────────────────────────────
+
+    // A preferences link or a confirmation link posted to the unsubscribe endpoint is not an
+    // unsubscribe request. It stops nothing, and it is not marked used.
+    [Theory]
+    [InlineData(SubscriberTokenScope.ManagePreferences)]
+    [InlineData(SubscriberTokenScope.ConfirmAddress)]
+    public async Task ATokenThatIsNotAnUnsubscribeLink_IsNotAcceptedAsOne(SubscriberTokenScope scope)
+    {
+        var pageId = await SeedFollowedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, scope, pageNodeId: pageId);
+
+        Assert.Null(await Sut(ctx).DescribeAsync(token));
+        Assert.False(await Sut(ctx).RedeemAsync(token));
+
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
+        Assert.Null((await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == _subscriberId && t.Scope == scope.ToString())).UsedAtUtc);
+    }
+
     // ── The token itself ────────────────────────────────────────────────────
 
     [Fact]

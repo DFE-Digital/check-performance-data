@@ -64,7 +64,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
     public async Task<UnsubscribeTarget?> DescribeAsync(
         string token, CancellationToken cancellationToken = default)
     {
-        var row = await FindAsync(token, cancellationToken);
+        var row = await FindUnsubscribeAsync(token, cancellationToken);
         if (row is null) return null;
 
         var scope = ParseScope(row.Scope);
@@ -78,7 +78,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
     public async Task<bool> RedeemAsync(string token, CancellationToken cancellationToken = default)
     {
-        var row = await FindAsync(token, cancellationToken);
+        var row = await FindUnsubscribeAsync(token, cancellationToken);
         if (row is null) return false;
 
         switch (ParseScope(row.Scope))
@@ -131,6 +131,18 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
     }
 
     // ── Internals ───────────────────────────────────────────────────────────
+
+    // A confirmation link or a preferences link is not an unsubscribe link. Posted to the
+    // unsubscribe endpoint, it must stop nothing and must not be marked used.
+    private async Task<SubscriberToken?> FindUnsubscribeAsync(string token, CancellationToken cancellationToken)
+    {
+        var row = await FindAsync(token, cancellationToken);
+        return row is not null
+               && row.Scope != nameof(SubscriberTokenScope.ConfirmAddress)
+               && row.Scope != nameof(SubscriberTokenScope.ManagePreferences)
+            ? row
+            : null;
+    }
 
     private async Task<SubscriberToken?> FindAsync(string token, CancellationToken cancellationToken)
     {

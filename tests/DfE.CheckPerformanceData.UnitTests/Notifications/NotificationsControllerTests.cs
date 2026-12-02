@@ -27,6 +27,7 @@ public class NotificationsControllerTests
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly IOpenSignupSourceCheck _sourceCheck = Substitute.For<IOpenSignupSourceCheck>();
+    private readonly ITokenPreferencesService _tokenPreferences = Substitute.For<ITokenPreferencesService>();
 
     // The page an Email sign-up widget sent the visitor from. The source check is a substitute that
     // refuses by default, so a test that wants the address form has to say so.
@@ -43,7 +44,7 @@ public class NotificationsControllerTests
         _currentUser.Ukprn.Returns("10001234");
 
         var controller = new NotificationsController(
-            _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck);
+            _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck, _tokenPreferences);
         var httpContext = new DefaultHttpContext();
         if (signedIn)
         {
@@ -728,6 +729,8 @@ public class NotificationsControllerTests
     [InlineData(nameof(NotificationsController.StopAll))]
     [InlineData(nameof(NotificationsController.DoConfirmSignup))]
     [InlineData(nameof(NotificationsController.RequestFollowPage))]
+    [InlineData(nameof(NotificationsController.StopPageFromPreferences))]
+    [InlineData(nameof(NotificationsController.LeaveListFromPreferences))]
     public void EveryMutatingPost_ValidatesTheAntiforgeryToken(string actionName)
     {
         var method = typeof(NotificationsController).GetMethod(actionName);
@@ -985,5 +988,92 @@ public class NotificationsControllerTests
         Assert.True(model.Confirmed);
         Assert.True(model.ForPage);
         Assert.Equal("/guidance/ks4", model.PagePath);
+    }
+
+    // ── Preferences by link, for a subscriber with no DfE Sign-in account ───
+
+    [Fact]
+    public void ThePreferencesByLinkEndpoints_AreAnonymous_AndNotCached()
+    {
+        foreach (var name in new[]
+                 {
+                     nameof(NotificationsController.TokenPreferences),
+                     nameof(NotificationsController.StopPageFromPreferences),
+                     nameof(NotificationsController.LeaveListFromPreferences)
+                 })
+        {
+            var method = typeof(NotificationsController).GetMethod(name);
+            Assert.NotNull(method!.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>());
+        }
+
+        Assert.NotNull(typeof(NotificationsController).GetMethod(nameof(NotificationsController.TokenPreferences))!
+            .GetCustomAttribute<DfE.CheckPerformanceData.Web.Extensions.RequiresNoStoreAttribute>());
+    }
+
+    [Fact]
+    public async Task TokenPreferences_ForAValidLink_ShowsWhatTheHolderGets()
+    {
+        var pageId = Guid.NewGuid();
+        _tokenPreferences.GetAsync("tok", Arg.Any<CancellationToken>())
+            .Returns(new TokenPreferences([new TokenPreferencesPage(pageId, "KS4 guidance", "guidance/ks4")], []));
+
+        var result = await Sut(signedIn: false).TokenPreferences("tok", CancellationToken.None);
+
+        var model = Assert.IsType<TokenPreferencesViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("tok", model.Token);
+        Assert.Equal(pageId, Assert.Single(model.Preferences!.Pages).Id);
+    }
+
+    [Fact]
+    public async Task TokenPreferences_ForAnUnknownLink_ShowsTheNoLongerValidPage()
+    {
+        var result = await Sut(signedIn: false).TokenPreferences("tok", CancellationToken.None);
+
+        var model = Assert.IsType<TokenPreferencesViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.Preferences);
+    }
+
+    [Fact]
+    public async Task StopPageFromPreferences_StopsThePage_AndGoesBackToThePreferences()
+    {
+        var pageId = Guid.NewGuid();
+        _tokenPreferences.StopPageAsync("tok", pageId, Arg.Any<CancellationToken>()).Returns(true);
+        var sut = Sut(signedIn: false);
+
+        var result = await sut.StopPageFromPreferences("tok", pageId, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(NotificationsController.TokenPreferences), redirect.ActionName);
+        Assert.Equal("tok", redirect.RouteValues!["token"]);
+        Assert.Equal("You will no longer get emails about this page.", sut.TempData["NotificationBanner"]);
+        await _tokenPreferences.Received(1).StopPageAsync("tok", pageId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task LeaveListFromPreferences_ForAnUnknownLink_SaysNothingWasChanged()
+    {
+        var sut = Sut(signedIn: false);
+
+        var result = await sut.LeaveListFromPreferences("tok", Guid.NewGuid(), CancellationToken.None);
+
+        Assert.IsType<RedirectToActionResult>(result);
+        Assert.Null(sut.TempData["NotificationBanner"]);
+    }
+
+    [Fact]
+    public async Task DoConfirmSignup_Post_CarriesTheLinkToThePreferences_WhenThereIsOne()
+    {
+        _openSignup.ConfirmAsync("tok", null, null, Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupOutcome(ConfirmSignupResult.Confirmed, null, [])
+            {
+                Page = new ConfirmedPage(SourcePage, "KS4 guidance", "guidance/ks4"),
+                ManageToken = "manage-tok"
+            });
+        var sut = Sut(signedIn: false);
+
+        await sut.DoConfirmSignup("tok", null, null, CancellationToken.None);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(sut.SignupConfirmed()).Model);
+        Assert.Equal("/notifications/preferences/manage-tok", model.ManagePath);
     }
 }

@@ -140,6 +140,46 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal(ConfirmSignupResult.LinkInvalid, (await sut.ConfirmAsync(token, null, null)).Result);
     }
 
+    // A follower with no DfE Sign-in account has no other way to reach their settings, so the
+    // confirmed page gives them a link that opens them.
+    [Fact]
+    public async Task Confirm_GivesAFollowerWhoIsNotSignedIn_ALinkToTheirPreferences()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+
+        var outcome = await sut.ConfirmAsync(CapturedToken(), null, null);
+
+        Assert.NotNull(outcome.ManageToken);
+        var prefs = await new TokenPreferencesService(ctx).GetAsync(outcome.ManageToken);
+        Assert.Equal(_pageId, Assert.Single(prefs!.Pages).Id);
+    }
+
+    [Fact]
+    public async Task Confirm_ForAnAddressWithADfESignInAccount_GivesNoPreferencesLink()
+    {
+        var address = NewAddress();
+        var accountId = Guid.NewGuid();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = accountId, UserSub = $"dsi-{accountId:N}", EmailNormalised = address, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+
+        var outcome = await sut.ConfirmAsync(CapturedToken(), null, null);
+
+        Assert.Null(outcome.ManageToken);
+    }
+
     [Fact]
     public async Task Confirm_ForAPageThatWasDeleted_IsRefused()
     {

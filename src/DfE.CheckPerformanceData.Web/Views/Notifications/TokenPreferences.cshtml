@@ -1,0 +1,115 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.TokenPreferencesViewModel
+@{
+    ViewData["Title"] = Model.Preferences is null ? "This link is no longer valid" : "Your email notifications";
+    var banner = TempData["NotificationBanner"] as string;
+}
+@*
+    The preferences page for a subscriber with no DfE Sign-in account, reached only by the link in
+    their emails. The token in the address names the subscriber, so the forms post it back and
+    nothing else identifies the person.
+*@
+@if (!string.IsNullOrEmpty(banner))
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="notification-banner-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="notification-banner-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@banner</p>
+        </div>
+    </div>
+}
+
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        @if (Model.Preferences is not { } preferences)
+        {
+            @* One page for unknown, revoked and expired links alike. *@
+            <h1 class="govuk-heading-xl">This link is no longer valid</h1>
+            <p class="govuk-body">
+                Use the link in your most recent email from Check performance data. Every email has an
+                unsubscribe link at the bottom.
+            </p>
+        }
+        else
+        {
+            <h1 class="govuk-heading-xl">Your email notifications</h1>
+
+            @if (preferences.Pages.Count == 0 && preferences.Lists.Count == 0)
+            {
+                <p class="govuk-body">You are not getting any email notifications.</p>
+            }
+
+            @if (preferences.Pages.Count > 0)
+            {
+                <h2 class="govuk-heading-l">Pages you are following</h2>
+                <table class="govuk-table">
+                    <caption class="govuk-table__caption govuk-visually-hidden">
+                        Pages you get emails about, with a button to stop each one
+                    </caption>
+                    <thead class="govuk-table__head">
+                        <tr class="govuk-table__row">
+                            <th scope="col" class="govuk-table__header">Page</th>
+                            <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Action</span></th>
+                        </tr>
+                    </thead>
+                    <tbody class="govuk-table__body">
+                        @foreach (var followed in preferences.Pages)
+                        {
+                            <tr class="govuk-table__row">
+                                <td class="govuk-table__cell">
+                                    <a class="govuk-link" href="/@followed.Path.TrimStart('/')">@followed.Title</a>
+                                </td>
+                                <td class="govuk-table__cell">
+                                    <form method="post" action="/notifications/preferences/@Model.Token/pages/@followed.Id/stop">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0">
+                                            Stop<span class="govuk-visually-hidden"> getting emails about @followed.Title</span>
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            @if (preferences.Lists.Count > 0)
+            {
+                <h2 class="govuk-heading-l">Mailing lists you have joined</h2>
+                <table class="govuk-table">
+                    <caption class="govuk-table__caption govuk-visually-hidden">
+                        Mailing lists you are on, with a button to leave each one
+                    </caption>
+                    <thead class="govuk-table__head">
+                        <tr class="govuk-table__row">
+                            <th scope="col" class="govuk-table__header">List</th>
+                            <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Action</span></th>
+                        </tr>
+                    </thead>
+                    <tbody class="govuk-table__body">
+                        @foreach (var list in preferences.Lists)
+                        {
+                            <tr class="govuk-table__row">
+                                <td class="govuk-table__cell">@list.Name</td>
+                                <td class="govuk-table__cell">
+                                    <form method="post" action="/notifications/preferences/@Model.Token/lists/@list.Id/leave">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0">
+                                            Leave<span class="govuk-visually-hidden"> @list.Name</span>
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            <p class="govuk-body">
+                Keep this link to yourself. Anybody who has it can change these settings.
+            </p>
+        }
+    </div>
+</div>

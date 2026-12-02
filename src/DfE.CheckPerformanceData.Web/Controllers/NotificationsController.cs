@@ -2,6 +2,7 @@ using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -30,6 +31,7 @@ public sealed class NotificationsController : Controller
     private readonly IPageNodeService _pageNodes;
     private readonly ICurrentUserService _currentUser;
     private readonly IOpenSignupSourceCheck _sourceCheck;
+    private readonly ITokenPreferencesService _tokenPreferences;
 
     public NotificationsController(
         ISubscriptionService subscriptions,
@@ -38,7 +40,8 @@ public sealed class NotificationsController : Controller
         ISubscriptionReader reader,
         IPageNodeService pageNodes,
         ICurrentUserService currentUser,
-        IOpenSignupSourceCheck sourceCheck)
+        IOpenSignupSourceCheck sourceCheck,
+        ITokenPreferencesService tokenPreferences)
     {
         _subscriptions = subscriptions;
         _tokens = tokens;
@@ -47,6 +50,7 @@ public sealed class NotificationsController : Controller
         _pageNodes = pageNodes;
         _currentUser = currentUser;
         _sourceCheck = sourceCheck;
+        _tokenPreferences = tokenPreferences;
     }
 
     // ── Preferences ─────────────────────────────────────────────────────────
@@ -322,6 +326,49 @@ public sealed class NotificationsController : Controller
     }
 
 
+    // ── Preferences by link ─────────────────────────────────────────────────
+    //
+    // For a subscriber with no DfE Sign-in account, who cannot open the signed-in page above. The
+    // link in their emails is the only way in. The token names the subscriber; a page or list id in
+    // the request only says which of that subscriber's own subscriptions to stop.
+
+    [HttpGet("preferences/{token}")]
+    [AllowAnonymous]
+    [RequiresNoStore]
+    public async Task<IActionResult> TokenPreferences(string token, CancellationToken cancellationToken)
+    {
+        // The page lists what one person follows, so it must not stay in a shared cache.
+        Response.NoStore();
+
+        // Unknown, revoked and expired links render the same page, so a guess cannot be told from a
+        // link that stopped working.
+        return View("~/Views/Notifications/TokenPreferences.cshtml", new TokenPreferencesViewModel
+        {
+            Token = token,
+            Preferences = await _tokenPreferences.GetAsync(token, cancellationToken)
+        });
+    }
+
+    [HttpPost("preferences/{token}/pages/{pageId:guid}/stop")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> StopPageFromPreferences(string token, Guid pageId, CancellationToken cancellationToken)
+    {
+        if (await _tokenPreferences.StopPageAsync(token, pageId, cancellationToken))
+            TempData["NotificationBanner"] = "You will no longer get emails about this page.";
+        return RedirectToAction(nameof(TokenPreferences), new { token });
+    }
+
+    [HttpPost("preferences/{token}/lists/{listId:guid}/leave")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> LeaveListFromPreferences(string token, Guid listId, CancellationToken cancellationToken)
+    {
+        if (await _tokenPreferences.LeaveListAsync(token, listId, cancellationToken))
+            TempData["NotificationBanner"] = "You have left the mailing list.";
+        return RedirectToAction(nameof(TokenPreferences), new { token });
+    }
+
     // ── Open mailing-list signup ────────────────────────────────────────────
     //
     // With the page follow form above, the only unauthenticated endpoints in the service that cause
@@ -541,6 +588,7 @@ public sealed class NotificationsController : Controller
         // redirect that follows.
         TempData["ConfirmedListName"] = outcome.List?.Name ?? outcome.Page?.Title;
         TempData["ConfirmedPagePath"] = outcome.Page is { } page ? "/" + page.Path.TrimStart('/') : null;
+        TempData["ConfirmedManagePath"] = outcome.ManageToken is { } manage ? $"/notifications/preferences/{manage}" : null;
         TempData["ConfirmedSuccess"] = outcome.Result == ConfirmSignupResult.Confirmed;
         return RedirectToAction(nameof(SignupConfirmed));
     }
@@ -559,6 +607,7 @@ public sealed class NotificationsController : Controller
             ListName = TempData["ConfirmedListName"] as string,
             PagePath = pagePath,
             ForPage = pagePath is not null,
+            ManagePath = TempData["ConfirmedManagePath"] as string,
             Confirmed = TempData["ConfirmedSuccess"] as bool? ?? false
         });
     }

@@ -189,9 +189,18 @@ public sealed class OpenSignupService : IOpenSignupService
             _dbContext.ChangeTracker.Clear();
         }
 
+        // Somebody with no DfE Sign-in account cannot open the signed-in settings page, so the
+        // confirmed page links to a preferences page of their own.
+        var manageToken = subscriber.UserSub is null
+            ? await _tokens.MintAsync(subscriber.Id, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken)
+            : null;
+
         if (found.Page is { } confirmedPage)
         {
-            return new ConfirmSignupOutcome(ConfirmSignupResult.Confirmed, null, []) { Page = confirmedPage };
+            return new ConfirmSignupOutcome(ConfirmSignupResult.Confirmed, null, [])
+            {
+                Page = confirmedPage, ManageToken = manageToken
+            };
         }
 
         var list = found.List!;
@@ -202,7 +211,10 @@ public sealed class OpenSignupService : IOpenSignupService
                 Id = list.Id, Key = list.Key, Name = list.Name,
                 Description = list.Description, IsActive = list.IsActive, NameCollection = list.NameCollection
             },
-            []);
+            [])
+        {
+            ManageToken = manageToken
+        };
     }
 
     // ── Internals ───────────────────────────────────────────────────────────

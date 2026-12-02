@@ -11,12 +11,17 @@ public static class PageChangedEmailValues
     /// Null for the editor-preview / send-me-a-copy case: points ManageUrl and UnsubscribeUrl at the
     /// preferences page instead of minting a real token, so a preview cannot unsubscribe anyone.
     /// </param>
+    /// <param name="managePath">
+    /// The preferences link of a follower with no DfE Sign-in account. Null for everybody else, who
+    /// manage their emails on the signed-in settings page.
+    /// </param>
     public static Dictionary<string, string?> For(
-        string pageTitle, string pagePath, string? unsubscribePath, string? linkBaseUrl) => new()
+        string pageTitle, string pagePath, string? unsubscribePath, string? linkBaseUrl,
+        string? managePath = null) => new()
     {
         ["PageTitle"] = pageTitle,
         ["PageUrl"] = EmailLinkGuard.Absolute("/" + pagePath.TrimStart('/'), linkBaseUrl),
-        ["ManageUrl"] = EmailLinkGuard.Absolute("/notifications", linkBaseUrl),
+        ["ManageUrl"] = EmailLinkGuard.Absolute(managePath ?? "/notifications", linkBaseUrl),
         ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(unsubscribePath ?? "/notifications", linkBaseUrl)
     };
 }

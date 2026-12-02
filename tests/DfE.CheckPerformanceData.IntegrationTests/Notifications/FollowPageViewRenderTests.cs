@@ -104,4 +104,47 @@ public sealed class FollowPageViewRenderTests
         Assert.Contains("You are signed up", html);
         Assert.Contains("href=\"/guidance/ks4\"", html);
     }
+
+    [Fact]
+    public async Task TheConfirmedPage_ForSomebodyNotSignedIn_LinksToTheirPreferences()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/SignupConfirmed.cshtml", new JoinListViewModel
+        {
+            ListKey = string.Empty, ListName = "KS4 guidance", Confirmed = true, ForPage = true,
+            PagePath = "/guidance/ks4", ManagePath = "/notifications/preferences/abc"
+        });
+
+        Assert.Contains("href=\"/notifications/preferences/abc\"", html);
+    }
+
+    [Fact]
+    public async Task ThePreferencesByLinkPage_HasAStopButtonForEachPage_NamingIt()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/TokenPreferences.cshtml", new TokenPreferencesViewModel
+        {
+            Token = "abc",
+            Preferences = new TokenPreferences(
+                [new TokenPreferencesPage(PageId, "KS4 guidance", "guidance/ks4")],
+                [new TokenPreferencesList(Guid.Empty, "KS4 updates")])
+        });
+
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">Your email notifications</h1>", html);
+        Assert.Contains($"action=\"/notifications/preferences/abc/pages/{PageId}/stop\"", html);
+        Assert.Contains("<span class=\"govuk-visually-hidden\"> getting emails about KS4 guidance</span>", html);
+        Assert.Contains($"action=\"/notifications/preferences/abc/lists/{Guid.Empty}/leave\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
+        Assert.Contains("href=\"/guidance/ks4\"", html);
+    }
+
+    [Fact]
+    public async Task ThePreferencesByLinkPage_ForABadLink_SaysItIsNoLongerValid()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/TokenPreferences.cshtml", new TokenPreferencesViewModel
+        {
+            Token = "abc"
+        });
+
+        Assert.Contains("This link is no longer valid", html);
+        Assert.DoesNotContain("<form", html);
+    }
 }

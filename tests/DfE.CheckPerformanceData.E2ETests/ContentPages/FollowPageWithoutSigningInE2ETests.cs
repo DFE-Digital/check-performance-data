@@ -79,7 +79,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
     }
 
     [Fact]
-    public async Task TheLinkInTheConfirmationEmail_FollowsThePage_AfterAConfirmStep()
+    public async Task TheLinkInTheConfirmationEmail_FollowsThePage_AndThePreferencesLinkCanStopIt()
     {
         var address = $"e2e-follow-{Guid.NewGuid():N}@example.test";
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -106,9 +106,25 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
                 .ToHaveAttributeAsync("href", $"{FixtureContent.WidgetsPath}/{TestPagePath}");
             Assert.Equal(1, await FollowCountAsync(conn, address));
 
-            // The link works once only.
+            // The visitor has no DfE Sign-in account, so the confirmed page links to a preferences
+            // page of their own. It lists the page with a Stop button.
+            await visitor.GetByRole(AriaRole.Link, new() { Name = "your email notifications page" }).ClickAsync();
+            await Assertions.Expect(visitor).ToHaveURLAsync(new Regex("/notifications/preferences/[A-Za-z0-9_-]+$"));
+            await Assertions.Expect(visitor.Locator("main table")).ToContainTextAsync(TestPageTitle);
+            var preferencesUrl = visitor.Url;
+
+            await visitor.GetByRole(AriaRole.Button, new() { Name = $"Stop getting emails about {TestPageTitle}" }).ClickAsync();
+            await Assertions.Expect(visitor.Locator(".govuk-notification-banner"))
+                .ToContainTextAsync("You will no longer get emails about this page.");
+            Assert.Equal(0, await FollowCountAsync(conn, address));
+
+            // The confirmation link works once only.
             await visitor.GotoAsync($"{Fixture.BaseUrl}{confirmPath}");
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link is no longer valid");
+
+            // The preferences link keeps working, and now lists nothing.
+            await visitor.GotoAsync(preferencesUrl);
+            await Assertions.Expect(visitor.Locator("main")).ToContainTextAsync("You are not getting any email notifications.");
         }
         finally
         {

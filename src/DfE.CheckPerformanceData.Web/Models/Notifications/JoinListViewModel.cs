@@ -49,4 +49,8 @@ public sealed class JoinListViewModel
 
     /// <summary>The confirmed page's address, with a leading slash, for the link back to it.</summary>
     public string? PagePath { get; init; }
+
+    /// <summary>The preferences link of a subscriber with no DfE Sign-in account, shown once on
+    /// the confirmed page. Null for a signed-in subscriber.</summary>
+    public string? ManagePath { get; init; }
 }

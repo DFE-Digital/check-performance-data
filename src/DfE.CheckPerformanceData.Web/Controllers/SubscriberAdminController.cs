@@ -20,7 +20,9 @@ public sealed class SubscriberAdminController(
     ISubscriberErasureService erasure,
     ISettingService settings,
     IAdminAccessPolicy access,
-    ICurrentUserService currentUser) : Controller
+    ICurrentUserService currentUser,
+    IMailingListMembershipAdminService memberships,
+    IPageFollowerAdminService followers) : Controller
 {
     private const int DefaultPageSize = 20;
     private const string ResultBannerKey = "SubscriberAdminResult";
@@ -63,14 +65,52 @@ public sealed class SubscriberAdminController(
         var canErase = await access.CanAccessAsync(User, AdminNavKeys.SubscriberErase);
         var canSeeLists = await access.CanAccessAsync(User, AdminNavKeys.MailingLists);
         var canSeeSends = await access.CanAccessAsync(User, AdminNavKeys.NotificationSends);
+        var canSeeEmailLog = await access.CanAccessAsync(User, AdminNavKeys.EmailLog);
 
         return View(new SubscriberPersonViewModel
         {
             Id = id, Person = person, CanErase = canErase, CanSeeLists = canSeeLists,
-            CanSeeSends = canSeeSends, CanSeePages = true
+            CanSeeSends = canSeeSends, CanSeePages = true, CanSeeEmailLog = canSeeEmailLog
         });
     }
 
+    // Removing a subscription acts on every row that shares the address, the same as the page does
+    // when it reads them. The person page already shows the result, so there is no confirmation page.
+    [HttpPost("/admin/notifications/subscribers/{id:guid}/lists/{listId:guid}/remove")]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> RemoveFromList(
+        [FromRoute] Guid id, [FromRoute] Guid listId, CancellationToken cancellationToken)
+    {
+        var person = await directory.GetPersonAsync(id, cancellationToken);
+        if (person is null) return NotFound();
+
+        var removed = await memberships.RemoveAsync(
+            listId, person.Accounts.Select(a => a.Id).ToList(), currentUser.UserId, cancellationToken);
+
+        TempData[ResultBannerKey] = removed > 0
+            ? "Removed from the mailing list"
+            : "This person was not on that mailing list";
+        return RedirectToAction(nameof(Person), new { id });
+    }
+
+    [HttpPost("/admin/notifications/subscribers/{id:guid}/pages/{pageId:guid}/stop-following")]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> StopFollowing(
+        [FromRoute] Guid id, [FromRoute] Guid pageId, CancellationToken cancellationToken)
+    {
+        var person = await directory.GetPersonAsync(id, cancellationToken);
+        if (person is null) return NotFound();
+
+        var removed = await followers.UnsubscribeAsync(
+            pageId, person.Accounts.Select(a => a.Id).ToList(), currentUser.UserId, cancellationToken);
+
+        TempData[ResultBannerKey] = removed > 0
+            ? "Stopped following the page"
+            : "This person was not following that page";
+        return RedirectToAction(nameof(Person), new { id });
+    }
     [HttpGet("/admin/notifications/subscribers/{id:guid}/turn-off")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> ConfirmTurnOff([FromRoute] Guid id, CancellationToken cancellationToken)

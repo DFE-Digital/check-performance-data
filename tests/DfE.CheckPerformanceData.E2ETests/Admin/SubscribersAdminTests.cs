@@ -80,6 +80,44 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
             await Expect(main.Locator("table", new() { HasText = person.ListName })).ToContainTextAsync($"{person.FirstName} {person.LastName}");
             await Expect(main.Locator("table", new() { HasText = person.PageTitle })).ToHaveCountAsync(1);
             await Expect(main.Locator("table", new() { HasText = person.EmailSubject })).ToHaveCountAsync(1);
+            await Expect(main.Locator("h2", new() { HasText = "Emails sent to this address" })).ToHaveCountAsync(1);
+            await Expect(main.GetByRole(AriaRole.Link, new() { Name = person.ListName }))
+                .ToHaveAttributeAsync("href", new Regex("^/admin/notifications/lists/"));
+            await Expect(main.GetByRole(AriaRole.Link, new() { Name = person.PageTitle }))
+                .ToHaveAttributeAsync("href", new Regex($"^/admin/pages/{person.PageId}#subscribers$"));
+            await Expect(main.GetByRole(AriaRole.Link, new() { Name = person.EmailSubject }))
+                .ToHaveAttributeAsync("href", new Regex("^/admin/notifications/email-log/"));
+            await AxeChecks.ExpectNoViolationsAsync(Page, IndexPath + "/{id}");
+        }
+        finally
+        {
+            await SubscriberAdminSeedHelper.CleanupAsync(conn, [], [person]);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task RemovingAPersonFromAListAndStoppingAPageFollow_TakeEffectAndShowABanner()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var person = await SubscriberAdminSeedHelper.SeedPersonAsync(conn, NewToken());
+        var personPath = $"{IndexPath}/{person.Id}";
+        try
+        {
+            await SignInAsAdminAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}{personPath}");
+
+            await Page.GetByRole(AriaRole.Button, new() { Name = $"Remove from list {person.ListName}" }).ClickAsync();
+            await Page.WaitForURLAsync(new Regex($"{personPath}$"));
+            await Expect(Page.Locator(".govuk-notification-banner--success"))
+                .ToContainTextAsync("Removed from the mailing list");
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync("Not a member of any mailing list.");
+
+            await Page.GetByRole(AriaRole.Button, new() { Name = $"Stop following {person.PageTitle}" }).ClickAsync();
+            await Page.WaitForURLAsync(new Regex($"{personPath}$"));
+            await Expect(Page.Locator(".govuk-notification-banner--success"))
+                .ToContainTextAsync("Stopped following the page");
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync("Not following any pages.");
             await AxeChecks.ExpectNoViolationsAsync(Page, IndexPath + "/{id}");
         }
         finally

@@ -1,5 +1,3 @@
-using DfE.CheckPerformanceData.Application.Notifications.Statistics;
-
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>Search readiness of an address, for the results table's status tag.</summary>
@@ -42,12 +40,16 @@ public sealed record SubscriberAccountRow(
     string? OrganisationLaestab,
     string? OrganisationTypeId);
 
-public sealed record SubscriberListRow(string ListName, string? FirstName, string? LastName, DateTime JoinedAtUtc);
+/// <summary>One mailing list membership. <paramref name="MailingListId"/> and <paramref name="ListKey"/>
+/// let the page link to the list and remove the membership.</summary>
+public sealed record SubscriberListRow(
+    string ListName, string? FirstName, string? LastName, DateTime JoinedAtUtc, Guid MailingListId, string ListKey);
 
 public sealed record SubscriberPageRow(string PageTitle, Guid PageId, DateTime FollowedSinceUtc, bool PageDeleted);
 
+/// <summary>One row of the email log for the address. <paramref name="Id"/> is the log entry id.</summary>
 public sealed record SubscriberRecentEmailRow(
-    DateTime? SentAtUtc, string Subject, DeliveryOutcome? Outcome, string Status);
+    Guid Id, DateTime CreatedAtUtc, string Subject, string TemplateKey, EmailLogOutcome Outcome);
 
 /// <summary>Everything the person page shows about one address, gathered across every subscriber
 /// row that shares it.</summary>

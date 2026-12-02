@@ -71,6 +71,7 @@ public sealed record SubscriberPersonViewModel
     public bool CanSeeLists { get; init; }
     public bool CanSeeSends { get; init; }
     public bool CanSeePages { get; init; }
+    public bool CanSeeEmailLog { get; init; }
 }
 
 public sealed record SubscriberSuppressionActionViewModel

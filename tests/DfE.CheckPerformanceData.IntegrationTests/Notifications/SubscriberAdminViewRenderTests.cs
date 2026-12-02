@@ -13,6 +13,11 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 public sealed class SubscriberAdminViewRenderTests
 {
     private const string Email = "zebedee.quennell@school.test";
+    private static readonly Guid ListId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+    private static readonly Guid LivePageId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000002");
+    private static readonly Guid DeletedPageId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000003");
+    private static readonly Guid EmailId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000004");
+    private static readonly Guid PersonId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000005");
 
     private static string VisibleText(string html) =>
         Regex.Replace(Regex.Replace(html, "<[^>]+>", " "), @"\s+", " ").Trim();
@@ -23,15 +28,21 @@ public sealed class SubscriberAdminViewRenderTests
         Email,
         [new SubscriberAccountRow(Guid.NewGuid(), true, false, DateTime.UtcNow, DateTime.UtcNow, null,
             "Zebedee Quennell", "Test School", null, null, null, null)],
-        [new SubscriberListRow("KS4 updates", "Zebedee", "Quennell", DateTime.UtcNow)],
-        [new SubscriberPageRow("Attainment 8", Guid.NewGuid(), DateTime.UtcNow, false),
-         new SubscriberPageRow("Old page", Guid.NewGuid(), DateTime.UtcNow, true)],
-        [],
+        [new SubscriberListRow("KS4 updates", "Zebedee", "Quennell", DateTime.UtcNow, ListId, "ks4-updates")],
+        [new SubscriberPageRow("Attainment 8", LivePageId, DateTime.UtcNow, false),
+         new SubscriberPageRow("Old page", DeletedPageId, DateTime.UtcNow, true)],
+        [new SubscriberRecentEmailRow(EmailId, new DateTime(2026, 11, 2, 14, 30, 0, DateTimeKind.Utc),
+            "Confirm your subscription", "ListSignupConfirmation", EmailLogOutcome.NotSent)],
         status, reason, suppressedAt, LiveTokenCount: 3);
 
-    private static Task<string> RenderPersonAsync(SubscriberPerson person, bool canErase = false) =>
+    private static Task<string> RenderPersonAsync(
+        SubscriberPerson person, bool canErase = false, bool canSeeLists = false, bool canSeeEmailLog = false) =>
         RazorPartialRenderer.RenderAsync("/Views/SubscriberAdmin/Person.cshtml",
-            new SubscriberPersonViewModel { Id = Guid.NewGuid(), Person = person, CanErase = canErase });
+            new SubscriberPersonViewModel
+            {
+                Id = PersonId, Person = person, CanErase = canErase, CanSeeLists = canSeeLists,
+                CanSeeEmailLog = canSeeEmailLog, CanSeePages = true
+            });
 
     [Fact]
     public async Task Person_ShowsTheFullAddress_TheNamesGivenAndEveryPageFollowed()
@@ -44,6 +55,76 @@ public sealed class SubscriberAdminViewRenderTests
         Assert.Contains("Attainment 8", text);
         Assert.Contains("Old page (deleted page)", text);
         Assert.Contains("Links in emails that still work 3", text);
+    }
+
+    [Fact]
+    public async Task Person_ListName_LinksToItsAdminPage_OnlyWithTheListsGrant()
+    {
+        var with = await RenderPersonAsync(PersonWith(), canSeeLists: true);
+        var without = await RenderPersonAsync(PersonWith(), canSeeLists: false);
+
+        Assert.Contains("href=\"/admin/notifications/lists/ks4-updates\"", with);
+        Assert.DoesNotContain("/admin/notifications/lists/", without);
+    }
+
+    [Fact]
+    public async Task Person_EachListHasARemoveButton_ThatNamesTheList()
+    {
+        var html = await RenderPersonAsync(PersonWith());
+
+        Assert.Contains($"action=\"/admin/notifications/subscribers/{PersonId}/lists/{ListId}/remove\"", html);
+        Assert.Matches(@"Remove from list\s*<span class=""govuk-visually-hidden"">\s*KS4 updates</span>", html);
+    }
+
+    [Fact]
+    public async Task Person_FollowedPage_LinksToTheEditorSubscribersTab_UnlessDeleted()
+    {
+        var html = await RenderPersonAsync(PersonWith());
+
+        Assert.Contains($"href=\"/admin/pages/{LivePageId}#subscribers\"", html);
+        Assert.DoesNotContain($"/admin/pages/{DeletedPageId}", html);
+    }
+
+    [Fact]
+    public async Task Person_EachFollowedPageHasAStopFollowingButton_ThatNamesThePage()
+    {
+        var html = await RenderPersonAsync(PersonWith());
+
+        Assert.Contains($"action=\"/admin/notifications/subscribers/{PersonId}/pages/{LivePageId}/stop-following\"", html);
+        Assert.Contains($"action=\"/admin/notifications/subscribers/{PersonId}/pages/{DeletedPageId}/stop-following\"", html);
+        Assert.Matches(@"Stop following\s*<span class=""govuk-visually-hidden"">\s*Attainment 8</span>", html);
+    }
+
+    [Fact]
+    public async Task Person_EmailsSection_ShowsTheEmailLogRows_WithKindOutcomeAndUtcTime()
+    {
+        var html = await RenderPersonAsync(PersonWith(), canSeeEmailLog: true);
+        var text = VisibleText(html);
+
+        Assert.Contains("Emails sent to this address", text);
+        Assert.DoesNotContain("Recent emails", text);
+        Assert.Contains("2 November 2026 14:30 UTC", text);
+        Assert.Contains("Mailing list confirmation", text);
+        Assert.Contains("Not sent", text);
+        Assert.Contains($"href=\"/admin/notifications/email-log/{EmailId}\"", html);
+    }
+
+    [Fact]
+    public async Task Person_EmailsSection_HasNoLogLinkWithoutTheEmailLogGrant()
+    {
+        var html = await RenderPersonAsync(PersonWith(), canSeeEmailLog: false);
+
+        Assert.DoesNotContain("/admin/notifications/email-log", html);
+        Assert.Contains("Confirm your subscription", VisibleText(html));
+    }
+
+    [Fact]
+    public async Task Person_Status_SaysItIsAboutTheAddress_AndGivesTheSubscriptionCounts()
+    {
+        var text = VisibleText(await RenderPersonAsync(PersonWith()));
+
+        Assert.Contains("Can be emailed", text);
+        Assert.Contains("subscribed to 1 mailing list and 2 pages", text);
     }
 
     [Fact]

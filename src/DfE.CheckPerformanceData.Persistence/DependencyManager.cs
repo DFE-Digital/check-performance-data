@@ -140,6 +140,8 @@ public static class DependencyManager
 
         services.AddScoped<Application.Notifications.IPageFollowerAdminService,
             Notifications.PageFollowerAdminService>();
+        services.AddScoped<Application.Notifications.IMailingListMembershipAdminService,
+            Notifications.MailingListMembershipAdminService>();
         services.AddScoped<Application.Notifications.ISubscriberDirectory,
             Notifications.SubscriberDirectory>();
 

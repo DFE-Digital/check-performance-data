@@ -16,12 +16,14 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
 {
     private readonly List<Guid> _subscriberIds = [];
     private readonly List<Guid> _listIds = [];
+    private readonly List<Guid> _logIds = [];
 
     public Task InitializeAsync() => Task.CompletedTask;
 
     public async Task DisposeAsync()
     {
         await using var ctx = fixture.CreateContext();
+        await ctx.EmailLogEntries.Where(e => _logIds.Contains(e.Id)).ExecuteDeleteAsync();
         await ctx.ListSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
@@ -251,6 +253,79 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
         var list = Assert.Single(person!.Lists);
         Assert.Equal("Ottoline", list.FirstName);
         Assert.Equal("Vasquez-Hart", list.LastName);
+    }
+
+    [Fact]
+    public async Task Person_ListsCarryTheListIdAndKey_ForTheLinkAndTheRemoveButton()
+    {
+        var listId = await SeedListAsync();
+        var email = $"person-keys-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(email);
+        await JoinListAsync(subscriberId, listId);
+        await using var ctx = fixture.CreateContext();
+
+        var person = await Sut(ctx).GetPersonAsync(subscriberId);
+
+        var list = Assert.Single(person!.Lists);
+        Assert.Equal(listId, list.MailingListId);
+        Assert.StartsWith("dir-", list.ListKey);
+    }
+
+    [Fact]
+    public async Task Person_RecentEmails_ComeFromTheEmailLog_NewestFirst_AndStopAtTwenty()
+    {
+        var email = $"person-log-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(email);
+        var other = $"someone-else-{Guid.NewGuid():N}@example.test";
+        await using (var seed = fixture.CreateContext())
+        {
+            for (var i = 0; i < 22; i++)
+            {
+                seed.EmailLogEntries.Add(LogRow(email, $"Subject {i}", DateTime.UtcNow.AddMinutes(-100 + i), i == 21 ? "Failed" : "Sent"));
+            }
+            seed.EmailLogEntries.Add(LogRow(other, "Not for this person", DateTime.UtcNow, "Sent"));
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var person = await Sut(ctx).GetPersonAsync(subscriberId);
+
+        Assert.Equal(20, person!.RecentEmails.Count);
+        Assert.Equal("Subject 21", person.RecentEmails[0].Subject);
+        Assert.Equal(EmailLogOutcome.Failed, person.RecentEmails[0].Outcome);
+        Assert.DoesNotContain(person.RecentEmails, r => r.Subject == "Not for this person");
+        Assert.All(person.RecentEmails, r => Assert.NotEqual(Guid.Empty, r.Id));
+    }
+
+    [Fact]
+    public async Task Person_RecentEmails_IncludeConfirmationEmailsThatHaveNoSendRecord()
+    {
+        var email = $"person-confirm-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(email);
+        await using (var seed = fixture.CreateContext())
+        {
+            var row = LogRow(email, "Confirm your subscription", DateTime.UtcNow, "Sent");
+            row.TemplateKey = "ListSignupConfirmation";
+            seed.EmailLogEntries.Add(row);
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var person = await Sut(ctx).GetPersonAsync(subscriberId);
+
+        var mail = Assert.Single(person!.RecentEmails);
+        Assert.Equal("ListSignupConfirmation", mail.TemplateKey);
+    }
+
+    private EmailLogEntry LogRow(string recipient, string subject, DateTime createdAtUtc, string outcome)
+    {
+        var entry = new EmailLogEntry
+        {
+            Id = Guid.NewGuid(), CreatedAtUtc = createdAtUtc, Source = "Module", TemplateKey = "Generic",
+            Recipient = recipient, Subject = subject, Outcome = outcome
+        };
+        _logIds.Add(entry.Id);
+        return entry;
     }
 
     [Fact]

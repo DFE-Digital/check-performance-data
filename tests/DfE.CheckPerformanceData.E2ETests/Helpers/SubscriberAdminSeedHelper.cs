@@ -79,6 +79,14 @@ public static class SubscriberAdminSeedHelper
             """,
             ("id", Guid.NewGuid()), ("send", sendId), ("sub", id), ("notify", $"e2e-{Guid.NewGuid():N}"), ("now", now));
 
+        // The person page reads the email log, so the same email is logged there as well.
+        await ExecuteAsync(conn, """
+            INSERT INTO email_log_entries
+                (id, created_at_utc, source, template_key, recipient, subject, personalisation, outcome)
+            VALUES (@id, @now, 'Module', 'Generic', @recipient, @subject, CAST('{}' AS jsonb), 'Sent')
+            """,
+            ("id", Guid.NewGuid()), ("now", now), ("recipient", email), ("subject", subject));
+
         return new Person(id, email, displayName, organisation, listName, firstName, lastName, page.Title, page.PageId, subject);
     }
 
@@ -132,6 +140,7 @@ public static class SubscriberAdminSeedHelper
                  {
                      "DELETE FROM notification_send_recipients WHERE subscriber_id IN (SELECT id FROM subscribers WHERE email_normalised = ANY(@emails))",
                      "DELETE FROM notification_sends WHERE subject = ANY(@subjects)",
+                     "DELETE FROM email_log_entries WHERE recipient = ANY(@emails)",
                      "DELETE FROM list_subscriptions WHERE subscriber_id IN (SELECT id FROM subscribers WHERE email_normalised = ANY(@emails))",
                      "DELETE FROM mailing_lists WHERE name = ANY(@listNames)",
                      "DELETE FROM page_subscriptions WHERE subscriber_id IN (SELECT id FROM subscribers WHERE email_normalised = ANY(@emails)) OR page_node_id = ANY(@pageIds)",

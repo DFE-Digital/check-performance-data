@@ -20,6 +20,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
 {
     private const int MinTermLength = 2;
     private const int MaxTermLength = 200;
+    private const int RecentEmailCount = 20;
 
     private readonly IPortalDbContext _dbContext;
 
@@ -173,7 +174,8 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
 
         var lists = await _dbContext.ListSubscriptions
             .Where(m => ids.Contains(m.SubscriberId))
-            .Select(m => new SubscriberListRow(m.MailingList.Name, m.FirstName, m.LastName, m.CreatedAtUtc))
+            .Select(m => new SubscriberListRow(
+                m.MailingList.Name, m.FirstName, m.LastName, m.CreatedAtUtc, m.MailingListId, m.MailingList.Key))
             .ToListAsync(cancellationToken);
 
         // Two queries rather than a navigated join, deliberately: PageNodes carries a soft-delete
@@ -197,20 +199,18 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
                 (f, n) => new SubscriberPageRow(n.Title, n.Id, f.CreatedAtUtc, n.Deleted))
             .ToList();
 
-        var recentEmails = await _dbContext.NotificationSendRecipients
-            .Where(r => r.SubscriberId != null && ids.Contains(r.SubscriberId.Value))
-            .OrderByDescending(r => r.SentAtUtc ?? r.CreatedAtUtc)
-            .Take(20)
-            .Select(r => new { r.SentAtUtc, r.NotificationSend.Subject, r.Status, r.DeliveryStatus })
-            .ToListAsync(cancellationToken);
-
-        var recentEmailRows = recentEmails
-            .Select(r => new SubscriberRecentEmailRow(
-                r.SentAtUtc, r.Subject,
-                r.Status is "Sent" or "Failed" ? DeliveryOutcomes.Classify(r.Status, r.DeliveryStatus) : null,
-                r.Status))
+        // Every email goes through the email log, so it holds confirmation and test emails that no
+        // send record has. The log keeps the address in normalised form, as the subscriber row does.
+        var recentEmailRows = (await _dbContext.EmailLogEntries
+            .Where(e => e.Recipient == email)
+            .OrderByDescending(e => e.CreatedAtUtc)
+            .Take(RecentEmailCount)
+            .Select(e => new { e.Id, e.CreatedAtUtc, e.Subject, e.TemplateKey, e.Outcome })
+            .ToListAsync(cancellationToken))
+            .Select(e => new SubscriberRecentEmailRow(
+                e.Id, e.CreatedAtUtc, e.Subject, e.TemplateKey,
+                Enum.TryParse<EmailLogOutcome>(e.Outcome, out var outcome) ? outcome : EmailLogOutcome.Failed))
             .ToList();
-
         var liveTokenCount = await _dbContext.SubscriberTokens
             .CountAsync(t => ids.Contains(t.SubscriberId) && t.RevokedAtUtc == null
                 && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > DateTime.UtcNow), cancellationToken);

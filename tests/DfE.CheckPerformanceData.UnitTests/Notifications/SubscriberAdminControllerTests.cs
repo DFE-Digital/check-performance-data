@@ -24,6 +24,8 @@ public sealed class SubscriberAdminControllerTests
     private readonly IAdminAccessPolicy _access = Substitute.For<IAdminAccessPolicy>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly ISettingService _settings = Substitute.For<ISettingService>();
+    private readonly IMailingListMembershipAdminService _memberships = Substitute.For<IMailingListMembershipAdminService>();
+    private readonly IPageFollowerAdminService _followers = Substitute.For<IPageFollowerAdminService>();
 
     private SubscriberAdminController Build()
     {
@@ -35,7 +37,7 @@ public sealed class SubscriberAdminControllerTests
         httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, "admin-sub")], "TestAuth"));
 
-        var controller = new SubscriberAdminController(_directory, _suppressions, _erasure, _settings, _access, _currentUser)
+        var controller = new SubscriberAdminController(_directory, _suppressions, _erasure, _settings, _access, _currentUser, _memberships, _followers)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -384,5 +386,89 @@ public sealed class SubscriberAdminControllerTests
         var result = await controller.Erase(SubscriberId, "forget", true, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
+    }
+
+    // ── Removing a subscription ─────────────────────────────────────────────
+
+    private static readonly Guid ListId = Guid.Parse("33333333-3333-3333-3333-333333333333");
+    private static readonly Guid PageId = Guid.Parse("44444444-4444-4444-4444-444444444444");
+    private static readonly Guid OtherRowId = Guid.Parse("55555555-5555-5555-5555-555555555555");
+
+    private static SubscriberPerson PersonWithTwoRows() => Person() with
+    {
+        Accounts =
+        [
+            new SubscriberAccountRow(SubscriberId, true, false, null, DateTime.UtcNow, null, null, null, null, null, null, null),
+            new SubscriberAccountRow(OtherRowId, false, false, null, DateTime.UtcNow, null, null, null, null, null, null, null)
+        ]
+    };
+
+    [Fact]
+    public void RemovalActions_ArePostsThatValidateTheAntiforgeryToken()
+    {
+        foreach (var name in new[] { nameof(SubscriberAdminController.RemoveFromList), nameof(SubscriberAdminController.StopFollowing) })
+        {
+            var method = typeof(SubscriberAdminController).GetMethod(name)!;
+            Assert.NotNull(method.GetCustomAttribute<HttpPostAttribute>());
+            Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+        }
+    }
+
+    [Fact]
+    public async Task RemoveFromList_RemovesEveryRowOfTheAddress_AndShowsABanner()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(PersonWithTwoRows());
+        _memberships.RemoveAsync(ListId, Arg.Any<IReadOnlyCollection<Guid>>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(1);
+        var controller = Build();
+
+        var result = await controller.RemoveFromList(SubscriberId, ListId, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(SubscriberAdminController.Person), redirect.ActionName);
+        await _memberships.Received(1).RemoveAsync(
+            ListId, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Count == 2 && ids.Contains(SubscriberId) && ids.Contains(OtherRowId)),
+            "admin-sub", Arg.Any<CancellationToken>());
+        Assert.Equal("Removed from the mailing list", controller.TempData["SubscriberAdminResult"]);
+    }
+
+    [Fact]
+    public async Task RemoveFromList_UnknownPerson_IsNotFound()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns((SubscriberPerson?)null);
+
+        var result = await Build().RemoveFromList(SubscriberId, ListId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _memberships.DidNotReceiveWithAnyArgs().RemoveAsync(default, default!, default!, default);
+    }
+
+    [Fact]
+    public async Task StopFollowing_UnsubscribesEveryRowOfTheAddress_AndShowsABanner()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(PersonWithTwoRows());
+        _followers.UnsubscribeAsync(PageId, Arg.Any<IReadOnlyCollection<Guid>>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(1);
+        var controller = Build();
+
+        var result = await controller.StopFollowing(SubscriberId, PageId, CancellationToken.None);
+
+        Assert.IsType<RedirectToActionResult>(result);
+        await _followers.Received(1).UnsubscribeAsync(
+            PageId, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Count == 2), "admin-sub", Arg.Any<CancellationToken>());
+        Assert.Equal("Stopped following the page", controller.TempData["SubscriberAdminResult"]);
+    }
+
+    [Fact]
+    public async Task StopFollowing_NothingToRemove_SaysSo()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(PersonWithTwoRows());
+        _followers.UnsubscribeAsync(PageId, Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(0);
+        var controller = Build();
+
+        await controller.StopFollowing(SubscriberId, PageId, CancellationToken.None);
+
+        Assert.Equal("This person was not following that page", controller.TempData["SubscriberAdminResult"]);
     }
 }

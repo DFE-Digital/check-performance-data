@@ -119,6 +119,20 @@ public sealed class EmailTemplateValidatorTests
         Assert.Empty(errors);
     }
 
+    [Fact]
+    public void TheDefaultPageChangeEmail_HasExactlyOneUnsubscribeLink_TheServicesOwn()
+    {
+        // The Notify template does not add its own link. The email shows only the service link,
+        // which uses the same token as the one-click header.
+        var template = Assert.Single(
+            EmailTemplateCatalogue.SystemTemplates, t => t.Trigger == EmailTemplateTriggers.PagePublished);
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(template.DefaultBody, @"\{\{UnsubscribeUrl\}\}"));
+        Assert.DoesNotContain(
+            "unsubscribe", template.DefaultBody.Replace("{{UnsubscribeUrl}}", string.Empty),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
     public static IEnumerable<object[]> SystemTemplateCases() =>
         EmailTemplateCatalogue.SystemTemplates.Select(t => new object[] { t });
 

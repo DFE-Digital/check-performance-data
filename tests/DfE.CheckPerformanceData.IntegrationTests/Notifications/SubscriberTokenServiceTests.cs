@@ -46,6 +46,7 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         await ctx.Subscribers.Where(s => _otherSubscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageIds.Contains(p.Id)).ExecuteDeleteAsync();
+        await ctx.SubscriptionEvents.Where(e => e.SubscriberId == _subscriberId).ExecuteDeleteAsync();
     }
 
     private SubscriberTokenService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
@@ -383,6 +384,46 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
 
         var target = await sut.DescribeAsync(token);
         Assert.True(target!.AlreadyUnsubscribed);
+    }
+
+    // ── The removal is counted ──────────────────────────────────────────────
+
+    [Fact]
+    public async Task RedeemingAPageToken_RecordsOneRemovedEvent_AsThePersonsOwnAction()
+    {
+        // A click on the link in the email is the person's own choice to leave. The statistics page
+        // counts it as a leave only when the event has a source that is not excluded.
+        var pageId = await SeedFollowedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+
+        await Sut(ctx).RedeemAsync(token);
+        await Sut(ctx).RedeemAsync(token);
+
+        var removed = Assert.Single(await ctx.SubscriptionEvents
+            .Where(e => e.SubscriberId == _subscriberId && e.Kind == "Removed").ToListAsync());
+        Assert.Equal("Page", removed.Target);
+        Assert.Equal(pageId, removed.PageNodeId);
+        Assert.Equal(SubscriptionEventSources.User, removed.Source);
+    }
+
+    [Fact]
+    public async Task RedeemingAListToken_RecordsOneRemovedEvent_AsThePersonsOwnAction()
+    {
+        var listId = await SeedJoinedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribeList, mailingListId: listId);
+
+        await Sut(ctx).RedeemAsync(token);
+        await Sut(ctx).RedeemAsync(token);
+
+        var removed = Assert.Single(await ctx.SubscriptionEvents
+            .Where(e => e.SubscriberId == _subscriberId && e.Kind == "Removed").ToListAsync());
+        Assert.Equal("List", removed.Target);
+        Assert.Equal(listId, removed.MailingListId);
+        Assert.Equal(SubscriptionEventSources.User, removed.Source);
     }
 
     [Fact]

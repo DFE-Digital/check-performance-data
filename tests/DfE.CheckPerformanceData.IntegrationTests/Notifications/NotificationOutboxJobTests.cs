@@ -357,6 +357,27 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     }
 
     [Fact]
+    public async Task TheLinkInTheBodyAndTheOneClickHeaderUseTheSameToken()
+    {
+        // The email has one unsubscribe link, the service's own. The mail client button (the
+        // List-Unsubscribe header) and the footer link must remove the same subscription.
+        await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var call = _mailer.ReceivedCalls()
+            .Single(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync));
+        var body = (string)call.GetArguments()[2]!;
+        var oneClickUrl = (string?)call.GetArguments()[3];
+
+        Assert.NotNull(oneClickUrl);
+        Assert.Matches(@"^/notifications/unsubscribe/[A-Za-z0-9_-]{43}$", oneClickUrl);
+        Assert.Contains($"https://cpd.test{oneClickUrl}", body, StringComparison.Ordinal);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(body, "/notifications/unsubscribe/"));
+    }
+
+    [Fact]
     public async Task EveryEmailCarriesAWorkingUnsubscribeLinkScopedToThatPerson()
     {
         // The property GOV.UK Notify's terms actually require: the List-Unsubscribe link has to

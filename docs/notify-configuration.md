@@ -190,6 +190,24 @@ the plain test-email form, travels through those two placeholders. Copy the temp
 admin area's Email settings page (or, as a fallback, `Notify:GenericEmailTemplateId` for that
 environment).
 
+### Keep "Add an unsubscribe link" off
+
+In the Notify template settings, do not select **Add an unsubscribe link**. The service adds its
+own link:
+
+- Each page-change email has one unsubscribe link in its footer, from the `{{UnsubscribeUrl}}`
+  placeholder. The template cannot be published without it.
+- The service also sends the same link to Notify as the one-click unsubscribe URL. Notify puts it in
+  the `List-Unsubscribe` email header, so mail clients show an **Unsubscribe** button.
+- That button sends a POST with no body, or with `List-Unsubscribe=One-Click`, to
+  `/notifications/unsubscribe/{token}`. The service removes the subscription at once, with no
+  confirmation page. It returns 200, and 200 again for a link that was already used. It returns
+  404 for an unknown link.
+
+Notify cannot tell the service when someone uses the Notify link. If that option is on, the email
+shows two unsubscribe links, and the service does not know about one of them. Confirmation, test
+and preview emails do not have an unsubscribe link.
+
 ## Adding an identity
 
 A new Notify identity — a new Notify service, or a new API key on an existing one — can be added

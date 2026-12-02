@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
@@ -220,7 +221,9 @@ public sealed class NotificationsController : Controller
     /// <summary>
     /// The machine path, and the one the form above posts to. No antiforgery token: a mail provider
     /// firing a List-Unsubscribe POST has no session to carry one, and requiring it would break
-    /// exactly the button this exists to support.
+    /// exactly the button this exists to support. The action reads only the token from the route.
+    /// It ignores the body, so an empty POST and "List-Unsubscribe=One-Click" do the same thing.
+    /// There is no confirmation step on this path.
     /// </summary>
     [HttpPost("unsubscribe/{token}")]
     [AllowAnonymous]
@@ -229,13 +232,16 @@ public sealed class NotificationsController : Controller
     {
         var succeeded = await _tokens.RedeemAsync(token, cancellationToken);
 
-        // 200 either way, with the same page. A mail provider reads a non-2xx as "the unsubscribe
-        // failed" and may keep showing the button or flag the sender; and a token that has already
-        // been used is a success, because the end state is the one that was asked for.
-        return View("~/Views/Notifications/Unsubscribed.cshtml", new UnsubscribedViewModel
+        // A token that was already used is a success: the subscription is gone, which is what was
+        // asked for. A mail provider reads a non-2xx as a failure, so a repeat POST gets 200.
+        // An unknown, revoked or expired token gets 404, so a mail client does not try again.
+        // The person who posts the form still sees the service page that says the link is not valid.
+        var view = View("~/Views/Notifications/Unsubscribed.cshtml", new UnsubscribedViewModel
         {
             Succeeded = succeeded
         });
+        if (!succeeded) view.StatusCode = StatusCodes.Status404NotFound;
+        return view;
     }
 
 

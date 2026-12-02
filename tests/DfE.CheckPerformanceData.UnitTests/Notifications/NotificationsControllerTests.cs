@@ -268,20 +268,45 @@ public class NotificationsControllerTests
         await _tokens.DidNotReceiveWithAnyArgs().RedeemAsync(default!, default);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Unsubscribe_Always200s_SoAMailProviderDoesNotReadItAsAFailure(bool valid)
+    [Fact]
+    public async Task Unsubscribe_WithAValidToken_Returns200()
     {
-        // A non-2xx tells a mail provider the unsubscribe failed; it may keep showing the button or
-        // flag the sender. An invalid token is reported in the page, not the status code.
-        _tokens.RedeemAsync("tok", Arg.Any<CancellationToken>()).Returns(valid);
+        // A non-2xx tells a mail provider the unsubscribe failed. It may keep showing the button or
+        // flag the sender.
+        _tokens.RedeemAsync("tok", Arg.Any<CancellationToken>()).Returns(true);
 
         var result = await Sut(signedIn: false).Unsubscribe("tok", CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
-        Assert.Equal(valid, Assert.IsType<UnsubscribedViewModel>(view.Model).Succeeded);
+        Assert.True(Assert.IsType<UnsubscribedViewModel>(view.Model).Succeeded);
         Assert.Null(view.StatusCode);
+    }
+
+    [Fact]
+    public async Task Unsubscribe_WithAnUnknownToken_Returns404_WithTheSamePage()
+    {
+        // The page is still the service's own page, so a person who posts the form sees what to do.
+        // The status tells a mail client that the link is not valid, so it does not retry.
+        _tokens.RedeemAsync("tok", Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await Sut(signedIn: false).Unsubscribe("tok", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.False(Assert.IsType<UnsubscribedViewModel>(view.Model).Succeeded);
+        Assert.Equal(StatusCodes.Status404NotFound, view.StatusCode);
+    }
+
+    [Fact]
+    public void TheOneClickUnsubscribePost_TakesOnlyTheTokenFromTheRoute()
+    {
+        // A mail client sends an empty body or "List-Unsubscribe=One-Click". The action must not
+        // need anything from the body, a cookie or a session.
+        var method = typeof(NotificationsController).GetMethod(nameof(NotificationsController.Unsubscribe))!;
+
+        var parameters = method.GetParameters().Select(p => p.ParameterType).ToArray();
+
+        Assert.Equal([typeof(string), typeof(CancellationToken)], parameters);
+        Assert.Equal("unsubscribe/{token}", method.GetCustomAttribute<HttpPostAttribute>()!.Template);
     }
 
     [Fact]

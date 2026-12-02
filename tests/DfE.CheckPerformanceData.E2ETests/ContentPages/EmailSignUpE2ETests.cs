@@ -171,24 +171,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
         var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E unsubscribe link", 1);
         try
         {
-            var subscriberId = seeded.Followers[0].Id;
-            var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
-                .Replace('+', '-').Replace('/', '_').TrimEnd('=');
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
-            await using (var cmd = conn.CreateCommand())
-            {
-                cmd.CommandText = """
-                    INSERT INTO subscriber_tokens
-                        (id, subscriber_id, token_hash, scope, page_node_id, created_at_utc)
-                    VALUES (@id, @subscriberId, @hash, 'UnsubscribePage', @pageId, @now)
-                    """;
-                cmd.Parameters.AddWithValue("id", Guid.NewGuid());
-                cmd.Parameters.AddWithValue("subscriberId", subscriberId);
-                cmd.Parameters.AddWithValue("hash", hash);
-                cmd.Parameters.AddWithValue("pageId", seeded.PageId);
-                cmd.Parameters.AddWithValue("now", DateTime.UtcNow);
-                await cmd.ExecuteNonQueryAsync();
-            }
+            var token = await SeedUnsubscribeTokenAsync(conn, seeded.Followers[0].Id, seeded.PageId);
 
             // A fresh context has no cookies, so nobody is signed in.
             await using var anonymous = await Browser.NewContextAsync();
@@ -211,15 +194,89 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
         }
         finally
         {
-            await using (var cmd = conn.CreateCommand())
+            await DeleteTokensAsync(conn, seeded.Followers[0].Id);
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+        }
+    }
+
+    // The button that a mail client shows from the List-Unsubscribe header. The client sends a POST
+    // with no cookies and no antiforgery token. The body is empty or "List-Unsubscribe=One-Click".
+    [Fact]
+    public async Task TheOneClickUnsubscribePost_FromAMailClient_UnsubscribesWithNoConfirmStep()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E one-click unsubscribe", 2);
+        var mailClient = await Playwright.APIRequest.NewContextAsync(new() { BaseURL = Fixture.BaseUrl });
+        try
+        {
+            var emptyToken = await SeedUnsubscribeTokenAsync(conn, seeded.Followers[0].Id, seeded.PageId);
+            var formToken = await SeedUnsubscribeTokenAsync(conn, seeded.Followers[1].Id, seeded.PageId);
+            Assert.Equal(2, await FollowCountAsync(conn, seeded.PageId));
+
+            // An empty POST, as RFC 8058 allows.
+            var empty = await mailClient.PostAsync($"/notifications/unsubscribe/{emptyToken}");
+            Assert.Equal(200, empty.Status);
+            Assert.Equal(1, await FollowCountAsync(conn, seeded.PageId));
+
+            // The same POST again. The subscription is already gone, so this is still a success.
+            var repeat = await mailClient.PostAsync($"/notifications/unsubscribe/{emptyToken}");
+            Assert.Equal(200, repeat.Status);
+
+            // The body that RFC 8058 tells a mail client to send.
+            var form = await mailClient.PostAsync($"/notifications/unsubscribe/{formToken}", new()
             {
-                cmd.CommandText = "DELETE FROM subscriber_tokens WHERE subscriber_id = @id";
-                cmd.Parameters.AddWithValue("id", seeded.Followers[0].Id);
-                await cmd.ExecuteNonQueryAsync();
+                Headers = new Dictionary<string, string>
+                {
+                    ["Content-Type"] = "application/x-www-form-urlencoded"
+                },
+                Data = "List-Unsubscribe=One-Click"
+            });
+            Assert.Equal(200, form.Status);
+            Assert.Equal(0, await FollowCountAsync(conn, seeded.PageId));
+
+            // A token that the service never issued.
+            var unknown = await mailClient.PostAsync("/notifications/unsubscribe/not-a-real-token");
+            Assert.Equal(404, unknown.Status);
+        }
+        finally
+        {
+            await mailClient.DisposeAsync();
+            foreach (var follower in seeded.Followers)
+            {
+                await DeleteTokensAsync(conn, follower.Id);
             }
 
             await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
         }
+    }
+
+    // Mints a token the way the app does: random, stored only as a SHA-256 hash.
+    private static async Task<string> SeedUnsubscribeTokenAsync(NpgsqlConnection conn, Guid subscriberId, Guid pageId)
+    {
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO subscriber_tokens
+                (id, subscriber_id, token_hash, scope, page_node_id, created_at_utc)
+            VALUES (@id, @subscriberId, @hash, 'UnsubscribePage', @pageId, @now)
+            """;
+        cmd.Parameters.AddWithValue("id", Guid.NewGuid());
+        cmd.Parameters.AddWithValue("subscriberId", subscriberId);
+        cmd.Parameters.AddWithValue("hash", hash);
+        cmd.Parameters.AddWithValue("pageId", pageId);
+        cmd.Parameters.AddWithValue("now", DateTime.UtcNow);
+        await cmd.ExecuteNonQueryAsync();
+        return token;
+    }
+
+    private static async Task DeleteTokensAsync(NpgsqlConnection conn, Guid subscriberId)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM subscriber_tokens WHERE subscriber_id = @id";
+        cmd.Parameters.AddWithValue("id", subscriberId);
+        await cmd.ExecuteNonQueryAsync();
     }
 
     private static async Task<long> FollowCountAsync(NpgsqlConnection conn, Guid pageId)

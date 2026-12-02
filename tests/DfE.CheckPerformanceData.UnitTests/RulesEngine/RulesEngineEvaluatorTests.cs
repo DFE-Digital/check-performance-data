@@ -222,8 +222,6 @@ public sealed class RulesEngineEvaluatorTests
     [Fact]
     public void OfficialLanguageIs_CountryNotInLookup_TraceSaysWhy()
     {
-        // The decision keeps the trace of the matched branch only, so the unknown leaf sits
-        // beside a true one in an "any".
         var rules = OneOutcome("X",
             Branch("R1", DecisionStatus.Scrutiny, new Predicate.AnyOf(new Predicate[]
             {
@@ -237,9 +235,12 @@ public sealed class RulesEngineEvaluatorTests
         var d = _sut.Evaluate(rules, ctx, FrenchOnlyLookups());
 
         Assert.Equal("R1", d.MatchedRuleId);
+        var condition = d.Trace.Branches[0].Conditions[0];
+        Assert.Equal(TraceResult.Unknown, condition.Result);
+        Assert.Equal(TraceReason.CountryNotInLookup, condition.Reason);
         Assert.Contains(
-            "officialLanguageIs('English', countryOfOrigin=WS) → unknown (WS is not in the country-languages lookup)",
-            d.Trace);
+            "  officialLanguageIs('English', countryOfOrigin) → unknown (WS is not in the country-languages lookup)",
+            d.Trace.ToLines());
     }
 
     [Fact]
@@ -423,94 +424,152 @@ public sealed class RulesEngineEvaluatorTests
         Assert.Equal("DifferentOutcome", d.OutcomeKey);
     }
 
-    // A terminal "otherwise" evaluates no conditions, but it still records why the decision was
-    // reached. Without this line the fall-through decisions — the ones that become Scrutiny with
-    // no rule matching — would persist an empty trace and show no reason to an admin at all.
+    // The trace records each branch the engine tries, so a fall-through to "otherwise" shows
+    // why each earlier branch did not match (#882).
     [Fact]
-    public void Decision_CarriesTraceForABareOtherwiseBranch()
+    public void Trace_HasAHeaderForEachBranchTried_AndIndentsItsLeaves()
     {
-        var rules = new RuleSet("v1", DateTimeOffset.UtcNow,
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoApproved,
+                new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS2"))),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+
+        var d = _sut.Evaluate(rules, Ctx("X", "KS4June"), Lookups.Empty);
+
+        Assert.Equal(
         [
-            new OutcomeRules("Deceased", "Deceased",
-            [
-                new RuleBranch("DEC-DEF", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance),
-            ]),
-        ]);
-
-        var d = new RulesEngineImpl().Evaluate(
-            rules, new RuleContext("Deceased", "KS4June", new Dictionary<string, FieldValue>()), Lookups.Empty);
-
-        Assert.Equal("DEC-DEF", d.MatchedRuleId);
-        Assert.Single(d.Trace);
-        Assert.Contains("otherwise → true", d.Trace[0]);
+            "R1 → false",
+            "  checkingWindowType == \"KS2\" → false (got \"KS4June\")",
+            "OW → true (matched)",
+            "  otherwise → true",
+        ], d.Trace.ToLines());
     }
 
     [Fact]
-    public void Decision_CarriesTraceForMatchedBranch()
+    public void Trace_MarksAnUnknownBranch()
+    {
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoApproved,
+                new Predicate.FieldEq("inclusionFlag", new FieldValue.Str("402"))),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+
+        var d = _sut.Evaluate(rules, Ctx("X", "KS4June"), Lookups.Empty);
+
+        Assert.Equal("R1 → unknown", d.Trace.ToLines()[0]);
+    }
+
+    [Fact]
+    public void Trace_StopsAFailedAllAtTheLeafThatDecidedIt()
+    {
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoApproved, new Predicate.AllOf(
+            [
+                new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS2")),
+                new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS4June")),
+            ])),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+
+        var d = _sut.Evaluate(rules, Ctx("X", "KS4June"), Lookups.Empty);
+
+        Assert.Equal("R1 → false", d.Trace.ToLines()[0]);
+        Assert.StartsWith("  checkingWindowType == \"KS2\"", d.Trace.ToLines()[1], StringComparison.Ordinal);
+        Assert.Equal("OW → true (matched)", d.Trace.ToLines()[2]);
+    }
+
+    [Fact]
+    public void Trace_ShowsTheResultOfANot_AfterItsInnerLine()
+    {
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoApproved, new Predicate.Not(
+                new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS2")))),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+
+        var d = _sut.Evaluate(rules, Ctx("X", "KS4June"), Lookups.Empty);
+
+        Assert.Equal(
+        [
+            "R1 → true (matched)",
+            "  checkingWindowType == \"KS2\" → false (got \"KS4June\")",
+            "  not → true",
+        ], d.Trace.ToLines());
+    }
+
+    [Fact]
+    public void Trace_EndsAtTheMatchedBranch()
     {
         var rules = OneOutcome("X",
             Branch("R1", DecisionStatus.AutoApproved,
                 new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS4June"))),
             Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
 
-        var ctx = Ctx("X", "KS4June");
+        var d = _sut.Evaluate(rules, Ctx("X", "KS4June"), Lookups.Empty);
 
-        var d = _sut.Evaluate(rules, ctx, Lookups.Empty);
-
-        Assert.Single(d.Trace);
-        Assert.Contains("checkingWindowType == \"KS4June\" → true", d.Trace[0]);
+        Assert.Equal(2, d.Trace.ToLines().Count);
+        Assert.Equal("R1 → true (matched)", d.Trace.ToLines()[0]);
     }
 
     [Fact]
-    public void Trace_IsTruncatedAtCap_ForVeryDeepBranches()
+    public void Trace_ShowsTheResultOfANot_AfterItsInnerLine_AndMarksTheConditionNegated()
     {
-        // Build an AllOf with 80 leaves to exceed the 50-line trace cap.
-        var leaves = Enumerable.Range(0, 80)
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoApproved, new Predicate.Not(
+                new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS2")))),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+
+        var d = _sut.Evaluate(rules, Ctx("X", "KS4June"), Lookups.Empty);
+
+        var condition = Assert.Single(d.Trace.Branches[0].Conditions);
+        Assert.True(condition.Negated);
+        Assert.Equal(TraceResult.True, condition.Result);
+    }
+
+    [Fact]
+    public void Trace_RecordsAnUncertainValue()
+    {
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoApproved,
+                new Predicate.FieldEq("firstLanguage", new FieldValue.Str("OTH"))),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+        var ctx = Ctx("X", "KS4June", ("firstLanguage", new FieldValue.Uncertain(new FieldValue.Str("ENG"))));
+
+        var d = _sut.Evaluate(rules, ctx, Lookups.Empty);
+
+        var condition = Assert.Single(d.Trace.Branches[0].Conditions);
+        Assert.Equal(new TraceValue(TraceValueKind.Uncertain, "\"ENG\""), condition.Actual);
+        Assert.Equal("  firstLanguage == \"OTH\" → unknown (got uncertain(\"ENG\"))", d.Trace.ToLines()[1]);
+    }
+
+    [Fact]
+    public void Trace_IsTruncatedAt200Conditions()
+    {
+        var leaves = Enumerable.Range(0, 250)
             .Select(_ => (Predicate)new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS2")))
             .ToList();
-
-        // KS4 input fails every leaf (no short-circuit because... actually AllOf SHORT-CIRCUITS on first false).
-        // Use AnyOf for non-short-circuited evaluation with all-false children.
         var rules = OneOutcome("X",
             Branch("R1", DecisionStatus.AutoApproved, new Predicate.AnyOf(leaves)),
             Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
 
-        var ctx = Ctx("X", "KS4June"); // all 80 leaves evaluate false (no short-circuit)
+        var d = _sut.Evaluate(rules, Ctx("X", "KS4June"), Lookups.Empty);
 
-        var d = _sut.Evaluate(rules, ctx, Lookups.Empty);
-
-        // Engine evaluates from R1 (false) then matches OW (no trace lines added by Otherwise).
-        // So the truncation we want to assert lives on R1's trace, but R1 didn't match.
-        // Instead assert the matched branch (OW) carries empty/short trace, and that
-        // the engine does cap correctly when a long trace IS the matched branch.
-
-        Assert.Equal(DecisionStatus.Scrutiny, d.Status);
         Assert.Equal("OW", d.MatchedRuleId);
+        Assert.True(d.Trace.Truncated);
+        Assert.Equal(200, d.Trace.Branches.Sum(b => b.Conditions.Count));
+        Assert.Equal("... trace truncated.", d.Trace.ToLines()[^1]);
     }
 
     [Fact]
-    public void Trace_OnMatchedBranch_StaysUnderCap()
+    public void Trace_ShortensALongValue()
     {
-        // 80 leaves on an AnyOf that succeeds on the last one - matched branch carries trace.
-        // Cap should kick in before line 80 is appended.
-        var leaves = new List<Predicate>();
-        for (var i = 0; i < 60; i++)
-        {
-            leaves.Add(new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS2"))); // fails (KS4 input)
-        }
-        leaves.Add(new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS4June"))); // succeeds
-
         var rules = OneOutcome("X",
-            Branch("R1", DecisionStatus.AutoApproved, new Predicate.AnyOf(leaves)),
+            Branch("R1", DecisionStatus.AutoApproved,
+                new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS2"))),
             Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
 
-        var ctx = Ctx("X", "KS4June");
+        var d = _sut.Evaluate(rules, Ctx("X", new string('x', 1_000)), Lookups.Empty);
 
-        var d = _sut.Evaluate(rules, ctx, Lookups.Empty);
-
-        Assert.Equal(DecisionStatus.AutoApproved, d.Status);
-        Assert.InRange(d.Trace.Count, 1, 51); // 50 lines + 1 truncation marker max
-        Assert.Contains(d.Trace, line => line.StartsWith("...", StringComparison.Ordinal));
+        var text = d.Trace.Branches[0].Conditions[0].Actual!.Text!;
+        Assert.Equal(201, text.Length);
+        Assert.EndsWith("…", text, StringComparison.Ordinal);
     }
 
     // =====================================================================

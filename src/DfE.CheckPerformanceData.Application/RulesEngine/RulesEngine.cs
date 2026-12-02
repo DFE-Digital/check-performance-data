@@ -4,12 +4,18 @@ namespace DfE.CheckPerformanceData.Application.RulesEngine;
 
 /// <summary>
 /// Pure evaluator. Walks a validated <see cref="RuleSet"/> against a
-/// <see cref="RuleContext"/> and emits a <see cref="Decision"/> with an audit
-/// trace. Never throws on well-formed (validated) input.
+/// <see cref="RuleContext"/> and emits a <see cref="Decision"/> with a structured
+/// <see cref="DecisionTrace"/>. Never throws on well-formed (validated) input.
 /// </summary>
 public sealed class RulesEngine : IRulesEngine
 {
-    private const int MaxTraceLines = 50;
+    // The most conditions one trace records. A rule set never comes near it; it stops a
+    // runaway rule from making a trace too large to store.
+    internal const int MaxTraceConditions = 200;
+
+    // The longest value a condition records. A free-text answer reaches the rule context
+    // intact, so without this limit one value could be any length.
+    internal const int MaxValueLength = 200;
 
     public Decision Evaluate(RuleSet rules, RuleContext ctx, Lookups lookups)
     {
@@ -23,37 +29,37 @@ public sealed class RulesEngine : IRulesEngine
             return Decision.UnmatchedOutcome(ctx.OutcomeKey);
         }
 
+        // One trace for the whole outcome (#882). It records each rule the engine tries, with
+        // its conditions. A fall-through to "otherwise" then shows why each earlier rule did
+        // not match.
+        var trace = new TraceBuilder();
         foreach (var branch in outcome.Rules)
         {
-            var trace = new List<string>();
+            var conditions = trace.StartBranch();
             var result = Eval(branch.When, ctx, lookups, trace);
-            if (result == TriResult.True)
+            trace.EndBranch(branch.Id, branch.Status, result, conditions);
+            if (result == TraceResult.True)
             {
-                return new Decision(branch.Status, outcome.Key, branch.Id, trace);
+                return new Decision(branch.Status, outcome.Key, branch.Id, trace.Build());
             }
             // result is False or Unknown -> branch does not match; try the next.
         }
 
         // The validator guarantees a terminal "otherwise" exists, so reaching here means
         // the ruleset bypassed validation. Default to Scrutiny per the safety policy.
-        return Decision.NoMatch(outcome.Key, Array.Empty<string>());
+        return Decision.NoMatch(outcome.Key, trace.Build());
     }
 
     // --- three-valued evaluation ---
 
-    private enum TriResult { True, False, Unknown }
-
-    private static TriResult Eval(Predicate predicate, RuleContext ctx, Lookups lookups, List<string> trace)
+    private static TraceResult Eval(Predicate predicate, RuleContext ctx, Lookups lookups, TraceBuilder trace)
     {
         switch (predicate)
         {
-            // Appends a line despite evaluating nothing. A terminal "otherwise" is the branch
-            // an auditor most needs explained — it is how a request becomes Scrutiny without any
-            // rule matching it — and a silent true would leave that decision with an empty trace
-            // and so no detail row at all on the admin requests page (admin/windows/{id}/requests).
+            // Recorded so that the matched "otherwise" rule has a condition to show.
             case Predicate.Otherwise:
-                Append(trace, "otherwise → true (no conditions to evaluate)");
-                return TriResult.True;
+                trace.Add(new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True));
+                return TraceResult.True;
 
             case Predicate.AllOf all:
             {
@@ -61,10 +67,10 @@ public sealed class RulesEngine : IRulesEngine
                 foreach (var item in all.Items)
                 {
                     var r = Eval(item, ctx, lookups, trace);
-                    if (r == TriResult.False) return TriResult.False;
-                    if (r == TriResult.Unknown) anyUnknown = true;
+                    if (r == TraceResult.False) return TraceResult.False;
+                    if (r == TraceResult.Unknown) anyUnknown = true;
                 }
-                return anyUnknown ? TriResult.Unknown : TriResult.True;
+                return anyUnknown ? TraceResult.Unknown : TraceResult.True;
             }
 
             case Predicate.AnyOf any:
@@ -73,25 +79,28 @@ public sealed class RulesEngine : IRulesEngine
                 foreach (var item in any.Items)
                 {
                     var r = Eval(item, ctx, lookups, trace);
-                    if (r == TriResult.True) return TriResult.True;
-                    if (r == TriResult.Unknown) anyUnknown = true;
+                    if (r == TraceResult.True) return TraceResult.True;
+                    if (r == TraceResult.Unknown) anyUnknown = true;
                 }
-                return anyUnknown ? TriResult.Unknown : TriResult.False;
+                return anyUnknown ? TraceResult.Unknown : TraceResult.False;
             }
 
             case Predicate.Not not:
             {
+                var before = trace.Position;
                 var r = Eval(not.Inner, ctx, lookups, trace);
-                return r switch
+                var negated = DecisionTrace.Negate(r);
+                // A not around one condition marks that condition, so it reads as one line of
+                // reason. A not around a group gets its own entry after the group.
+                if (!trace.NegateLastIfSingle(before, negated))
                 {
-                    TriResult.True => TriResult.False,
-                    TriResult.False => TriResult.True,
-                    _ => TriResult.Unknown,
-                };
+                    trace.Add(new ConditionTrace(TraceOperator.Not, null, [], null, negated));
+                }
+                return negated;
             }
 
-            case Predicate.FieldEq eq:       return LeafEq(eq.Field, eq.Value, ctx, trace);
-            case Predicate.FieldNeq neq:     return LeafNeq(neq.Field, neq.Value, ctx, trace);
+            case Predicate.FieldEq eq:       return LeafEq(TraceOperator.Eq, eq.Field, eq.Value, ctx, trace);
+            case Predicate.FieldNeq neq:     return LeafEq(TraceOperator.Neq, neq.Field, neq.Value, ctx, trace);
             case Predicate.FieldIn inP:      return LeafIn(inP.Field, inP.Values, ctx, trace);
             case Predicate.FieldCompare cmp: return LeafCompare(cmp.Field, cmp.Op, cmp.Value, ctx, trace);
             case Predicate.IsKnownAndCertain iknown: return LeafIsKnown(iknown.Field, ctx, trace);
@@ -101,92 +110,72 @@ public sealed class RulesEngine : IRulesEngine
         }
     }
 
-    // --- leaf evaluations (each appends one trace line) ---
+    // --- leaf evaluations (each records one condition) ---
 
-    private static TriResult LeafEq(string field, FieldValue value, RuleContext ctx, List<string> trace)
+    // Eq and Neq. A relative date literal resolves first (#800); one with no date in this
+    // window makes the condition unknown, so the branch cannot match (fail closed).
+    private static TraceResult LeafEq(TraceOperator op, string field, FieldValue value, RuleContext ctx, TraceBuilder trace)
     {
         var actual = ctx.GetField(field);
-        var pupilDataStartDate = ctx.PupilDataStartDate;
-        var literal = ResolveLiteral(value, pupilDataStartDate);
+        var literal = ResolveLiteral(value, ctx.PupilDataStartDate);
+        var relative = RelativeForm(value);
         if (literal is null)
         {
-            Append(trace, $"{field} == {Render(value, pupilDataStartDate)} → unknown (relative date unresolvable)");
-            return TriResult.Unknown;
+            trace.Add(new ConditionTrace(op, field, [], Value(actual), TraceResult.Unknown,
+                WindowRelative: relative, Reason: TraceReason.RelativeDateUnresolvable));
+            return TraceResult.Unknown;
         }
-        if (!actual.IsKnownAndCertain)
-        {
-            Append(trace, $"{field} == {Render(literal, pupilDataStartDate)} → unknown (got {Render(actual, pupilDataStartDate)})");
-            return TriResult.Unknown;
-        }
-        var result = Equal(actual, literal);
-        Append(trace, $"{field} == {RenderLiteral(value, literal, pupilDataStartDate)} → {Lower(result)} (got {Render(actual, pupilDataStartDate)})");
-        return result ? TriResult.True : TriResult.False;
+
+        var equal = Equal(actual, literal);
+        var result = actual.IsKnownAndCertain ? Tri(op == TraceOperator.Eq ? equal : !equal) : TraceResult.Unknown;
+        trace.Add(new ConditionTrace(op, field, [Render(literal)], Value(actual), result, WindowRelative: relative));
+        return result;
     }
 
-    private static TriResult LeafNeq(string field, FieldValue value, RuleContext ctx, List<string> trace)
+    private static TraceResult LeafIn(string field, IReadOnlyList<FieldValue> values, RuleContext ctx, TraceBuilder trace)
     {
         var actual = ctx.GetField(field);
-        var pupilDataStartDate = ctx.PupilDataStartDate;
-        var literal = ResolveLiteral(value, pupilDataStartDate);
-        if (literal is null)
-        {
-            Append(trace, $"{field} != {Render(value, pupilDataStartDate)} → unknown (relative date unresolvable)");
-            return TriResult.Unknown;
-        }
-        if (!actual.IsKnownAndCertain)
-        {
-            Append(trace, $"{field} != {Render(literal, pupilDataStartDate)} → unknown (got {Render(actual, pupilDataStartDate)})");
-            return TriResult.Unknown;
-        }
-        var result = !Equal(actual, literal);
-        Append(trace, $"{field} != {RenderLiteral(value, literal, pupilDataStartDate)} → {Lower(result)} (got {Render(actual, pupilDataStartDate)})");
-        return result ? TriResult.True : TriResult.False;
-    }
-
-    private static TriResult LeafIn(string field, IReadOnlyList<FieldValue> values, RuleContext ctx, List<string> trace)
-    {
-        var actual = ctx.GetField(field);
-        var pupilDataStartDate = ctx.PupilDataStartDate;
         var resolved = new List<FieldValue>(values.Count);
         foreach (var v in values)
         {
-            var r = ResolveLiteral(v, pupilDataStartDate);
-            if (r is null)
+            if (ResolveLiteral(v, ctx.PupilDataStartDate) is not { } r)
             {
-                var pending = string.Join(",", values.Select(x => Render(x, pupilDataStartDate)));
-                Append(trace, $"{field} in [{pending}] → unknown (relative date unresolvable)");
-                return TriResult.Unknown;
+                trace.Add(new ConditionTrace(TraceOperator.In, field, [], Value(actual), TraceResult.Unknown,
+                    WindowRelative: RelativeForm(v), Reason: TraceReason.RelativeDateUnresolvable));
+                return TraceResult.Unknown;
             }
             resolved.Add(r);
         }
-        var literals = string.Join(
-            ",",
-            resolved.Zip(values).Select(p => RenderLiteral(p.Second, p.First, pupilDataStartDate)));
-        if (!actual.IsKnownAndCertain)
-        {
-            Append(trace, $"{field} in [{literals}] → unknown (got {Render(actual, pupilDataStartDate)})");
-            return TriResult.Unknown;
-        }
-        var hit = resolved.Any(v => Equal(actual, v));
-        Append(trace, $"{field} in [{literals}] → {Lower(hit)} (got {Render(actual, pupilDataStartDate)})");
-        return hit ? TriResult.True : TriResult.False;
+
+        var result = actual.IsKnownAndCertain ? Tri(resolved.Any(v => Equal(actual, v))) : TraceResult.Unknown;
+        trace.Add(new ConditionTrace(TraceOperator.In, field, resolved.Select(Render).ToList(), Value(actual), result));
+        return result;
     }
 
-    private static TriResult LeafCompare(string field, CompareOp op, FieldValue value, RuleContext ctx, List<string> trace)
+    private static TraceResult LeafCompare(string field, CompareOp op, FieldValue value, RuleContext ctx, TraceBuilder trace)
     {
         var actual = ctx.GetField(field);
-        var opSym = SymbolOf(op);
-        var pupilDataStartDate = ctx.PupilDataStartDate;
-        var literal = ResolveLiteral(value, pupilDataStartDate);
-        if (literal is null)
+        var traceOp = op switch
         {
-            Append(trace, $"{field} {opSym} {Render(value, pupilDataStartDate)} → unknown (relative date unresolvable)");
-            return TriResult.Unknown;
+            CompareOp.Lt => TraceOperator.Lt,
+            CompareOp.Lte => TraceOperator.Lte,
+            CompareOp.Gt => TraceOperator.Gt,
+            _ => TraceOperator.Gte,
+        };
+        var relative = RelativeForm(value);
+
+        if (ResolveLiteral(value, ctx.PupilDataStartDate) is not { } literal)
+        {
+            trace.Add(new ConditionTrace(traceOp, field, [], Value(actual), TraceResult.Unknown,
+                WindowRelative: relative, Reason: TraceReason.RelativeDateUnresolvable));
+            return TraceResult.Unknown;
         }
+
+        IReadOnlyList<string> expected = [Render(literal)];
         if (!actual.IsKnownAndCertain)
         {
-            Append(trace, $"{field} {opSym} {Render(literal, pupilDataStartDate)} → unknown (got {Render(actual, pupilDataStartDate)})");
-            return TriResult.Unknown;
+            trace.Add(new ConditionTrace(traceOp, field, expected, Value(actual), TraceResult.Unknown, WindowRelative: relative));
+            return TraceResult.Unknown;
         }
 
         int cmp;
@@ -199,8 +188,9 @@ public sealed class RulesEngine : IRulesEngine
                 cmp = ad.Value.CompareTo(bd.Value);
                 break;
             default:
-                Append(trace, $"{field} {opSym} {Render(literal, pupilDataStartDate)} → unknown (type mismatch: got {Render(actual, pupilDataStartDate)})");
-                return TriResult.Unknown;
+                trace.Add(new ConditionTrace(traceOp, field, expected, Value(actual), TraceResult.Unknown,
+                    WindowRelative: relative, Reason: TraceReason.TypeMismatch));
+                return TraceResult.Unknown;
         }
 
         var pass = op switch
@@ -211,39 +201,46 @@ public sealed class RulesEngine : IRulesEngine
             CompareOp.Gte => cmp >= 0,
             _ => false,
         };
-        Append(trace, $"{field} {opSym} {RenderLiteral(value, literal, pupilDataStartDate)} → {Lower(pass)} (got {Render(actual, pupilDataStartDate)})");
-        return pass ? TriResult.True : TriResult.False;
+        trace.Add(new ConditionTrace(traceOp, field, expected, Value(actual), Tri(pass), WindowRelative: relative));
+        return Tri(pass);
     }
 
-    private static TriResult LeafIsKnown(string field, RuleContext ctx, List<string> trace)
+    private static TraceResult LeafIsKnown(string field, RuleContext ctx, TraceBuilder trace)
     {
         var actual = ctx.GetField(field);
-        var known = actual.IsKnownAndCertain;
-        Append(trace, $"isKnownAndCertain({field}) → {Lower(known)} (got {Render(actual, ctx.PupilDataStartDate)})");
-        return known ? TriResult.True : TriResult.False;
+        var result = Tri(actual.IsKnownAndCertain);
+        trace.Add(new ConditionTrace(TraceOperator.IsKnownAndCertain, field, [], Value(actual), result));
+        return result;
     }
 
-    private static TriResult LeafOfficialLanguage(Predicate.OfficialLanguageIs lang, RuleContext ctx, Lookups lookups, List<string> trace)
+    private static TraceResult LeafOfficialLanguage(Predicate.OfficialLanguageIs lang, RuleContext ctx, Lookups lookups, TraceBuilder trace)
     {
         var actual = ctx.GetField(lang.CountryField);
         if (actual is not FieldValue.Str s || !actual.IsKnownAndCertain)
         {
-            Append(trace, $"officialLanguageIs('{lang.Language}', {lang.CountryField}) → unknown (got {Render(actual, ctx.PupilDataStartDate)})");
-            return TriResult.Unknown;
+            trace.Add(new ConditionTrace(TraceOperator.OfficialLanguageIs, lang.CountryField, [lang.Language],
+                Value(actual), TraceResult.Unknown));
+            return TraceResult.Unknown;
         }
+
         // Fail closed (#994): a code that is not in the map is unknown, not "no official language".
         // Otherwise a `not officialLanguageIs` rule auto approves each country that the map lacks.
         if (!lookups.IsKnownCountry(s.Value))
         {
-            Append(trace, $"officialLanguageIs('{lang.Language}', {lang.CountryField}={s.Value}) → unknown ({s.Value} is not in the country-languages lookup)");
-            return TriResult.Unknown;
+            trace.Add(new ConditionTrace(TraceOperator.OfficialLanguageIs, lang.CountryField, [lang.Language],
+                Value(actual), TraceResult.Unknown, Reason: TraceReason.CountryNotInLookup));
+            return TraceResult.Unknown;
         }
-        var result = lookups.CountryHasOfficialLanguage(s.Value, lang.Language);
-        Append(trace, $"officialLanguageIs('{lang.Language}', {lang.CountryField}={s.Value}) → {Lower(result)}");
-        return result ? TriResult.True : TriResult.False;
+
+        var result = Tri(lookups.CountryHasOfficialLanguage(s.Value, lang.Language));
+        trace.Add(new ConditionTrace(TraceOperator.OfficialLanguageIs, lang.CountryField, [lang.Language],
+            Value(actual), result));
+        return result;
     }
 
     // --- helpers ---
+
+    private static TraceResult Tri(bool b) => b ? TraceResult.True : TraceResult.False;
 
     private static bool Equal(FieldValue a, FieldValue b) => (a, b) switch
     {
@@ -252,45 +249,6 @@ public sealed class RulesEngine : IRulesEngine
         (FieldValue.Num na,  FieldValue.Num nb)  => na.Value == nb.Value,
         (FieldValue.Date da, FieldValue.Date db) => da.Value == db.Value,
         _ => false,
-    };
-
-    /// <summary>
-    /// A rule literal in trace text, next to the value the engine actually
-    /// compared. A relative date that resolved shows the resolved date plus
-    /// the window-relative form name, so an auditor can tell the cutoff came
-    /// from the window, not a fixed date (#800). Any other literal renders
-    /// plain.
-    /// </summary>
-    private static string RenderLiteral(FieldValue original, FieldValue? resolved, DateOnly? pupilDataStartDate)
-    {
-        // A resolved relative literal is always a concrete date here; a null would mean the
-        // form did not resolve, and those leaves trace through the unresolvable path instead.
-        if (resolved is not { } value) return "unknown";
-        if (original is FieldValue.RelativeDate rd)
-            return $"{Render(value, pupilDataStartDate)} (window-relative: {rd.Spec.WindowRelative})";
-        return Render(value, pupilDataStartDate);
-    }
-
-    /// <summary>
-    /// A field value or rule literal in trace text. A relative date that resolves shows
-    /// the date plus the form name; one that cannot resolve in this window shows the
-    /// form name only (#800). Resolved rule literals on a matched leaf render through
-    /// <see cref="RenderLiteral"/>; this method also serves the unresolvable,
-    /// type-mismatch and FieldIn traces, where a resolvable literal can appear.
-    /// </summary>
-    private static string Render(FieldValue v, DateOnly? pupilDataStartDate) => v switch
-    {
-        FieldValue.Str s        => $"\"{s.Value}\"",
-        FieldValue.Bool b       => b.Value ? "true" : "false",
-        FieldValue.Num n        => n.Value.ToString(CultureInfo.InvariantCulture),
-        FieldValue.Date d       => d.Value.ToString("yyyy-MM-dd"),
-        FieldValue.Unknown      => "unknown",
-        FieldValue.RelativeDate rd
-            when RelativeDateResolver.TryResolve(rd.Spec, pupilDataStartDate, out var date)
-            => $"{date:yyyy-MM-dd} (window-relative: {rd.Spec.WindowRelative})",
-        FieldValue.RelativeDate rd => $"window-relative: {rd.Spec.WindowRelative}",
-        FieldValue.Uncertain u  => $"uncertain({Render(u.Inner, pupilDataStartDate)})",
-        _ => "?",
     };
 
     /// <summary>
@@ -304,33 +262,78 @@ public sealed class RulesEngine : IRulesEngine
         FieldValue.RelativeDate rd
             when RelativeDateResolver.TryResolve(rd.Spec, pupilDataStartDate, out var date)
             => new FieldValue.Date(date),
-        // A relative date with no date in this window resolves to no value, so
-        // the leaf returns Unknown and the branch cannot match (fail closed).
         FieldValue.RelativeDate => null,
         _ => value,
     };
 
-    private static string Lower(bool b) => b ? "true" : "false";
+    // The window-relative form name of a literal, so the trace shows that a date came from the
+    // window, not from a fixed date (#800). Null for any other literal.
+    private static string? RelativeForm(FieldValue value) =>
+        value is FieldValue.RelativeDate rd ? rd.Spec.WindowRelative : null;
 
-    private static string SymbolOf(CompareOp op) => op switch
+    private static TraceValue Value(FieldValue v) => v switch
     {
-        CompareOp.Lt => "<",
-        CompareOp.Lte => "<=",
-        CompareOp.Gt => ">",
-        CompareOp.Gte => ">=",
-        _ => "?",
+        FieldValue.Unknown => TraceValue.Missing,
+        FieldValue.Uncertain u => new TraceValue(TraceValueKind.Uncertain, Render(u.Inner)),
+        _ => new TraceValue(TraceValueKind.Known, Render(v)),
     };
 
-    private static void Append(List<string> trace, string line)
+    private static string Render(FieldValue v)
     {
-        if (trace.Count >= MaxTraceLines)
+        var text = v switch
         {
-            if (trace.Count == MaxTraceLines)
+            FieldValue.Str s        => $"\"{s.Value}\"",
+            FieldValue.Bool b       => b.Value ? "true" : "false",
+            FieldValue.Num n        => n.Value.ToString(CultureInfo.InvariantCulture),
+            FieldValue.Date d       => d.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            FieldValue.Unknown      => "unknown",
+            FieldValue.Uncertain u  => $"uncertain({Render(u.Inner)})",
+            FieldValue.RelativeDate rd => $"window-relative: {rd.Spec.WindowRelative}",
+            _ => "?",
+        };
+        return text.Length <= MaxValueLength ? text : string.Concat(text.AsSpan(0, MaxValueLength), "…");
+    }
+
+    // Collects the trace while the engine evaluates. It stops recording conditions at
+    // MaxTraceConditions and marks the trace as truncated.
+    private sealed class TraceBuilder
+    {
+        private readonly List<BranchTrace> _branches = [];
+        private List<ConditionTrace> _current = [];
+        private int _count;
+        private bool _truncated;
+
+        public int Position => _current.Count;
+
+        public List<ConditionTrace> StartBranch() => _current = [];
+
+        public void EndBranch(string ruleId, DecisionStatus status, TraceResult result, List<ConditionTrace> conditions) =>
+            _branches.Add(new BranchTrace(ruleId, result, conditions, status));
+
+        public void Add(ConditionTrace condition)
+        {
+            if (_count >= MaxTraceConditions)
             {
-                trace.Add($"... trace truncated at {MaxTraceLines} lines.");
+                _truncated = true;
+                return;
             }
-            return;
+            _count++;
+            _current.Add(condition);
         }
-        trace.Add(line);
+
+        // Marks the one condition added since `before` as negated. Returns false when the not
+        // wrapped more or less than one recorded condition.
+        public bool NegateLastIfSingle(int before, TraceResult negated)
+        {
+            if (_current.Count != before + 1)
+                return false;
+            var last = _current[^1];
+            if (last.Operator is TraceOperator.Not or TraceOperator.Otherwise || last.Negated)
+                return false;
+            _current[^1] = last with { Negated = true, Result = negated };
+            return true;
+        }
+
+        public DecisionTrace Build() => new(_branches, Truncated: _truncated);
     }
 }

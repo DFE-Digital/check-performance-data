@@ -1,0 +1,13 @@
+@using DfE.CheckPerformanceData.Web.Controllers
+@model AdminRequestJsonViewModel
+@{
+    ViewData["Title"] = $"Request document for {Model.ReferenceNumber}";
+}
+
+<a href="/admin/windows/@Model.WindowId/requests/@Model.ReferenceNumber" class="govuk-back-link">Back to request</a>
+
+<h1 class="govuk-heading-xl">Request document for @Model.ReferenceNumber</h1>
+
+<div class="decision-trace__scroll">
+    <pre class="decision-trace__lines">@Model.Json</pre>
+</div>

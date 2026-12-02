@@ -109,6 +109,25 @@ public sealed class AdminRequestsRepositoryWindowFilterTests(PostgresFixture fix
         Assert.Null(byReference["REF-UNSTAMPED"]);
     }
 
+    // #882: the details page finds a request by its window and its reference together, so a
+    // reference typed into another window's URL finds nothing.
+    [Fact]
+    public async Task GetDetailsAsync_FindsTheRequestOnlyInItsOwnWindow()
+    {
+        await TruncateAsync();
+        var a = await SeedWindowAsync("Window A");
+        var b = await SeedWindowAsync("Window B");
+        await SeedRequestAsync(a.WindowId, "REF-A", a.PupilDataId);
+
+        var found = await Repository().GetDetailsAsync(a.WindowId, "REF-A", CancellationToken.None);
+        var other = await Repository().GetDetailsAsync(b.WindowId, "REF-A", CancellationToken.None);
+
+        Assert.NotNull(found);
+        Assert.Equal("REF-A", found.ReferenceNumber);
+        Assert.Equal(CheckingExerciseType.PupilData, found.Exercise);
+        Assert.Null(other);
+    }
+
     private AdminRequestsRepository Repository() => new(_fixture.CreateContext());
 
     // #536: the page shows where each request is on its way to Zendesk.

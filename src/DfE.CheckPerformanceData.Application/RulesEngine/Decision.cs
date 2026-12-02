@@ -17,14 +17,14 @@ namespace DfE.CheckPerformanceData.Application.RulesEngine;
 /// fallback path rather than a real rule branch.
 /// </param>
 /// <param name="Trace">
-/// Ordered, human-readable lines describing which leaf predicates were evaluated
-/// and what they returned. Capped to keep ticket descriptions readable.
+/// Each rule the engine tried and the conditions it evaluated (#882). Admin only: it is stored
+/// on the change request and never goes to Zendesk.
 /// </param>
 public sealed record Decision(
     DecisionStatus Status,
     string OutcomeKey,
     string MatchedRuleId,
-    IReadOnlyList<string> Trace)
+    DecisionTrace Trace)
 {
     /// <summary>
     /// Used when the request's reason does not match any configured outcome.
@@ -33,18 +33,18 @@ public sealed record Decision(
     /// </summary>
     public static Decision UnmatchedOutcome(string outcomeKey) =>
         new(DecisionStatus.Scrutiny, outcomeKey, "_unmatched_outcome",
-            [$"No outcome configured for key '{outcomeKey}'"]);
+            DecisionTrace.FromNote($"No outcome configured for key '{outcomeKey}'."));
 
     /// <summary>
     /// Reached only if validation is bypassed and an outcome has no terminal
     /// <c>otherwise</c>. The validator should make this unreachable in practice.
     /// </summary>
-    public static Decision NoMatch(string outcomeKey, IReadOnlyList<string> trace) =>
+    public static Decision NoMatch(string outcomeKey, DecisionTrace trace) =>
         new(DecisionStatus.Scrutiny, outcomeKey, "_no_match", trace);
 
     /// <summary>
     /// Fallback constructed by the worker when the mapper or engine itself throws.
     /// </summary>
     public static Decision SyntheticScrutiny(string syntheticRuleId, string detail) =>
-        new(DecisionStatus.Scrutiny, "_unknown", syntheticRuleId, [detail]);
+        new(DecisionStatus.Scrutiny, "_unknown", syntheticRuleId, DecisionTrace.FromNote(detail));
 }

@@ -75,6 +75,20 @@ public sealed class SubscriberAdminControllerTests
         });
     }
 
+    [Theory]
+    [InlineData(nameof(SubscriberAdminController.RemoveFromList), AdminNavKeys.MailingLists)]
+    [InlineData(nameof(SubscriberAdminController.StopFollowing), AdminNavKeys.PageFollowers)]
+    public void RemovingASubscription_IsAlsoGatedByTheSectionThatOwnsIt(string action, string section)
+    {
+        // The same rule as the Mailing lists and Pages sections, where these removals also live:
+        // the Subscribers grant alone lets an admin see the person, not change their subscriptions.
+        var gate = typeof(SubscriberAdminController).GetMethod(action)!
+            .GetCustomAttribute<RequireAdminSectionAttribute>();
+
+        Assert.NotNull(gate);
+        Assert.Equal(section, gate!.SectionKey);
+    }
+
     [Fact]
     public void EveryIdParameter_BindsOnlyFromTheRoute()
     {

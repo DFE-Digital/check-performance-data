@@ -36,12 +36,13 @@ public sealed class SubscriberAdminViewRenderTests
         status, reason, suppressedAt, LiveTokenCount: 3);
 
     private static Task<string> RenderPersonAsync(
-        SubscriberPerson person, bool canErase = false, bool canSeeLists = false, bool canSeeEmailLog = false) =>
+        SubscriberPerson person, bool canErase = false, bool canSeeLists = false, bool canSeeEmailLog = false,
+        bool canSeePages = true, bool canManageFollows = true) =>
         RazorPartialRenderer.RenderAsync("/Views/SubscriberAdmin/Person.cshtml",
             new SubscriberPersonViewModel
             {
                 Id = PersonId, Person = person, CanErase = canErase, CanSeeLists = canSeeLists,
-                CanSeeEmailLog = canSeeEmailLog, CanSeePages = true
+                CanSeeEmailLog = canSeeEmailLog, CanSeePages = canSeePages, CanManageFollows = canManageFollows
             });
 
     [Fact]
@@ -70,10 +71,37 @@ public sealed class SubscriberAdminViewRenderTests
     [Fact]
     public async Task Person_EachListHasARemoveButton_ThatNamesTheList()
     {
-        var html = await RenderPersonAsync(PersonWith());
+        var html = await RenderPersonAsync(PersonWith(), canSeeLists: true);
 
         Assert.Contains($"action=\"/admin/notifications/subscribers/{PersonId}/lists/{ListId}/remove\"", html);
         Assert.Matches(@"Remove from list\s*<span class=""govuk-visually-hidden"">\s*KS4 updates</span>", html);
+    }
+
+    [Fact]
+    public async Task Person_RemoveFromListButton_ShowsOnlyWithTheMailingListsGrant()
+    {
+        var html = await RenderPersonAsync(PersonWith(), canSeeLists: false);
+
+        Assert.DoesNotContain("/remove\"", html);
+        Assert.DoesNotContain("Remove from list", html);
+    }
+
+    [Fact]
+    public async Task Person_StopFollowingButton_ShowsOnlyWithThePagesGrant()
+    {
+        var html = await RenderPersonAsync(PersonWith(), canManageFollows: false);
+
+        Assert.DoesNotContain("/stop-following\"", html);
+        Assert.DoesNotContain("Stop following", html);
+    }
+
+    [Fact]
+    public async Task Person_FollowedPage_LinksToTheEditor_OnlyWithTheContentPagesGrant()
+    {
+        var html = await RenderPersonAsync(PersonWith(), canSeePages: false);
+
+        Assert.DoesNotContain($"/admin/pages/{LivePageId}", html);
+        Assert.Contains("Attainment 8", VisibleText(html));
     }
 
     [Fact]

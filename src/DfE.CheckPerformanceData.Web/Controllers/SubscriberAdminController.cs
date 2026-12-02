@@ -66,17 +66,22 @@ public sealed class SubscriberAdminController(
         var canSeeLists = await access.CanAccessAsync(User, AdminNavKeys.MailingLists);
         var canSeeSends = await access.CanAccessAsync(User, AdminNavKeys.NotificationSends);
         var canSeeEmailLog = await access.CanAccessAsync(User, AdminNavKeys.EmailLog);
+        var canSeePages = await access.CanAccessAsync(User, AdminNavKeys.ContentPages);
+        var canManageFollows = await access.CanAccessAsync(User, AdminNavKeys.PageFollowers);
 
         return View(new SubscriberPersonViewModel
         {
             Id = id, Person = person, CanErase = canErase, CanSeeLists = canSeeLists,
-            CanSeeSends = canSeeSends, CanSeePages = true, CanSeeEmailLog = canSeeEmailLog
+            CanSeeSends = canSeeSends, CanSeePages = canSeePages, CanManageFollows = canManageFollows,
+            CanSeeEmailLog = canSeeEmailLog
         });
     }
 
     // Removing a subscription acts on every row that shares the address, the same as the page does
     // when it reads them. The person page already shows the result, so there is no confirmation page.
+    // Each removal also needs the grant of the section that owns it, as it does in that section.
     [HttpPost("/admin/notifications/subscribers/{id:guid}/lists/{listId:guid}/remove")]
+    [RequireAdminSection(AdminNavKeys.MailingLists)]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> RemoveFromList(
@@ -95,6 +100,7 @@ public sealed class SubscriberAdminController(
     }
 
     [HttpPost("/admin/notifications/subscribers/{id:guid}/pages/{pageId:guid}/stop-following")]
+    [RequireAdminSection(AdminNavKeys.PageFollowers)]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> StopFollowing(

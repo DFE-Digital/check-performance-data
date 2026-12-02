@@ -149,7 +149,10 @@ else
                 <th scope="col" class="govuk-table__header">List</th>
                 <th scope="col" class="govuk-table__header">Name given</th>
                 <th scope="col" class="govuk-table__header">Joined</th>
-                <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Action</span></th>
+                @if (Model.CanSeeLists)
+                {
+                    <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Action</span></th>
+                }
             </tr>
         </thead>
         <tbody class="govuk-table__body">
@@ -171,12 +174,15 @@ else
                             ? "Not given" : $"{list.FirstName} {list.LastName}".Trim())
                     </td>
                     <td class="govuk-table__cell">@list.JoinedAtUtc.ToString("d MMMM yyyy")</td>
-                    <td class="govuk-table__cell">
-                        <form method="post" action="@baseUrl/lists/@list.MailingListId/remove">
-                            <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0"
-                                    data-module="govuk-button">Remove from list<span class="govuk-visually-hidden"> @list.ListName</span></button>
-                        </form>
-                    </td>
+                    @if (Model.CanSeeLists)
+                    {
+                        <td class="govuk-table__cell">
+                            <form method="post" action="@baseUrl/lists/@list.MailingListId/remove">
+                                <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0"
+                                        data-module="govuk-button">Remove from list<span class="govuk-visually-hidden"> @list.ListName</span></button>
+                            </form>
+                        </td>
+                    }
                 </tr>
             }
         </tbody>
@@ -196,7 +202,10 @@ else
             <tr class="govuk-table__row">
                 <th scope="col" class="govuk-table__header">Page</th>
                 <th scope="col" class="govuk-table__header">Following since</th>
-                <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Action</span></th>
+                @if (Model.CanManageFollows)
+                {
+                    <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Action</span></th>
+                }
             </tr>
         </thead>
         <tbody class="govuk-table__body">
@@ -208,18 +217,25 @@ else
                         {
                             @($"{followedPage.PageTitle} (deleted page)")
                         }
+                        else if (!Model.CanSeePages)
+                        {
+                            @followedPage.PageTitle
+                        }
                         else
                         {
                             <a class="govuk-link" href="/admin/pages/@followedPage.PageId#subscribers">@followedPage.PageTitle</a>
                         }
                     </td>
                     <td class="govuk-table__cell">@followedPage.FollowedSinceUtc.ToString("d MMMM yyyy")</td>
-                    <td class="govuk-table__cell">
-                        <form method="post" action="@baseUrl/pages/@followedPage.PageId/stop-following">
-                            <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0"
-                                    data-module="govuk-button">Stop following<span class="govuk-visually-hidden"> @followedPage.PageTitle</span></button>
-                        </form>
-                    </td>
+                    @if (Model.CanManageFollows)
+                    {
+                        <td class="govuk-table__cell">
+                            <form method="post" action="@baseUrl/pages/@followedPage.PageId/stop-following">
+                                <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0"
+                                        data-module="govuk-button">Stop following<span class="govuk-visually-hidden"> @followedPage.PageTitle</span></button>
+                            </form>
+                        </td>
+                    }
                 </tr>
             }
         </tbody>

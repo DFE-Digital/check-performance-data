@@ -11,10 +11,12 @@ namespace DfE.CheckPerformanceData.Application.AdminRequests;
 /// </summary>
 /// <remarks>
 /// For a request that reached the default rule, the text explains the closest rule that could
-/// have approved or rejected it. A rule that could not decide comes before a rule that did not
-/// apply, because a better answer could change its result. Among equals, the rule with the most
-/// parts that passed is closest. A rule that failed on the checking window type is not a
-/// candidate: it is for another window.
+/// have approved or rejected it. A rule that only sends requests to Scrutiny is not a candidate.
+/// A rule that could not decide comes before a rule that did not apply, because a better answer
+/// could change its result. Among equals, the rule with the most parts that passed is closest. A
+/// rule that failed on the checking window type is not a candidate: it is for another window.
+/// An option of an "any" that another option passed did not decide anything (it is
+/// <see cref="ConditionTrace.Overruled"/>), so the text leaves it out.
 /// </remarks>
 public static class DecisionNarrator
 {
@@ -32,7 +34,7 @@ public static class DecisionNarrator
         }
 
         var matched = trace.Branches[^1].Result == TraceResult.True ? trace.Branches[^1] : null;
-        if (matched is not null && !IsDefault(matched))
+        if (matched is not null && !matched.IsDefault)
         {
             var kind = matched.Status switch
             {
@@ -40,17 +42,18 @@ public static class DecisionNarrator
                 DecisionStatus.AutoRejected => "a rule that rejects requests",
                 _ => "a rule that sends requests to Scrutiny"
             };
+            var met = Sentences(matched.Conditions.Where(c => c.Result == TraceResult.True), words);
             return new DecisionNarrative(
-                $"This {Went(matched.Status ?? outcome)} because it meets {kind}:",
-                null, [], null,
-                Sentences(matched.Conditions.Where(c => c.Result == TraceResult.True), words));
+                $"This {Went(matched.Status ?? outcome)} because it meets {kind}{(met.Count > 0 ? ":" : ".")}",
+                null, [], null, met);
         }
 
-        var tried = trace.Branches.Where(b => !IsDefault(b)).ToList();
+        var tried = trace.Branches.Where(b => !b.IsDefault).ToList();
         if (tried.Count == 0)
             return Only($"This {Went(outcome)} because every request of this type goes to Scrutiny.");
 
         var closest = tried
+            .Where(b => b.Status is DecisionStatus.AutoApproved or DecisionStatus.AutoRejected)
             .Where(b => !FailedOnWindowType(b))
             .OrderBy(b => b.Result == TraceResult.Unknown ? 0 : 1)
             .ThenByDescending(b => b.Conditions.Count(c => c.Result == TraceResult.True))
@@ -77,14 +80,12 @@ public static class DecisionNarrator
         _ => "went to Scrutiny"
     };
 
-    private static bool IsDefault(BranchTrace branch) =>
-        branch.Conditions.Count > 0 && branch.Conditions.All(c => c.Operator == TraceOperator.Otherwise);
-
     private static bool FailedOnWindowType(BranchTrace branch) =>
-        branch.Conditions.Any(c => c.Field == WindowTypeField && c.Result == TraceResult.False);
+        branch.Conditions.Any(c => c.Field == WindowTypeField && c.Result == TraceResult.False && !c.Overruled);
 
     private static IReadOnlyList<string> Sentences(IEnumerable<ConditionTrace> conditions, Words words) =>
         conditions
+            .Where(c => !c.Overruled)
             .Where(c => c.Operator is not (TraceOperator.Not or TraceOperator.Otherwise))
             .Select(words.Sentence)
             .ToList();
@@ -100,6 +101,9 @@ public static class DecisionNarrator
         {
             if (c.Operator == TraceOperator.OfficialLanguageIs)
                 return Language(c);
+
+            if (c.Field is not null && AnswerFieldMap.IsOptionFanOutField(c.Field))
+                return Option(c);
 
             var answer = AnswerFor(c.Field);
             var subject = answer is not null
@@ -143,6 +147,28 @@ public static class DecisionNarrator
                     : $"{subject} was {shown}. This is {need}.";
             }
             return $"{subject} was {shown}. The rule needs {need}.";
+        }
+
+        // A field that one option of a shared question sets. The question's answer label is not
+        // the field's value, so the sentence says if the answer included the option.
+        private string Option(ConditionTrace c)
+        {
+            var answer = AnswerFor(c.Field);
+            var subject = answer is not null ? $"The answer to “{answer.QuestionTitle}”" : "The answer";
+            var option = $"“{FieldLabels.For(c.Field)}”";
+            var actual = c.Actual ?? TraceValue.Missing;
+            var needsIncluded = c.Expected.Count > 0
+                && ((c.Expected[0] == "true") != c.Negated) != (c.Operator == TraceOperator.Neq);
+            var need = needsIncluded ? "an answer that includes it" : "an answer that does not include it";
+
+            if (actual.Kind != TraceValueKind.Known || actual.Text is not ("true" or "false"))
+                return $"{subject} was not given, so the rule cannot tell if it included {option}. The rule needs {need}.";
+
+            var included = actual.Text == "true";
+            var fact = $"{subject} {(included ? "included" : "did not include")} {option}.";
+            return c.Result == TraceResult.True || c.Operator is not (TraceOperator.Eq or TraceOperator.Neq)
+                ? fact
+                : $"{fact} The rule needs {need}.";
         }
 
         // officialLanguageIs, usually inside a not. The country comes from the answer label when

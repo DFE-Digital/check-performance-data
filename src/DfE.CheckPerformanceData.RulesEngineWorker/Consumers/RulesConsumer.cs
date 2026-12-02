@@ -174,15 +174,13 @@ public sealed class RulesConsumer : ConsumerBase
         }
 
         _logger.LogInformation(
-            "Decision={Status} Outcome={Outcome} Rule={Rule} RulesVersion={Version} Reference={Reference}{NewLine1}Trace:{NewLine2}{Trace}",
+            "Decision={Status} Outcome={Outcome} Rule={Rule} RulesVersion={Version} Reference={Reference} RulesTried={RulesTried}",
             decision.Status,
             decision.OutcomeKey,
             decision.MatchedRuleId,
             rulesVersion,
             parsed.ReferenceNumber,
-            Environment.NewLine,
-            Environment.NewLine,
-            decision.Trace.IsEmpty ? "(none)" : string.Join(Environment.NewLine, decision.Trace.ToLines()));
+            TraceSummary(decision.Trace));
 
         // Capture the outcome so the post-ack metric record (DescribeMetric) can attach the
         // decision status and rules version for this reference.
@@ -246,6 +244,20 @@ public sealed class RulesConsumer : ConsumerBase
     internal static bool WarnsAboutUnresolvableRelativeDates(RulesSnapshot snapshot, RuleContext? context) =>
         context is { PupilDataStartDate: null } && snapshot.Rules.UsesWindowRelativeDates();
 
+    // The rule ids and results only, for the log. The full trace holds answer values, which are
+    // personal data, so it never goes to the log (AGENTS.md). The admin page reads the stored JSON.
+    internal static string TraceSummary(DecisionTrace trace) =>
+        trace.Branches.Count == 0
+            ? "(no rules tried)"
+            : string.Join(", ", trace.Branches.Select(b => $"{b.RuleId}={ResultText(b.Result)}"));
+
+    private static string ResultText(TraceResult result) => result switch
+    {
+        TraceResult.True => "true",
+        TraceResult.False => "false",
+        _ => "unknown"
+    };
+
     // The trace as JSON for storage (#882). An empty trace is stored as null. When the JSON is
     // too long, the earliest rules are dropped first, so the rule that matched always stays.
     internal static string? SerializeTrace(DecisionTrace trace)
@@ -263,11 +275,20 @@ public sealed class RulesConsumer : ConsumerBase
             json = DecisionTraceJson.Serialize(trace with { Branches = branches, Truncated = true });
         }
 
-        // A synthetic decision has only a note. Shorten the note.
+        // A synthetic decision has only a note. Shorten the note until the JSON fits. JSON
+        // escaping can make a character up to six characters long, so the note length alone
+        // does not tell how long the JSON is.
         if (json.Length > MaxPersistedTraceChars && branches.Count == 0)
         {
-            var note = trace.Note![..(MaxPersistedTraceChars / 2)];
-            return DecisionTraceJson.Serialize(new DecisionTrace([], note, Truncated: true));
+            var note = trace.Note ?? string.Empty;
+            note = note[..Math.Min(note.Length, MaxPersistedTraceChars / 2)];
+            json = DecisionTraceJson.Serialize(new DecisionTrace([], note, Truncated: true));
+            while (json.Length > MaxPersistedTraceChars && note.Length > 0)
+            {
+                note = note[..(note.Length / 2)];
+                json = DecisionTraceJson.Serialize(new DecisionTrace([], note, Truncated: true));
+            }
+            return json;
         }
 
         // One rule alone is still too long: keep its id and result, without its conditions.

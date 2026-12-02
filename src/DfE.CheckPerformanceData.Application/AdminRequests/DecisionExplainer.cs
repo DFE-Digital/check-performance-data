@@ -33,7 +33,7 @@ public static partial class DecisionExplainer
         if (matched is null)
             return "No rule applied, so the request goes to scrutiny.";
 
-        if (!IsDefault(matched))
+        if (!matched.IsDefault)
             return $"Rule {matched.RuleId} decided the outcome, because it met its conditions.";
 
         var undecided = rules.Count(r => r.Verdict == RuleVerdict.CouldNotDecide);
@@ -46,9 +46,6 @@ public static partial class DecisionExplainer
         };
     }
 
-    private static bool IsDefault(BranchTrace branch) =>
-        branch.Conditions.Count > 0 && branch.Conditions.All(c => c.Operator == TraceOperator.Otherwise);
-
     private static RuleVerdict Verdict(TraceResult result) => result switch
     {
         TraceResult.True => RuleVerdict.Applied,
@@ -57,10 +54,11 @@ public static partial class DecisionExplainer
     };
 
     // The conditions whose result is the same as the rule's result gave the verdict. The engine
-    // stops a failed "all" at the condition that failed, so a failed rule usually has one.
+    // stops a failed "all" at the condition that failed, so a failed rule usually has one. An
+    // overruled option of a passed "any" did not decide anything, so it is not a reason.
     private static IReadOnlyList<string> Reasons(BranchTrace branch) =>
         branch.Conditions
-            .Where(c => c.Result == branch.Result)
+            .Where(c => c.Result == branch.Result && !c.Overruled)
             .Select(Describe)
             .ToList();
 
@@ -78,6 +76,13 @@ public static partial class DecisionExplainer
 
         if (c.Reason == TraceReason.TypeMismatch)
             return $"{label}: {actual.Text} cannot be compared with {expected}.";
+
+        if (c.Reason == TraceReason.RelativeDateUnresolvable)
+            return $"{label}: {actual.Text}. The rule's window-relative date ({c.WindowRelative}) cannot be worked out, " +
+                   "because the checking window has no pupil data start date. So the rule cannot decide.";
+
+        if (c.Reason == TraceReason.CountryNotInLookup)
+            return $"{label}: {actual.Text}. This country is not in the country-languages lookup, so the rule cannot decide.";
 
         if (actual.Kind != TraceValueKind.Known)
         {

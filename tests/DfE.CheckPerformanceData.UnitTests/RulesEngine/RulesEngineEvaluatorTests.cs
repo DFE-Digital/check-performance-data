@@ -567,9 +567,30 @@ public sealed class RulesEngineEvaluatorTests
 
         var d = _sut.Evaluate(rules, Ctx("X", new string('x', 1_000)), Lookups.Empty);
 
+        // The string is shortened inside its quotes, so the closing quote stays.
         var text = d.Trace.Branches[0].Conditions[0].Actual!.Text!;
-        Assert.Equal(201, text.Length);
-        Assert.EndsWith("…", text, StringComparison.Ordinal);
+        Assert.Equal("\"" + new string('x', 200) + "…\"", text);
+    }
+
+    [Fact]
+    public void Trace_MarksTheOptionsOfAPassedAny_ThatDidNotDecideIt()
+    {
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoApproved, new Predicate.AllOf(
+            [
+                new Predicate.AnyOf(
+                [
+                    new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS4June")),
+                    new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS2")),
+                ]),
+                new Predicate.FieldEq("firstLanguage", new FieldValue.Str("OTH")),
+            ])),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+        var ctx = Ctx("X", "KS2", ("firstLanguage", new FieldValue.Str("ENG")));
+
+        var conditions = _sut.Evaluate(rules, ctx, Lookups.Empty).Trace.Branches[0].Conditions;
+
+        Assert.Equal([true, false, false], conditions.Select(c => c.Overruled));
     }
 
     // =====================================================================

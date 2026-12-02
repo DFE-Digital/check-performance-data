@@ -155,6 +155,13 @@ public static class AnswerFieldMap
     }
 
     /// <summary>
+    /// True when one option of a shared question sets <paramref name="field"/> (see
+    /// <see cref="OptionFanOut"/>). The question's answer label then is not the field's value.
+    /// </summary>
+    public static bool IsOptionFanOutField(string field) =>
+        OptionFanOut.Values.Any(options => options.Any(o => o.Field == field));
+
+    /// <summary>
     /// The journey asks one <c>sat-exams</c> yes/no question; the rules distinguish
     /// the year-11 and year-6 variants by checking window type.
     /// </summary>

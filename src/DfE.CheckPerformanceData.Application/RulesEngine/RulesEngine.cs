@@ -37,7 +37,7 @@ public sealed class RulesEngine : IRulesEngine
         {
             var conditions = trace.StartBranch();
             var result = Eval(branch.When, ctx, lookups, trace);
-            trace.EndBranch(branch.Id, branch.Status, result, conditions);
+            trace.EndBranch(branch.Id, branch.Status, branch.When is Predicate.Otherwise, result, conditions);
             if (result == TraceResult.True)
             {
                 return new Decision(branch.Status, outcome.Key, branch.Id, trace.Build());
@@ -76,10 +76,18 @@ public sealed class RulesEngine : IRulesEngine
             case Predicate.AnyOf any:
             {
                 var anyUnknown = false;
+                var start = trace.Position;
                 foreach (var item in any.Items)
                 {
+                    var itemStart = trace.Position;
                     var r = Eval(item, ctx, lookups, trace);
-                    if (r == TraceResult.True) return TraceResult.True;
+                    if (r == TraceResult.True)
+                    {
+                        // The earlier options did not decide the any. Mark them, so that an
+                        // explanation does not give them as a reason.
+                        trace.MarkOverruled(start, itemStart);
+                        return TraceResult.True;
+                    }
                     if (r == TraceResult.Unknown) anyUnknown = true;
                 }
                 return anyUnknown ? TraceResult.Unknown : TraceResult.False;
@@ -278,11 +286,12 @@ public sealed class RulesEngine : IRulesEngine
         _ => new TraceValue(TraceValueKind.Known, Render(v)),
     };
 
-    private static string Render(FieldValue v)
-    {
-        var text = v switch
+    // Only a string can be long. It is shortened inside its quotes, so the closing quote stays
+    // and the admin page can remove both quotes.
+    private static string Render(FieldValue v) =>
+        v switch
         {
-            FieldValue.Str s        => $"\"{s.Value}\"",
+            FieldValue.Str s        => $"\"{Shorten(s.Value)}\"",
             FieldValue.Bool b       => b.Value ? "true" : "false",
             FieldValue.Num n        => n.Value.ToString(CultureInfo.InvariantCulture),
             FieldValue.Date d       => d.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -291,8 +300,9 @@ public sealed class RulesEngine : IRulesEngine
             FieldValue.RelativeDate rd => $"window-relative: {rd.Spec.WindowRelative}",
             _ => "?",
         };
-        return text.Length <= MaxValueLength ? text : string.Concat(text.AsSpan(0, MaxValueLength), "…");
-    }
+
+    private static string Shorten(string value) =>
+        value.Length <= MaxValueLength ? value : string.Concat(value.AsSpan(0, MaxValueLength), "…");
 
     // Collects the trace while the engine evaluates. It stops recording conditions at
     // MaxTraceConditions and marks the trace as truncated.
@@ -307,8 +317,9 @@ public sealed class RulesEngine : IRulesEngine
 
         public List<ConditionTrace> StartBranch() => _current = [];
 
-        public void EndBranch(string ruleId, DecisionStatus status, TraceResult result, List<ConditionTrace> conditions) =>
-            _branches.Add(new BranchTrace(ruleId, result, conditions, status));
+        public void EndBranch(
+            string ruleId, DecisionStatus status, bool isDefault, TraceResult result, List<ConditionTrace> conditions) =>
+            _branches.Add(new BranchTrace(ruleId, result, conditions, status, isDefault));
 
         public void Add(ConditionTrace condition)
         {
@@ -319,6 +330,13 @@ public sealed class RulesEngine : IRulesEngine
             }
             _count++;
             _current.Add(condition);
+        }
+
+        // Marks the conditions recorded at positions [from, to) as overruled.
+        public void MarkOverruled(int from, int to)
+        {
+            for (var i = from; i < Math.Min(to, _current.Count); i++)
+                _current[i] = _current[i] with { Overruled = true };
         }
 
         // Marks the one condition added since `before` as negated. Returns false when the not

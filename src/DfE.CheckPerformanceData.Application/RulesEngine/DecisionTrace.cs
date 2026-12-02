@@ -84,18 +84,22 @@ public sealed record ConditionTrace(
     TraceResult Result,
     bool Negated = false,
     string? WindowRelative = null,
-    TraceReason Reason = TraceReason.None);
+    TraceReason Reason = TraceReason.None,
+    bool Overruled = false);
 
 /// <summary>One rule (branch) that the engine tried, with the conditions it evaluated.</summary>
 /// <param name="Status">The status the rule gives when it applies. The plain-English
 /// explanation uses it to say what each rule could have done (#995). It is nullable because the
 /// trace JSON leaves out default values, and <see cref="DecisionStatus.AutoApproved"/> is the
 /// enum's default: a non-nullable value would come back as the parameter default.</param>
+/// <param name="IsDefault">True for the default rule ("otherwise"). The engine sets it from the
+/// rule, so it stays true when the trace was cut short and the rule has no conditions.</param>
 public sealed record BranchTrace(
     string RuleId,
     TraceResult Result,
     IReadOnlyList<ConditionTrace> Conditions,
-    DecisionStatus? Status = null);
+    DecisionStatus? Status = null,
+    bool IsDefault = false);
 
 /// <summary>
 /// The record of how the engine reached a decision (#882). It holds each rule that the engine

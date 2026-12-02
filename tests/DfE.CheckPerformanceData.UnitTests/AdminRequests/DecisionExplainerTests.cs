@@ -92,6 +92,78 @@ public sealed class DecisionExplainerTests
     }
 
     [Fact]
+    public void ACountryNotInTheLookup_SaysTheRuleCannotDecide()
+    {
+        var explanation = Explain(Eal(), Ctx(
+            ("firstLanguage", new FieldValue.Str("OTH")),
+            ("countryOfOrigin", new FieldValue.Str("ZZ")),
+            ("schoolAdmissionDate", new FieldValue.Date(new DateOnly(2023, 1, 5)))));
+
+        Assert.Equal(
+            ["Country the pupil came from: \"ZZ\". This country is not in the country-languages lookup, so the rule cannot decide."],
+            explanation.Rules[0].Reasons);
+    }
+
+    [Fact]
+    public void AWindowRelativeDateWithNoWindowDate_SaysTheRuleCannotDecide()
+    {
+        var rules = new RuleSet("test", DateTimeOffset.UtcNow,
+        [
+            new OutcomeRules("X", "X",
+            [
+                new RuleBranch("R1", DecisionStatus.AutoApproved, new Predicate.FieldCompare("schoolAdmissionDate",
+                    CompareOp.Lt, new FieldValue.RelativeDate(new RelativeDateSpec.FirstSeptemberMinusYears(3)))),
+                new RuleBranch("DEF", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance),
+            ]),
+        ]);
+
+        var explanation = Explain(rules, Ctx(("schoolAdmissionDate", new FieldValue.Date(new DateOnly(2021, 9, 1)))));
+
+        Assert.Equal(
+            ["Date the pupil started at this school: 2021-09-01. The rule's window-relative date (firstSeptemberMinusYears) " +
+             "cannot be worked out, because the checking window has no pupil data start date. So the rule cannot decide."],
+            explanation.Rules[0].Reasons);
+    }
+
+    [Fact]
+    public void AnOptionThatWasNotNeeded_IsNotAReason()
+    {
+        var rules = new RuleSet("test", DateTimeOffset.UtcNow,
+        [
+            new OutcomeRules("X", "X",
+            [
+                new RuleBranch("R1", DecisionStatus.AutoApproved, new Predicate.AllOf(
+                [
+                    new Predicate.AnyOf(
+                    [
+                        new Predicate.FieldEq("firstLanguage", new FieldValue.Str("ENG")),
+                        new Predicate.FieldEq("firstLanguage", new FieldValue.Str("OTH")),
+                    ]),
+                    new Predicate.FieldEq("countryOfOrigin", new FieldValue.Str("SE")),
+                ])),
+                new RuleBranch("DEF", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance),
+            ]),
+        ]);
+
+        var explanation = Explain(rules, Ctx(
+            ("firstLanguage", new FieldValue.Str("OTH")),
+            ("countryOfOrigin", new FieldValue.Str("IE"))));
+
+        Assert.Equal(["Country the pupil came from: \"IE\". The rule needs \"SE\"."], explanation.Rules[0].Reasons);
+    }
+
+    [Fact]
+    public void ATraceCutShort_StillKnowsTheDefaultRule()
+    {
+        var trace = new DecisionTrace(
+            [new BranchTrace("DEF", TraceResult.True, [], DecisionStatus.Scrutiny, IsDefault: true)], Truncated: true);
+
+        Assert.Equal(
+            "No other rule applied, so the default rule DEF decided the outcome.",
+            DecisionExplainer.Explain(trace).Summary);
+    }
+
+    [Fact]
     public void ASyntheticDecision_GivesItsNote()
     {
         var explanation = DecisionExplainer.Explain(DecisionTrace.FromNote("Could not parse 'not-a-date'."));

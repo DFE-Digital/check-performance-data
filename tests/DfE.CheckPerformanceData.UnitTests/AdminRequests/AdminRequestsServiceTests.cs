@@ -285,7 +285,7 @@ public class AdminRequestsServiceTests
         var trace = new DecisionTrace(
         [
             new BranchTrace("OW", TraceResult.True,
-                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)]),
+                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)], DecisionStatus.Scrutiny, IsDefault: true),
         ]);
         _repository.GetDetailsAsync(WindowId, Reference, Arg.Any<CancellationToken>())
             .Returns(Details() with { DecisionTrace = DecisionTraceJson.Serialize(trace) });
@@ -309,7 +309,7 @@ public class AdminRequestsServiceTests
                     Reason: TraceReason.CountryNotInLookup)],
                 DecisionStatus.AutoApproved),
             new BranchTrace("DEF", TraceResult.True,
-                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)]),
+                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)], DecisionStatus.Scrutiny, IsDefault: true),
         ]);
         var document = Document();
         document.Answers.Add(new AnswerRecord

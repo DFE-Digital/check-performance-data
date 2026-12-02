@@ -192,6 +192,85 @@ public sealed class DecisionNarratorTests
     }
 
     [Fact]
+    public void ARuleThatOnlySendsToScrutiny_IsNotTheClosestRule()
+    {
+        // An unknown rule ranks first, but a Scrutiny rule could not have approved or rejected.
+        var rules = Rules(
+            new RuleBranch("SCR", DecisionStatus.Scrutiny,
+                new Predicate.FieldEq("hasTerminalIllness", new FieldValue.Bool(true))),
+            new RuleBranch("ACC", DecisionStatus.AutoApproved,
+                new Predicate.FieldEq("firstLanguage", new FieldValue.Str("OTH"))));
+
+        var narrative = Narrate(rules, Ctx(("firstLanguage", new FieldValue.Str("ENG"))), [FirstLanguageEnglish]);
+
+        Assert.Equal("The closest rule could have approved it. It did not apply because:", narrative.ReasonsIntro);
+        Assert.Equal(
+            ["The answer to “What is the pupil's first language?” was “English”. The rule needs “Other than English”."],
+            narrative.Reasons);
+    }
+
+    [Fact]
+    public void AnOptionThatWasNotNeeded_IsNotAReason()
+    {
+        // The any passed on its second option, so its first option did not stop the rule.
+        var rules = Rules(new RuleBranch("ACC", DecisionStatus.AutoApproved, new Predicate.AllOf(
+        [
+            new Predicate.AnyOf(
+            [
+                new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS4June")),
+                new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS2")),
+            ]),
+            new Predicate.FieldEq("firstLanguage", new FieldValue.Str("OTH")),
+        ])));
+
+        var narrative = Narrate(rules, Ctx(("firstLanguage", new FieldValue.Str("ENG"))), [FirstLanguageEnglish]);
+
+        Assert.Equal(
+            ["The answer to “What is the pupil's first language?” was “English”. The rule needs “Other than English”."],
+            narrative.Reasons);
+        Assert.Equal(["The checking window type was KS2."], narrative.Passed);
+    }
+
+    [Fact]
+    public void AFieldSetByOneOptionOfAQuestion_SaysIfTheAnswerIncludedIt()
+    {
+        var rules = Rules(new RuleBranch("REJ", DecisionStatus.AutoRejected,
+            new Predicate.FieldEq("hasCriticalIllness12mPlus", new FieldValue.Bool(false))));
+        var answer = Answer("life-limiting-illness-health-issue", "Which applies to the pupil?", "Critical illness for 12 months or more");
+
+        var narrative = Narrate(rules, Ctx(("hasCriticalIllness12mPlus", new FieldValue.Bool(true))), [answer]);
+
+        Assert.Equal("The closest rule could have rejected it. It did not apply because:", narrative.ReasonsIntro);
+        Assert.Equal(
+            ["The answer to “Which applies to the pupil?” included “Critical illness for 12 months or more”. The rule needs an answer that does not include it."],
+            narrative.Reasons);
+    }
+
+    [Fact]
+    public void ATraceCutShort_StillKnowsTheDefaultRule()
+    {
+        // The trace lost the default rule's conditions, but the rule is still the default.
+        var trace = new DecisionTrace(
+            [new BranchTrace("DEF", TraceResult.True, [], DecisionStatus.Scrutiny, IsDefault: true)], Truncated: true);
+
+        var narrative = DecisionNarrator.Narrate(trace, DecisionStatus.Scrutiny, null);
+
+        Assert.Equal("This went to Scrutiny because every request of this type goes to Scrutiny.", narrative.Headline);
+    }
+
+    [Fact]
+    public void AMatchedRuleWithNoPartsToList_HasNoColon()
+    {
+        var trace = new DecisionTrace(
+            [new BranchTrace("ACC", TraceResult.True, [], DecisionStatus.AutoApproved)], Truncated: true);
+
+        var narrative = DecisionNarrator.Narrate(trace, DecisionStatus.AutoApproved, null);
+
+        Assert.Equal("This was auto approved because it meets a rule that approves requests.", narrative.Headline);
+        Assert.Empty(narrative.Passed);
+    }
+
+    [Fact]
     public void ASyntheticDecision_SaysTheEngineCouldNotCheckIt()
     {
         var narrative = DecisionNarrator.Narrate(
@@ -219,11 +298,19 @@ public sealed class DecisionNarratorTests
 
     // --- helpers ---
 
-    private static DecisionNarrative Narrate(RuleContext ctx, IReadOnlyList<AnswerRecord>? answers)
+    private static DecisionNarrative Narrate(RuleContext ctx, IReadOnlyList<AnswerRecord>? answers) =>
+        Narrate(Eal(), ctx, answers);
+
+    private static DecisionNarrative Narrate(RuleSet rules, RuleContext ctx, IReadOnlyList<AnswerRecord>? answers)
     {
-        var decision = new RulesEngineImpl().Evaluate(Eal(), ctx, Languages);
+        var decision = new RulesEngineImpl().Evaluate(rules, ctx, Languages);
         return DecisionNarrator.Narrate(decision.Trace, decision.Status, answers);
     }
+
+    // The given rules, then a default rule that sends the request to Scrutiny.
+    private static RuleSet Rules(params RuleBranch[] branches) =>
+        new("test", DateTimeOffset.UtcNow,
+            [new OutcomeRules("X", "X", [.. branches, new RuleBranch("DEF", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance)])]);
 
     private static RuleSet Eal() =>
         new("test", DateTimeOffset.UtcNow,

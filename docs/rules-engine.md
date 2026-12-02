@@ -214,17 +214,22 @@ holds the conditions that the engine evaluated. Each condition holds its field, 
 the value or values that the rule needs, the value from the request, and its result. `all` and
 `any` stop at the condition that decides them, so a failed rule shows the condition that made it
 fail. A `not` around one condition marks that condition as negated. Its result is the result
-after the negation.
+after the negation. When an `any` passes, the engine marks its earlier options as `Overruled`.
+They did not decide the `any`, so an explanation does not give them as a reason. Each rule
+records the status that it gives (`Status`), and the default rule is marked `IsDefault`.
 
 - The engine records at most 200 conditions (`RulesEngine.MaxTraceConditions`), then marks the
   trace as truncated.
-- The engine shortens each value to 200 characters (`RulesEngine.MaxValueLength`).
+- The engine shortens each string value to 200 characters, inside its quotes
+  (`RulesEngine.MaxValueLength`).
 - `RulesConsumer` stores the trace as JSON (`DecisionTraceJson`) in `ChangeRequest.DecisionTrace`.
   The JSON is at most 100,000 characters. When it is longer, the earliest rules are dropped. The
   rule that matched always stays.
 - A synthetic decision (for example `_mapper_error`) has no rules. Its trace has a note with the
   reason.
 - The Zendesk ticket never gets the trace.
+- The worker log gets only the rule ids and their results (`RulesConsumer.TraceSummary`). The
+  trace holds answer values, which are personal data, so the full trace never goes to the log.
 
 #### How the admin page explains a decision
 
@@ -237,18 +242,21 @@ admin user. It shows no field names, codes or rule ids:
 - When a rule other than the default rule applied, it lists each part of that rule that the
   request met.
 - When the default rule applied, it explains the **closest rule**. This is a rule that could have
-  approved or rejected the request. A rule that could not decide (`unknown`) comes first, then
+  approved or rejected the request. A rule that only sends requests to Scrutiny is never the
+  closest rule. A rule that could not decide (`unknown`) comes first, then
   the rule with the most parts that passed. A rule that failed on `checkingWindowType` is for
   another window, so it is never the closest rule. The text lists the parts that stopped the
   rule, then the parts that passed.
 - It names a question by the title that the school saw, and an answer by its label. It gets them
   from the request document through `AnswerFieldMap.QuestionIdsFor`. When there is no answer, it
   uses `FieldPhrases`. Dates show as "1 September 2023".
+- For a field that one option of a shared question sets (`AnswerFieldMap.OptionFanOut`), it says
+  whether the answer included that option.
 - It uses each condition's `TraceReason` to say why a condition is `unknown`: a country that is
   not in the country-languages lookup, or a window-relative date that cannot be resolved.
 
-Each `BranchTrace` stores the status that its rule gives (`Status`), so the text can say what
-the closest rule could have done.
+The text uses `Status` to say what the closest rule could have done, and `IsDefault` to find the
+default rule when the trace was cut short.
 
 **Technical detail.** A `govuk-details` section holds the output of `DecisionExplainer`:
 

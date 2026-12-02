@@ -223,7 +223,7 @@ public sealed class RulesConsumerTests
             .Select(i => new BranchTrace($"R{i}", TraceResult.False,
                 [new ConditionTrace(TraceOperator.Eq, "f", ["\"a\""], longValue, TraceResult.False)]))
             .Append(new BranchTrace("OW", TraceResult.True,
-                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)]))
+                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)], DecisionStatus.Scrutiny, IsDefault: true))
             .ToList();
 
         var stored = RulesConsumer.SerializeTrace(new DecisionTrace(branches))!;
@@ -245,6 +245,47 @@ public sealed class RulesConsumerTests
         var read = DecisionTraceJson.TryParse(RulesConsumer.SerializeTrace(decision.Trace))!;
 
         Assert.Equal("Could not parse 'not-a-date'.", read.Note);
+    }
+
+    [Fact]
+    public void SerializeTrace_FitsAnEscapedNote_WithoutThrowing()
+    {
+        // Each apostrophe escapes to six characters in JSON, so 20,000 of them make a note
+        // longer than the limit, although the note itself is shorter than half the limit.
+        var note = new string('\'', 20_000);
+
+        var stored = RulesConsumer.SerializeTrace(new DecisionTrace([], note));
+
+        Assert.NotNull(stored);
+        Assert.True(stored.Length <= RulesConsumer.MaxPersistedTraceChars);
+        Assert.True(DecisionTraceJson.TryParse(stored)!.Truncated);
+    }
+
+    [Fact]
+    public void TraceSummary_HasRuleIdsAndResults_AndNoAnswerValues()
+    {
+        // The log must not hold personal data (AGENTS.md). The admin page reads the stored JSON.
+        var trace = new DecisionTrace(
+        [
+            new BranchTrace("EAL-ACC", TraceResult.False,
+                [new ConditionTrace(TraceOperator.Gte, "schoolAdmissionDate", ["2023-09-01"],
+                    new TraceValue(TraceValueKind.Known, "2023-08-31"), TraceResult.False)]),
+            new BranchTrace("EAL-DEF", TraceResult.True,
+                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)], DecisionStatus.Scrutiny, IsDefault: true),
+        ]);
+
+        var summary = RulesConsumer.TraceSummary(trace);
+
+        Assert.Equal("EAL-ACC=false, EAL-DEF=true", summary);
+    }
+
+    [Fact]
+    public void TraceSummary_LeavesOutTheNote()
+    {
+        // A mapper note can quote an answer.
+        var summary = RulesConsumer.TraceSummary(new DecisionTrace([], "Could not parse '14/03/2023'."));
+
+        Assert.Equal("(no rules tried)", summary);
     }
 
     private RulesConsumer CreateConsumer(IAnalyticsService analytics) =>

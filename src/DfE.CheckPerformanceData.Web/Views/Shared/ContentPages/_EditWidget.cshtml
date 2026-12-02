@@ -172,7 +172,6 @@
                                     </select>
                                     <div class="govuk-hint">
                                         Page updates are only offered to people who are signed in.
-                                        A mailing list is open to anyone.
                                     </div>
                                 </div>
                                 @* Only meaningful in list mode, and hidden in page mode for the same
@@ -202,6 +201,28 @@
                                             <option data-list-name="@staleLabel" value="@currentListKey" selected="selected">@staleLabel</option>
                                         }
                                     </select>
+                                </div>
+                                var requireSignIn = SubscribeWidgetSettings.RequiresSignIn(w);
+                                <div class="govuk-form-group">
+                                    <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+                                        <div class="govuk-checkboxes__item">
+                                            <input class="govuk-checkboxes__input" id="sub-signin-@Model.Path"
+                                                   name="props[requireSignIn]" type="checkbox" value="true"
+                                                   aria-describedby="sub-signin-hint-@Model.Path"
+                                                   @(requireSignIn ? "checked" : null) />
+                                            <label class="govuk-label govuk-checkboxes__label" for="sub-signin-@Model.Path">
+                                                Only people signed in with DfE Sign-in can sign up
+                                            </label>
+                                            @* An unticked box posts nothing, so this hidden "false" turns the
+                                               setting off. It goes after the label for the reason given at
+                                               the pagenav heading levels below. *@
+                                            <input type="hidden" name="props[requireSignIn]" value="false" />
+                                            <div id="sub-signin-hint-@Model.Path" class="govuk-hint govuk-checkboxes__hint">
+                                                Untick to let people sign up to a mailing list with an email
+                                                address. They must confirm the address from an email first.
+                                            </div>
+                                        </div>
+                                    </div>
                                 </div>
                                 <div class="govuk-form-group">
                                     <label class="govuk-label" for="sub-text-@Model.Path">Label</label>

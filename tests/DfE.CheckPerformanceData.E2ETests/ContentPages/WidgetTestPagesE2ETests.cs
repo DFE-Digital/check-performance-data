@@ -613,7 +613,8 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
     }
 
     // The mailing-list buttons use the lists the development data creates. The suite's browser is
-    // signed in, so an open list's button is a form that joins (or leaves) in one click, the list
+    // signed in, so each button for an open list is a form that joins (or leaves) in one click. That
+    // includes the one that needs a sign-in, because this browser has signed in. The list
     // that asks for a name links to its join page so a name can be given, and the closed list shows
     // no button at all. Nothing here is clicked, so the run never joins a list.
     [Fact]
@@ -621,7 +622,7 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
     {
         await OpenAsync("email-sign-up-test-page");
 
-        await Expect(Content.Locator("form:has(input[name=listKey][value='development-testing'])")).ToHaveCountAsync(2);
+        await Expect(Content.Locator("form:has(input[name=listKey][value='development-testing'])")).ToHaveCountAsync(3);
         await Expect(Content.Locator("a[href='/notifications/lists/development-testing-with-names/join']")).ToHaveCountAsync(1);
         await Expect(Content.Locator("input[name=listKey][value='development-testing-closed']")).ToHaveCountAsync(0);
         await Expect(Content.Locator("a[href*='development-testing-closed']")).ToHaveCountAsync(0);

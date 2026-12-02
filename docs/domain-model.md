@@ -364,6 +364,12 @@ The page editor has a Subscribers tab. Its label shows the count in brackets whe
 
 The tab and the Notifications, Pages detail screen show "List name:" and the name. A user who can unsubscribe followers can also change the name there. The form posts to `/admin/notifications/pages/{id}/list-name`. Other editors see the name only. The Subscribe widget's editor shows "List name:" too. In page mode it is the page's follower list name, with a link to the Subscribers tab. In list mode it is the chosen mailing list, and `wwwroot/js/cms-subscribe-widget-editor.js` updates it when the editor changes the mode or the list.
 
+### Who can sign up without signing in
+
+The Subscribe widget has the setting "Only people signed in with DfE Sign-in can sign up" (prop `requireSignIn`). A new widget has it ticked. A widget without the prop, or with any value other than `false`, also needs a sign-in. `SubscribeWidgetSettings.RequiresSignIn` reads the prop.
+
+In list mode, a signed-out visitor goes to `/notifications/lists/{key}/join`. An unticked widget adds `?from={pageId}` to the link. The join page and its POST ask `IOpenSignupSourceCheck`. It returns true only when that page is a content page, its published version has a list-mode Subscribe widget for the same list, and that widget has the setting unticked. Then the page shows the address form with a "Sign in instead" link, and the double opt-in starts as before. Otherwise the page shows only a "Sign in to join this list" button. It goes to `/notifications/lists/{key}/sign-in`, which signs the visitor in and returns to the join page. A signed-in visitor joins as before. In page mode, a signed-out visitor must sign in, whatever the setting is.
+
 ## Other patterns
 
 **Authentication:** Controlled by config. Local dev uses `AddFakeSignInAuthentication()` (hardcoded claims). Production uses `AddDfeSignInAuthentication()` (OpenID Connect against DfE SignIn).

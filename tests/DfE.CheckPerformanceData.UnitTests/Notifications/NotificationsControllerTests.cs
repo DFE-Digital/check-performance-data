@@ -26,6 +26,14 @@ public class NotificationsControllerTests
     private readonly ISubscriptionReader _reader = Substitute.For<ISubscriptionReader>();
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly IOpenSignupSourceCheck _sourceCheck = Substitute.For<IOpenSignupSourceCheck>();
+
+    // The page an Email sign-up widget sent the visitor from. The source check is a substitute that
+    // refuses by default, so a test that wants the address form has to say so.
+    private static readonly Guid SourcePage = new("bbbbbbbb-0000-0000-0000-000000000002");
+
+    private void AllowOpenSignupFromTheSourcePage() =>
+        _sourceCheck.AllowsOpenListSignupAsync(SourcePage, "ks4", Arg.Any<CancellationToken>()).Returns(true);
 
     private NotificationsController Sut(bool signedIn = true, string? givenName = null, string? familyName = null)
     {
@@ -35,7 +43,7 @@ public class NotificationsControllerTests
         _currentUser.Ukprn.Returns("10001234");
 
         var controller = new NotificationsController(
-            _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser);
+            _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck);
         var httpContext = new DefaultHttpContext();
         if (signedIn)
         {
@@ -337,8 +345,10 @@ public class NotificationsControllerTests
         _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(OpenSignupOutcome.Accepted);
 
+        AllowOpenSignupFromTheSourcePage();
+
         var result = await Sut(signedIn: false)
-            .RequestJoinList("ks4", "someone@example.test", cancellationToken: CancellationToken.None);
+            .RequestJoinList("ks4", "someone@example.test", cancellationToken: CancellationToken.None, from: SourcePage);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.Contains("CheckYourEmail", view.ViewName);
@@ -356,8 +366,10 @@ public class NotificationsControllerTests
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(OpenSignupOutcome.Accepted);
 
+        AllowOpenSignupFromTheSourcePage();
+
         await Sut(signedIn: false).RequestJoinList(
-            "ks4", "someone@example.test", "Zebedee", "Quennell", CancellationToken.None);
+            "ks4", "someone@example.test", "Zebedee", "Quennell", CancellationToken.None, SourcePage);
 
         await _openSignup.Received(1).RequestAsync(
             "someone@example.test", "ks4", Arg.Any<string>(),
@@ -377,8 +389,10 @@ public class NotificationsControllerTests
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(OpenSignupOutcome.InvalidName);
 
+        AllowOpenSignupFromTheSourcePage();
+
         var result = await Sut(signedIn: false).RequestJoinList(
-            "ks4", "someone@example.test", null, null, CancellationToken.None);
+            "ks4", "someone@example.test", null, null, CancellationToken.None, SourcePage);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<JoinListViewModel>(view.Model);
@@ -399,11 +413,16 @@ public class NotificationsControllerTests
         _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(outcome);
 
-        var result = await Sut(signedIn: false).RequestJoinList("ks4", "nope", cancellationToken: CancellationToken.None);
+        AllowOpenSignupFromTheSourcePage();
+
+        var result = await Sut(signedIn: false).RequestJoinList("ks4", "nope", cancellationToken: CancellationToken.None, from: SourcePage);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.Contains("JoinList", view.ViewName);
-        Assert.Equal(outcome, Assert.IsType<JoinListViewModel>(view.Model).Outcome);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.Equal(outcome, model.Outcome);
+        // The re-rendered form posts again, so it has to keep the page it came from.
+        Assert.Equal(SourcePage, model.From);
     }
 
     [Fact]
@@ -422,6 +441,110 @@ public class NotificationsControllerTests
             Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), "ks4",
             Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
         Assert.IsType<RedirectToActionResult>(result);
+    }
+
+    // ── Who may give an address ─────────────────────────────────────────────
+    //
+    // The address form is offered only when the page the visitor came from has a published Email
+    // sign-up widget for this list with "Only people signed in" unticked. Otherwise the visitor is
+    // told to sign in. IOpenSignupSourceCheck makes the decision; these tests pin the wiring.
+
+    private void ActiveList() =>
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
+        });
+
+    [Fact]
+    public async Task JoinListPage_SignedOut_WithNoSourcePage_OffersSignInOnly()
+    {
+        ActiveList();
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("KS4 updates", model.ListName);
+        Assert.True(model.SignInOnly);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedOut_FromAPageTheCheckRefuses_OffersSignInOnly()
+    {
+        ActiveList();
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.SignInOnly);
+        await _sourceCheck.Received(1).AllowsOpenListSignupAsync(SourcePage, "ks4", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedOut_FromAnAllowedPage_OffersTheForm_AndKeepsTheSource()
+    {
+        ActiveList();
+        AllowOpenSignupFromTheSourcePage();
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.SignInOnly);
+        Assert.Equal(SourcePage, model.From);
+    }
+
+    [Fact]
+    public async Task RequestJoinList_SignedOut_FromAPageTheCheckRefuses_SendsNothing_AndOffersSignInOnly()
+    {
+        ActiveList();
+
+        var result = await Sut(signedIn: false).RequestJoinList(
+            "ks4", "someone@example.test", cancellationToken: CancellationToken.None, from: SourcePage);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Contains("JoinList", view.ViewName);
+        Assert.True(Assert.IsType<JoinListViewModel>(view.Model).SignInOnly);
+        await _openSignup.DidNotReceiveWithAnyArgs().RequestAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task RequestJoinList_SignedOut_WithNoSourcePage_SendsNothing()
+    {
+        ActiveList();
+
+        await Sut(signedIn: false).RequestJoinList(
+            "ks4", "someone@example.test", cancellationToken: CancellationToken.None);
+
+        await _openSignup.DidNotReceiveWithAnyArgs().RequestAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_JoinsWithoutAskingTheSourceCheck()
+    {
+        ActiveList();
+        _reader.IsOnListAsync(UserSub, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None);
+
+        Assert.IsType<RedirectToActionResult>(result);
+        await _sourceCheck.DidNotReceiveWithAnyArgs().AllowsOpenListSignupAsync(default, default!, default);
+    }
+
+    [Fact]
+    public void SignInToJoinList_WhenSignedOut_Challenges_AndComesBackToTheJoinPage()
+    {
+        var result = Sut(signedIn: false).SignInToJoinList("ks4 list");
+
+        var challenge = Assert.IsType<ChallengeResult>(result);
+        Assert.Equal("/notifications/lists/ks4%20list/join", challenge.Properties!.RedirectUri);
+    }
+
+    [Fact]
+    public void SignInToJoinList_WhenSignedIn_GoesToTheJoinPage()
+    {
+        var result = Sut().SignInToJoinList("ks4");
+
+        var redirect = Assert.IsType<LocalRedirectResult>(result);
+        Assert.Equal("/notifications/lists/ks4/join", redirect.Url);
     }
 
     [Fact]

@@ -41,6 +41,7 @@ public static class DependencyManager
         services.AddScoped<IAdminAccessPolicy, AdminAccessPolicy>();
         services.AddScoped<DefaultAdminAccessSeeder>();
         services.AddScoped<IPageNodeService, PageNodeService>();
+        services.AddScoped<Notifications.IOpenSignupSourceCheck, Notifications.OpenSignupSourceCheck>();
         // Media library uploads. The raster cleaner (IRasterImageCleaner) is Skia, registered by the host.
         services.AddSingleton<Media.Upload.IMediaFileCleaner, Media.Upload.MediaFileCleaner>();
         // One gate per process caps how many images are decoded at once (Media:MaxConcurrentProcessing).

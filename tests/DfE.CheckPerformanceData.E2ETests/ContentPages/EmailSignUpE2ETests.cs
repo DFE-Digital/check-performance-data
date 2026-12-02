@@ -162,6 +162,74 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
         }
     }
 
+    // ---- a visitor who is not signed in, and the "Only people signed in" setting --------------
+    //
+    // These open the page in a fresh context, which has no cookies, so nobody is signed in. They
+    // stop at the join page and never submit an address, so the run sends no email.
+
+    private async Task<IPage> SignedOutVisitorAsync(IBrowserContext context)
+    {
+        var visitor = await context.NewPageAsync();
+        visitor.SetDefaultNavigationTimeout(60000);
+        return visitor;
+    }
+
+    private static async Task ExpectSignInOnlyAsync(IPage visitor)
+    {
+        await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Get emails about Development testing list");
+        await Assertions.Expect(visitor.GetByRole(AriaRole.Button, new() { Name = "Sign in to join this list" }))
+            .ToHaveAttributeAsync("href", "/notifications/lists/development-testing/sign-in");
+        await Assertions.Expect(visitor.Locator("input[name=email]")).ToHaveCountAsync(0);
+        await Assertions.Expect(visitor.Locator("form[action='/notifications/lists/development-testing/join']")).ToHaveCountAsync(0);
+    }
+
+    [Fact]
+    public async Task SignedOut_AListWidgetThatNeedsASignIn_LeadsToSignInOnly()
+    {
+        await using var anonymous = await Browser.NewContextAsync();
+        var visitor = await SignedOutVisitorAsync(anonymous);
+        await visitor.GotoAsync($"{Fixture.BaseUrl}{FixtureContent.WidgetsPath}/{TestPagePath}");
+
+        await visitor.Locator(".cpb-content a", new() { HasTextString = "Get list emails after you sign in" }).ClickAsync();
+
+        await Assertions.Expect(visitor).ToHaveURLAsync(new Regex("/notifications/lists/development-testing/join$"));
+        await ExpectSignInOnlyAsync(visitor);
+    }
+
+    [Fact]
+    public async Task SignedOut_AListWidgetOpenToEveryone_LeadsToTheAddressForm()
+    {
+        await using var anonymous = await Browser.NewContextAsync();
+        var visitor = await SignedOutVisitorAsync(anonymous);
+        await visitor.GotoAsync($"{Fixture.BaseUrl}{FixtureContent.WidgetsPath}/{TestPagePath}");
+
+        await visitor.Locator(".cpb-content a", new() { HasTextString = "Join the development testing list" }).ClickAsync();
+
+        await Assertions.Expect(visitor).ToHaveURLAsync(new Regex(@"/notifications/lists/development-testing/join\?from=[0-9a-f-]{36}$"));
+        await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Get emails about Development testing list");
+        await Assertions.Expect(visitor.Locator("label[for=email]")).ToHaveTextAsync("Email address");
+        await Assertions.Expect(visitor.Locator("form input[type=hidden][name=from]")).ToHaveCountAsync(1);
+        await Assertions.Expect(visitor.GetByRole(AriaRole.Link, new() { Name = "Sign in instead" }))
+            .ToHaveAttributeAsync("href", "/notifications/lists/development-testing/sign-in");
+    }
+
+    // The join page is a URL anyone can type. Without a published page that opens the list to
+    // everyone, it asks for a sign-in: no source, an unknown page, or a value that is not a page id.
+    [Theory]
+    [InlineData("")]
+    [InlineData("?from=00000000-0000-0000-0000-000000000000")]
+    [InlineData("?from=7d1c2a0e-5b7f-4c8e-9d3a-1f2e3d4c5b6a")]
+    [InlineData("?from=not-a-page")]
+    public async Task SignedOut_TheJoinPage_WithoutAPageThatAllowsIt_OffersSignInOnly(string query)
+    {
+        await using var anonymous = await Browser.NewContextAsync();
+        var visitor = await SignedOutVisitorAsync(anonymous);
+
+        await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/lists/development-testing/join{query}");
+
+        await ExpectSignInOnlyAsync(visitor);
+    }
+
     // Checklist step 9: the link in an email is opened by someone who is not signed in. The token
     // is minted the way the app does (random, stored only as a SHA-256 hash) for a seeded follower.
     [Fact]

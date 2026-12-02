@@ -358,6 +358,31 @@ public class TestFixtureSeedBundleTests
         Assert.All(DevelopmentTestingMailingLists.All, l => Assert.Contains(l.Key, used));
     }
 
+    // A widget without the setting asks for a sign-in, so each test widget states it. Then the page
+    // shows what it says it shows, whatever the default is.
+    [Fact]
+    public void EveryWidgetOnTheEmailSignUpTestPage_StatesWhetherItNeedsASignIn()
+    {
+        Assert.All(SubscribeWidgets(), w =>
+            Assert.True(w.Props!.ContainsKey(SubscribeWidgetSettings.RequireSignInProp), w.GetString("text")));
+    }
+
+    // The open lists stay open to everyone, so a tester can still join without signing in. One more
+    // widget for the same list needs a sign-in, so both cases can be tried side by side.
+    [Fact]
+    public void TheEmailSignUpTestPage_HasAnOpenListWidget_AndOneForTheSameListThatNeedsASignIn()
+    {
+        var openList = SubscribeWidgets()
+            .Where(w => w.GetString("mode") == "list" && w.GetString("listKey") == "development-testing")
+            .ToList();
+
+        Assert.Contains(openList, w => !SubscribeWidgetSettings.RequiresSignIn(w));
+        Assert.Contains(openList, w => SubscribeWidgetSettings.RequiresSignIn(w));
+        Assert.All(
+            SubscribeWidgets().Where(w => w.GetString("mode") == "list" && w.GetString("listKey") != "development-testing"),
+            w => Assert.False(SubscribeWidgetSettings.RequiresSignIn(w)));
+    }
+
     // The follower seeder finds the page by id, so a re-keyed page would leave it following nothing.
     // The page also tells the tester where to look at those followers.
     [Fact]

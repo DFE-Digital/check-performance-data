@@ -11,9 +11,11 @@
       enumerable from the sitemap. A signed-out visitor gets a link to an interstitial that signs
       them in and returns them here: a form POST cannot survive an OIDC round trip.
 
-    - "list" → add me to a named mailing list. Open to visitors who are not signed in, because a list
-      is a recruitment surface whose whole purpose is reach. A signed-out visitor goes to a page with
-      an address field and a double-opt-in flow behind it.
+    - "list" → add me to a named mailing list. A signed-out visitor goes to the list's join page.
+      When the editor unticks "Only people signed in with DfE Sign-in can sign up" (requireSignIn),
+      the link names this page, and the join page offers an address field with a double-opt-in flow
+      behind it. The join page checks this page's published content before it shows that field.
+      Otherwise the join page asks the visitor to sign in.
 
     State is resolved here, on the server, which is what lets the upstream component's
     invisible-until-a-script-answers behaviour be dropped entirely.
@@ -75,11 +77,20 @@
         {
             if (!isSignedIn)
             {
+                // Only an unticked widget names its page. A ticked widget beside an unticked one for
+                // the same list must still lead to the sign-in route.
+                var joinHref = $"/notifications/lists/{Uri.EscapeDataString(list.Key)}/join";
+                var pageNodeId = ViewData["PageNodeId"] as Guid? ?? Guid.Empty;
+                if (pageNodeId != Guid.Empty && !SubscribeWidgetSettings.RequiresSignIn(Model))
+                {
+                    joinHref += $"?from={pageNodeId}";
+                }
+
                 chrome = new NotificationButtonChrome
                 {
                     Label = Label(Model, "text", $"Get emails about {list.Name}"),
                     IsForm = false,
-                    Href = $"/notifications/lists/{Uri.EscapeDataString(list.Key)}/join",
+                    Href = joinHref,
                     ShowBell = showBell
                 };
             }

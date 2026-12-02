@@ -62,9 +62,11 @@ public sealed record ConfirmSignupOutcome(
 /// Mailing-list signup for somebody who is not signed in.
 ///
 /// Page watching is not offered this way — see the schema trigger — but a mailing list is a
-/// recruitment surface, so it has to work for a visitor without a DfE Sign-in account. That makes
-/// this the only unauthenticated endpoint in the service that causes outbound mail, which is what
-/// the double opt-in and the rate limits are for.
+/// recruitment surface, so it can work for a visitor without a DfE Sign-in account. The caller
+/// first asks <see cref="IOpenSignupSourceCheck"/>: only a published Email sign-up widget with
+/// "Only people signed in" unticked opens a list this way. This is the only unauthenticated
+/// endpoint in the service that causes outbound mail, which is what the double opt-in and the rate
+/// limits are for.
 /// </summary>
 public interface IOpenSignupService
 {

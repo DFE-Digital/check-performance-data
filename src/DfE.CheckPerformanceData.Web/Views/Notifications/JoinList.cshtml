@@ -7,6 +7,7 @@
     var invalidName = Model.Outcome == OpenSignupOutcome.InvalidName;
     var firstNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "FirstName")?.Message;
     var lastNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "LastName")?.Message;
+    var signInHref = $"/notifications/lists/{Uri.EscapeDataString(Model.ListKey)}/sign-in";
 }
 <div class="govuk-grid-row">
     <div class="govuk-grid-column-two-thirds">
@@ -57,7 +58,18 @@
 
             <h1 class="govuk-heading-xl">Get emails about @Model.ListName</h1>
 
-            @if (Model.IsSignedIn)
+            @if (Model.SignInOnly)
+            {
+                <p class="govuk-body">
+                    You need to sign in with DfE Sign-in to join this mailing list. We will send the
+                    emails to the address on your DfE Sign-in account.
+                </p>
+                <a href="@signInHref" role="button" draggable="false"
+                   class="govuk-button" data-module="govuk-button">
+                    Sign in to join this list
+                </a>
+            }
+            else if (Model.IsSignedIn)
             {
                 <p class="govuk-body">
                     We will send these emails to the address on your DfE Sign-in account.
@@ -105,6 +117,10 @@
 
                 <form method="post" action="/notifications/lists/@Model.ListKey/join">
                     @Html.AntiForgeryToken()
+                    @if (Model.From is { } from)
+                    {
+                        <input type="hidden" name="from" value="@from" />
+                    }
                     @if (Model.NameCollection != NameCollection.None)
                     {
                         var optionalSuffix = Model.NameCollection == NameCollection.Optional ? " (optional)" : "";
@@ -149,9 +165,12 @@
                                autocomplete="email" value="@Model.Email"
                                aria-describedby="@(invalid ? "email-error" : null)" />
                     </div>
-                    <button type="submit" class="govuk-button" data-module="govuk-button">
-                        Continue
-                    </button>
+                    <div class="govuk-button-group">
+                        <button type="submit" class="govuk-button" data-module="govuk-button">
+                            Continue
+                        </button>
+                        <a class="govuk-link" href="@signInHref">Sign in instead</a>
+                    </div>
                 </form>
             }
         }

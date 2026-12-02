@@ -34,4 +34,12 @@ public sealed class JoinListViewModel
     /// <summary>True for the signed-in, names-only variant of this page: no address field, because
     /// the address is the one already proved by DfE Sign-in.</summary>
     public bool IsSignedIn { get; init; }
+
+    /// <summary>The content page whose Email sign-up widget sent the visitor here, when it sent
+    /// one. The form posts it back, so the server can check the page again.</summary>
+    public Guid? From { get; init; }
+
+    /// <summary>True when a visitor who is not signed in must sign in to join: the page shows a
+    /// sign-in link and no address field.</summary>
+    public bool SignInOnly { get; init; }
 }

@@ -29,6 +29,7 @@ public sealed class NotificationsController : Controller
     private readonly ISubscriptionReader _reader;
     private readonly IPageNodeService _pageNodes;
     private readonly ICurrentUserService _currentUser;
+    private readonly IOpenSignupSourceCheck _sourceCheck;
 
     public NotificationsController(
         ISubscriptionService subscriptions,
@@ -36,7 +37,8 @@ public sealed class NotificationsController : Controller
         IOpenSignupService openSignup,
         ISubscriptionReader reader,
         IPageNodeService pageNodes,
-        ICurrentUserService currentUser)
+        ICurrentUserService currentUser,
+        IOpenSignupSourceCheck sourceCheck)
     {
         _subscriptions = subscriptions;
         _tokens = tokens;
@@ -44,6 +46,7 @@ public sealed class NotificationsController : Controller
         _reader = reader;
         _pageNodes = pageNodes;
         _currentUser = currentUser;
+        _sourceCheck = sourceCheck;
     }
 
     // ── Preferences ─────────────────────────────────────────────────────────
@@ -253,7 +256,7 @@ public sealed class NotificationsController : Controller
 
     [HttpGet("lists/{listKey}/join")]
     [AllowAnonymous]
-    public async Task<IActionResult> JoinListPage(string listKey, CancellationToken cancellationToken)
+    public async Task<IActionResult> JoinListPage(string listKey, CancellationToken cancellationToken, Guid? from = null)
     {
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
 
@@ -292,7 +295,27 @@ public sealed class NotificationsController : Controller
             ListKey = listKey,
             ListName = ActiveListName(list),
             IsClosed = list is { IsActive: false },
-            NameCollection = list?.NameCollection ?? NameCollection.None
+            NameCollection = list?.NameCollection ?? NameCollection.None,
+            From = from,
+            SignInOnly = await SignInOnlyAsync(list, from, cancellationToken)
+        });
+    }
+
+    /// <summary>
+    /// The "Sign in to join this list" link. The join page itself is anonymous and never asks the
+    /// identity provider, so this action does. After sign-in the visitor comes back to the join
+    /// page, which joins a signed-in visitor directly.
+    /// </summary>
+    [HttpGet("lists/{listKey}/sign-in")]
+    [AllowAnonymous]
+    public IActionResult SignInToJoinList(string listKey)
+    {
+        var joinPage = $"/notifications/lists/{Uri.EscapeDataString(listKey)}/join";
+        if (UserSub() is not null) return LocalRedirect(joinPage);
+
+        return Challenge(new Microsoft.AspNetCore.Authentication.AuthenticationProperties
+        {
+            RedirectUri = joinPage
         });
     }
 
@@ -301,9 +324,22 @@ public sealed class NotificationsController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RequestJoinList(
         string listKey, string? email, string? firstName = null, string? lastName = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? from = null)
     {
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+
+        // Checked again on the POST: the form can be posted without the GET. The answer depends
+        // only on the source page, never on the address, so it tells nobody who is on a list.
+        if (await SignInOnlyAsync(list, from, cancellationToken))
+        {
+            return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
+            {
+                ListKey = listKey,
+                ListName = ActiveListName(list),
+                NameCollection = list!.NameCollection,
+                SignInOnly = true
+            });
+        }
 
         var names = new SubscriberNames(firstName, lastName);
         var outcome = await _openSignup.RequestAsync(
@@ -326,7 +362,8 @@ public sealed class NotificationsController : Controller
                 LastName = lastName,
                 NameCollection = list?.NameCollection ?? NameCollection.None,
                 Outcome = outcome,
-                NameErrors = nameErrors
+                NameErrors = nameErrors,
+                From = from
             });
         }
 
@@ -450,6 +487,14 @@ public sealed class NotificationsController : Controller
     // GetListByKeyAsync does not filter on IsActive, so the name of a closed list still comes back —
     // this is the one place that decides whether a visitor-facing page is allowed to show it.
     private static string? ActiveListName(MailingListDto? list) => list is { IsActive: true } ? list.Name : null;
+
+    // A visitor who is not signed in gets the address form only when the page they came from allows
+    // it (IOpenSignupSourceCheck). A missing or closed list keeps its own page, and a signed-in
+    // visitor never needs the form.
+    private async Task<bool> SignInOnlyAsync(MailingListDto? list, Guid? from, CancellationToken cancellationToken) =>
+        UserSub() is null
+        && list is { IsActive: true }
+        && !await _sourceCheck.AllowsOpenListSignupAsync(from, list.Key, cancellationToken);
 
     // Identifies the caller for rate-limiting purposes only, and is hashed before it is stored.
     // Falls back to a constant when there is no remote address, which makes every such caller share

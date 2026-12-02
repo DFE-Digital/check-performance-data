@@ -177,6 +177,43 @@ public sealed class SubscribeWidgetRenderTests
         Assert.Contains("/notifications/lists/ks4-updates/join", html);
     }
 
+    // The join page offers an address form only to a visitor who came from a published page with an
+    // unticked widget for that list. The link carries that page, so the join page can check it.
+    [Fact]
+    public async Task ListMode_SignedOut_OpenToEveryone_LinksToTheJoinPageWithThisPage()
+    {
+        var reader = Reader(following: false, list: new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true
+        });
+
+        var html = await RenderAsync(
+            Widget(("mode", "list"), ("listKey", "ks4-updates"), ("requireSignIn", "false")), false, reader);
+
+        Assert.Contains($"/notifications/lists/ks4-updates/join?from={PageId}", html);
+    }
+
+    // A ticked widget does not pass its page on. Without this, a ticked and an unticked widget for
+    // the same list on one page would both lead to the address form.
+    [Theory]
+    [InlineData("true")]
+    [InlineData(null)]
+    public async Task ListMode_SignedOut_SignInOnly_LinksToTheJoinPageWithoutThisPage(string? requireSignIn)
+    {
+        var reader = Reader(following: false, list: new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true
+        });
+        var widget = requireSignIn is null
+            ? Widget(("mode", "list"), ("listKey", "ks4-updates"))
+            : Widget(("mode", "list"), ("listKey", "ks4-updates"), ("requireSignIn", requireSignIn));
+
+        var html = await RenderAsync(widget, false, reader);
+
+        Assert.Contains("href=\"/notifications/lists/ks4-updates/join\"", html);
+        Assert.DoesNotContain("from=", html);
+    }
+
     [Fact]
     public async Task SignedIn_ListThatCollectsNames_ShowsTheSignInNameHint()
     {

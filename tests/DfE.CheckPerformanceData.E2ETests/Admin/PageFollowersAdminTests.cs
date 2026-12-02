@@ -228,6 +228,10 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         await Expect(nameLine).ToHaveTextAsync(new System.Text.RegularExpressions.Regex($@"List name:\s*{System.Text.RegularExpressions.Regex.Escape(pageListName!)}"));
         await Expect(widget.GetByRole(AriaRole.Link, new() { Name = "Change the list name on the Subscribers tab" })).ToBeVisibleAsync();
 
+        // The first widget on the page follows the page and needs a sign-in.
+        await Expect(widget.GetByRole(AriaRole.Checkbox, new() { Name = "Only people signed in with DfE Sign-in can sign up" }))
+            .ToBeCheckedAsync();
+
         // List mode with no list chosen yet.
         await widget.Locator("[data-cpb-subscribe-mode]").SelectOptionAsync("list");
         await widget.Locator("[data-cpb-subscribe-listselect]").SelectOptionAsync("");

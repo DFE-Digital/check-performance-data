@@ -218,7 +218,13 @@ public sealed class Ks4RemovalRulesTests
     };
 
     private static Decision Evaluate(string outcomeKey, Dictionary<string, FieldValue> fields, DateOnly windowStart) =>
-        new RulesEngineImpl().Evaluate(LoadSeedRules(), new RuleContext(outcomeKey, "KS4June", fields, windowStart), Lookups.Empty);
+        new RulesEngineImpl().Evaluate(LoadSeedRules(), new RuleContext(outcomeKey, "KS4June", fields, windowStart), SeedCountries);
+
+    // The EAL rules need the origin country in the lookup (#994). PL is in the seed map.
+    private static readonly Lookups SeedCountries = new(new Dictionary<string, IReadOnlyList<string>>
+    {
+        ["PL"] = new[] { "Polish" },
+    });
 
     private static RuleSet LoadSeedRules()
     {

@@ -177,20 +177,7 @@ public sealed class BlobRulesProvider : IRulesProvider, IHostedService, IAsyncDi
             {
                 try
                 {
-                    // Underscore-prefixed keys are comments by convention (the seed
-                    // file ships a "_comment" string entry), so deserialise loosely
-                    // and keep only the real code → languages entries.
-                    var raw = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
-                        lookupsContent, RulesJson.Options);
-                    parsedLookups = raw is null
-                        ? Lookups.Empty
-                        : new Lookups(raw
-                            .Where(kvp => !kvp.Key.StartsWith('_') && kvp.Value.ValueKind == JsonValueKind.Array)
-                            .ToDictionary(
-                                kvp => kvp.Key,
-                                kvp => (IReadOnlyList<string>)kvp.Value.EnumerateArray()
-                                    .Select(e => e.GetString() ?? string.Empty)
-                                    .ToArray()));
+                    parsedLookups = LookupsJson.Parse(lookupsContent);
                 }
                 catch (JsonException jx)
                 {

@@ -56,6 +56,17 @@ public sealed class Ks2RemovalRulesTests
         Assert.Equal("EAL-ACC-KS2-ALL", decision.MatchedRuleId);
     }
 
+    [Fact]
+    public void Eal_CountryNotInLookup_GoesToScrutiny()
+    {
+        // #994: WS (Samoa) is not in the lookup. The engine cannot say that English is not
+        // an official language there, so no approve rule may match.
+        var decision = EvaluateEal(OnCutoff, OnCutoff, evidence: false, country: "WS");
+
+        Assert.Equal(DecisionStatus.Scrutiny, decision.Status);
+        Assert.Equal("EAL-DEF", decision.MatchedRuleId);
+    }
+
     // --- Terminal/Critical illness ---
 
     [Fact]
@@ -113,11 +124,11 @@ public sealed class Ks2RemovalRulesTests
 
     // --- helpers ---
 
-    private static Decision EvaluateEal(DateOnly schoolAdmission, DateOnly firstAdmission, bool? evidence)
+    private static Decision EvaluateEal(DateOnly schoolAdmission, DateOnly firstAdmission, bool? evidence, string country = "PL")
     {
         var fields = Ks2Fields("Remove - english-not-first-language");
         fields["firstLanguage"] = new FieldValue.Str("OTH");
-        fields["countryOfOrigin"] = new FieldValue.Str("PL");
+        fields["countryOfOrigin"] = new FieldValue.Str(country);
         fields["schoolAdmissionDate"] = new FieldValue.Date(schoolAdmission);
         fields["firstSchoolAdmissionDate"] = new FieldValue.Date(firstAdmission);
         if (evidence is { } e) fields["hasSupportingEvidence"] = new FieldValue.Bool(e);
@@ -144,7 +155,13 @@ public sealed class Ks2RemovalRulesTests
         Evaluate(outcomeKey, WindowStart, fields);
 
     private static Decision Evaluate(string outcomeKey, DateOnly windowStart, Dictionary<string, FieldValue> fields) =>
-        new RulesEngineImpl().Evaluate(LoadSeedRules(), new RuleContext(outcomeKey, "KS2", fields, windowStart), Lookups.Empty);
+        new RulesEngineImpl().Evaluate(LoadSeedRules(), new RuleContext(outcomeKey, "KS2", fields, windowStart), SeedCountries);
+
+    // The EAL rules need the origin country in the lookup (#994). PL is in the seed map.
+    private static readonly Lookups SeedCountries = new(new Dictionary<string, IReadOnlyList<string>>
+    {
+        ["PL"] = new[] { "Polish" },
+    });
 
     private static RuleSet LoadSeedRules()
     {

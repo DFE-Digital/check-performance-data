@@ -100,19 +100,9 @@ public sealed class DevPipelinePresetRoutingTests
         }
 
         var lookupsJson = File.ReadAllText(Path.Combine(seedDir, "country-languages.json"));
-        var raw = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(lookupsJson, RulesJson.Options)
-            ?? throw new InvalidOperationException("Seed country-languages.json did not deserialise.");
-        var countryLanguages = raw
-            .Where(kvp => !kvp.Key.StartsWith('_') && kvp.Value.ValueKind == JsonValueKind.Array)
-            .ToDictionary(
-                kvp => kvp.Key,
-                kvp => (IReadOnlyList<string>)kvp.Value.EnumerateArray()
-                    .Select(e => e.GetString()!)
-                    .ToArray());
-
         return new RulesSnapshot(
             validation.ResolvedRules!,
-            new Lookups(countryLanguages),
+            LookupsJson.Parse(lookupsJson),
             rules.Version,
             DateTimeOffset.UtcNow,
             RulesHealth.Healthy);

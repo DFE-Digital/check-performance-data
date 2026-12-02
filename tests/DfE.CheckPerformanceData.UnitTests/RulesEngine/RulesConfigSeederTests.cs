@@ -20,7 +20,7 @@ public sealed class RulesConfigSeederTests : IDisposable
     private const string RulesBlobName = "rules.json";
     private const string LookupsBlobName = "country-languages.json";
     private static readonly string RulesContent = RulesJsonWithVersion("2026.06.11-01");
-    private const string LookupsContent = """{ "FR": ["French"] }""";
+    private static readonly string LookupsContent = LookupsJsonWithVersion("2026.06.11-01");
 
     private readonly string _seedDir;
     private readonly IRulesConfigStore _store = Substitute.For<IRulesConfigStore>();
@@ -58,6 +58,9 @@ public sealed class RulesConfigSeederTests : IDisposable
         ] }
         """;
 
+    private static string LookupsJsonWithVersion(string version) =>
+        $$"""{ "version": "{{version}}", "countries": { "FR": ["French"] } }""";
+
     // Parses fine but references a field the current catalogue no longer declares — the shape a
     // stored config takes after a schema migration ships (e.g. keyStage → checkingWindowType).
     private static string SupersededSchemaRulesJson(string version) =>
@@ -79,7 +82,8 @@ public sealed class RulesConfigSeederTests : IDisposable
             SeedDirectory = _seedDir,
             SeedOnStartup = seedOnStartup
         });
-        return new RulesConfigSeeder(_store, new RuleSetValidator(), options, NullLogger<RulesConfigSeeder>.Instance);
+        return new RulesConfigSeeder(_store, new RuleSetValidator(), new LookupsValidator(), options,
+            NullLogger<RulesConfigSeeder>.Instance);
     }
 
     // --- create-when-missing (unchanged semantics) ---
@@ -309,19 +313,82 @@ public sealed class RulesConfigSeederTests : IDisposable
         await NewSeeder().StartAsync(CancellationToken.None);
     }
 
+    // --- version-gated country-languages upgrade ---
+
     [Fact]
-    public async Task StartAsync_NeverOverwritesLookups_WhenPresent()
+    public async Task StartAsync_UpgradesLookups_WhenBundledVersionNewer()
     {
-        // Even while the rules blob is being upgraded in the same run, country-languages.json
-        // stays strictly seed-if-missing (it cannot carry a version field).
-        WriteSeedFile(RulesBlobName, RulesContent);
         WriteSeedFile(LookupsBlobName, LookupsContent);
-        SetStored(RulesConfigType.Rules, RulesJsonWithVersion("2026.05.14-01"), etag: "etag-1");
-        SetStored(RulesConfigType.Lookups, """{ "DE": ["German"] }""");
+        SetStored(RulesConfigType.Rules, RulesContent);
+        SetStored(RulesConfigType.Lookups, LookupsJsonWithVersion("2026.05.14-01"), etag: "etag-7");
 
         await NewSeeder().StartAsync(CancellationToken.None);
 
-        await _store.Received(1).WriteAsync(RulesConfigType.Rules, RulesContent, "etag-1", Arg.Any<CancellationToken>());
+        await _store.Received(1).WriteAsync(RulesConfigType.Lookups, LookupsContent, "etag-7", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task StartAsync_DoesNotUpgradeLookups_WhenVersionsEqual()
+    {
+        WriteSeedFile(LookupsBlobName, LookupsContent);
+        SetStored(RulesConfigType.Rules, RulesContent);
+        SetStored(RulesConfigType.Lookups, LookupsJsonWithVersion("2026.06.11-01"));
+
+        await NewSeeder().StartAsync(CancellationToken.None);
+
+        await _store.DidNotReceive().WriteAsync(
+            RulesConfigType.Lookups, Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task StartAsync_DoesNotUpgradeLookups_WhenStoredIsLaterAdminSave()
+    {
+        // An admin save on the same day as the seed stamps a later HHmmss suffix, so it survives.
+        WriteSeedFile(LookupsBlobName, LookupsContent);
+        SetStored(RulesConfigType.Rules, RulesContent);
+        SetStored(RulesConfigType.Lookups, LookupsJsonWithVersion("2026.06.11-093000"));
+
+        await NewSeeder().StartAsync(CancellationToken.None);
+
+        await _store.DidNotReceive().WriteAsync(
+            RulesConfigType.Lookups, Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task StartAsync_UpgradesLookups_WhenStoredHasNoVersion()
+    {
+        // A stored map in the flat format has no version, so the seed replaces it.
+        WriteSeedFile(LookupsBlobName, LookupsContent);
+        SetStored(RulesConfigType.Rules, RulesContent);
+        SetStored(RulesConfigType.Lookups, """{ "DE": ["German"] }""", etag: "etag-3");
+
+        await NewSeeder().StartAsync(CancellationToken.None);
+
+        await _store.Received(1).WriteAsync(RulesConfigType.Lookups, LookupsContent, "etag-3", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task StartAsync_RestoresLookupsSeed_WhenStoredVersionNewerButInvalid()
+    {
+        WriteSeedFile(LookupsBlobName, LookupsContent);
+        SetStored(RulesConfigType.Rules, RulesContent);
+        SetStored(RulesConfigType.Lookups,
+            """{ "version": "2027.01.01-01", "countries": { "DE": [] } }""", etag: "etag-4");
+
+        await NewSeeder().StartAsync(CancellationToken.None);
+
+        await _store.Received(1).WriteAsync(RulesConfigType.Lookups, LookupsContent, "etag-4", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task StartAsync_DoesNotUpgradeLookups_WhenBundledVersionUnparseable()
+    {
+        WriteSeedFile(LookupsBlobName, """{ "countries": { "FR": ["French"] } }""");
+        SetStored(RulesConfigType.Rules, RulesContent);
+        SetStored(RulesConfigType.Lookups, LookupsJsonWithVersion("2026.05.14-01"));
+
+        await NewSeeder().StartAsync(CancellationToken.None);
+
         await _store.DidNotReceive().WriteAsync(
             RulesConfigType.Lookups, Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }

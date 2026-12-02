@@ -82,7 +82,17 @@ public sealed class RulesConfigService(
             return await SaveRulesCoreAsync(rules, expectedETag, "Rollback", ct);
         }
 
-        return await SaveLookupsCoreAsync(DeserialiseLookups(snapshot.Content), expectedETag, "Rollback", ct);
+        Lookups lookups;
+        try
+        {
+            lookups = DeserialiseLookups(snapshot.Content);
+        }
+        catch (JsonException)
+        {
+            // A version saved before the { version, countries } format (#994) cannot be restored.
+            return RulesConfigSaveResult.Invalid(new[] { "This version uses an old file format and cannot be restored." });
+        }
+        return await SaveLookupsCoreAsync(lookups, expectedETag, "Rollback", ct);
     }
 
     private async Task<RulesConfigSaveResult> SaveRulesCoreAsync(RuleSet rules, string? expectedETag, string action, CancellationToken ct)
@@ -110,7 +120,8 @@ public sealed class RulesConfigService(
             return RulesConfigSaveResult.Invalid(validation.Errors);
         }
 
-        var json = SerialiseLookups(lookups);
+        // Stamp the save like a rules save, so the seeder keeps it until a newer seed ships.
+        var json = LookupsJson.Serialise(lookups with { Version = NewVersionString() });
         return await PersistAsync(RulesConfigType.Lookups, json, expectedETag, action, ct);
     }
 
@@ -141,18 +152,6 @@ public sealed class RulesConfigService(
 
     private string NewVersionString() => timeProvider.GetUtcNow().ToString("yyyy.MM.dd-HHmmss");
 
-    private static Lookups DeserialiseLookups(string content)
-    {
-        if (string.IsNullOrWhiteSpace(content)) return Lookups.Empty;
-        var raw = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(content, RulesJson.Options);
-        return raw is null
-            ? Lookups.Empty
-            : new Lookups(raw.ToDictionary(kvp => kvp.Key, kvp => (IReadOnlyList<string>)kvp.Value.ToArray()));
-    }
-
-    private static string SerialiseLookups(Lookups lookups)
-    {
-        var raw = lookups.CountryLanguages.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ToList());
-        return JsonSerializer.Serialize(raw, RulesJson.Options);
-    }
+    private static Lookups DeserialiseLookups(string content) =>
+        string.IsNullOrWhiteSpace(content) ? Lookups.Empty : LookupsJson.Parse(content);
 }

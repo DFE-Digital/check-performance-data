@@ -231,6 +231,13 @@ public sealed class RulesEngine : IRulesEngine
             Append(trace, $"officialLanguageIs('{lang.Language}', {lang.CountryField}) → unknown (got {Render(actual, ctx.PupilDataStartDate)})");
             return TriResult.Unknown;
         }
+        // Fail closed (#994): a code that is not in the map is unknown, not "no official language".
+        // Otherwise a `not officialLanguageIs` rule auto approves each country that the map lacks.
+        if (!lookups.IsKnownCountry(s.Value))
+        {
+            Append(trace, $"officialLanguageIs('{lang.Language}', {lang.CountryField}={s.Value}) → unknown ({s.Value} is not in the country-languages lookup)");
+            return TriResult.Unknown;
+        }
         var result = lookups.CountryHasOfficialLanguage(s.Value, lang.Language);
         Append(trace, $"officialLanguageIs('{lang.Language}', {lang.CountryField}={s.Value}) → {Lower(result)}");
         return result ? TriResult.True : TriResult.False;

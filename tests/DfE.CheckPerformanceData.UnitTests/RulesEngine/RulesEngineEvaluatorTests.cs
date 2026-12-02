@@ -187,6 +187,78 @@ public sealed class RulesEngineEvaluatorTests
     }
 
     [Fact]
+    public void OfficialLanguageIs_CountryNotInLookup_IsUnknown()
+    {
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoRejected,
+                new Predicate.OfficialLanguageIs("countryOfOrigin", "English")),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+
+        var ctx = Ctx("X", "KS4June", ("countryOfOrigin", new FieldValue.Str("WS")));
+
+        var d = _sut.Evaluate(rules, ctx, FrenchOnlyLookups());
+
+        Assert.Equal(DecisionStatus.Scrutiny, d.Status);
+        Assert.Equal("OW", d.MatchedRuleId);
+    }
+
+    [Fact]
+    public void NotOfficialLanguageIs_CountryNotInLookup_DoesNotMatch()
+    {
+        // #994: a country that is not in the map must not count as "not English-speaking".
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoApproved,
+                new Predicate.Not(new Predicate.OfficialLanguageIs("countryOfOrigin", "English"))),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+
+        var ctx = Ctx("X", "KS4June", ("countryOfOrigin", new FieldValue.Str("WS")));
+
+        var d = _sut.Evaluate(rules, ctx, FrenchOnlyLookups());
+
+        Assert.Equal(DecisionStatus.Scrutiny, d.Status);
+        Assert.Equal("OW", d.MatchedRuleId);
+    }
+
+    [Fact]
+    public void OfficialLanguageIs_CountryNotInLookup_TraceSaysWhy()
+    {
+        // The decision keeps the trace of the matched branch only, so the unknown leaf sits
+        // beside a true one in an "any".
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.Scrutiny, new Predicate.AnyOf(new Predicate[]
+            {
+                new Predicate.OfficialLanguageIs("countryOfOrigin", "English"),
+                new Predicate.FieldEq("checkingWindowType", new FieldValue.Str("KS4June")),
+            })),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+
+        var ctx = Ctx("X", "KS4June", ("countryOfOrigin", new FieldValue.Str("WS")));
+
+        var d = _sut.Evaluate(rules, ctx, FrenchOnlyLookups());
+
+        Assert.Equal("R1", d.MatchedRuleId);
+        Assert.Contains(
+            "officialLanguageIs('English', countryOfOrigin=WS) → unknown (WS is not in the country-languages lookup)",
+            d.Trace);
+    }
+
+    [Fact]
+    public void NotOfficialLanguageIs_CountryInLookupWithoutLanguage_Matches()
+    {
+        var rules = OneOutcome("X",
+            Branch("R1", DecisionStatus.AutoApproved,
+                new Predicate.Not(new Predicate.OfficialLanguageIs("countryOfOrigin", "English"))),
+            Branch("OW", DecisionStatus.Scrutiny, Predicate.Otherwise.Instance));
+
+        var ctx = Ctx("X", "KS4June", ("countryOfOrigin", new FieldValue.Str("FR")));
+
+        var d = _sut.Evaluate(rules, ctx, FrenchOnlyLookups());
+
+        Assert.Equal(DecisionStatus.AutoApproved, d.Status);
+        Assert.Equal("R1", d.MatchedRuleId);
+    }
+
+    [Fact]
     public void AllOf_ShortCircuitsOnFirstFalse()
     {
         var rules = OneOutcome("X",
@@ -444,6 +516,11 @@ public sealed class RulesEngineEvaluatorTests
     // =====================================================================
     // builders
     // =====================================================================
+
+    private static Lookups FrenchOnlyLookups() => new(new Dictionary<string, IReadOnlyList<string>>
+    {
+        ["FR"] = new[] { "French" },
+    });
 
     private static RuleSet OneOutcome(string key, params RuleBranch[] branches) =>
         new("test", DateTimeOffset.UtcNow, new[] { new OutcomeRules(key, key, branches) });

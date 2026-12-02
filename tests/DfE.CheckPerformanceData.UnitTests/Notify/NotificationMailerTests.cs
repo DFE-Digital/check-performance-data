@@ -90,17 +90,21 @@ public sealed class NotificationMailerTests
     }
 
     [Fact]
-    public async Task SendRenderedAsync_SanitisesSubjectOnly()
+    public async Task SendRenderedAsync_SendsTheSubjectAsPlainText_WithoutAskingNotifyToEscapeIt()
     {
+        // Notify shows a subject as plain text. Its sanitiser escapes Markdown characters, so a
+        // "[TEST]" prefix arrived in an inbox as "\[TEST\]". The mailer flattens line breaks and
+        // control characters itself and asks Notify to sanitise nothing.
         ClientReturns(Result());
         var sut = Sut(RealSettings());
 
-        await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+        await sut.SendRenderedAsync("alice@example.org", "[TEST] Key stage 4 *results*\nnext\u0007", "b", null, "ref-1");
 
         await _client.Received(1).SendEmailAsync(
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Is<IReadOnlyList<string>>(l => l.SequenceEqual(new List<string> { "subject" })));
+            Arg.Is<Dictionary<string, object>>(p => (string)p["subject"] == "[TEST] Key stage 4 *results* next"),
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Is<IReadOnlyList<string>?>(l => l == null || l.Count == 0));
     }
 
     [Fact]
@@ -290,7 +294,7 @@ public sealed class NotificationMailerTests
             "list-signup-confirmation",
             Arg.Any<string>(),
             null,
-            Arg.Is<IReadOnlyList<string>>(l => l.SequenceEqual(new[] { "subject" })));
+            Arg.Is<IReadOnlyList<string>?>(l => l == null || l.Count == 0));
     }
 
     [Fact]
@@ -390,21 +394,7 @@ public sealed class NotificationMailerTests
         Assert.Equal("https://example.org/confirm/abc", captured!["ConfirmUrl"]);
     }
 
-    // --- What SendRenderedAsync tells Notify to sanitise, and what it logs back ---
-
-    [Fact]
-    public async Task SendRendered_AsksNotifyToSanitiseTheSubjectOnly()
-    {
-        ClientReturns(Result());
-        var sut = Sut(RealSettings());
-
-        await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
-
-        await _client.Received(1).SendEmailAsync(
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Is<IReadOnlyList<string>>(l => l.SequenceEqual(new[] { "subject" })));
-    }
+    // --- What SendRenderedAsync tells Notify to sanitise (nothing), and what it logs back ---
 
     [Theory]
     [InlineData("Plain subject", "Plain body")]
@@ -419,7 +409,7 @@ public sealed class NotificationMailerTests
         await _client.Received(1).SendEmailAsync(
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Is<IReadOnlyList<string>>(l => !l.Contains("body")));
+            Arg.Is<IReadOnlyList<string>?>(l => l == null || !l.Contains("body")));
     }
 
     [Fact]

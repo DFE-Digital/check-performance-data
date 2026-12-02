@@ -19,9 +19,9 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// remove the links the administrator deliberately wrote, including the unsubscribe link.
 /// </para>
 /// <para>
-/// So: we escape at the interpolation boundary, and pass <c>sanitiseContentFor: ["subject"]</c>
-/// alongside, where Notify's stricter treatment is exactly right and its report of what it changed
-/// acts as a free canary on this escaper.
+/// So: we escape the body at the interpolation boundary, and flatten the subject (see
+/// <see cref="Flatten"/>). We do not use <c>sanitiseContentFor</c> on the subject either: Notify
+/// shows a subject as plain text, so its escaping appeared in the inbox as literal backslashes.
 /// </para>
 /// </remarks>
 public static class NotifyMarkdownEscaper
@@ -64,8 +64,7 @@ public static class NotifyMarkdownEscaper
     /// Returns <paramref name="value"/> with control characters and line breaks removed, but with no
     /// Markdown escaping. For a <see cref="PlaceholderKind.Text"/> value interpolated into a
     /// subject line: Notify renders no Markdown in subjects, so backslash-escaping would show up as
-    /// literal backslashes in an inbox, and <c>sanitiseContentFor: ["subject"]</c> is the actual
-    /// protection there.
+    /// literal backslashes in an inbox. The mailer flattens the whole subject the same way.
     /// </summary>
     public static string Flatten(string? value)
     {

@@ -193,7 +193,9 @@ public sealed class NotificationMailer : INotificationMailer
         var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
         var personalisation = new Dictionary<string, object>
         {
-            ["subject"] = subject,
+            // Notify shows a subject as plain text, so it is only flattened: one line, no control
+            // characters. Escaping it would put literal backslashes in the inbox.
+            ["subject"] = NotifyMarkdownEscaper.Flatten(subject),
             ["body"] = body
         };
         var absoluteUnsubscribeUrl = string.IsNullOrWhiteSpace(unsubscribeUrl) ? null : Absolute(unsubscribeUrl);
@@ -215,13 +217,12 @@ public sealed class NotificationMailer : INotificationMailer
                 clientReference: clientReference,
                 emailReplyToId: NullIfBlank(channel.ReplyToId),
                 oneClickUnsubscribeUrl: absoluteUnsubscribeUrl,
-                // Only the subject. Notify's sanitiser escapes every Markdown character in the named
-                // placeholder and strips URLs from it — right for a subject line, and catastrophic
-                // for ((body)), where it would flatten the administrator's headings and remove the
-                // links they deliberately wrote, the unsubscribe link included. The body is escaped
-                // at the interpolation boundary instead, and what Notify reports changing here acts
-                // as a free canary on that escaper.
-                sanitiseContentFor: ["subject"]);
+                // Nothing. Notify's sanitiser escapes every Markdown character in a placeholder. In
+                // the plain-text subject that shows as literal backslashes ("\[TEST\]"), and in
+                // ((body)) it would flatten the administrator's headings and remove their links.
+                // The body is escaped at the interpolation boundary instead, and the subject is
+                // flattened above.
+                sanitiseContentFor: null);
 
             WarnIfSanitised(response);
             await Record(

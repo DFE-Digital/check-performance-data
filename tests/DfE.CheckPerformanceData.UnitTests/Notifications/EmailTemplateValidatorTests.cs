@@ -90,8 +90,8 @@ public sealed class EmailTemplateValidatorTests
     [Fact]
     public void ARequiredLinkInTheSubjectOnly_StillBlocksPublishing()
     {
-        // GOV.UK Notify's sanitiseContentFor strips URLs from the subject, so a required link
-        // placed there never reaches the recipient — it must not count as present.
+        // A subject is plain text, so a required link placed there is not a link the recipient
+        // can click. It must not count as present.
         var errors = EmailTemplateValidator.Validate(
             EmailTemplateTriggers.PagePublished, "Subject {{UnsubscribeUrl}}", "{{PageTitle}} changed",
             forPublish: true);

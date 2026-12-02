@@ -99,7 +99,7 @@ public class NotifyMarkdownEscaperTests
     public void Flatten_LeavesMarkdownCharactersUnescaped()
     {
         // Notify renders no Markdown in a subject, so backslash-escaping would show up as literal
-        // backslashes in an inbox — sanitiseContentFor: ["subject"] is the real protection.
+        // backslashes in an inbox.
         var flattened = NotifyMarkdownEscaper.Flatten("Key stage 4 (June 2026) results");
 
         Assert.Equal("Key stage 4 (June 2026) results", flattened);

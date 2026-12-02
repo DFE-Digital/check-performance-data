@@ -40,8 +40,8 @@ public static class EmailTemplateValidator
 
         if (forPublish)
         {
-            // The body only: GOV.UK Notify's sanitiseContentFor strips URLs from the subject, so a
-            // required link placed there never reaches the recipient and must not count as present.
+            // The body only: a subject is plain text, so a required link placed there is not a link
+            // the recipient can click, and must not count as present.
             var present = EmailTemplateRenderer.PlaceholdersIn(body ?? string.Empty)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 

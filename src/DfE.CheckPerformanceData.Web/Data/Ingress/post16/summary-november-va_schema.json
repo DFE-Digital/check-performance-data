@@ -19,7 +19,161 @@
     "tab": "summary",
     "section": "Summary with value added",
     "selectorOrder": 0,
-    "layout": "vertical"
+    "layout": "vertical",
+    "groups": [
+      {
+        "key": "headline-measures",
+        "title": "Headline Measures",
+        "subgroups": [
+          {
+            "key": "cohort-information-for-students-at-the-end-of-16-to-19-studies",
+            "title": "Cohort information for students at the end of 16 to 19 studies"
+          },
+          {
+            "key": "a-level-cohort-and-results",
+            "title": "A level cohort and results"
+          },
+          {
+            "key": "academic-cohort-and-results",
+            "title": "Academic cohort and results"
+          },
+          {
+            "key": "applied-general-cohort-and-results",
+            "title": "Applied general cohort and results"
+          },
+          {
+            "key": "tech-level-cohort-and-results",
+            "title": "Tech level cohort and results"
+          },
+          {
+            "key": "t-level-cohort-and-results",
+            "title": "T level cohort and results"
+          },
+          {
+            "key": "technical-certificate-cohort-and-results",
+            "title": "Technical certificate cohort and results"
+          }
+        ]
+      },
+      {
+        "key": "disadvantaged-measures",
+        "title": "Disadvantaged Measures",
+        "subgroups": [
+          {
+            "key": "a-level-cohort-and-results",
+            "title": "A level cohort and results"
+          },
+          {
+            "key": "academic-cohort-and-results",
+            "title": "Academic cohort and results"
+          },
+          {
+            "key": "applied-general-cohort-and-results",
+            "title": "Applied general cohort and results"
+          },
+          {
+            "key": "tech-level-cohort-and-results",
+            "title": "Tech level cohort and results"
+          },
+          {
+            "key": "t-level-cohort-and-results",
+            "title": "T level cohort and results"
+          },
+          {
+            "key": "technical-certificate-cohort-and-results",
+            "title": "Technical certificate cohort and results"
+          }
+        ]
+      },
+      {
+        "key": "additional-measures",
+        "title": "Additional Measures",
+        "subgroups": [
+          {
+            "key": "a-level-attainment",
+            "title": "A level attainment"
+          },
+          {
+            "key": "level-3-vocational-measure",
+            "title": "Level 3 vocational measure"
+          },
+          {
+            "key": "technical-certificate-measures",
+            "title": "Technical certificate measures"
+          },
+          {
+            "key": "english-and-maths-measures",
+            "title": "English and maths measures"
+          },
+          {
+            "key": "english-and-maths",
+            "title": "English and maths"
+          }
+        ]
+      },
+      {
+        "key": "value-added-measures",
+        "title": "Value Added Measures",
+        "subgroups": [
+          {
+            "key": "a-level",
+            "title": "A level"
+          },
+          {
+            "key": "academic",
+            "title": "Academic"
+          },
+          {
+            "key": "applied-general",
+            "title": "Applied general"
+          },
+          {
+            "key": "tech-level",
+            "title": "Tech level"
+          },
+          {
+            "key": "technical-certificate",
+            "title": "Technical certificate"
+          }
+        ]
+      },
+      {
+        "key": "value-added-measures-disadvantaged",
+        "title": "Value Added Measures - disadvantaged",
+        "subgroups": [
+          {
+            "key": "a-level",
+            "title": "A level"
+          },
+          {
+            "key": "academic",
+            "title": "Academic"
+          },
+          {
+            "key": "applied-general",
+            "title": "Applied general"
+          },
+          {
+            "key": "tech-level",
+            "title": "Tech level"
+          },
+          {
+            "key": "technical-certificate",
+            "title": "Technical certificate"
+          }
+        ]
+      },
+      {
+        "key": "additional-measures-disadvantaged",
+        "title": "Additional Measures - disadvantaged",
+        "subgroups": [
+          {
+            "key": "english-and-maths-measures",
+            "title": "English and maths measures"
+          }
+        ]
+      }
+    ]
   },
   "properties": {
     "LAESTAB": {
@@ -73,7 +227,9 @@
       "x-display": {
         "label": "Number of students at the end of 16 to 18 studies",
         "visible": true,
-        "order": 3
+        "order": 3,
+        "group": "headline-measures",
+        "subgroup": "cohort-information-for-students-at-the-end-of-16-to-19-studies"
       }
     },
     "TALLPUP_ALEV_1618": {
@@ -91,7 +247,9 @@
       "x-display": {
         "label": "Number of students at the end of 16 to 18 study with an A level exam entry (for average grade measure)",
         "visible": true,
-        "order": 4
+        "order": 4,
+        "group": "headline-measures",
+        "subgroup": "a-level-cohort-and-results"
       }
     },
     "TALLPPEGRD_ALEV_1618": {
@@ -109,7 +267,9 @@
       "x-display": {
         "label": "Average point score per A level entry expressed as a grade",
         "visible": true,
-        "order": 5
+        "order": 5,
+        "group": "headline-measures",
+        "subgroup": "a-level-cohort-and-results"
       }
     },
     "TALLPPE_ALEV_1618": {
@@ -127,7 +287,9 @@
       "x-display": {
         "label": "Average point score per A level entry",
         "visible": true,
-        "order": 6
+        "order": 6,
+        "group": "headline-measures",
+        "subgroup": "a-level-cohort-and-results"
       }
     },
     "TALLPUP_ACAD_1618": {
@@ -145,7 +307,9 @@
       "x-display": {
         "label": "Number of students at the end of 16 to 18 study with an academic exam entry (for average grade measure)",
         "visible": true,
-        "order": 7
+        "order": 7,
+        "group": "headline-measures",
+        "subgroup": "academic-cohort-and-results"
       }
     },
     "TALLPPEGRD_ACAD_1618": {
@@ -163,7 +327,9 @@
       "x-display": {
         "label": "Average point score per academic entry expressed as an A level grade",
         "visible": true,
-        "order": 8
+        "order": 8,
+        "group": "headline-measures",
+        "subgroup": "academic-cohort-and-results"
       }
     },
     "TALLPPE_ACAD_1618": {
@@ -181,7 +347,9 @@
       "x-display": {
         "label": "Average point score per academic entry",
         "visible": true,
-        "order": 9
+        "order": 9,
+        "group": "headline-measures",
+        "subgroup": "academic-cohort-and-results"
       }
     },
     "TALLPUP_AGEN": {
@@ -199,7 +367,9 @@
       "x-display": {
         "label": "Number of students at the end of 16 to 18 study with an applied general exam entry (for average grade measure)",
         "visible": true,
-        "order": 10
+        "order": 10,
+        "group": "headline-measures",
+        "subgroup": "applied-general-cohort-and-results"
       }
     },
     "TALLPPEGRD_AGEN": {
@@ -217,7 +387,9 @@
       "x-display": {
         "label": "Average point score per applied general entry expressed as a vocational grade",
         "visible": true,
-        "order": 11
+        "order": 11,
+        "group": "headline-measures",
+        "subgroup": "applied-general-cohort-and-results"
       }
     },
     "TALLPPE_AGEN": {
@@ -235,7 +407,9 @@
       "x-display": {
         "label": "Average point score per applied general entry",
         "visible": true,
-        "order": 12
+        "order": 12,
+        "group": "headline-measures",
+        "subgroup": "applied-general-cohort-and-results"
       }
     },
     "TALLPUP_TLEV": {
@@ -253,7 +427,9 @@
       "x-display": {
         "label": "Number of students at the end of 16 to 18 study with a tech level exam entry (for average grade measure)",
         "visible": true,
-        "order": 13
+        "order": 13,
+        "group": "headline-measures",
+        "subgroup": "tech-level-cohort-and-results"
       }
     },
     "TALLPPEGRD_TLEV": {
@@ -271,7 +447,9 @@
       "x-display": {
         "label": "Average point score per tech level entry expressed as a vocational grade",
         "visible": true,
-        "order": 14
+        "order": 14,
+        "group": "headline-measures",
+        "subgroup": "tech-level-cohort-and-results"
       }
     },
     "TALLPPE_TLEV": {
@@ -289,7 +467,9 @@
       "x-display": {
         "label": "Average point score per tech level entry",
         "visible": true,
-        "order": 15
+        "order": 15,
+        "group": "headline-measures",
+        "subgroup": "tech-level-cohort-and-results"
       }
     },
     "TALLPUP_TLEVEL": {
@@ -307,7 +487,9 @@
       "x-display": {
         "label": "Number of students at the end of 16-18 study with a T Level entry",
         "visible": true,
-        "order": 16
+        "order": 16,
+        "group": "headline-measures",
+        "subgroup": "t-level-cohort-and-results"
       }
     },
     "TALLPPEGRD_TLEVEL": {
@@ -325,7 +507,9 @@
       "x-display": {
         "label": "Average point score per T Level entry",
         "visible": true,
-        "order": 17
+        "order": 17,
+        "group": "headline-measures",
+        "subgroup": "t-level-cohort-and-results"
       }
     },
     "TALLPPE_TLEVEL": {
@@ -343,7 +527,9 @@
       "x-display": {
         "label": "Average point score per T Level entry expressed as a grade",
         "visible": true,
-        "order": 18
+        "order": 18,
+        "group": "headline-measures",
+        "subgroup": "t-level-cohort-and-results"
       }
     },
     "TALLPUP_TechCert": {
@@ -361,7 +547,9 @@
       "x-display": {
         "label": "Number of students at the end of 16 to 18 study with a technical certificate exam entry (for average grade measure)",
         "visible": true,
-        "order": 19
+        "order": 19,
+        "group": "headline-measures",
+        "subgroup": "technical-certificate-cohort-and-results"
       }
     },
     "TALLPPEGRD_TechCert": {
@@ -379,7 +567,9 @@
       "x-display": {
         "label": "Average point score per technical certificate entry expressed as a vocational grade",
         "visible": true,
-        "order": 20
+        "order": 20,
+        "group": "headline-measures",
+        "subgroup": "technical-certificate-cohort-and-results"
       }
     },
     "TALLPPE_TechCert": {
@@ -397,7 +587,9 @@
       "x-display": {
         "label": "Average point score per technical certificate entry",
         "visible": true,
-        "order": 21
+        "order": 21,
+        "group": "headline-measures",
+        "subgroup": "technical-certificate-cohort-and-results"
       }
     },
     "TALLPUP_ALEV_1618_DIS": {
@@ -415,7 +607,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of students at the end of 16 to 18 study with an A level exam entry (for average grade measure)",
         "visible": true,
-        "order": 22
+        "order": 22,
+        "group": "disadvantaged-measures",
+        "subgroup": "a-level-cohort-and-results"
       }
     },
     "TALLPPEGRD_ALEV_DIS": {
@@ -433,7 +627,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per A level entry expressed as a grade",
         "visible": true,
-        "order": 23
+        "order": 23,
+        "group": "disadvantaged-measures",
+        "subgroup": "a-level-cohort-and-results"
       }
     },
     "TALLPPE_ALEV_1618_DIS": {
@@ -451,7 +647,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per A level entry",
         "visible": true,
-        "order": 24
+        "order": 24,
+        "group": "disadvantaged-measures",
+        "subgroup": "a-level-cohort-and-results"
       }
     },
     "TALLPUP_ACAD_1618_DIS": {
@@ -469,7 +667,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of students at the end of 16 to 18 study with an academic exam entry (for average grade measure)",
         "visible": true,
-        "order": 25
+        "order": 25,
+        "group": "disadvantaged-measures",
+        "subgroup": "academic-cohort-and-results"
       }
     },
     "TALLPPEGRD_ACAD_DIS": {
@@ -487,7 +687,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per academic entry expressed as an A level grade",
         "visible": true,
-        "order": 26
+        "order": 26,
+        "group": "disadvantaged-measures",
+        "subgroup": "academic-cohort-and-results"
       }
     },
     "TALLPPE_ACAD_1618_DIS": {
@@ -505,7 +707,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per academic entry",
         "visible": true,
-        "order": 27
+        "order": 27,
+        "group": "disadvantaged-measures",
+        "subgroup": "academic-cohort-and-results"
       }
     },
     "TALLPUP_AGEN_DIS": {
@@ -523,7 +727,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of students at the end of 16 to 18 study with an applied general exam entry (for average grade measure)",
         "visible": true,
-        "order": 28
+        "order": 28,
+        "group": "disadvantaged-measures",
+        "subgroup": "applied-general-cohort-and-results"
       }
     },
     "TALLPPEGRD_AGEN_DIS": {
@@ -541,7 +747,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per applied general entry expressed as a vocational grade",
         "visible": true,
-        "order": 29
+        "order": 29,
+        "group": "disadvantaged-measures",
+        "subgroup": "applied-general-cohort-and-results"
       }
     },
     "TALLPPE_AGEN_DIS": {
@@ -559,7 +767,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per applied general entry",
         "visible": true,
-        "order": 30
+        "order": 30,
+        "group": "disadvantaged-measures",
+        "subgroup": "applied-general-cohort-and-results"
       }
     },
     "TALLPUP_TLEV_DIS": {
@@ -577,7 +787,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of students at the end of 16 to 18 study with a tech level exam entry (for average grade measure)",
         "visible": true,
-        "order": 31
+        "order": 31,
+        "group": "disadvantaged-measures",
+        "subgroup": "tech-level-cohort-and-results"
       }
     },
     "TALLPPEGRD_TLEV_DIS": {
@@ -595,7 +807,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per tech level entry expressed as a vocational grade",
         "visible": true,
-        "order": 32
+        "order": 32,
+        "group": "disadvantaged-measures",
+        "subgroup": "tech-level-cohort-and-results"
       }
     },
     "TALLPPE_TLEV_DIS": {
@@ -613,7 +827,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per tech level entry",
         "visible": true,
-        "order": 33
+        "order": 33,
+        "group": "disadvantaged-measures",
+        "subgroup": "tech-level-cohort-and-results"
       }
     },
     "TALLPUP_TLEVEL_DIS": {
@@ -631,7 +847,9 @@
       "x-display": {
         "label": "Number of disadvantaged students at the end of 16-18 study with a T Level entry",
         "visible": true,
-        "order": 34
+        "order": 34,
+        "group": "disadvantaged-measures",
+        "subgroup": "t-level-cohort-and-results"
       }
     },
     "TALLPPEGRD_TLEVEL_DIS": {
@@ -649,7 +867,9 @@
       "x-display": {
         "label": "Average point score per T Level entry for disadvantaged students",
         "visible": true,
-        "order": 35
+        "order": 35,
+        "group": "disadvantaged-measures",
+        "subgroup": "t-level-cohort-and-results"
       }
     },
     "TALLPPE_TLEVEL_DIS": {
@@ -667,7 +887,9 @@
       "x-display": {
         "label": "Average point score per T Level entry expressed as a grade for disadvantaged students",
         "visible": true,
-        "order": 36
+        "order": 36,
+        "group": "disadvantaged-measures",
+        "subgroup": "t-level-cohort-and-results"
       }
     },
     "TALLPUP_TechCert_DIS": {
@@ -685,7 +907,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of students at the end of 16 to 18 study with a tech certificate exam entry (for average grade measure)",
         "visible": true,
-        "order": 37
+        "order": 37,
+        "group": "disadvantaged-measures",
+        "subgroup": "technical-certificate-cohort-and-results"
       }
     },
     "TALLPPEGRD_TechCert_DIS": {
@@ -703,7 +927,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per technical certificate entry expressed as a vocational grade",
         "visible": true,
-        "order": 38
+        "order": 38,
+        "group": "disadvantaged-measures",
+        "subgroup": "technical-certificate-cohort-and-results"
       }
     },
     "TALLPPE_TechCert_DIS": {
@@ -721,7 +947,9 @@
       "x-display": {
         "label": "Disadvantaged - Average point score per technical certificate entry",
         "visible": true,
-        "order": 39
+        "order": 39,
+        "group": "disadvantaged-measures",
+        "subgroup": "technical-certificate-cohort-and-results"
       }
     },
     "TINCLUDE_AAB_2FAC": {
@@ -739,7 +967,9 @@
       "x-display": {
         "label": "Number of students included in the AAB measure",
         "visible": true,
-        "order": 40
+        "order": 40,
+        "group": "additional-measures",
+        "subgroup": "a-level-attainment"
       }
     },
     "PTAAB_2FAC": {
@@ -757,7 +987,9 @@
       "x-display": {
         "label": "Percentage of students who achieve three GCE A levels at grades AAB or higher, with two in facilitating subjects",
         "visible": true,
-        "order": 41
+        "order": 41,
+        "group": "additional-measures",
+        "subgroup": "a-level-attainment"
       }
     },
     "TINCLUDE_B3": {
@@ -775,7 +1007,9 @@
       "x-display": {
         "label": "Number of students included in the best three A levels measure",
         "visible": true,
-        "order": 42
+        "order": 42,
+        "group": "additional-measures",
+        "subgroup": "a-level-attainment"
       }
     },
     "TB3PTSE_GRD": {
@@ -793,7 +1027,9 @@
       "x-display": {
         "label": "Average points per entry in best three A levels expressed as a grade",
         "visible": true,
-        "order": 43
+        "order": 43,
+        "group": "additional-measures",
+        "subgroup": "a-level-attainment"
       }
     },
     "TB3PTSE": {
@@ -811,7 +1047,9 @@
       "x-display": {
         "label": "Average point score per entry in best three A levels entries",
         "visible": true,
-        "order": 44
+        "order": 44,
+        "group": "additional-measures",
+        "subgroup": "a-level-attainment"
       }
     },
     "TALLPUP_TLEVDENOM": {
@@ -829,7 +1067,9 @@
       "x-display": {
         "label": "Number of students entering at least one level 3 vocational qualification excluding applied generals",
         "visible": true,
-        "order": 45
+        "order": 45,
+        "group": "additional-measures",
+        "subgroup": "level-3-vocational-measure"
       }
     },
     "TLEV_PER": {
@@ -847,7 +1087,9 @@
       "x-display": {
         "label": "Percentage entering tech level qualifications as a proportion who enter level 3 vocational qualifications (excl applied general)",
         "visible": true,
-        "order": 46
+        "order": 46,
+        "group": "additional-measures",
+        "subgroup": "level-3-vocational-measure"
       }
     },
     "TALLPUP_AGENDENOM": {
@@ -865,7 +1107,9 @@
       "x-display": {
         "label": "Number of students entering at least one level 3 vocational qualification excluding tech levels",
         "visible": true,
-        "order": 47
+        "order": 47,
+        "group": "additional-measures",
+        "subgroup": "level-3-vocational-measure"
       }
     },
     "AGEN_PER": {
@@ -883,7 +1127,9 @@
       "x-display": {
         "label": "Percentage entering applied general qualifications as a proportion who enter level 3 vocational qualifications (excl tech level)",
         "visible": true,
-        "order": 48
+        "order": 48,
+        "group": "additional-measures",
+        "subgroup": "level-3-vocational-measure"
       }
     },
     "TALLPUP_ANYL2VOC": {
@@ -901,7 +1147,9 @@
       "x-display": {
         "label": "Number of students whose highest attainment is at level 2",
         "visible": true,
-        "order": 49
+        "order": 49,
+        "group": "additional-measures",
+        "subgroup": "technical-certificate-measures"
       }
     },
     "Techcert_PER": {
@@ -919,7 +1167,9 @@
       "x-display": {
         "label": "Percentage of students entering a technical certificate whose highest attainment is at level 2",
         "visible": true,
-        "order": 50
+        "order": 50,
+        "group": "additional-measures",
+        "subgroup": "technical-certificate-measures"
       }
     },
     "ENTRY_PER_E": {
@@ -937,7 +1187,9 @@
       "x-display": {
         "label": "Percentage of students in scope for English progress measure entering an approved qualification",
         "visible": true,
-        "order": 51
+        "order": 51,
+        "group": "additional-measures",
+        "subgroup": "english-and-maths-measures"
       }
     },
     "ENTRY_PER_M": {
@@ -955,7 +1207,9 @@
       "x-display": {
         "label": "Percentage of students in scope for maths progress measure entering an approved qualification",
         "visible": true,
-        "order": 52
+        "order": 52,
+        "group": "additional-measures",
+        "subgroup": "english-and-maths-measures"
       }
     },
     "VA_INS_ALEV": {
@@ -973,7 +1227,9 @@
       "x-display": {
         "label": "A level value added score",
         "visible": true,
-        "order": 53
+        "order": 53,
+        "group": "value-added-measures",
+        "subgroup": "a-level"
       }
     },
     "UCI_INS_ALEV": {
@@ -991,7 +1247,9 @@
       "x-display": {
         "label": "Upper confidence limit (A level)",
         "visible": true,
-        "order": 54
+        "order": 54,
+        "group": "value-added-measures",
+        "subgroup": "a-level"
       }
     },
     "LCI_INS_ALEV": {
@@ -1009,7 +1267,9 @@
       "x-display": {
         "label": "Lower confidence limit (A level)",
         "visible": true,
-        "order": 55
+        "order": 55,
+        "group": "value-added-measures",
+        "subgroup": "a-level"
       }
     },
     "ENTRIES_ALEV": {
@@ -1027,7 +1287,9 @@
       "x-display": {
         "label": "Number of A level exam entries (for value added measure)",
         "visible": true,
-        "order": 56
+        "order": 56,
+        "group": "value-added-measures",
+        "subgroup": "a-level"
       }
     },
     "VA_INS_ACAD": {
@@ -1045,7 +1307,9 @@
       "x-display": {
         "label": "Academic value added score",
         "visible": true,
-        "order": 57
+        "order": 57,
+        "group": "value-added-measures",
+        "subgroup": "academic"
       }
     },
     "UCI_INS_ACAD": {
@@ -1063,7 +1327,9 @@
       "x-display": {
         "label": "Upper confidence limit (Academic)",
         "visible": true,
-        "order": 58
+        "order": 58,
+        "group": "value-added-measures",
+        "subgroup": "academic"
       }
     },
     "LCI_INS_ACAD": {
@@ -1081,7 +1347,9 @@
       "x-display": {
         "label": "Lower confidence limit (Academic)",
         "visible": true,
-        "order": 59
+        "order": 59,
+        "group": "value-added-measures",
+        "subgroup": "academic"
       }
     },
     "ENTRIES_ACAD": {
@@ -1099,7 +1367,9 @@
       "x-display": {
         "label": "Number of academic entries (for value added measure)",
         "visible": true,
-        "order": 60
+        "order": 60,
+        "group": "value-added-measures",
+        "subgroup": "academic"
       }
     },
     "VA_INS_AGEN": {
@@ -1117,7 +1387,9 @@
       "x-display": {
         "label": "Applied general value added score",
         "visible": true,
-        "order": 61
+        "order": 61,
+        "group": "value-added-measures",
+        "subgroup": "applied-general"
       }
     },
     "UCI_INS_AGEN": {
@@ -1135,7 +1407,9 @@
       "x-display": {
         "label": "Upper confidence limit (Applied General)",
         "visible": true,
-        "order": 62
+        "order": 62,
+        "group": "value-added-measures",
+        "subgroup": "applied-general"
       }
     },
     "LCI_INS_AGEN": {
@@ -1153,7 +1427,9 @@
       "x-display": {
         "label": "Lower confidence limit (Applied General)",
         "visible": true,
-        "order": 63
+        "order": 63,
+        "group": "value-added-measures",
+        "subgroup": "applied-general"
       }
     },
     "ENTRIES_AGEN": {
@@ -1171,7 +1447,9 @@
       "x-display": {
         "label": "Number of applied general entries (for value added measure)",
         "visible": true,
-        "order": 64
+        "order": 64,
+        "group": "value-added-measures",
+        "subgroup": "applied-general"
       }
     },
     "VA_INS_TLEV": {
@@ -1189,7 +1467,9 @@
       "x-display": {
         "label": "Tech Level value added score",
         "visible": true,
-        "order": 65
+        "order": 65,
+        "group": "value-added-measures",
+        "subgroup": "tech-level"
       }
     },
     "UCI_INS_TLEV": {
@@ -1207,7 +1487,9 @@
       "x-display": {
         "label": "Upper confidence limit (Tech Level)",
         "visible": true,
-        "order": 66
+        "order": 66,
+        "group": "value-added-measures",
+        "subgroup": "tech-level"
       }
     },
     "LCI_INS_TLEV": {
@@ -1225,7 +1507,9 @@
       "x-display": {
         "label": "Lower confidence limit (Tech Level)",
         "visible": true,
-        "order": 67
+        "order": 67,
+        "group": "value-added-measures",
+        "subgroup": "tech-level"
       }
     },
     "ENTRIES_TLEV": {
@@ -1243,7 +1527,9 @@
       "x-display": {
         "label": "Number of Tech Level entries (for value added measure)",
         "visible": true,
-        "order": 68
+        "order": 68,
+        "group": "value-added-measures",
+        "subgroup": "tech-level"
       }
     },
     "VA_INS_TechCERT": {
@@ -1261,7 +1547,9 @@
       "x-display": {
         "label": "Technical Certificate value added score",
         "visible": true,
-        "order": 69
+        "order": 69,
+        "group": "value-added-measures",
+        "subgroup": "technical-certificate"
       }
     },
     "UCI_INS_TechCERT": {
@@ -1279,7 +1567,9 @@
       "x-display": {
         "label": "Upper confidence limit (Technical Certificate)",
         "visible": true,
-        "order": 70
+        "order": 70,
+        "group": "value-added-measures",
+        "subgroup": "technical-certificate"
       }
     },
     "LCI_INS_TechCERT": {
@@ -1297,7 +1587,9 @@
       "x-display": {
         "label": "Lower confidence limit (Technical Certificate)",
         "visible": true,
-        "order": 71
+        "order": 71,
+        "group": "value-added-measures",
+        "subgroup": "technical-certificate"
       }
     },
     "ENTRIES_TechCERT": {
@@ -1315,7 +1607,9 @@
       "x-display": {
         "label": "Number of Technical Certificate entries (for value added measure)",
         "visible": true,
-        "order": 72
+        "order": 72,
+        "group": "value-added-measures",
+        "subgroup": "technical-certificate"
       }
     },
     "T_SCOPEEX_E": {
@@ -1333,7 +1627,9 @@
       "x-display": {
         "label": "Number of students at the end of 16 to 18 study in scope for English progress measure",
         "visible": true,
-        "order": 73
+        "order": 73,
+        "group": "additional-measures",
+        "subgroup": "english-and-maths"
       }
     },
     "PROGEX_E": {
@@ -1351,7 +1647,9 @@
       "x-display": {
         "label": "Average progress made in English",
         "visible": true,
-        "order": 74
+        "order": 74,
+        "group": "additional-measures",
+        "subgroup": "english-and-maths"
       }
     },
     "T_SCOPEEX_M": {
@@ -1369,7 +1667,9 @@
       "x-display": {
         "label": "Number of students at the end of 16 to 18 study in scope for maths progress measure",
         "visible": true,
-        "order": 75
+        "order": 75,
+        "group": "additional-measures",
+        "subgroup": "english-and-maths"
       }
     },
     "PROGEX_M": {
@@ -1387,7 +1687,9 @@
       "x-display": {
         "label": "Average progress made in maths",
         "visible": true,
-        "order": 76
+        "order": 76,
+        "group": "additional-measures",
+        "subgroup": "english-and-maths"
       }
     },
     "VA_INS_ALEV_DIS": {
@@ -1405,7 +1707,9 @@
       "x-display": {
         "label": "Disadvantaged - A level value added score",
         "visible": true,
-        "order": 77
+        "order": 77,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "a-level"
       }
     },
     "UCI_INS_ALEV_DIS": {
@@ -1423,7 +1727,9 @@
       "x-display": {
         "label": "Upper confidence limit (A level - disadvantaged)",
         "visible": true,
-        "order": 78
+        "order": 78,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "a-level"
       }
     },
     "LCI_INS_ALEV_DIS": {
@@ -1441,7 +1747,9 @@
       "x-display": {
         "label": "Lower confidence limit (A level - disadvantaged)",
         "visible": true,
-        "order": 79
+        "order": 79,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "a-level"
       }
     },
     "ENTRIES_ALEV_DIS": {
@@ -1459,7 +1767,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of A level exam entries (for value added measure)",
         "visible": true,
-        "order": 80
+        "order": 80,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "a-level"
       }
     },
     "VA_INS_ACAD_DIS": {
@@ -1477,7 +1787,9 @@
       "x-display": {
         "label": "Disadvantaged - Academic value added score",
         "visible": true,
-        "order": 81
+        "order": 81,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "academic"
       }
     },
     "UCI_INS_ACAD_DIS": {
@@ -1495,7 +1807,9 @@
       "x-display": {
         "label": "Upper confidence limit (Academic - disadvantaged)",
         "visible": true,
-        "order": 82
+        "order": 82,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "academic"
       }
     },
     "LCI_INS_ACAD_DIS": {
@@ -1513,7 +1827,9 @@
       "x-display": {
         "label": "Lower confidence limit (Academic - disadvantaged)",
         "visible": true,
-        "order": 83
+        "order": 83,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "academic"
       }
     },
     "ENTRIES_ACAD_DIS": {
@@ -1531,7 +1847,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of academic entries (for value added measure)",
         "visible": true,
-        "order": 84
+        "order": 84,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "academic"
       }
     },
     "VA_INS_AGEN_DIS": {
@@ -1549,7 +1867,9 @@
       "x-display": {
         "label": "Disadvantaged - Applied general value added score",
         "visible": true,
-        "order": 85
+        "order": 85,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "applied-general"
       }
     },
     "UCI_INS_AGEN_DIS": {
@@ -1567,7 +1887,9 @@
       "x-display": {
         "label": "Upper confidence limit (Applied General - disadvantaged)",
         "visible": true,
-        "order": 86
+        "order": 86,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "applied-general"
       }
     },
     "LCI_INS_AGEN_DIS": {
@@ -1585,7 +1907,9 @@
       "x-display": {
         "label": "Lower confidence limit (Applied General - disadvantaged)",
         "visible": true,
-        "order": 87
+        "order": 87,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "applied-general"
       }
     },
     "ENTRIES_AGEN_DIS": {
@@ -1603,7 +1927,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of applied general exam entries (for value added measure)",
         "visible": true,
-        "order": 88
+        "order": 88,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "applied-general"
       }
     },
     "VA_INS_TLEV_DIS": {
@@ -1621,7 +1947,9 @@
       "x-display": {
         "label": "Disadvantaged - Tech Level value added score",
         "visible": true,
-        "order": 89
+        "order": 89,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "tech-level"
       }
     },
     "UCI_INS_TLEV_DIS": {
@@ -1639,7 +1967,9 @@
       "x-display": {
         "label": "Upper confidence limit (Tech Level - disadvantaged)",
         "visible": true,
-        "order": 90
+        "order": 90,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "tech-level"
       }
     },
     "LCI_INS_TLEV_DIS": {
@@ -1657,7 +1987,9 @@
       "x-display": {
         "label": "Lower confidence limit (Tech Level - disadvantaged)",
         "visible": true,
-        "order": 91
+        "order": 91,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "tech-level"
       }
     },
     "ENTRIES_TLEV_DIS": {
@@ -1675,7 +2007,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of Tech Level entries (for value added measure)",
         "visible": true,
-        "order": 92
+        "order": 92,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "tech-level"
       }
     },
     "VA_INS_TechCERT_DIS": {
@@ -1693,7 +2027,9 @@
       "x-display": {
         "label": "Disadvantaged - Technical Certificate value added score",
         "visible": true,
-        "order": 93
+        "order": 93,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "technical-certificate"
       }
     },
     "UCI_INS_TechCERT_DIS": {
@@ -1711,7 +2047,9 @@
       "x-display": {
         "label": "Upper confidence limit (Technical Certificate - disadvantaged)",
         "visible": true,
-        "order": 94
+        "order": 94,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "technical-certificate"
       }
     },
     "LCI_INS_TechCERT_DIS": {
@@ -1729,7 +2067,9 @@
       "x-display": {
         "label": "Lower confidence limit (Technical Certificate - disadvantaged)",
         "visible": true,
-        "order": 95
+        "order": 95,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "technical-certificate"
       }
     },
     "ENTRIES_TechCERT_DIS": {
@@ -1747,7 +2087,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of Technical Certificate entries (for value added measure)",
         "visible": true,
-        "order": 96
+        "order": 96,
+        "group": "value-added-measures-disadvantaged",
+        "subgroup": "technical-certificate"
       }
     },
     "T_SCOPEEX_E_DIS": {
@@ -1765,7 +2107,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of students at the end of 16 to 18 study in scope for English progress measure",
         "visible": true,
-        "order": 97
+        "order": 97,
+        "group": "additional-measures-disadvantaged",
+        "subgroup": "english-and-maths-measures"
       }
     },
     "PROGEX_E_DIS": {
@@ -1783,7 +2127,9 @@
       "x-display": {
         "label": "Disadvantaged - Average progress made in English",
         "visible": true,
-        "order": 98
+        "order": 98,
+        "group": "additional-measures-disadvantaged",
+        "subgroup": "english-and-maths-measures"
       }
     },
     "T_SCOPEEX_M_DIS": {
@@ -1801,7 +2147,9 @@
       "x-display": {
         "label": "Disadvantaged - Number of students at the end of 16 to 18 study in scope for maths progress measure",
         "visible": true,
-        "order": 99
+        "order": 99,
+        "group": "additional-measures-disadvantaged",
+        "subgroup": "english-and-maths-measures"
       }
     },
     "PROGEX_M_DIS": {
@@ -1819,7 +2167,9 @@
       "x-display": {
         "label": "Disadvantaged - Average progress made in maths",
         "visible": true,
-        "order": 100
+        "order": 100,
+        "group": "additional-measures-disadvantaged",
+        "subgroup": "english-and-maths-measures"
       }
     },
     "TALLPUP_SCOPE_L3M": {
@@ -1837,7 +2187,9 @@
       "x-display": {
         "label": "Number of students in level 3 maths measure",
         "visible": true,
-        "order": 101
+        "order": 101,
+        "group": "additional-measures",
+        "subgroup": "english-and-maths"
       }
     },
     "L3M_PER": {
@@ -1855,7 +2207,9 @@
       "x-display": {
         "label": "Percentage of students in scope of level 3 maths measure achieving approved level 3 maths",
         "visible": true,
-        "order": 102
+        "order": 102,
+        "group": "additional-measures",
+        "subgroup": "english-and-maths"
       }
     }
   }

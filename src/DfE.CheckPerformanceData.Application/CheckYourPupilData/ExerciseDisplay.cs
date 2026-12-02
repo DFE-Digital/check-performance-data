@@ -1,12 +1,24 @@
 namespace DfE.CheckPerformanceData.Application.CheckYourPupilData;
 
 /// <summary>A column as the schema asks for it to be shown. <see cref="Group"/> is the key of the
-/// <see cref="DisplayGroup"/> that the column shows under (<c>x-display.group</c>), or null.</summary>
-public sealed record DisplayColumn(string Field, string Label, int Order, bool Searchable, string? Group = null);
+/// <see cref="DisplayGroup"/> that the column shows under (<c>x-display.group</c>), or null.
+/// <see cref="SubGroup"/> is the key of the <see cref="DisplaySubGroup"/> that the column shows
+/// under (<c>x-display.subgroup</c>), or null. It names a key inside <see cref="Group"/>.</summary>
+public sealed record DisplayColumn(string Field, string Label, int Order, bool Searchable, string? Group = null,
+    string? SubGroup = null);
 
 /// <summary>A titled group of fields, from the schema's <c>x-display.groups</c>. A summary list shows
 /// each group under its own heading, in the order the schema lists them.</summary>
-public sealed record DisplayGroup(string Key, string Title);
+public sealed record DisplayGroup(string Key, string Title)
+{
+    /// <summary>The sub-groups the group declares, in the order they show. Empty when the group
+    /// declares none.</summary>
+    public IReadOnlyList<DisplaySubGroup> Subgroups { get; init; } = [];
+}
+
+/// <summary>A titled sub-group inside a <see cref="DisplayGroup"/>. Its key is scoped to the group:
+/// two groups may reuse the same key for sub-groups with different fields.</summary>
+public sealed record DisplaySubGroup(string Key, string Title);
 
 /// <summary>A column as the schema asks for it to be exported, in the workbook's own order.</summary>
 public sealed record CsvColumn(string Field, string Heading, int Order);
@@ -50,7 +62,12 @@ public sealed record VerticalField(string Label, string Value);
 
 /// <summary>A group of a summary list and its fields. <see cref="Title"/> is null for the fields
 /// that come before the first group, which show with no heading.</summary>
-public sealed record VerticalSection(string? Title, IReadOnlyList<VerticalField> Fields);
+public sealed record VerticalSection(string? Title, IReadOnlyList<VerticalField> Fields)
+{
+    /// <summary>The group's sub-groups, in the order the schema lists them. Empty for a group
+    /// that declares none, which then shows its fields in one list.</summary>
+    public IReadOnlyList<VerticalSection> SubSections { get; init; } = [];
+}
 
 /// <summary>The one-record view. The dataset carries the rows, so the CSV download serves the same
 /// definition the page rendered.</summary>

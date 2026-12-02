@@ -65,7 +65,8 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
     /// record is a data fault; the first is shown so the caller can log it rather than lose the tab.</summary>
     /// <remarks>When the schema groups its fields, the rows are also split into one section per
     /// group, in the schema's group order. The fields with no group come first, with no title. A
-    /// group with no field is left out.</remarks>
+    /// group that declares sub-groups is split into one sub-section per sub-group, in the schema's
+    /// sub-group order. A group or sub-group with no field is left out.</remarks>
     public VerticalExerciseView BuildVertical(IReadOnlyList<Dictionary<string, string>> rows,
         ExerciseDataset definition)
     {
@@ -76,16 +77,38 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
         if (record is null || definition.Groups.Count == 0) return view;
 
         // The first entry is the fields with no group. They show with no title.
-        IEnumerable<(string? Key, string? Title)> groups =
-            [(null, null), .. definition.Groups.Select(g => ((string?)g.Key, (string?)g.Title))];
-        var sections = groups
-            .Select(g => new VerticalSection(g.Title, definition.Columns
-                .Where(c => c.Group == g.Key)
-                .Select(c => new VerticalField(c.Label, Value(record, c.Field))).ToList()))
-            .Where(s => s.Fields.Count > 0)
-            .ToList();
-        return view with { Sections = sections };
+        var sections = new List<VerticalSection>
+        {
+            new(null, SectionFields(record, definition.Columns.Where(c => c.Group is null).ToList()))
+        };
+        foreach (var group in definition.Groups)
+        {
+            var groupColumns = definition.Columns.Where(c => c.Group == group.Key).ToList();
+            if (group.Subgroups.Count == 0)
+            {
+                sections.Add(new VerticalSection(group.Title, SectionFields(record, groupColumns)));
+                continue;
+            }
+            // A group that declares sub-groups splits into one sub-section per sub-group, in the
+            // order the schema lists them. A sub-group with no field is left out.
+            var subSections = group.Subgroups
+                .Select(sub => new VerticalSection(sub.Title,
+                    SectionFields(record, groupColumns.Where(c => c.SubGroup == sub.Key).ToList())))
+                .Where(s => s.Fields.Count > 0)
+                .ToList();
+            // A group left with no field at either level is left out.
+            if (subSections.Count > 0)
+                sections.Add(new VerticalSection(group.Title, []) { SubSections = subSections });
+        }
+        return view with
+        {
+            Sections = sections.Where(s => s.Fields.Count > 0 || s.SubSections.Count > 0).ToList()
+        };
     }
+
+    private static IReadOnlyList<VerticalField> SectionFields(Dictionary<string, string> record,
+        List<DisplayColumn> columns) =>
+        columns.Select(c => new VerticalField(c.Label, Value(record, c.Field))).ToList();
 
     // The supplier sends dates as YYYY-MM-DD; schools read them, on screen and in a download, as
     // DD/MM/YYYY.
@@ -176,7 +199,8 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
             var searchable = display.ValueKind == JsonValueKind.Object &&
                 display.TryGetProperty("searchable", out var search) && search.GetBoolean();
             return new DisplayColumn(property.Name,
-                Text(display, "label") ?? property.Name, order, searchable, Text(display, "group"));
+                Text(display, "label") ?? property.Name, order, searchable, Text(display, "group"),
+                Text(display, "subgroup"));
         }).Where(c => c is not null).Select(c => c!).OrderBy(c => c.Order).ToList();
         // A sheet with more than one column set (the 16-18 pupil sheet: provisional/revised and
         // retention) has one schema, and the schema says which set its file uses. A field with no
@@ -210,24 +234,53 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
         };
     }
 
-    // x-display.groups lists each group's key and title, in the order they show. Fields with no
-    // group may come first (the school's identifiers), and show above the first group. The schema
-    // shows ungrouped when a field names an undeclared group, or a field with no group comes after
-    // a grouped one. Then a typo cannot hide a field. ShippedSchemaGroupTests checks shipped schemas.
+    // x-display.groups lists each group's key and title, in the order they show. A group may
+    // declare subgroups, each a key and title, in the order they show; a field then names its
+    // sub-group with x-display.subgroup. Fields with no group may come first (the school's
+    // identifiers), and show above the first group. The schema shows ungrouped when a field names
+    // an undeclared group, a field with no group comes after a grouped one, or a field's
+    // sub-group breaks the group's sub-groups. Then a typo cannot hide a field.
+    // ShippedSchemaGroupTests checks shipped schemas.
     private static IReadOnlyList<DisplayGroup> Groups(JsonElement root, IReadOnlyList<DisplayColumn> columns)
     {
         if (!root.TryGetProperty("x-display", out var display) || display.ValueKind != JsonValueKind.Object ||
             !display.TryGetProperty("groups", out var list) || list.ValueKind != JsonValueKind.Array) return [];
         var groups = list.EnumerateArray()
-            .Select(g => (Key: Text(g, "key"), Title: Text(g, "title")))
+            .Select(g => (Key: Text(g, "key"), Title: Text(g, "title"), Subgroups: Subgroups(g)))
             .Where(g => !string.IsNullOrWhiteSpace(g.Key) && !string.IsNullOrWhiteSpace(g.Title))
-            .Select(g => new DisplayGroup(g.Key!, g.Title!))
+            .Select(g => new DisplayGroup(g.Key!, g.Title!) { Subgroups = g.Subgroups })
             .DistinctBy(g => g.Key)
             .ToList();
         var keys = groups.Select(g => g.Key).ToHashSet();
-        var ungroupedLead = columns.TakeWhile(c => c.Group is null).Count();
-        var valid = columns.Skip(ungroupedLead).All(c => c.Group is not null && keys.Contains(c.Group));
+        // A field with a sub-group and no group is not part of the lead-in: it breaks the
+        // lead-in rule, so the schema shows ungrouped.
+        var ungroupedLead = columns.TakeWhile(c => c.Group is null && c.SubGroup is null).Count();
+        var valid = columns.Skip(ungroupedLead).All(c =>
+            c.Group is not null && keys.Contains(c.Group) && SubGroupIsDeclared(groups, c));
         return groups.Count > 0 && valid ? groups : [];
+    }
+
+    // A group's subgroups, in the order they show. A key is scoped to its group, so two groups
+    // may reuse a key for sub-groups with different fields.
+    private static IReadOnlyList<DisplaySubGroup> Subgroups(JsonElement group)
+    {
+        if (group.ValueKind != JsonValueKind.Object ||
+            !group.TryGetProperty("subgroups", out var subs) || subs.ValueKind != JsonValueKind.Array) return [];
+        return subs.EnumerateArray()
+            .Select(s => (Key: Text(s, "key"), Title: Text(s, "title")))
+            .Where(s => !string.IsNullOrWhiteSpace(s.Key) && !string.IsNullOrWhiteSpace(s.Title))
+            .Select(s => new DisplaySubGroup(s.Key!, s.Title!))
+            .DistinctBy(s => s.Key)
+            .ToList();
+    }
+
+    // A field's sub-group must be declared by its group: a group that declares sub-groups needs
+    // every field to name one, and a group that declares none needs none to.
+    private static bool SubGroupIsDeclared(IReadOnlyList<DisplayGroup> groups, DisplayColumn column)
+    {
+        var group = groups.First(g => g.Key == column.Group);
+        return group.Subgroups.Count == 0 ? column.SubGroup is null
+            : column.SubGroup is not null && group.Subgroups.Any(s => s.Key == column.SubGroup);
     }
 
     private static string? Text(JsonElement element, params string[] path)

@@ -139,6 +139,29 @@ public static class AnswerFieldMap
         };
 
     /// <summary>
+    /// The journey question ids that set <paramref name="field"/>. The admin decision explanation
+    /// uses them to name the question that the school answered (#995). Empty for a field that no
+    /// question sets, for example <c>isAddBack</c>.
+    /// </summary>
+    public static IEnumerable<string> QuestionIdsFor(string field)
+    {
+        foreach (var (question, mapped) in QuestionToField)
+            if (mapped == field) yield return question;
+        foreach (var (question, (mapped, _)) in TranslatedQuestions)
+            if (mapped == field) yield return question;
+        foreach (var (question, options) in OptionFanOut)
+            if (options.Any(o => o.Field == field)) yield return question;
+        if (field is "hasSatExamsAsYear11" or "hasSatExamsAsYear6") yield return SatExamsQuestionId;
+    }
+
+    /// <summary>
+    /// True when one option of a shared question sets <paramref name="field"/> (see
+    /// <see cref="OptionFanOut"/>). The question's answer label then is not the field's value.
+    /// </summary>
+    public static bool IsOptionFanOutField(string field) =>
+        OptionFanOut.Values.Any(options => options.Any(o => o.Field == field));
+
+    /// <summary>
     /// The journey asks one <c>sat-exams</c> yes/no question; the rules distinguish
     /// the year-11 and year-6 variants by checking window type.
     /// </summary>

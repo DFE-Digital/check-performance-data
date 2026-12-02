@@ -50,10 +50,46 @@ public sealed class AdminRequestsRepository(IPortalDbContext db) : IAdminRequest
                 MatchedRule = r.MatchedRuleId,
                 DecidedAtUtc = r.DecidedAtUtc,
                 CrmId = r.CrmId,
-                ProcessingStatus = r.ProcessingStatus,
-                DecisionTrace = r.DecisionTrace
+                ProcessingStatus = r.ProcessingStatus
             })
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task<AdminRequestDetails?> GetDetailsAsync(
+        Guid windowId, string referenceNumber, CancellationToken cancellationToken)
+    {
+        return await db.ChangeRequests
+            .AsNoTracking()
+            .Where(r => r.WindowId == windowId && r.ReferenceNumber == referenceNumber)
+            .Select(r => new AdminRequestDetails
+            {
+                WindowId = r.WindowId,
+                ReferenceNumber = r.ReferenceNumber,
+                RequestTypeDescription = r.RequestTypeDescription,
+                Exercise = db.CheckingExercises
+                    .Where(e => e.Id == r.CheckingExerciseId)
+                    .Select(e => (CheckingExerciseType?)e.ExerciseType)
+                    .FirstOrDefault(),
+                Status = r.Status,
+                WithdrawnByEmail = r.WithdrawnByEmail,
+                WithdrawnAt = r.WithdrawnAt,
+                SubmittedByName = r.SubmittedByName,
+                SubmittedByEmail = r.SubmittedByEmail,
+                Submitted = r.Submitted,
+                OrganisationUrn = r.OrganisationUrn,
+                OrganisationLaestab = r.OrganisationLaestab,
+                EnquiryQan = r.EnquiryQan,
+                EnquirySession = r.EnquirySession,
+                Outcome = r.Outcome,
+                OutcomeKey = r.OutcomeKey,
+                MatchedRule = r.MatchedRuleId,
+                RulesVersion = r.RulesVersion,
+                DecidedAtUtc = r.DecidedAtUtc,
+                ProcessingStatus = r.ProcessingStatus,
+                CrmId = r.CrmId,
+                DecisionTrace = r.DecisionTrace
+            })
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<ReplayRequestRow>> GetDecidedRequestsForExerciseAsync(

@@ -1,0 +1,347 @@
+@using System.Globalization
+@using DfE.CheckPerformanceData.Application.AdminRequests
+@using DfE.CheckPerformanceData.Application.RequestSubmission
+@using DfE.CheckPerformanceData.Domain.Enums
+@using DfE.CheckPerformanceData.Web.Admin
+@using DfE.CheckPerformanceData.Web.Controllers.WindowAdmin
+@model AdminRequestDetails
+@{
+    ViewData["Title"] = $"Request {Model.ReferenceNumber}";
+
+    // Admin pages show UTC (AGENTS.md: Time).
+    string Utc(DateTime value) => value.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture) + " UTC";
+    string Kb(long bytes) => (bytes / 1024.0).ToString("F2", CultureInfo.InvariantCulture) + "KB";
+
+    string VerdictText(RuleVerdict verdict) => verdict switch
+    {
+        RuleVerdict.Applied => "Applied",
+        RuleVerdict.DidNotApply => "Did not apply",
+        _ => "Could not decide"
+    };
+    string VerdictClass(RuleVerdict verdict) => verdict switch
+    {
+        RuleVerdict.Applied => "govuk-tag--green",
+        RuleVerdict.DidNotApply => "govuk-tag--grey",
+        _ => "govuk-tag--yellow"
+    };
+
+    var document = Model.Document;
+    const string NoDocument = "The request document was not found.";
+    var answers = document?.Answers
+        .Where(a => !string.IsNullOrWhiteSpace(a.Value))
+        .ToList() ?? [];
+    var files = document?.Answers
+        .SelectMany(a => a.Files ?? [])
+        .ToList() ?? [];
+}
+
+<a href="/admin/windows/@Model.WindowId/requests" class="govuk-back-link">Back to requests</a>
+
+<h1 class="govuk-heading-xl">Request @Model.ReferenceNumber</h1>
+
+<h2 class="govuk-heading-m">Request</h2>
+<govuk-summary-list>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Reference</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@Model.ReferenceNumber</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Request type</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@Model.RequestTypeDescription</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    @if (document is not null)
+    {
+        <govuk-summary-list-row>
+            <govuk-summary-list-row-key>Request type code</govuk-summary-list-row-key>
+            <govuk-summary-list-row-value>@document.RequestTypeCode</govuk-summary-list-row-value>
+        </govuk-summary-list-row>
+    }
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Checking exercise</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.Exercise is { } exercise ? ExerciseLabels.For(exercise) : "Not recorded")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Status</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@Model.Status</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    @if (Model.Status == RequestStatus.Withdrawn)
+    {
+        <govuk-summary-list-row>
+            <govuk-summary-list-row-key>Withdrawn by</govuk-summary-list-row-key>
+            <govuk-summary-list-row-value>@(Model.WithdrawnByEmail ?? "Not recorded")</govuk-summary-list-row-value>
+        </govuk-summary-list-row>
+        <govuk-summary-list-row>
+            <govuk-summary-list-row-key>Withdrawn</govuk-summary-list-row-key>
+            <govuk-summary-list-row-value>@(Model.WithdrawnAt is { } withdrawnAt ? Utc(withdrawnAt) : "Not recorded")</govuk-summary-list-row-value>
+        </govuk-summary-list-row>
+    }
+</govuk-summary-list>
+
+<h2 class="govuk-heading-m">Submitted</h2>
+<govuk-summary-list>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Name</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@Model.SubmittedByName</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Email</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.SubmittedByEmail ?? "Not recorded")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>When</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@Utc(Model.Submitted)</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+</govuk-summary-list>
+
+<h2 class="govuk-heading-m">School</h2>
+<govuk-summary-list>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>URN</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@Model.OrganisationUrn</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Name</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(document?.School.Name ?? NoDocument)</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>LAESTAB</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.OrganisationLaestab ?? "Not recorded")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+</govuk-summary-list>
+
+<h2 class="govuk-heading-m">Pupil</h2>
+@if (document is null)
+{
+    <p class="govuk-body">@NoDocument</p>
+}
+else
+{
+    <partial name="_AdminRequestPupil" model="document.Pupil" />
+    @if (document.MatchedPupil is { } matched)
+    {
+        <h3 class="govuk-heading-s">Matched pupil</h3>
+        <partial name="_AdminRequestPupil" model="matched" />
+    }
+}
+
+<h2 class="govuk-heading-m">Decision</h2>
+<govuk-summary-list>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Outcome</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>
+            @if (Model.Outcome is { } outcome)
+            {
+                <strong class="govuk-tag @DecisionTags.CssClass(outcome)">@DecisionTags.Text(outcome)</strong>
+            }
+            else
+            {
+                @:Not yet processed
+            }
+        </govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Outcome key</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.OutcomeKey ?? "—")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Matched rule</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.MatchedRule ?? "—")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Rules version</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.RulesVersion ?? "—")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Decided</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.DecidedAtUtc is { } decidedAt ? Utc(decidedAt) : "—")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Processing</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.Status != RequestStatus.Submitted ? "—" : Model.ProcessingStatus?.ToString() ?? "Waiting for decision")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Zendesk ticket</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>
+            @if (Model.ZendeskTicketUrl is { } ticketUrl)
+            {
+                <a href="@ticketUrl" class="govuk-link" target="_blank" rel="noopener noreferrer">@Model.CrmId<span class="govuk-visually-hidden"> (opens in new tab)</span></a>
+            }
+            else
+            {
+                @(Model.CrmId ?? "—")
+            }
+        </govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+</govuk-summary-list>
+
+<h2 class="govuk-heading-m">Why this outcome</h2>
+@if (Model.Narrative is { } narrative)
+{
+    @* #995: plain English for the admin user. The technical detail below has the rule ids and the trace. *@
+    <p class="govuk-body">@narrative.Headline</p>
+    @if (narrative.ReasonsIntro is { } reasonsIntro)
+    {
+        <p class="govuk-body">@reasonsIntro</p>
+        <ul class="govuk-list govuk-list--bullet">
+            @foreach (var reason in narrative.Reasons)
+            {
+                <li>@reason</li>
+            }
+        </ul>
+    }
+    @if (narrative.PassedIntro is { } passedIntro)
+    {
+        <p class="govuk-body">@passedIntro</p>
+    }
+    @if (narrative.Passed.Count > 0)
+    {
+        <ul class="govuk-list govuk-list--bullet">
+            @foreach (var part in narrative.Passed)
+            {
+                <li>@part</li>
+            }
+        </ul>
+    }
+}
+@if (Model.Explanation is { } explanation)
+{
+    <details class="govuk-details">
+        <summary class="govuk-details__summary">
+            <span class="govuk-details__summary-text">Technical detail</span>
+        </summary>
+        <div class="govuk-details__text">
+            <p class="govuk-body">@explanation.Summary</p>
+            @if (explanation.Truncated)
+            {
+                <p class="govuk-body">The trace was too long to store in full. Some rules or conditions are not shown.</p>
+            }
+            @if (explanation.Rules.Count > 0)
+            {
+                <table class="govuk-table">
+                    <caption class="govuk-table__caption govuk-table__caption--s">Rules checked, in order</caption>
+                    <thead class="govuk-table__head">
+                        <tr class="govuk-table__row">
+                            <th scope="col" class="govuk-table__header">Rule</th>
+                            <th scope="col" class="govuk-table__header">Result</th>
+                            <th scope="col" class="govuk-table__header">Reason</th>
+                        </tr>
+                    </thead>
+                    <tbody class="govuk-table__body">
+                        @foreach (var rule in explanation.Rules)
+                        {
+                            <tr class="govuk-table__row">
+                                <td class="govuk-table__cell">@rule.RuleId</td>
+                                <td class="govuk-table__cell">
+                                    <strong class="govuk-tag @VerdictClass(rule.Verdict)">@VerdictText(rule.Verdict)</strong>
+                                </td>
+                                <td class="govuk-table__cell">
+                                    @if (rule.Reasons.Count == 1)
+                                    {
+                                        @rule.Reasons[0]
+                                    }
+                                    else
+                                    {
+                                        <ul class="govuk-list govuk-list--bullet govuk-!-margin-bottom-0">
+                                            @foreach (var reason in rule.Reasons)
+                                            {
+                                                <li>@reason</li>
+                                            }
+                                        </ul>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            <h3 class="govuk-heading-s">Full trace</h3>
+            <div class="decision-trace__scroll">
+                <pre class="decision-trace__lines">@string.Join("\n", explanation.TraceLines)</pre>
+            </div>
+        </div>
+    </details>
+}
+else if (string.IsNullOrWhiteSpace(Model.DecisionTrace))
+{
+    <p class="govuk-body">No trace recorded.</p>
+}
+else
+{
+    <p class="govuk-body">The trace cannot be read. It was stored before the trace format changed.</p>
+}
+
+<h2 class="govuk-heading-m">Answers</h2>
+@if (document is null)
+{
+    <p class="govuk-body">@NoDocument</p>
+}
+else
+{
+    <govuk-summary-list>
+        @foreach (var answer in answers)
+        {
+            <govuk-summary-list-row>
+                <govuk-summary-list-row-key>@answer.QuestionTitle</govuk-summary-list-row-key>
+                <govuk-summary-list-row-value>@answer.Value</govuk-summary-list-row-value>
+            </govuk-summary-list-row>
+        }
+        @if (Model.EnquiryQan is not null)
+        {
+            <govuk-summary-list-row>
+                <govuk-summary-list-row-key>Qualification (QAN)</govuk-summary-list-row-key>
+                <govuk-summary-list-row-value>@Model.EnquiryQan</govuk-summary-list-row-value>
+            </govuk-summary-list-row>
+            <govuk-summary-list-row>
+                <govuk-summary-list-row-key>Session</govuk-summary-list-row-key>
+                <govuk-summary-list-row-value>@(Model.EnquirySession ?? "—")</govuk-summary-list-row-value>
+            </govuk-summary-list-row>
+        }
+    </govuk-summary-list>
+}
+
+<h2 class="govuk-heading-m">Uploads</h2>
+@if (document is null)
+{
+    <p class="govuk-body">@NoDocument</p>
+}
+else if (files.Count == 0)
+{
+    <p class="govuk-body">No files were uploaded.</p>
+}
+else
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-visually-hidden">Uploads for request @Model.ReferenceNumber</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">File name</th>
+                <th scope="col" class="govuk-table__header">File size</th>
+                <th scope="col" class="govuk-table__header">Pages</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var file in files)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        <a class="govuk-link" href="/admin/windows/@Model.WindowId/requests/@Model.ReferenceNumber/evidence/@file.StoredFileName">@file.OriginalFileName<span class="govuk-visually-hidden">, evidence for request @Model.ReferenceNumber</span></a>
+                    </td>
+                    <td class="govuk-table__cell">@Kb(file.FileSizeBytes)</td>
+                    <td class="govuk-table__cell">@file.PageCount</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h2 class="govuk-heading-m">Request document</h2>
+@if (document is null)
+{
+    <p class="govuk-body">@NoDocument</p>
+}
+else
+{
+    <p class="govuk-body">
+        <a class="govuk-link" href="/admin/windows/@Model.WindowId/requests/@Model.ReferenceNumber/json">View the request document</a>
+    </p>
+}

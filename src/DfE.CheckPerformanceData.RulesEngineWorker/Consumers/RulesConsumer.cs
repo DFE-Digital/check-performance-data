@@ -83,13 +83,10 @@ public sealed class RulesConsumer : ConsumerBase
 
     protected override string QueueName => QueueOptions.RulesEngineQueue;
 
-    // Upper bound on the persisted trace. The engine caps the number of trace lines
-    // (RulesEngine.MaxTraceLines) but not their width: a leaf line renders its field's actual
-    // value verbatim, and a free-text journey answer reaches the rule context intact, so one
-    // line can be arbitrarily long. Truncating here rather than with a column length keeps an
-    // outsized trace from failing the write - and therefore from re-queueing a message whose
-    // decision is already made.
-    private const int MaxPersistedTraceChars = 8000;
+    // Upper bound on the stored trace JSON. The engine limits the number of conditions and the
+    // length of each value, so a real trace stays well under it. The limit is a last guard: an
+    // outsized trace must not fail the write and re-queue a message whose decision is made.
+    internal const int MaxPersistedTraceChars = 100_000;
 
     // The decision and rules version are only known once ProcessAsync has evaluated the message,
     // but the metric is recorded by the base loop after via DescribeMetric. The base loop
@@ -177,21 +174,19 @@ public sealed class RulesConsumer : ConsumerBase
         }
 
         _logger.LogInformation(
-            "Decision={Status} Outcome={Outcome} Rule={Rule} RulesVersion={Version} Reference={Reference}{NewLine1}Trace:{NewLine2}{Trace}",
+            "Decision={Status} Outcome={Outcome} Rule={Rule} RulesVersion={Version} Reference={Reference} RulesTried={RulesTried}",
             decision.Status,
             decision.OutcomeKey,
             decision.MatchedRuleId,
             rulesVersion,
             parsed.ReferenceNumber,
-            Environment.NewLine,
-            Environment.NewLine,
-            decision.Trace.Count > 0 ? string.Join(Environment.NewLine, decision.Trace) : "(none)");
+            TraceSummary(decision.Trace));
 
         // Capture the outcome so the post-ack metric record (DescribeMetric) can attach the
         // decision status and rules version for this reference.
         _lastOutcome = (parsed.ReferenceNumber, decision.Status.ToString(), rulesVersion);
 
-        var decisionTrace = TruncateTrace(decision.Trace);
+        var decisionTrace = SerializeTrace(decision.Trace);
 
         await dbContext.ExecuteInTransactionAsync(async () =>
         {
@@ -249,19 +244,60 @@ public sealed class RulesConsumer : ConsumerBase
     internal static bool WarnsAboutUnresolvableRelativeDates(RulesSnapshot snapshot, RuleContext? context) =>
         context is { PupilDataStartDate: null } && snapshot.Rules.UsesWindowRelativeDates();
 
-    // Newline-joins the trace for storage, bounded by MaxPersistedTraceChars. An empty trace is
-    // stored as null rather than "" so "no trace recorded" and "decided before this column
-    // existed" read the same way to the admin page.
-    internal static string? TruncateTrace(IReadOnlyList<string> trace)
+    // The rule ids and results only, for the log. The full trace holds answer values, which are
+    // personal data, so it never goes to the log (AGENTS.md). The admin page reads the stored JSON.
+    internal static string TraceSummary(DecisionTrace trace) =>
+        trace.Branches.Count == 0
+            ? "(no rules tried)"
+            : string.Join(", ", trace.Branches.Select(b => $"{b.RuleId}={ResultText(b.Result)}"));
+
+    private static string ResultText(TraceResult result) => result switch
     {
-        if (trace is null || trace.Count == 0)
+        TraceResult.True => "true",
+        TraceResult.False => "false",
+        _ => "unknown"
+    };
+
+    // The trace as JSON for storage (#882). An empty trace is stored as null. When the JSON is
+    // too long, the earliest rules are dropped first, so the rule that matched always stays.
+    internal static string? SerializeTrace(DecisionTrace trace)
+    {
+        if (trace is null || trace.IsEmpty)
         {
             return null;
         }
 
-        var joined = string.Join(Environment.NewLine, trace);
-        return joined.Length <= MaxPersistedTraceChars
-            ? joined
-            : string.Concat(joined.AsSpan(0, MaxPersistedTraceChars), Environment.NewLine, "... trace truncated.");
+        var json = DecisionTraceJson.Serialize(trace);
+        var branches = trace.Branches.ToList();
+        while (json.Length > MaxPersistedTraceChars && branches.Count > 1)
+        {
+            branches.RemoveAt(0);
+            json = DecisionTraceJson.Serialize(trace with { Branches = branches, Truncated = true });
+        }
+
+        // A synthetic decision has only a note. Shorten the note until the JSON fits. JSON
+        // escaping can make a character up to six characters long, so the note length alone
+        // does not tell how long the JSON is.
+        if (json.Length > MaxPersistedTraceChars && branches.Count == 0)
+        {
+            var note = trace.Note ?? string.Empty;
+            note = note[..Math.Min(note.Length, MaxPersistedTraceChars / 2)];
+            json = DecisionTraceJson.Serialize(new DecisionTrace([], note, Truncated: true));
+            while (json.Length > MaxPersistedTraceChars && note.Length > 0)
+            {
+                note = note[..(note.Length / 2)];
+                json = DecisionTraceJson.Serialize(new DecisionTrace([], note, Truncated: true));
+            }
+            return json;
+        }
+
+        // One rule alone is still too long: keep its id and result, without its conditions.
+        if (json.Length > MaxPersistedTraceChars)
+        {
+            var last = trace.Branches[^1] with { Conditions = [] };
+            json = DecisionTraceJson.Serialize(new DecisionTrace([last], Truncated: true));
+        }
+
+        return json;
     }
 }

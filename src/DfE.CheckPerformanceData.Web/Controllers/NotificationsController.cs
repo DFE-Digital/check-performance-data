@@ -222,7 +222,7 @@ public sealed class NotificationsController : Controller
     /// The machine path, and the one the form above posts to. No antiforgery token: a mail provider
     /// firing a List-Unsubscribe POST has no session to carry one, and requiring it would break
     /// exactly the button this exists to support. The action reads only the token from the route.
-    /// It ignores the body, so an empty POST and "List-Unsubscribe=One-Click" do the same thing.
+    /// It ignores the body, so an empty POST and the RFC 8058 one-click body do the same thing.
     /// There is no confirmation step on this path.
     /// </summary>
     [HttpPost("unsubscribe/{token}")]

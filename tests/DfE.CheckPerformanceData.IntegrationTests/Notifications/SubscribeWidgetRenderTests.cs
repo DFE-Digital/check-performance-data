@@ -177,6 +177,29 @@ public sealed class SubscribeWidgetRenderTests
         Assert.Contains("/notifications/lists/ks4-updates/join", html);
     }
 
+    // An unticked page-mode widget sends a signed-out visitor to the follow form for this page,
+    // which checks the published page again. A ticked or older widget keeps the sign-in route.
+    [Fact]
+    public async Task PageMode_SignedOut_OpenToEveryone_LinksToTheFollowForm()
+    {
+        var html = await RenderAsync(
+            Widget(("mode", "page"), ("requireSignIn", "false")), signedIn: false, Reader(following: false));
+
+        Assert.Contains($"href=\"/notifications/pages/{PageId}/follow\"", html);
+        Assert.DoesNotContain("/notifications/sign-in?page=", html);
+        Assert.DoesNotContain("method=\"post\"", html);
+    }
+
+    [Fact]
+    public async Task PageMode_SignedIn_OpenToEveryone_StillPostsTheFollowForm()
+    {
+        var html = await RenderAsync(
+            Widget(("mode", "page"), ("requireSignIn", "false")), signedIn: true, Reader(following: false));
+
+        Assert.Contains("action=\"/notifications/page/follow\"", html);
+        Assert.DoesNotContain("/notifications/pages/", html);
+    }
+
     // The join page offers an address form only to a visitor who came from a published page with an
     // unticked widget for that list. The link carries that page, so the join page can check it.
     [Fact]

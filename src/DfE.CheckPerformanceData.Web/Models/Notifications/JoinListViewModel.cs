@@ -42,4 +42,11 @@ public sealed class JoinListViewModel
     /// <summary>True when a visitor who is not signed in must sign in to join: the page shows a
     /// sign-in link and no address field.</summary>
     public bool SignInOnly { get; init; }
+
+    /// <summary>True when the Check your email or confirmed page is about following a page.
+    /// <see cref="ListName"/> then holds the page title.</summary>
+    public bool ForPage { get; init; }
+
+    /// <summary>The confirmed page's address, with a leading slash, for the link back to it.</summary>
+    public string? PagePath { get; init; }
 }

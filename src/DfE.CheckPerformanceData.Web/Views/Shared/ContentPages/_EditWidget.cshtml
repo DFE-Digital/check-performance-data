@@ -171,7 +171,8 @@
                                         <option value="list" selected="@(subMode == "list" ? "selected" : null)">A mailing list</option>
                                     </select>
                                     <div class="govuk-hint">
-                                        Page updates are only offered to people who are signed in.
+                                        Page updates go to people who are signed in, or who confirm their
+                                        email address when "Only people signed in" is not ticked.
                                     </div>
                                 </div>
                                 @* Only meaningful in list mode, and hidden in page mode for the same
@@ -218,8 +219,30 @@
                                                the pagenav heading levels below. *@
                                             <input type="hidden" name="props[requireSignIn]" value="false" />
                                             <div id="sub-signin-hint-@Model.Path" class="govuk-hint govuk-checkboxes__hint">
-                                                Untick to let people sign up to a mailing list with an email
-                                                address. They must confirm the address from an email first.
+                                                Untick to let people sign up with an email address. They must
+                                                confirm the address from an email first.
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                @* Page mode only: a mailing list has its own name setting. Hidden in
+                                   list mode by cms-subscribe-widget-editor.js. *@
+                                var askName = SubscribeWidgetSettings.AsksName(w);
+                                <div class="govuk-form-group" data-cpb-subscribe-page
+                                     @(subMode == "list" ? Html.Raw("hidden") : null)>
+                                    <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+                                        <div class="govuk-checkboxes__item">
+                                            <input class="govuk-checkboxes__input" id="sub-askname-@Model.Path"
+                                                   name="props[askName]" type="checkbox" value="true"
+                                                   aria-describedby="sub-askname-hint-@Model.Path"
+                                                   @(askName ? "checked" : null) />
+                                            <label class="govuk-label govuk-checkboxes__label" for="sub-askname-@Model.Path">
+                                                Ask for a name
+                                            </label>
+                                            <input type="hidden" name="props[askName]" value="false" />
+                                            <div id="sub-askname-hint-@Model.Path" class="govuk-hint govuk-checkboxes__hint">
+                                                For people who are not signed in. The first and last name
+                                                fields are optional.
                                             </div>
                                         </div>
                                     </div>

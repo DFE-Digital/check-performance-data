@@ -727,6 +727,7 @@ public class NotificationsControllerTests
     [InlineData(nameof(NotificationsController.LeaveList))]
     [InlineData(nameof(NotificationsController.StopAll))]
     [InlineData(nameof(NotificationsController.DoConfirmSignup))]
+    [InlineData(nameof(NotificationsController.RequestFollowPage))]
     public void EveryMutatingPost_ValidatesTheAntiforgeryToken(string actionName)
     {
         var method = typeof(NotificationsController).GetMethod(actionName);
@@ -841,5 +842,148 @@ public class NotificationsControllerTests
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal(nameof(NotificationsController.SignupConfirmed), redirect.ActionName);
         Assert.Equal(false, sut.TempData["ConfirmedSuccess"]);
+    }
+
+    // ── Following a page without signing in ─────────────────────────────────
+
+    private void AllowOpenPageFollow(bool askName = false) =>
+        _sourceCheck.GetOpenPageFollowAsync(SourcePage, Arg.Any<CancellationToken>())
+            .Returns(new OpenPageFollowSource(SourcePage, "KS4 guidance", askName));
+
+    [Fact]
+    public void TheFollowPageForm_IsAnonymous_ButItsPostValidatesAntiforgery()
+    {
+        var get = typeof(NotificationsController).GetMethod(nameof(NotificationsController.FollowPageForm));
+        var post = typeof(NotificationsController).GetMethod(nameof(NotificationsController.RequestFollowPage));
+        Assert.NotNull(get!.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>());
+        Assert.NotNull(post!.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>());
+        Assert.NotNull(post!.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+
+    [Fact]
+    public async Task FollowPageForm_SignedOut_FromAnOpenPage_OffersTheAddressForm()
+    {
+        AllowOpenPageFollow(askName: true);
+
+        var result = await Sut(signedIn: false).FollowPageForm(SourcePage, CancellationToken.None);
+
+        var model = Assert.IsType<FollowPageViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.SignInOnly);
+        Assert.Equal("KS4 guidance", model.PageTitle);
+        Assert.True(model.AskName);
+        Assert.Equal(SourcePage, model.PageId);
+    }
+
+    [Fact]
+    public async Task FollowPageForm_SignedOut_ForAPageTheCheckRefuses_OffersSignInOnly()
+    {
+        var result = await Sut(signedIn: false).FollowPageForm(SourcePage, CancellationToken.None);
+
+        var model = Assert.IsType<FollowPageViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.SignInOnly);
+        Assert.Null(model.PageTitle);
+    }
+
+    [Fact]
+    public async Task FollowPageForm_SignedIn_GoesToTheSignedInFollowRoute()
+    {
+        var result = await Sut().FollowPageForm(SourcePage, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(NotificationsController.SignInToFollow), redirect.ActionName);
+        Assert.Equal(SourcePage, redirect.RouteValues!["page"]);
+        await _sourceCheck.DidNotReceiveWithAnyArgs().GetOpenPageFollowAsync(default);
+    }
+
+    [Fact]
+    public async Task RequestFollowPage_SignedOut_FromAnOpenPage_SendsTheConfirmation_AndSaysCheckYourEmail()
+    {
+        AllowOpenPageFollow(askName: true);
+        _openSignup.RequestPageFollowAsync(
+                "someone@example.test", Arg.Any<OpenPageFollowSource>(), Arg.Any<string>(),
+                Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.Accepted);
+
+        var result = await Sut(signedIn: false).RequestFollowPage(
+            SourcePage, "someone@example.test", "Sam", "Jones", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("~/Views/Notifications/CheckYourEmail.cshtml", view.ViewName);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.True(model.ForPage);
+        Assert.Equal("KS4 guidance", model.ListName);
+        await _openSignup.Received(1).RequestPageFollowAsync(
+            "someone@example.test",
+            Arg.Is<OpenPageFollowSource>(s => s.PageId == SourcePage && s.AskName),
+            Arg.Any<string>(),
+            Arg.Is<SubscriberNames?>(n => n!.First == "Sam" && n.Last == "Jones"),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RequestFollowPage_SignedOut_ForAPageTheCheckRefuses_SendsNothing()
+    {
+        var result = await Sut(signedIn: false).RequestFollowPage(
+            SourcePage, "someone@example.test", null, null, CancellationToken.None);
+
+        var model = Assert.IsType<FollowPageViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.SignInOnly);
+        await _openSignup.DidNotReceiveWithAnyArgs().RequestPageFollowAsync(default!, default!, default!);
+    }
+
+    [Theory]
+    [InlineData(OpenSignupOutcome.InvalidAddress)]
+    [InlineData(OpenSignupOutcome.RateLimited)]
+    [InlineData(OpenSignupOutcome.InvalidName)]
+    public async Task RequestFollowPage_ForARefusedRequest_ReturnsToTheFormWithTheReason(OpenSignupOutcome outcome)
+    {
+        AllowOpenPageFollow(askName: true);
+        _openSignup.RequestPageFollowAsync(
+                Arg.Any<string>(), Arg.Any<OpenPageFollowSource>(), Arg.Any<string>(),
+                Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(outcome);
+
+        var result = await Sut(signedIn: false).RequestFollowPage(
+            SourcePage, "bad", "1", null, CancellationToken.None);
+
+        var model = Assert.IsType<FollowPageViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(outcome, model.Outcome);
+        Assert.Equal("bad", model.Email);
+        Assert.False(model.SignInOnly);
+        Assert.Equal(outcome == OpenSignupOutcome.InvalidName, model.NameErrors.Count > 0);
+    }
+
+    [Fact]
+    public async Task ConfirmSignup_Get_ForAPageFollow_SaysItIsAboutThePage()
+    {
+        _openSignup.PreviewConfirmAsync("tok", Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupPreview("", "KS4 guidance", NameCollection.None, null, null, SourcePage));
+
+        var result = await Sut(signedIn: false).ConfirmSignup("tok", CancellationToken.None);
+
+        var model = Assert.IsType<ConfirmSignupViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.ForPage);
+        Assert.Equal("KS4 guidance", model.ListName);
+    }
+
+    [Fact]
+    public async Task DoConfirmSignup_Post_ForAPageFollow_CarriesThePageToTheConfirmedPage()
+    {
+        _openSignup.ConfirmAsync("tok", null, null, Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupOutcome(ConfirmSignupResult.Confirmed, null, [])
+            {
+                Page = new ConfirmedPage(SourcePage, "KS4 guidance", "guidance/ks4")
+            });
+        var sut = Sut(signedIn: false);
+
+        await sut.DoConfirmSignup("tok", null, null, CancellationToken.None);
+
+        Assert.Equal("KS4 guidance", sut.TempData["ConfirmedListName"]);
+        Assert.Equal("/guidance/ks4", sut.TempData["ConfirmedPagePath"]);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(sut.SignupConfirmed()).Model);
+        Assert.True(model.Confirmed);
+        Assert.True(model.ForPage);
+        Assert.Equal("/guidance/ks4", model.PagePath);
     }
 }

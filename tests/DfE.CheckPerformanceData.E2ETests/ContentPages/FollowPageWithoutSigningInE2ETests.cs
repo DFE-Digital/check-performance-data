@@ -1,0 +1,163 @@
+using System.Text.RegularExpressions;
+using DfE.CheckPerformanceData.E2ETests.Fixtures;
+using DfE.CheckPerformanceData.E2ETests.Helpers;
+using Microsoft.Playwright;
+using Npgsql;
+
+namespace DfE.CheckPerformanceData.E2ETests.ContentPages;
+
+// A visitor who is not signed in follows a page by email, from the "Email sign-up without signing
+// in" test page. The confirmation link is read from the email log, which records the email body
+// whether GOV.UK Notify sends it or only logs it. Each test uses a new address and removes the
+// rows it made.
+[Collection("E2E")]
+public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
+{
+    private const string TestPagePath = "email-sign-up-test-page/follow-without-signing-in";
+    private const string TestPageId = "00000000-cd94-4a01-8f01-0000000e010b";
+    private const string TestPageTitle = "Email sign-up without signing in test page";
+
+    private async Task<IPage> SignedOutVisitorAsync(IBrowserContext context)
+    {
+        var visitor = await context.NewPageAsync();
+        visitor.SetDefaultNavigationTimeout(60000);
+        await visitor.GotoAsync($"{Fixture.BaseUrl}{FixtureContent.WidgetsPath}/{TestPagePath}");
+        return visitor;
+    }
+
+    [Fact]
+    public async Task AnUntickedWidget_LeadsToTheAddressForm_AndSubmittingSaysCheckYourEmail()
+    {
+        var address = $"e2e-follow-{Guid.NewGuid():N}@example.test";
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        try
+        {
+            await using var anonymous = await Browser.NewContextAsync();
+            var visitor = await SignedOutVisitorAsync(anonymous);
+
+            await visitor.Locator(".cpb-content a", new() { HasTextString = "Get emails about this page without signing in" }).ClickAsync();
+
+            await Assertions.Expect(visitor).ToHaveURLAsync(new Regex($"/notifications/pages/{TestPageId}/follow$"));
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync($"Get emails about {TestPageTitle}");
+            await Assertions.Expect(visitor.GetByRole(AriaRole.Link, new() { Name = "Sign in instead" }))
+                .ToHaveAttributeAsync("href", $"/notifications/sign-in?page={TestPageId}");
+            await Assertions.Expect(visitor.Locator("#firstName")).ToHaveCountAsync(0);
+
+            await visitor.Locator("#email").FillAsync(address);
+            await visitor.GetByRole(AriaRole.Button, new() { Name = "Submit" }).ClickAsync();
+
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Check your email");
+            Assert.Equal(0, await FollowCountAsync(conn, address));
+        }
+        finally
+        {
+            await CleanUpAsync(conn, address);
+        }
+    }
+
+    [Fact]
+    public async Task AWidgetThatAsksForAName_ShowsOptionalNameFields()
+    {
+        await using var anonymous = await Browser.NewContextAsync();
+        var visitor = await SignedOutVisitorAsync(anonymous);
+
+        await visitor.Locator(".cpb-content a", new() { HasTextString = "Get emails about this page and give your name" }).ClickAsync();
+
+        await Assertions.Expect(visitor.Locator("label[for=firstName]")).ToHaveTextAsync("First name (optional)");
+        await Assertions.Expect(visitor.Locator("label[for=lastName]")).ToHaveTextAsync("Last name (optional)");
+    }
+
+    [Fact]
+    public async Task ATickedWidget_OnTheSamePage_StillLeadsToTheSignInRoute()
+    {
+        await using var anonymous = await Browser.NewContextAsync();
+        var visitor = await SignedOutVisitorAsync(anonymous);
+
+        var link = visitor.Locator(".cpb-content a", new() { HasTextString = "Sign in to get emails about this page" });
+
+        await Assertions.Expect(link).ToHaveAttributeAsync("href", $"/notifications/sign-in?page={TestPageId}");
+    }
+
+    [Fact]
+    public async Task TheLinkInTheConfirmationEmail_FollowsThePage_AfterAConfirmStep()
+    {
+        var address = $"e2e-follow-{Guid.NewGuid():N}@example.test";
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        try
+        {
+            await using var anonymous = await Browser.NewContextAsync();
+            var visitor = await SignedOutVisitorAsync(anonymous);
+            await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/pages/{TestPageId}/follow");
+            await visitor.Locator("#email").FillAsync(address);
+            await visitor.GetByRole(AriaRole.Button, new() { Name = "Submit" }).ClickAsync();
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Check your email");
+
+            var confirmPath = await ConfirmPathFromTheEmailLogAsync(conn, address);
+            await visitor.GotoAsync($"{Fixture.BaseUrl}{confirmPath}");
+
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Confirm your email address");
+            await Assertions.Expect(visitor.Locator("main")).ToContainTextAsync(TestPageTitle);
+            Assert.Equal(0, await FollowCountAsync(conn, address));
+
+            await visitor.GetByRole(AriaRole.Button, new() { Name = "Confirm" }).ClickAsync();
+
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("You are signed up");
+            await Assertions.Expect(visitor.GetByRole(AriaRole.Link, new() { Name = "Go back to the page" }))
+                .ToHaveAttributeAsync("href", $"{FixtureContent.WidgetsPath}/{TestPagePath}");
+            Assert.Equal(1, await FollowCountAsync(conn, address));
+
+            // The link works once only.
+            await visitor.GotoAsync($"{Fixture.BaseUrl}{confirmPath}");
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link is no longer valid");
+        }
+        finally
+        {
+            await CleanUpAsync(conn, address);
+        }
+    }
+
+    // The body of the confirmation email holds the link. The email log stores the body for a sent
+    // email and for one that a stack without a GOV.UK Notify key only logs.
+    private static async Task<string> ConfirmPathFromTheEmailLogAsync(NpgsqlConnection conn, string address)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT personalisation ->> 'body' FROM email_log_entries
+            WHERE recipient = @address AND client_reference = 'page-follow-confirmation'
+            ORDER BY created_at_utc DESC LIMIT 1
+            """;
+        cmd.Parameters.AddWithValue("address", address);
+        var body = (string?)await cmd.ExecuteScalarAsync();
+        Assert.NotNull(body);
+
+        var match = Regex.Match(body, @"/notifications/confirm/[A-Za-z0-9_-]+");
+        Assert.True(match.Success, "the confirmation email has no confirm link");
+        return match.Value;
+    }
+
+    private static async Task<long> FollowCountAsync(NpgsqlConnection conn, string address)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT count(*) FROM page_subscriptions ps
+            JOIN subscribers s ON s.id = ps.subscriber_id
+            WHERE s.email_normalised = @address AND ps.page_node_id = @page
+            """;
+        cmd.Parameters.AddWithValue("address", address);
+        cmd.Parameters.AddWithValue("page", Guid.Parse(TestPageId));
+        return (long)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private static async Task CleanUpAsync(NpgsqlConnection conn, string address)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            DELETE FROM page_subscriptions WHERE subscriber_id IN (SELECT id FROM subscribers WHERE email_normalised = @address);
+            DELETE FROM subscriber_tokens WHERE subscriber_id IN (SELECT id FROM subscribers WHERE email_normalised = @address);
+            DELETE FROM subscribers WHERE email_normalised = @address;
+            DELETE FROM email_log_entries WHERE recipient = @address;
+            """;
+        cmd.Parameters.AddWithValue("address", address);
+        await cmd.ExecuteNonQueryAsync();
+    }
+}

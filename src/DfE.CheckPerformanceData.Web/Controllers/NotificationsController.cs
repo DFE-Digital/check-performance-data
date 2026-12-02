@@ -124,6 +124,80 @@ public sealed class NotificationsController : Controller
         return await RedirectToPageAsync(page, cancellationToken);
     }
 
+    // ── Following a page without signing in ─────────────────────────────────
+    //
+    // Offered only from a published page whose page-mode Email sign-up widget has "Only people
+    // signed in with DfE Sign-in can sign up" unticked. Uses the same double opt-in, rate limits and
+    // enumeration-safe answers as the open mailing-list sign-up below.
+
+    [HttpGet("pages/{page:guid}/follow")]
+    [AllowAnonymous]
+    public async Task<IActionResult> FollowPageForm(Guid page, CancellationToken cancellationToken)
+    {
+        // A signed-in visitor never needs the address form: the sign-in route follows the page.
+        if (UserSub() is not null) return RedirectToAction(nameof(SignInToFollow), new { page });
+
+        var source = await _sourceCheck.GetOpenPageFollowAsync(page, cancellationToken);
+        return FollowPageView(page, source);
+    }
+
+    [HttpPost("pages/{page:guid}/follow")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> RequestFollowPage(
+        Guid page, string? email, string? firstName, string? lastName, CancellationToken cancellationToken)
+    {
+        if (UserSub() is not null) return RedirectToAction(nameof(SignInToFollow), new { page });
+
+        // Checked again on the POST: the form can be posted without the GET. The answer depends
+        // only on the page, never on the address, so it tells nobody who follows the page.
+        var source = await _sourceCheck.GetOpenPageFollowAsync(page, cancellationToken);
+        if (source is null) return FollowPageView(page, null);
+
+        var outcome = await _openSignup.RequestPageFollowAsync(
+            email ?? string.Empty, source, ClientKey(), new SubscriberNames(firstName, lastName), cancellationToken);
+
+        if (outcome != OpenSignupOutcome.Accepted)
+        {
+            return FollowPageView(page, source, new FollowPageViewModel
+            {
+                PageId = page,
+                Email = email,
+                FirstName = firstName,
+                LastName = lastName,
+                Outcome = outcome,
+                NameErrors = outcome == OpenSignupOutcome.InvalidName
+                    ? SubscriberNameRules.Validate(NameCollection.Optional, firstName, lastName).Errors
+                    : []
+            });
+        }
+
+        // One page for every accepted request, whether the address was new, already pending, or
+        // already following the page.
+        return View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
+        {
+            ListKey = string.Empty,
+            ListName = source.Title,
+            ForPage = true
+        });
+    }
+
+    // The form, or the sign-in-only page when the page does not allow the form. The values a
+    // refused request typed come back in it.
+    private ViewResult FollowPageView(Guid page, OpenPageFollowSource? source, FollowPageViewModel? typed = null) =>
+        View("~/Views/Notifications/FollowPage.cshtml", new FollowPageViewModel
+        {
+            PageId = page,
+            PageTitle = source?.Title,
+            AskName = source?.AskName ?? false,
+            SignInOnly = source is null,
+            Email = typed?.Email,
+            FirstName = typed?.FirstName,
+            LastName = typed?.LastName,
+            Outcome = typed?.Outcome,
+            NameErrors = typed?.NameErrors ?? []
+        });
+
     // ── Mailing lists ───────────────────────────────────────────────────────
 
     [HttpPost("list/join")]
@@ -250,9 +324,10 @@ public sealed class NotificationsController : Controller
 
     // ── Open mailing-list signup ────────────────────────────────────────────
     //
-    // The only unauthenticated endpoint in the service that causes outbound mail, which is what the
-    // double opt-in and the two rate limits are for. Nothing joins a list until the emailed link is
-    // clicked, so an address typed by somebody else never starts receiving list mail.
+    // With the page follow form above, the only unauthenticated endpoints in the service that cause
+    // outbound mail, which is what the double opt-in and the two rate limits are for. Nothing joins a
+    // list until the emailed link is clicked, so an address typed by somebody else never starts
+    // receiving list mail.
 
     [HttpGet("lists/{listKey}/join")]
     [AllowAnonymous]
@@ -428,6 +503,7 @@ public sealed class NotificationsController : Controller
             Token = token,
             Valid = preview is not null,
             ListName = preview?.ListName,
+            ForPage = preview?.PageNodeId is not null,
             NameCollection = preview?.NameCollection ?? NameCollection.None,
             FirstName = preview?.FirstName,
             LastName = preview?.LastName
@@ -452,6 +528,7 @@ public sealed class NotificationsController : Controller
                 Token = token,
                 Valid = preview is not null,
                 ListName = preview?.ListName,
+                ForPage = preview?.PageNodeId is not null,
                 NameCollection = preview?.NameCollection ?? NameCollection.None,
                 FirstName = firstName,
                 LastName = lastName,
@@ -462,7 +539,8 @@ public sealed class NotificationsController : Controller
         // A redirect rather than rendering directly: this POST has just spent a single-use token,
         // so a refresh of the response page must not replay it. TempData survives exactly the one
         // redirect that follows.
-        TempData["ConfirmedListName"] = outcome.List?.Name;
+        TempData["ConfirmedListName"] = outcome.List?.Name ?? outcome.Page?.Title;
+        TempData["ConfirmedPagePath"] = outcome.Page is { } page ? "/" + page.Path.TrimStart('/') : null;
         TempData["ConfirmedSuccess"] = outcome.Result == ConfirmSignupResult.Confirmed;
         return RedirectToAction(nameof(SignupConfirmed));
     }
@@ -474,10 +552,13 @@ public sealed class NotificationsController : Controller
         // Reached only by the redirect above; TempData carries nothing for a direct visit, which
         // renders the same "no longer valid" state as a spent or unknown token — nobody without a
         // real outcome to show is telling this page apart from any other refused link.
+        var pagePath = TempData["ConfirmedPagePath"] as string;
         return View("~/Views/Notifications/SignupConfirmed.cshtml", new JoinListViewModel
         {
             ListKey = string.Empty,
             ListName = TempData["ConfirmedListName"] as string,
+            PagePath = pagePath,
+            ForPage = pagePath is not null,
             Confirmed = TempData["ConfirmedSuccess"] as bool? ?? false
         });
     }

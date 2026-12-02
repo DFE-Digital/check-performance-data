@@ -77,14 +77,13 @@ public sealed class TestFixtureImportTests(PostgresFixture fixture)
         Assert.Equal(["folder", "false", "false"], root);
 
         // Every fixture lands published beneath that root, at the path the browser suite navigates
-        // to: directly under it, or in the folder of widget test pages.
+        // to: directly under it, in the folder of widget test pages, or under a widget test page.
         var byId = Fixtures.PageNodes.ToDictionary(p => p.Id);
+        string PathOf(Guid id) => byId[id].ParentId is { } up ? $"{PathOf(up)}/{byId[id].Segment}" : byId[id].Segment;
         foreach (var page in Fixtures.PageNodes.Where(p => p.PageType != "folder"))
         {
             var parent = byId[page.ParentId!.Value];
-            var path = parent.ParentId is null
-                ? $"{parent.Segment}/{page.Segment}"
-                : $"{byId[parent.ParentId.Value].Segment}/{parent.Segment}/{page.Segment}";
+            var path = PathOf(page.Id);
             var published = await ScalarLongAsync(conn, @"
                 SELECT COUNT(*) FROM ""PageNodes"" n
                 JOIN ""PageNodeVersions"" v ON v.""PageNodeId"" = n.""Id""

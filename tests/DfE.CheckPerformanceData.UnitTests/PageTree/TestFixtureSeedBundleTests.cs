@@ -411,6 +411,37 @@ public class TestFixtureSeedBundleTests
         Assert.Contains(DevelopmentTestingMailingLists.All[0].Name, text);
     }
 
+    // ---- following a page without signing in ----------------------------------------------
+
+    private static readonly Guid OpenPageFollowTestPageId = new("00000000-cd94-4a01-8f01-0000000e010b");
+
+    // A child of the Email sign-up test page, not a sibling: the widgets folder holds one page for
+    // each widget. Its own page, so following it by email does not change what the Email sign-up
+    // test page shows a signed-in tester.
+    [Fact]
+    public void TheOpenPageFollowTestPage_SitsUnderTheEmailSignUpTestPage_AndIsKeptOutOfSearch()
+    {
+        var page = ShippedContent.Fixtures().PageNodes.Single(p => p.Id == OpenPageFollowTestPageId);
+
+        Assert.Equal(TestPageFor("Email sign-up").Id, page.ParentId);
+        Assert.Equal("content", page.PageType);
+        Assert.Equal("follow-without-signing-in", page.Segment);
+        Assert.False(page.AppearInSearch);
+    }
+
+    // An unticked page-mode widget, one more that also asks for a name, and a ticked one to compare.
+    [Fact]
+    public void TheOpenPageFollowTestPage_HasUntickedPageModeWidgets_OneAskingForAName_AndATickedOne()
+    {
+        var page = ShippedContent.Fixtures().PageNodes.Single(p => p.Id == OpenPageFollowTestPageId);
+        var widgets = ContentTreeWalker.AllWidgets(TreeOf(page)).Where(w => w.Type == "subscribe").ToList();
+
+        Assert.All(widgets, w => Assert.Equal("page", w.GetString("mode")));
+        Assert.Contains(widgets, w => !SubscribeWidgetSettings.RequiresSignIn(w) && !SubscribeWidgetSettings.AsksName(w));
+        Assert.Contains(widgets, w => !SubscribeWidgetSettings.RequiresSignIn(w) && SubscribeWidgetSettings.AsksName(w));
+        Assert.Contains(widgets, w => SubscribeWidgetSettings.RequiresSignIn(w));
+    }
+
     // ---- a test page for the regions -------------------------------------------------------
 
     private static PageNodeBundleItem RegionsPage() =>

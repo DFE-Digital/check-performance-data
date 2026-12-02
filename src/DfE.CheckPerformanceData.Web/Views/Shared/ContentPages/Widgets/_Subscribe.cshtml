@@ -6,10 +6,12 @@
 @*
     Email sign-up control. Two modes, set by the "mode" prop:
 
-    - "page" → email me when this page changes. Signed-in visitors only, because an endpoint that
-      emails an unverified stranger whenever a page changes is an abuse primitive and page paths are
-      enumerable from the sitemap. A signed-out visitor gets a link to an interstitial that signs
-      them in and returns them here: a form POST cannot survive an OIDC round trip.
+    - "page" → email me when this page changes. By default a signed-out visitor gets a link to an
+      interstitial that signs them in and returns them here: a form POST cannot survive an OIDC
+      round trip. When the editor unticks "Only people signed in with DfE Sign-in can sign up", the
+      link goes to a form that asks for an email address instead (and a name, when "askName" is
+      ticked). The form checks this page's published content, and nothing is followed until the
+      person clicks the link in a confirmation email.
 
     - "list" → add me to a named mailing list. A signed-out visitor goes to the list's join page.
       When the editor unticks "Only people signed in with DfE Sign-in can sign up" (requireSignIn),
@@ -45,7 +47,9 @@
                 {
                     Label = Label(Model, "text", "Get emails about this page"),
                     IsForm = false,
-                    Href = $"/notifications/sign-in?page={pageNodeId}",
+                    Href = SubscribeWidgetSettings.RequiresSignIn(Model)
+                        ? $"/notifications/sign-in?page={pageNodeId}"
+                        : $"/notifications/pages/{pageNodeId}/follow",
                     ShowBell = showBell
                 };
             }

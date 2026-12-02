@@ -43,6 +43,20 @@ public sealed class PageFollowerAdminViewRenderTests
     }
 
     [Fact]
+    public async Task Partial_MarksAFollowerWhoIsNotSignedIn()
+    {
+        var model = Followers() with
+        {
+            Rows = [new PageFollowerRow(FollowerId, Email, null, DateTime.UtcNow, SignedIn: false)]
+        };
+
+        var html = await RenderPartialAsync(model);
+
+        Assert.Contains("Not signed in, confirmed by email", html);
+        Assert.DoesNotContain("Not signed in, confirmed by email", await RenderPartialAsync(Followers()));
+    }
+
+    [Fact]
     public async Task Partial_LinksTheAddressToThePersonPageById_OnlyWhenAllowed()
     {
         var allowed = await RenderPartialAsync(Followers() with { CanOpenSubscribers = true });

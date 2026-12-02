@@ -25,6 +25,15 @@ public interface INotificationMailer
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends the double-opt-in link for following a page without signing in. Only the published
+    /// "Page follow confirmation" template is used; there is no interim GOV.UK Notify template.
+    /// Returns false, and records the email as not sent, when nothing is published. Failure is
+    /// reported, not thrown, for the same reason as <see cref="SendListConfirmationAsync"/>.
+    /// </summary>
+    Task<bool> SendPageFollowConfirmationAsync(
+        string email, string pageTitle, string confirmUrl, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sends words already rendered from an administrator-authored template. Returns Notify's own
     /// message id on success, which is the join key for reconciling delivery status later, and null
     /// on failure — the outbox decides whether that failure is worth retrying.

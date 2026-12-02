@@ -13,6 +13,13 @@
                     <div class="govuk-panel__body">@Model.ListName</div>
                 }
             </div>
+            @if (Model.ForPage)
+            {
+                <p class="govuk-body">
+                    We will send you an email when this page changes.
+                    <a class="govuk-link" href="@Model.PagePath">Go back to the page</a>.
+                </p>
+            }
             <p class="govuk-body">
                 Every email we send you will have an unsubscribe link at the bottom.
             </p>

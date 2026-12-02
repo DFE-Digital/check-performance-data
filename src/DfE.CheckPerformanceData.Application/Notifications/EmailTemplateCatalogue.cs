@@ -9,8 +9,9 @@ public static class EmailTemplateTriggers
 {
     public const string PagePublished = "PagePublished";
     public const string ListSignupConfirmation = "ListSignupConfirmation";
+    public const string PageFollowConfirmation = "PageFollowConfirmation";
 
-    public static readonly IReadOnlyList<string> All = [PagePublished, ListSignupConfirmation];
+    public static readonly IReadOnlyList<string> All = [PagePublished, ListSignupConfirmation, PageFollowConfirmation];
 }
 
 /// <summary>
@@ -52,11 +53,12 @@ public sealed record SystemEmailTemplate(
 
 /// <summary>
 /// Everything the email-template admin area and the renderer need to know about what emails this
-/// service can send: the triggers, their placeholders, and the two templates seeded at startup.
+/// service can send: the triggers, their placeholders, and the templates seeded at startup.
 /// </summary>
 public static class EmailTemplateCatalogue
 {
     public const string ListSignupConfirmationKey = "list-signup-confirmation";
+    public const string PageFollowConfirmationKey = "page-follow-confirmation";
 
     public static IReadOnlyList<EmailTriggerDefinition> Triggers { get; } =
     [
@@ -97,6 +99,21 @@ public static class EmailTemplateCatalogue
                     "FirstName", "The first name they gave when signing up. Blank when none was given, so add a fallback such as {{FirstName|there}}", PlaceholderKind.Text, "Sam"),
                 new TemplatePlaceholder(
                     "LastName", "The last name they gave when signing up. Blank when none was given, so add a fallback such as {{LastName|there}}", PlaceholderKind.Text, "Jones")
+            ]),
+        new EmailTriggerDefinition(
+            EmailTemplateTriggers.PageFollowConfirmation,
+            "Someone who is not signed in asks to follow a page and must confirm their address",
+            "Sent once, straight after someone asks. Nothing else is sent until they confirm.",
+            [
+                new TemplatePlaceholder(
+                    "PageTitle", "The title of the page they asked to follow", PlaceholderKind.Text,
+                    "Key stage 4 performance tables: what has changed"),
+                new TemplatePlaceholder(
+                    "ConfirmUrl", "The link that confirms their address", PlaceholderKind.Url,
+                    "/notifications/confirm/sample", RequiredToPublish: true)
+                {
+                    RequiredMessage = "The email must include {{ConfirmUrl}} so people can confirm their email address"
+                }
             ])
     ];
 
@@ -140,6 +157,23 @@ public static class EmailTemplateCatalogue
             If you did not ask for these updates, you can ignore this email. We will not send you anything unless you confirm.
 
             If the link does not work, sign up again to get a new one.
+            """),
+        new SystemEmailTemplate(
+            PageFollowConfirmationKey,
+            "Page follow confirmation",
+            "Asks someone who is not signed in, and who asked to follow a page, to confirm their email address.",
+            EmailTemplateTriggers.PageFollowConfirmation,
+            "Confirm you want emails about {{PageTitle}}",
+            """
+            # Confirm your email address
+
+            Someone asked for this email address to get an email from Check performance data when {{PageTitle}} changes.
+
+            [Confirm your email address]({{ConfirmUrl}})
+
+            If you did not ask for these emails, you can ignore this email. We will not send you anything unless you confirm.
+
+            If the link does not work, ask again from the page to get a new one.
             """)
     ];
 

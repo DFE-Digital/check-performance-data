@@ -24,6 +24,8 @@ public sealed class NotificationMailer : INotificationMailer
     public const string ListSignupConfirmationTemplateKey = "ListSignupConfirmation";
     public const string ListSignupConfirmationSubject = "Mailing list confirmation";
     private const string ListSignupClientReference = "list-signup-confirmation";
+    public const string PageFollowConfirmationTemplateKey = "PageFollowConfirmation";
+    private const string PageFollowClientReference = "page-follow-confirmation";
 
     public NotificationMailer(
         INotifyRuntime runtime,
@@ -92,6 +94,46 @@ public sealed class NotificationMailer : INotificationMailer
         // to the application log, which is where a mocked host's confirmation link is read from.
         var (handled, _) = await SendListConfirmationFallbackAsync(email, fallbackPersonalisation, cancellationToken);
         return handled;
+    }
+
+    public async Task<bool> SendPageFollowConfirmationAsync(
+        string email, string pageTitle, string confirmUrl, CancellationToken cancellationToken = default)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["PageTitle"] = pageTitle,
+            ["ConfirmUrl"] = Absolute(confirmUrl)
+        };
+        var rendered = await _templates.RenderPublishedAsync(
+            EmailTemplateCatalogue.PageFollowConfirmationKey, values, cancellationToken);
+
+        // The template is seeded at start-up, so this is reached only when an administrator has
+        // taken it out of use, or it has a link that is not allowed. Nothing else can send it.
+        string? notSent = rendered switch
+        {
+            null => "No page follow confirmation template is published.",
+            { IsSendable: false } => "The published page follow confirmation template contains a link that is not allowed: "
+                                     + string.Join(", ", rendered.RejectedLinks),
+            _ => null
+        };
+
+        if (notSent is not null)
+        {
+            _logger.LogWarning("A page follow confirmation was not sent: {Reason}", notSent);
+            await _emailLog.TryRecordAsync(
+                new EmailLogRecord(
+                    EmailLogSource.Module, PageFollowConfirmationTemplateKey, email, "Page follow confirmation",
+                    TemplateId: null,
+                    EmailLogRecording.Snapshot(values.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty))),
+                    PageFollowClientReference, UnsubscribeUrl: null, EmailLogOutcome.NotSent, notSent, NotifyMessageId: null),
+                _logger);
+            return false;
+        }
+
+        var outcome = await SendGenericTemplateAsync(
+            email, rendered!.Subject, rendered.Body, unsubscribeUrl: null,
+            clientReference: PageFollowClientReference, cancellationToken);
+        return outcome.Succeeded;
     }
 
     public async Task<EmailResendResult> ResendListConfirmationAsync(

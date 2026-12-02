@@ -148,6 +148,10 @@ else
                                 {
                                     <span class="govuk-hint govuk-!-margin-0">Not given</span>
                                 }
+                                @if (!row.SignedIn)
+                                {
+                                    <span class="govuk-hint govuk-!-margin-0 govuk-!-display-block">Not signed in, confirmed by email</span>
+                                }
                             </td>
                             <td class="govuk-table__cell">@row.FollowedSinceUtc.ToString("d MMMM yyyy HH:mm")</td>
                         </tr>

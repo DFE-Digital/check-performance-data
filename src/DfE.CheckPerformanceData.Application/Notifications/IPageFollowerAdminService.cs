@@ -8,9 +8,11 @@ public sealed record PageFollowerPageRow(
 public sealed record PageFollowerPageInfo(
     Guid PageId, string Title, string? Path, bool PageDeleted, int FollowerCount);
 
-/// <summary>One follower of one page. The address is shown to admins who hold the subscriber-data section.</summary>
+/// <summary>One follower of one page. The address is shown to admins who hold the subscriber-data
+/// section. <see cref="SignedIn"/> is false for a follower who confirmed their address by email and
+/// has no DfE Sign-in account; their <see cref="DisplayName"/> is the name they gave, if any.</summary>
 public sealed record PageFollowerRow(
-    Guid SubscriberId, string Email, string? DisplayName, DateTime FollowedSinceUtc);
+    Guid SubscriberId, string Email, string? DisplayName, DateTime FollowedSinceUtc, bool SignedIn = true);
 
 /// <summary>One page of results plus the count across every page.</summary>
 public sealed record AdminPagedResult<T>(IReadOnlyList<T> Items, int Total);

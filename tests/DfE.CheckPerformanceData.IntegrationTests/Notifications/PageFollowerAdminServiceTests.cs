@@ -209,6 +209,46 @@ public sealed class PageFollowerAdminServiceTests(PostgresFixture fixture) : IAs
         Assert.Equal(1, byName.Total);
     }
 
+    // A follower who confirmed by email has no DfE Sign-in account. The list says so, and shows the
+    // name the person gave on the follow form, if any.
+    [Fact]
+    public async Task GetFollowers_marks_a_follower_who_is_not_signed_in_and_shows_the_name_they_gave()
+    {
+        var p = await SeedPageAsync("Anonymous");
+        var signedIn = await SeedFollowerAsync(p, $"amy-{_marker}@example.test", "Amy Account");
+        var anonymous = Guid.NewGuid();
+        _subscriberIds.Add(anonymous);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = anonymous, EmailNormalised = $"bob-{_marker}@example.test", Origin = "Anonymous",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+            seed.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = anonymous, PageNodeId = p, CreatedAtUtc = DateTime.UtcNow,
+                FirstName = "Bob", LastName = "Typed"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var rows = (await Sut(ctx).GetFollowersAsync(p, null, 1, 20)).Items;
+
+        var amy = Assert.Single(rows, r => r.SubscriberId == signedIn);
+        Assert.True(amy.SignedIn);
+        Assert.Equal("Amy Account", amy.DisplayName);
+        var bob = Assert.Single(rows, r => r.SubscriberId == anonymous);
+        Assert.False(bob.SignedIn);
+        Assert.Equal("Bob Typed", bob.DisplayName);
+
+        // The name filter finds the typed name too.
+        var byTypedName = await Sut(ctx).GetFollowersAsync(p, "typed", 1, 20);
+        Assert.Equal(anonymous, Assert.Single(byTypedName.Items).SubscriberId);
+    }
+
     [Fact]
     public async Task GetFollowers_pages_and_only_returns_followers_of_that_page()
     {

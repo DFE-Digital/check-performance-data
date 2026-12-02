@@ -453,4 +453,50 @@ public sealed class NotificationMailerTests
             Arg.Any<Exception>(),
             Arg.Any<Func<object, Exception?, string>>());
     }
+
+    // --- Page follow confirmation: only from the CMS template ---------------------------------
+
+    [Fact]
+    public async Task PageFollowConfirmation_UsesThePublishedTemplate_WithThePageTitleAndAnAbsoluteLink()
+    {
+        IReadOnlyDictionary<string, string?>? captured = null;
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.PageFollowConfirmationKey,
+                Arg.Do<IReadOnlyDictionary<string, string?>>(d => captured = d), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "Confirm page", Body = "Confirm here" });
+        ClientReturns(Result());
+        var settings = RealSettings();
+        settings.LinkBaseUrl = "https://cpd.example";
+        var sut = Sut(settings, templateId: ValidTemplateId, replyToId: null);
+
+        var result = await sut.SendPageFollowConfirmationAsync("alice@example.org", "KS4 guidance", "/notifications/confirm/abc");
+
+        Assert.True(result);
+        Assert.Equal("KS4 guidance", captured!["PageTitle"]);
+        Assert.Equal("https://cpd.example/notifications/confirm/abc", captured["ConfirmUrl"]);
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org",
+            ValidTemplateId,
+            Arg.Is<Dictionary<string, object>>(d =>
+                (string)d["subject"] == "Confirm page" && (string)d["body"] == "Confirm here"),
+            "page-follow-confirmation",
+            Arg.Any<string>(),
+            null,
+            Arg.Any<IReadOnlyList<string>?>());
+    }
+
+    // There is no interim GOV.UK Notify template for this email. The template is seeded at start-up,
+    // so this happens only when an administrator removes it from use.
+    [Fact]
+    public async Task PageFollowConfirmation_WithNoPublishedTemplate_SendsNothing_AndSaysSo()
+    {
+        ClientReturns(Result());
+        var sut = Sut(RealSettings());
+
+        var result = await sut.SendPageFollowConfirmationAsync("alice@example.org", "KS4 guidance", "/notifications/confirm/abc");
+
+        Assert.False(result);
+        await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
+            default!, default!, default!, default, default, default, default);
+    }
 }

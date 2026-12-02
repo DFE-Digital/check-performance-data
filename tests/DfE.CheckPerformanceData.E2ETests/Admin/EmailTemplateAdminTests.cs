@@ -31,6 +31,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
             var body = await response.Content.ReadAsStringAsync();
             Assert.Contains("Page changed", body);
             Assert.Contains("Mailing list confirmation", body);
+            Assert.Contains("Page follow confirmation", body);
         }
         finally
         {
@@ -39,9 +40,9 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
     }
 
     [Fact]
-    public async Task Templates_AsAdmin_BothSystemTemplatesAreLive()
+    public async Task Templates_AsAdmin_EverySystemTemplateIsLive()
     {
-        // A fresh stack seeds both required templates published as version 1 — this is what
+        // A fresh stack seeds each required template published as version 1 — this is what
         // "works out of the box" means in practice.
         try
         {
@@ -53,7 +54,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
 
             var liveTagCount = System.Text.RegularExpressions.Regex.Matches(
                 body, "govuk-tag--green\">In use").Count;
-            Assert.True(liveTagCount >= 2, $"Expected at least 2 'In use' tags, found {liveTagCount}.");
+            Assert.True(liveTagCount >= 3, $"Expected at least 3 'In use' tags, found {liveTagCount}.");
         }
         finally
         {

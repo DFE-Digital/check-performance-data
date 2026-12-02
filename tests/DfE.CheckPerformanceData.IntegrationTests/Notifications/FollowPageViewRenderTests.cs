@@ -1,0 +1,107 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Analytics;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+// The pages a visitor who is not signed in sees when they follow a page by email, through the real
+// Razor view engine.
+public sealed class FollowPageViewRenderTests
+{
+    private static readonly Guid PageId = new("dddddddd-0000-0000-0000-000000000004");
+
+    [Fact]
+    public async Task TheForm_AsksForAnAddress_PostsToThisPage_AndOffersASignIn()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/FollowPage.cshtml", new FollowPageViewModel
+        {
+            PageId = PageId, PageTitle = "KS4 guidance"
+        });
+
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">Get emails about KS4 guidance</h1>", html);
+        Assert.Contains($"action=\"/notifications/pages/{PageId}/follow\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
+        Assert.Contains("<label class=\"govuk-label\" for=\"email\">Email address</label>", html);
+        Assert.Contains("Submit", html);
+        Assert.Contains($"href=\"/notifications/sign-in?page={PageId}\"", html);
+        Assert.Contains("Sign in instead", html);
+        Assert.DoesNotContain("id=\"firstName\"", html);
+    }
+
+    [Fact]
+    public async Task TheForm_WhenTheWidgetAsksForAName_HasOptionalNameFields()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/FollowPage.cshtml", new FollowPageViewModel
+        {
+            PageId = PageId, PageTitle = "KS4 guidance", AskName = true
+        });
+
+        Assert.Contains("for=\"firstName\">First name (optional)</label>", html);
+        Assert.Contains("for=\"lastName\">Last name (optional)</label>", html);
+    }
+
+    [Fact]
+    public async Task TheForm_AfterARefusedAddress_ShowsTheError_AndKeepsWhatWasTyped()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/FollowPage.cshtml", new FollowPageViewModel
+        {
+            PageId = PageId, PageTitle = "KS4 guidance", Email = "not-an-address",
+            Outcome = OpenSignupOutcome.InvalidAddress
+        });
+
+        Assert.Contains("govuk-error-summary", html);
+        Assert.Contains("value=\"not-an-address\"", html);
+        Assert.Contains("id=\"email-error\"", html);
+    }
+
+    [Fact]
+    public async Task SignInOnly_ShowsASignInButton_AndNoForm()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/FollowPage.cshtml", new FollowPageViewModel
+        {
+            PageId = PageId, SignInOnly = true
+        });
+
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">Sign in to get emails about this page</h1>", html);
+        Assert.Contains($"href=\"/notifications/sign-in?page={PageId}\" role=\"button\"", html);
+        Assert.DoesNotContain("<form", html);
+    }
+
+    [Fact]
+    public async Task CheckYourEmail_ForAPage_NamesThePage()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
+        {
+            ListKey = string.Empty, ListName = "KS4 guidance", ForPage = true
+        });
+
+        Assert.Contains("Check your email", html);
+        Assert.Contains("If we can send emails about KS4 guidance to that address", html);
+        Assert.DoesNotContain("mailing list", html);
+    }
+
+    [Fact]
+    public async Task TheConfirmPage_ForAPage_SaysItIsAboutThePage()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/ConfirmSignup.cshtml", new ConfirmSignupViewModel
+        {
+            Token = "tok", Valid = true, ListName = "KS4 guidance", ForPage = true
+        });
+
+        Assert.Contains("You are about to get emails when this page changes: <strong>KS4 guidance</strong>", html);
+        Assert.DoesNotContain("You are about to join", html);
+        Assert.Contains("action=\"/notifications/confirm/tok\"", html);
+    }
+
+    [Fact]
+    public async Task TheConfirmedPage_ForAPage_LinksBackToIt()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/SignupConfirmed.cshtml", new JoinListViewModel
+        {
+            ListKey = string.Empty, ListName = "KS4 guidance", Confirmed = true, ForPage = true, PagePath = "/guidance/ks4"
+        });
+
+        Assert.Contains("You are signed up", html);
+        Assert.Contains("href=\"/guidance/ks4\"", html);
+    }
+}

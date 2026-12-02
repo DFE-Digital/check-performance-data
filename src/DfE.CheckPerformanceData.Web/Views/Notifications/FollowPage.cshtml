@@ -1,0 +1,121 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.FollowPageViewModel
+@using DfE.CheckPerformanceData.Application.Notifications
+@{
+    // The same words as the page's one h1.
+    ViewData["Title"] = Model.PageTitle is not null ? $"Get emails about {Model.PageTitle}" : "Sign in to get emails about this page";
+    var invalid = Model.Outcome == OpenSignupOutcome.InvalidAddress;
+    var limited = Model.Outcome == OpenSignupOutcome.RateLimited;
+    var invalidName = Model.Outcome == OpenSignupOutcome.InvalidName;
+    var firstNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "FirstName")?.Message;
+    var lastNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "LastName")?.Message;
+}
+@*
+    Reached from a page-mode Email sign-up widget with "Only people signed in with DfE Sign-in can
+    sign up" unticked. The controller checks the published page again, on the GET and on the POST.
+    Nothing is followed until the person clicks the link in the confirmation email.
+*@
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        @if (Model.SignInOnly)
+        {
+            <h1 class="govuk-heading-xl">Sign in to get emails about this page</h1>
+            <p class="govuk-body">
+                You need to sign in with DfE Sign-in to get emails about this page. We will send the
+                emails to the address on your DfE Sign-in account.
+            </p>
+            <a href="@Model.SignInHref" role="button" draggable="false"
+               class="govuk-button" data-module="govuk-button">
+                Sign in
+            </a>
+        }
+        else
+        {
+            @if (invalid || limited || invalidName)
+            {
+                <div class="govuk-error-summary" data-module="govuk-error-summary">
+                    <div role="alert">
+                        <h2 class="govuk-error-summary__title">There is a problem</h2>
+                        <div class="govuk-error-summary__body">
+                            <ul class="govuk-list govuk-error-summary__list">
+                                @if (invalid)
+                                {
+                                    <li><a href="#email">Enter an email address in the correct format, like name@@example.com</a></li>
+                                }
+                                else if (limited)
+                                {
+                                    @* Deliberately vague about the limit. *@
+                                    <li><a href="#email">You have tried this too many times. Try again later.</a></li>
+                                }
+                                else
+                                {
+                                    @if (firstNameError is not null) { <li><a href="#firstName">@firstNameError</a></li> }
+                                    @if (lastNameError is not null) { <li><a href="#lastName">@lastNameError</a></li> }
+                                }
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            }
+
+            <h1 class="govuk-heading-xl">Get emails about @Model.PageTitle</h1>
+            <p class="govuk-body">
+                We will send you an email when this page changes. First, we will send you an email to
+                confirm your address. You will not get emails about the page until you follow the link
+                in it.
+            </p>
+
+            <form method="post" action="/notifications/pages/@Model.PageId/follow">
+                @Html.AntiForgeryToken()
+                @if (Model.AskName)
+                {
+                    <div class="govuk-form-group @(firstNameError is not null ? "govuk-form-group--error" : null)">
+                        <label class="govuk-label" for="firstName">First name (optional)</label>
+                        @if (firstNameError is not null)
+                        {
+                            <p id="firstName-error" class="govuk-error-message">
+                                <span class="govuk-visually-hidden">Error:</span> @firstNameError
+                            </p>
+                        }
+                        <input class="govuk-input @(firstNameError is not null ? "govuk-input--error" : null)"
+                               id="firstName" name="firstName" type="text" spellcheck="false"
+                               autocomplete="given-name" value="@Model.FirstName"
+                               aria-describedby="@(firstNameError is not null ? "firstName-error" : null)" />
+                    </div>
+                    <div class="govuk-form-group @(lastNameError is not null ? "govuk-form-group--error" : null)">
+                        <label class="govuk-label" for="lastName">Last name (optional)</label>
+                        @if (lastNameError is not null)
+                        {
+                            <p id="lastName-error" class="govuk-error-message">
+                                <span class="govuk-visually-hidden">Error:</span> @lastNameError
+                            </p>
+                        }
+                        <input class="govuk-input @(lastNameError is not null ? "govuk-input--error" : null)"
+                               id="lastName" name="lastName" type="text" spellcheck="false"
+                               autocomplete="family-name" value="@Model.LastName"
+                               aria-describedby="@(lastNameError is not null ? "lastName-error" : null)" />
+                    </div>
+                }
+                <div class="govuk-form-group @(invalid || limited ? "govuk-form-group--error" : null)">
+                    <label class="govuk-label" for="email">Email address</label>
+                    @if (invalid)
+                    {
+                        <p id="email-error" class="govuk-error-message">
+                            <span class="govuk-visually-hidden">Error:</span>
+                            Enter an email address in the correct format, like name@@example.com
+                        </p>
+                    }
+                    <input class="govuk-input @(invalid || limited ? "govuk-input--error" : null)"
+                           id="email" name="email" type="email" spellcheck="false"
+                           autocomplete="email" value="@Model.Email"
+                           aria-describedby="@(invalid ? "email-error" : null)" />
+                </div>
+                <div class="govuk-button-group">
+                    <button type="submit" class="govuk-button" data-module="govuk-button">
+                        Submit
+                    </button>
+                    <a class="govuk-link" href="@Model.SignInHref">Sign in instead</a>
+                </div>
+            </form>
+        }
+    </div>
+</div>

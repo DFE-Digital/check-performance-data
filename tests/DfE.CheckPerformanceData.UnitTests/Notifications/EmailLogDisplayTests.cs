@@ -14,6 +14,8 @@ public sealed class EmailLogDisplayTests
     [InlineData("Generic", null, "Email template")]
     [InlineData("Generic", "something-else", "Email template")]
     [InlineData("ListSignupConfirmation", null, "Mailing list confirmation")]
+    [InlineData("Generic", "page-follow-confirmation", "Page follow confirmation")]
+    [InlineData("PageFollowConfirmation", null, "Page follow confirmation")]
     [InlineData("SubmissionReceived", "3f2b8f3e-6f1c-4d57-9d7e-0a1b2c3d4e5f", "Submission received")]
     public void TemplateLabel_NamesTheEmailByItsReferenceThenItsTemplate(
         string templateKey, string? clientReference, string expected)

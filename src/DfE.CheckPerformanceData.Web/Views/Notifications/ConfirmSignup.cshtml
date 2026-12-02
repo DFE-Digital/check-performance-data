@@ -34,13 +34,23 @@
             }
 
             <h1 class="govuk-heading-xl">Confirm your email address</h1>
-            @if (Model.ListName is not null)
+            @if (Model.ForPage)
             {
-                <p class="govuk-body">You are about to join: <strong>@Model.ListName</strong></p>
+                <p class="govuk-body">You are about to get emails when this page changes: <strong>@Model.ListName</strong></p>
+                <p class="govuk-body">
+                    You will not get these emails yet. Select Confirm to get them.
+                </p>
             }
-            <p class="govuk-body">
-                You have not joined yet. Select Confirm to join.
-            </p>
+            else
+            {
+                @if (Model.ListName is not null)
+                {
+                    <p class="govuk-body">You are about to join: <strong>@Model.ListName</strong></p>
+                }
+                <p class="govuk-body">
+                    You have not joined yet. Select Confirm to join.
+                </p>
+            }
 
             <form method="post" action="/notifications/confirm/@Model.Token">
                 @Html.AntiForgeryToken()

@@ -96,7 +96,7 @@ with DfE Sign-in, and the section is not shown on hosts without development impe
 **Email log** (`/admin/notifications/email-log`, in the Notifications area) records every email
 the service tries to send, whether or not it went:
 
-- sign-up confirmations
+- sign-up confirmations, for a mailing list or for following a page without signing in
 - test emails (template test sends and plain test emails)
 - page-change emails
 - journey confirmation emails

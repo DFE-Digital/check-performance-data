@@ -1,0 +1,321 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Double opt-in for following a page without a DfE Sign-in account. It uses the same rules as an
+/// open mailing-list sign-up: nothing is followed before the emailed link is clicked, the response
+/// never shows whether an address is known, and the same rate limits apply.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private readonly Guid _pageId = Guid.NewGuid();
+    private readonly List<string> _addresses = [];
+    private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
+
+    private OpenPageFollowSource Source(bool askName = false) => new(_pageId, "KS4 guidance", askName);
+
+    public async Task InitializeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var slug = _pageId.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = _pageId, Segment = slug, Path = $"follow-test-{slug}", Title = "KS4 guidance",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        _mailer.SendPageFollowConfirmationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+    }
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var ids = await ctx.Subscribers
+            .Where(s => _addresses.Contains(s.EmailNormalised)).Select(s => s.Id).ToListAsync();
+        await ctx.PageSubscriptions.Where(s => ids.Contains(s.SubscriberId) || s.PageNodeId == _pageId).ExecuteDeleteAsync();
+        await ctx.SubscriberTokens.Where(t => ids.Contains(t.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+    }
+
+    private string NewAddress()
+    {
+        var address = $"follow-{Guid.NewGuid():N}@example.test";
+        _addresses.Add(address);
+        return address;
+    }
+
+    private OpenSignupService Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
+        NotificationAbuseSettings? abuse = null) =>
+        new(ctx,
+            new SubscriberTokenService(ctx),
+            _mailer,
+            new PostgresRateLimiter(ctx),
+            Options.Create(abuse ?? new NotificationAbuseSettings()),
+            NullLogger<OpenSignupService>.Instance);
+
+    private static string NewClient() => $"client-{Guid.NewGuid():N}";
+
+    private string CapturedToken()
+    {
+        var call = _mailer.ReceivedCalls()
+            .Last(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendPageFollowConfirmationAsync));
+        return ((string)call.GetArguments()[2]!).Split('/').Last();
+    }
+
+    private int ConfirmationsSent() => _mailer.ReceivedCalls()
+        .Count(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendPageFollowConfirmationAsync));
+
+    // ── Nothing is followed before the link is clicked ──────────────────────
+
+    [Fact]
+    public async Task Request_SendsAPageConfirmation_AndFollowsNothingYet()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestPageFollowAsync(address, Source(), NewClient());
+
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.Null(subscriber.UserSub);
+        Assert.Null(subscriber.ConfirmedAtUtc);
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+        await _mailer.Received(1).SendPageFollowConfirmationAsync(
+            address, "KS4 guidance", Arg.Is<string>(u => u.StartsWith("/notifications/confirm/")),
+            Arg.Any<CancellationToken>());
+        await _mailer.DidNotReceiveWithAnyArgs().SendListConfirmationAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task Preview_NamesThePage_WithoutChangingAnything()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+
+        var preview = await sut.PreviewConfirmAsync(CapturedToken());
+
+        Assert.NotNull(preview);
+        Assert.Equal(_pageId, preview.PageNodeId);
+        Assert.Equal("KS4 guidance", preview.ListName);
+        Assert.Equal(NameCollection.None, preview.NameCollection);
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task Confirm_FollowsThePage_ConfirmsTheAddress_AndCannotBeUsedTwice()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        var token = CapturedToken();
+
+        var outcome = await sut.ConfirmAsync(token, null, null);
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        Assert.Null(outcome.List);
+        Assert.Equal("KS4 guidance", outcome.Page!.Title);
+        Assert.Equal(_pageId, outcome.Page.Id);
+        await using var read = fixture.CreateContext();
+        var subscriber = await read.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.NotNull(subscriber.ConfirmedAtUtc);
+        Assert.True(await read.PageSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id && s.PageNodeId == _pageId));
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await sut.ConfirmAsync(token, null, null)).Result);
+    }
+
+    [Fact]
+    public async Task Confirm_ForAPageThatWasDeleted_IsRefused()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        await ctx.PageNodes.Where(p => p.Id == _pageId)
+            .ExecuteUpdateAsync(p => p.SetProperty(x => x.DeletedDate, DateTime.UtcNow));
+
+        Assert.Null(await sut.PreviewConfirmAsync(CapturedToken()));
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await sut.ConfirmAsync(CapturedToken(), null, null)).Result);
+    }
+
+    // ── Names, only when the widget asks for them ───────────────────────────
+
+    [Fact]
+    public async Task AWidgetThatAsksForAName_KeepsTheTypedName_UntilTheConfirmPageStoresIt()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(askName: true), NewClient(), new SubscriberNames("Sam", "Jones"));
+
+        var preview = await sut.PreviewConfirmAsync(CapturedToken());
+        Assert.Equal(NameCollection.Optional, preview!.NameCollection);
+        Assert.Equal("Sam", preview.FirstName);
+
+        await sut.ConfirmAsync(CapturedToken(), "Samuel", "Jones");
+
+        await using var read = fixture.CreateContext();
+        var follow = await read.PageSubscriptions.SingleAsync(s => s.PageNodeId == _pageId);
+        Assert.Equal("Samuel", follow.FirstName);
+        Assert.Equal("Jones", follow.LastName);
+        var subscriber = await read.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.Null(subscriber.DisplayName);
+    }
+
+    [Fact]
+    public async Task AWidgetThatDoesNotAskForAName_IgnoresAnyNameSent()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient(), new SubscriberNames("Sam", "Jones"));
+
+        Assert.Null((await sut.PreviewConfirmAsync(CapturedToken()))!.FirstName);
+        await sut.ConfirmAsync(CapturedToken(), "Sam", "Jones");
+
+        await using var read = fixture.CreateContext();
+        var follow = await read.PageSubscriptions.SingleAsync(s => s.PageNodeId == _pageId);
+        Assert.Null(follow.FirstName);
+        Assert.Null(follow.LastName);
+    }
+
+    [Fact]
+    public async Task ANameThatBreaksTheRules_IsRefused_BeforeAnythingIsWritten()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RequestPageFollowAsync(
+            address, Source(askName: true), NewClient(), new SubscriberNames("https://spam.example", null));
+
+        Assert.Equal(OpenSignupOutcome.InvalidName, outcome);
+        Assert.False(await ctx.Subscribers.AnyAsync(s => s.EmailNormalised == address));
+    }
+
+    // ── Enumeration safety and abuse limits ─────────────────────────────────
+
+    [Fact]
+    public async Task AnAddressThatAlreadyFollowsThePage_IsAccepted_ButSentNothing()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        await sut.ConfirmAsync(CapturedToken(), null, null);
+        var sentBefore = ConfirmationsSent();
+
+        var again = await sut.RequestPageFollowAsync(address, Source(), NewClient());
+
+        Assert.Equal(OpenSignupOutcome.Accepted, again);
+        Assert.Equal(sentBefore, ConfirmationsSent());
+    }
+
+    [Fact]
+    public async Task ASuppressedAddress_IsAccepted_ButSentNothing()
+    {
+        var address = NewAddress();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = Guid.NewGuid(), EmailNormalised = address, Origin = "Anonymous",
+                CreatedAtUtc = DateTime.UtcNow, SuppressedAtUtc = DateTime.UtcNow,
+                SuppressionReason = SuppressionReasons.PermanentFailure
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Equal(OpenSignupOutcome.Accepted, await Sut(ctx).RequestPageFollowAsync(address, Source(), NewClient()));
+        Assert.Equal(0, ConfirmationsSent());
+    }
+
+    // A page follow and a list sign-up use one budget for each address, so page mode adds no
+    // extra mail to one inbox.
+    [Fact]
+    public async Task ThePerAddressLimit_IsSharedWithListSignups()
+    {
+        var address = NewAddress();
+        var listId = Guid.NewGuid();
+        var listKey = $"follow-{listId:N}"[..30];
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = listId, Key = listKey, Name = "Shared limit list", IsActive = true, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        try
+        {
+            var sut = Sut(ctx, new NotificationAbuseSettings { SignupsPerAddressPerWindow = 1 });
+
+            Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestPageFollowAsync(address, Source(), NewClient()));
+            Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestPageFollowAsync(address, Source(), NewClient()));
+            Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, listKey, NewClient()));
+        }
+        finally
+        {
+            await ctx.MailingLists.Where(l => l.Id == listId).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AnAddressWithADfESignInAccount_FollowsWithThatAccount()
+    {
+        var address = NewAddress();
+        var accountId = Guid.NewGuid();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = accountId, UserSub = $"dsi-{accountId:N}", EmailNormalised = address, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        await sut.ConfirmAsync(CapturedToken(), null, null);
+
+        await using var read = fixture.CreateContext();
+        Assert.Equal(accountId, (await read.PageSubscriptions.SingleAsync(s => s.PageNodeId == _pageId)).SubscriberId);
+        Assert.Equal(1, await read.Subscribers.CountAsync(s => s.EmailNormalised == address));
+    }
+
+    // ── The unsubscribe link in a page-change email ─────────────────────────
+
+    [Fact]
+    public async Task TheUnsubscribeLink_StopsAFollowerWhoIsNotSignedIn()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        await sut.ConfirmAsync(CapturedToken(), null, null);
+        var subscriberId = (await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
+
+        var tokens = new SubscriberTokenService(ctx);
+        var unsubscribe = await tokens.MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: _pageId);
+
+        Assert.True(await tokens.RedeemAsync(unsubscribe));
+        await using var read = fixture.CreateContext();
+        Assert.False(await read.PageSubscriptions.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+}

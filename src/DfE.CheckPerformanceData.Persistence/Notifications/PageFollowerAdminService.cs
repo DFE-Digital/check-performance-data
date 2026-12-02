@@ -72,18 +72,31 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
             var like = $"%{Escape(term)}%";
             query = query.Where(s =>
                 EF.Functions.ILike(s.Subscriber.EmailNormalised, like, "\\")
-                || (s.Subscriber.DisplayName != null && EF.Functions.ILike(s.Subscriber.DisplayName, like, "\\")));
+                || (s.Subscriber.DisplayName != null && EF.Functions.ILike(s.Subscriber.DisplayName, like, "\\"))
+                || (s.FirstName != null && EF.Functions.ILike(s.FirstName, like, "\\"))
+                || (s.LastName != null && EF.Functions.ILike(s.LastName, like, "\\")));
         }
 
         var total = await query.CountAsync(cancellationToken);
         var rows = await query
             .OrderBy(s => s.Subscriber.EmailNormalised).ThenBy(s => s.SubscriberId)
             .Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(s => new PageFollowerRow(
-                s.SubscriberId, s.Subscriber.EmailNormalised, s.Subscriber.DisplayName, s.CreatedAtUtc))
+            .Select(s => new
+            {
+                s.SubscriberId, s.Subscriber.EmailNormalised, s.Subscriber.DisplayName, s.CreatedAtUtc,
+                SignedIn = s.Subscriber.UserSub != null, s.FirstName, s.LastName
+            })
             .ToListAsync(cancellationToken);
 
-        return new AdminPagedResult<PageFollowerRow>(rows, total);
+        // A follower who is not signed in has no DfE Sign-in name. The name they gave on the follow
+        // form, if the widget asked for one, takes its place.
+        return new AdminPagedResult<PageFollowerRow>(
+            rows.Select(r => new PageFollowerRow(
+                    r.SubscriberId, r.EmailNormalised,
+                    r.DisplayName ?? NameOrNull(r.FirstName, r.LastName),
+                    r.CreatedAtUtc, r.SignedIn))
+                .ToList(),
+            total);
     }
 
     public async Task<int> UnsubscribeAsync(
@@ -219,4 +232,10 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
 
     private static string Escape(string term) =>
         term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
+    private static string? NameOrNull(string? first, string? last)
+    {
+        var name = $"{first} {last}".Trim();
+        return name.Length == 0 ? null : name;
+    }
 }

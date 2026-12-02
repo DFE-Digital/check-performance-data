@@ -22,7 +22,7 @@ public static class WidgetRegistry
         // control, its GOV.UK chrome and its subscribed/not-subscribed handling are identical and
         // only the target differs. Deliberately not a prop on "button" — a button is a stateless
         // link that caches, whereas this renders differently for every visitor.
-        new("subscribe", "Email sign-up",     ContributesToNav: false, """{"mode":"page","listKey":"","text":"","textSubscribed":"","icon":"bell","requireSignIn":"true"}"""),
+        new("subscribe", "Email sign-up",     ContributesToNav: false, """{"mode":"page","listKey":"","text":"","textSubscribed":"","icon":"bell","requireSignIn":"true","askName":"false"}"""),
         // Image: a media library image by id. The version shown is chosen when the page renders.
         new("image",     "Image",             ContributesToNav: false, """{"mediaId":"","alt":"","decorative":"false","caption":"","credit":"","width":"full","align":"","href":"","crop":"","aspect":"","focal":""}""")
     ];

@@ -168,6 +168,7 @@ public static class EmailLogDisplay
             var byReference = clientReference switch
             {
                 "list-signup-confirmation" => "Mailing list confirmation",
+                "page-follow-confirmation" => "Page follow confirmation",
                 "admin-test-email" => "Test email",
                 "template-test-send" => "Template test",
                 "page-change-preview" => "Preview",
@@ -180,6 +181,7 @@ public static class EmailLogDisplay
         {
             "Generic" => "Email template",
             "ListSignupConfirmation" => "Mailing list confirmation",
+            "PageFollowConfirmation" => "Page follow confirmation",
             "DlqThreshold" => "Dead letter queue alert",
             _ => SplitWords(templateKey)
         };

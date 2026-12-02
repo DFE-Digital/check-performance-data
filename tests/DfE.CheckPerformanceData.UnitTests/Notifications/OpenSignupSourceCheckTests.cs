@@ -159,6 +159,83 @@ public sealed class OpenSignupSourceCheckTests
 
         Assert.False(await Sut().AllowsOpenListSignupAsync(PageId, "ks4"));
     }
+
+    // ── Page mode: following the page without a DfE Sign-in account ─────────
+
+    private static string PageWidget(string? requireSignIn, string? askName = null)
+    {
+        var props = new JsonObject { ["mode"] = "page" };
+        if (requireSignIn is not null) props["requireSignIn"] = requireSignIn;
+        if (askName is not null) props["askName"] = askName;
+        return new JsonObject { ["kind"] = "widget", ["type"] = "subscribe", ["props"] = props }.ToJsonString();
+    }
+
+    [Fact]
+    public async Task AnUntickedPageModeWidget_OnThePublishedPage_OpensTheFollowForm()
+    {
+        LivePage($"[{PageWidget("false")}]");
+
+        var source = await Sut().GetOpenPageFollowAsync(PageId);
+
+        Assert.NotNull(source);
+        Assert.Equal(PageId, source.PageId);
+        Assert.Equal("P", source.Title);
+        Assert.False(source.AskName);
+    }
+
+    [Fact]
+    public async Task AnUntickedPageModeWidget_ThatAsksForAName_SaysSo()
+    {
+        LivePage($"[{PageWidget("true")},{PageWidget("false", askName: "true")}]");
+
+        var source = await Sut().GetOpenPageFollowAsync(PageId);
+
+        Assert.True(source!.AskName);
+    }
+
+    // "Ask for a name" on a ticked widget does not count: that widget never shows the form.
+    [Fact]
+    public async Task AskName_OnATickedWidget_IsIgnored()
+    {
+        LivePage($"[{PageWidget("true", askName: "true")},{PageWidget("false")}]");
+
+        Assert.False((await Sut().GetOpenPageFollowAsync(PageId))!.AskName);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("true")]
+    public async Task ATickedOrUnclearPageModeWidget_KeepsTheSignInRoute(string? requireSignIn)
+    {
+        LivePage($"[{PageWidget(requireSignIn)}]");
+
+        Assert.Null(await Sut().GetOpenPageFollowAsync(PageId));
+    }
+
+    [Fact]
+    public async Task AnUntickedListModeWidget_DoesNotOpenThePageFollowForm()
+    {
+        LivePage($"[{Widget("list", "ks4", "false")}]");
+
+        Assert.Null(await Sut().GetOpenPageFollowAsync(PageId));
+    }
+
+    [Fact]
+    public async Task ThePageFollowForm_NeedsAPublishedContentPage()
+    {
+        Assert.Null(await Sut().GetOpenPageFollowAsync(null));
+        Assert.Null(await Sut().GetOpenPageFollowAsync(Guid.Empty));
+        Assert.Null(await Sut().GetOpenPageFollowAsync(PageId));
+
+        LivePage($"[{PageWidget("false")}]", deleted: DateTime.UtcNow);
+        Assert.Null(await Sut().GetOpenPageFollowAsync(PageId));
+
+        LivePage($"[{PageWidget("false")}]", pageType: "folder");
+        Assert.Null(await Sut().GetOpenPageFollowAsync(PageId));
+
+        LivePage("not json");
+        Assert.Null(await Sut().GetOpenPageFollowAsync(PageId));
+    }
 }
 
 public sealed class SubscribeWidgetSettingsTests
@@ -212,5 +289,37 @@ public sealed class SubscribeWidgetSettingsTests
 
         Assert.True(props.ContainsKey(SubscribeWidgetSettings.RequireSignInProp));
         Assert.True(SubscribeWidgetSettings.RequiresSignIn(new WidgetNode { Type = "subscribe", Props = props }));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("false", false)]
+    [InlineData("", false)]
+    [InlineData("yes", false)]
+    [InlineData("true", true)]
+    [InlineData(" TRUE ", true)]
+    public void AsksName_IsOnlyTrueWhenTheWidgetSaysTrue(string? value, bool expected)
+    {
+        var props = new JsonObject { ["mode"] = "page" };
+        if (value is not null) props[SubscribeWidgetSettings.AskNameProp] = value;
+
+        Assert.Equal(expected, SubscribeWidgetSettings.AsksName(new WidgetNode { Type = "subscribe", Props = props }));
+    }
+
+    [Fact]
+    public void AsksName_AcceptsABooleanTrue() =>
+        Assert.True(SubscribeWidgetSettings.AsksName(new WidgetNode
+        {
+            Type = "subscribe", Props = new JsonObject { [SubscribeWidgetSettings.AskNameProp] = true }
+        }));
+
+    // A new widget does not ask for a name: the editor has to choose to collect one.
+    [Fact]
+    public void ANewWidget_DoesNotAskForAName()
+    {
+        var props = WidgetRegistry.CreateDefaultProps("subscribe");
+
+        Assert.True(props.ContainsKey(SubscribeWidgetSettings.AskNameProp));
+        Assert.False(SubscribeWidgetSettings.AsksName(new WidgetNode { Type = "subscribe", Props = props }));
     }
 }

@@ -370,7 +370,10 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         await using var ctx = fixture.CreateContext();
         var settings = Options.Create(new DfE.CheckPerformanceData.Application.Notify.NotifySettings { LinkBaseUrl = "https://cpd.example" });
         var templates = new EmailTemplateService(ctx, settings);
-        await templates.EnsureSystemTemplatesAsync();
+        // Only this template: other classes in the shared database create the page-changed one
+        // themselves, and a seeded copy would collide with theirs.
+        await templates.EnsureSystemTemplatesAsync(EmailTemplateCatalogue.SystemTemplates
+            .Where(t => t.Key == EmailTemplateCatalogue.PageFollowConfirmationKey).ToList());
 
         var client = Substitute.For<DfE.CheckPerformanceData.Application.Notify.INotifyEmailClient>();
         client.SendEmailAsync(

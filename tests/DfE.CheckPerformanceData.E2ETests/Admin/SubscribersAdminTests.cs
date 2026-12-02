@@ -34,7 +34,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
     private async Task SearchAsync(string term)
     {
         await Page.GotoAsync($"{_fixture.BaseUrl}{IndexPath}");
-        await Page.GetByLabel("Filter by email address or name").FillAsync(term);
+        await Page.GetByLabel("Filter by email address, name or organisation").FillAsync(term);
         await Page.GetByRole(AriaRole.Button, new() { Name = "Search" }).ClickAsync();
     }
 
@@ -42,7 +42,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
 
     // Checklist step 64.
     [Fact]
-    public async Task SearchingFindsAPersonByAddressOrName_AndTheirPageShowsEverythingAboutThem()
+    public async Task SearchingFindsAPersonByAddressNameOrOrganisation_AndTheirPageShowsEverythingAboutThem()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
         var person = await SubscriberAdminSeedHelper.SeedPersonAsync(conn, NewToken());
@@ -50,14 +50,16 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
         {
             await SignInAsAdminAsync();
 
-            // Part of the address, the name on the account and the name given on a list all find them.
-            foreach (var term in new[] { person.Email[..person.Email.IndexOf('@')].ToUpperInvariant(), person.DisplayName, person.LastName })
+            // Part of the address, the name on the account, the name given on a list and the
+            // organisation all find them, and the row shows the organisation.
+            foreach (var term in new[] { person.Email[..person.Email.IndexOf('@')].ToUpperInvariant(), person.DisplayName, person.LastName, person.Organisation })
             {
                 await SearchAsync(term);
                 await Expect(Page.Locator("main h2.govuk-heading-m").First).ToHaveTextAsync("1 person found");
                 await Expect(ResultRows).ToHaveCountAsync(1);
                 await Expect(ResultRows.First).ToContainTextAsync(person.Email);
                 await Expect(ResultRows.First).ToContainTextAsync("Can be emailed");
+                await Expect(ResultRows.First).ToContainTextAsync(person.Organisation);
             }
 
             await Expect(ResultRows.First).ToContainTextAsync($"{person.FirstName} {person.LastName}");
@@ -216,7 +218,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
             await Expect(Page.Locator(".govuk-notification-banner--success")).ToContainTextAsync("Data for that person has been erased");
             Assert.False(await SubscriberAdminSeedHelper.ExistsAsync(conn, person.Email));
 
-            foreach (var term in new[] { person.Email, person.DisplayName, person.LastName })
+            foreach (var term in new[] { person.Email, person.DisplayName, person.LastName, person.Organisation })
             {
                 await SearchAsync(term);
                 await Expect(Page.Locator("main.admin-main")).ToContainTextAsync("No one matches your search.");
@@ -269,7 +271,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
             await Expect(ResultRows).ToHaveCountAsync(pageLength);
             await Page.Locator(".govuk-pagination a[href*='page=2']").First.ClickAsync();
             await Expect(ResultRows).ToHaveCountAsync(1);
-            await Expect(Page.GetByLabel("Filter by email address or name")).ToHaveValueAsync($"pg-{token}");
+            await Expect(Page.GetByLabel("Filter by email address, name or organisation")).ToHaveValueAsync($"pg-{token}");
         }
         finally
         {

@@ -9,7 +9,7 @@ public sealed record SubscribersNavEntry : IAdminNavEntry
     public string? ParentKey => AdminNavKeys.NotificationsGroup;
     public string Title => "Subscribers";
     public string Description =>
-        "Find a person by email address or name, see what we hold about them, stop emails or erase their data.";
+        "Find a person by email address, name or organisation, see what we hold about them, stop emails or erase their data.";
     public string Url => "/admin/notifications/subscribers";
     public bool Enabled => true;
     public int Order => 35;

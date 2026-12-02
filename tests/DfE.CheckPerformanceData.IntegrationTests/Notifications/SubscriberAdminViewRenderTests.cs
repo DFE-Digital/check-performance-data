@@ -116,7 +116,7 @@ public sealed class SubscriberAdminViewRenderTests
             {
                 Query = SubscriberSearchQuery.Parse("zebedee", null),
                 Rows = [new SubscriberSearchRow(firstId, Email, ["Zebedee Quennell"], 1, 2,
-                    SubscriberStatus.CanBeEmailed, null)],
+                    SubscriberStatus.CanBeEmailed, null, [])],
                 Total = 1
             });
 
@@ -129,13 +129,37 @@ public sealed class SubscriberAdminViewRenderTests
     }
 
     [Fact]
+    public async Task Index_ShowsEachPersonsOrganisation_AndSaysAnOrganisationCanBeSearched()
+    {
+        var html = await RazorPartialRenderer.RenderAsync("/Views/SubscriberAdmin/Index.cshtml",
+            new SubscriberSearchViewModel
+            {
+                Query = SubscriberSearchQuery.Parse("oakfield", null),
+                Rows =
+                [
+                    new SubscriberSearchRow(Guid.NewGuid(), Email, [], 0, 1, SubscriberStatus.CanBeEmailed, null,
+                        ["Oakfield Academy"]),
+                    new SubscriberSearchRow(Guid.NewGuid(), "other@example.test", [], 0, 1,
+                        SubscriberStatus.CanBeEmailed, null, [])
+                ],
+                Total = 2
+            });
+
+        var text = VisibleText(html);
+        Assert.Contains(">Organisation</th>", html);
+        Assert.Contains("Oakfield Academy", text);
+        Assert.Contains("Filter by email address, name or organisation", text);
+        Assert.Contains("an organisation name, URN, UKPRN or LAESTAB", text);
+    }
+
+    [Fact]
     public async Task Index_NoTerm_ListsEveryoneInATable_WithoutSearchWording()
     {
         var html = await RazorPartialRenderer.RenderAsync("/Views/SubscriberAdmin/Index.cshtml",
             new SubscriberSearchViewModel
             {
                 Query = SubscriberSearchQuery.Parse(null, null),
-                Rows = [new SubscriberSearchRow(Guid.NewGuid(), Email, [], 0, 0, SubscriberStatus.CanBeEmailed, null)],
+                Rows = [new SubscriberSearchRow(Guid.NewGuid(), Email, [], 0, 0, SubscriberStatus.CanBeEmailed, null, [])],
                 Total = 1
             });
 
@@ -153,7 +177,7 @@ public sealed class SubscriberAdminViewRenderTests
             new SubscriberSearchViewModel
             {
                 Query = SubscriberSearchQuery.Parse("smith", "10"),
-                Rows = [new SubscriberSearchRow(Guid.NewGuid(), Email, [], 0, 0, SubscriberStatus.CanBeEmailed, null)],
+                Rows = [new SubscriberSearchRow(Guid.NewGuid(), Email, [], 0, 0, SubscriberStatus.CanBeEmailed, null, [])],
                 Total = 400, Page = 10, PageSize = 20
             });
 

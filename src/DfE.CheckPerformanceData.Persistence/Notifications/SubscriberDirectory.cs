@@ -9,7 +9,8 @@ using NpgsqlTypes;
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
 /// <summary>
-/// Finds a subscriber by address or name, and reads everything held about one. A contains search
+/// Finds a subscriber by address, name or organisation (its name, URN, UKPRN or LAESTAB from DfE
+/// Sign-in), and reads everything held about one. A contains search
 /// over lower-cased, escaped patterns (see <see cref="EscapeLike"/>) — no trigram extension, which
 /// the client's managed Postgres would need allow-listing to install. The corpus this scans is
 /// people who subscribed, and a sequential scan over that is milliseconds; <c>SubscriberSearchLatencyTests</c>
@@ -75,7 +76,8 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             .Where(s => pagedEmails.Contains(s.EmailNormalised))
             .Select(s => new
             {
-                s.Id, s.EmailNormalised, s.SuppressedAtUtc, s.SuppressionReason, s.ConfirmedAtUtc
+                s.Id, s.EmailNormalised, s.SuppressedAtUtc, s.SuppressionReason, s.ConfirmedAtUtc,
+                s.OrganisationName
             })
             .ToListAsync(cancellationToken);
 
@@ -114,6 +116,13 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             var names = ids.SelectMany(id => namesLookup[id]).Distinct(StringComparer.Ordinal).Take(3).ToList();
 
             var rowsForAddress = subscribersForPage.Where(s => s.EmailNormalised == email).ToList();
+            var organisations = rowsForAddress
+                .Select(s => s.OrganisationName)
+                .OfType<string>()
+                .Where(o => o.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToList();
             var suppressed = rowsForAddress
                 .Where(s => s.SuppressedAtUtc != null)
                 .OrderByDescending(s => s.SuppressedAtUtc)
@@ -133,7 +142,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
                     : SubscriberStatus.Unconfirmed;
             }
 
-            rows.Add(new SubscriberSearchRow(firstId, email, names, listCount, pageCount, status, reason));
+            rows.Add(new SubscriberSearchRow(firstId, email, names, listCount, pageCount, status, reason, organisations));
         }
 
         return new SubscriberSearchPage(rows, total);
@@ -252,6 +261,10 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             FROM subscribers
             WHERE email_normalised ILIKE @term ESCAPE '\'
                OR (display_name IS NOT NULL AND display_name ILIKE @term ESCAPE '\')
+               OR (organisation_name IS NOT NULL AND organisation_name ILIKE @term ESCAPE '\')
+               OR (organisation_urn IS NOT NULL AND organisation_urn ILIKE @term ESCAPE '\')
+               OR (ukprn IS NOT NULL AND ukprn ILIKE @term ESCAPE '\')
+               OR (organisation_laestab IS NOT NULL AND organisation_laestab ILIKE @term ESCAPE '\')
             UNION
             SELECT s.email_normalised
             FROM list_subscriptions m

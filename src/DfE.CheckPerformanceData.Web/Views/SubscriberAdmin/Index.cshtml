@@ -50,9 +50,9 @@
 
 <form method="get" action="/admin/notifications/subscribers">
     <div class="govuk-form-group @(hasError ? "govuk-form-group--error" : "")">
-        <label class="govuk-label" for="q">Filter by email address or name</label>
+        <label class="govuk-label" for="q">Filter by email address, name or organisation</label>
         <div id="q-hint" class="govuk-hint">
-            Leave this blank to list everyone. To narrow the list, enter at least 2 characters. You can search for part of an address or a name.
+            Leave this blank to list everyone. To narrow the list, enter at least 2 characters. You can search for part of an address or a name, or for an organisation name, URN, UKPRN or LAESTAB.
         </div>
         @if (hasError)
         {
@@ -89,6 +89,7 @@
                 <tr class="govuk-table__row">
                     <th scope="col" class="govuk-table__header">Email address</th>
                     <th scope="col" class="govuk-table__header">Name</th>
+                    <th scope="col" class="govuk-table__header">Organisation</th>
                     <th scope="col" class="govuk-table__header govuk-table__header--numeric">Mailing lists</th>
                     <th scope="col" class="govuk-table__header govuk-table__header--numeric">Pages followed</th>
                     <th scope="col" class="govuk-table__header">Status</th>
@@ -109,6 +110,16 @@
                             else
                             {
                                 <span class="govuk-hint">Not given</span>
+                            }
+                        </td>
+                        <td class="govuk-table__cell">
+                            @if (row.Organisations.Count > 0)
+                            {
+                                @string.Join(", ", row.Organisations)
+                            }
+                            else
+                            {
+                                <span class="govuk-hint">None</span>
                             }
                         </td>
                         <td class="govuk-table__cell govuk-table__cell--numeric">@row.ListCount</td>

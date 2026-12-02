@@ -45,7 +45,8 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
 
     private async Task<Guid> SeedSubscriberAsync(
         string email, string? displayName = null, bool signedIn = false, bool confirmed = true,
-        bool suppressed = false, string? suppressionReason = "permanent-failure")
+        bool suppressed = false, string? suppressionReason = "permanent-failure",
+        string? organisationName = null, string? urn = null, string? ukprn = null, string? laestab = null)
     {
         var id = Guid.NewGuid();
         _subscriberIds.Add(id);
@@ -57,6 +58,8 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
             ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
             SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
             SuppressionReason = suppressed ? suppressionReason : null,
+            OrganisationName = organisationName, OrganisationUrn = urn, Ukprn = ukprn,
+            OrganisationLaestab = laestab,
             CreatedAtUtc = DateTime.UtcNow
         });
         await ctx.SaveChangesAsync();
@@ -113,6 +116,57 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
         Assert.Single((await Sut(ctx).SearchAsync("Zebedee", 1, 20)).Rows);
         Assert.Single((await Sut(ctx).SearchAsync("Quennell", 1, 20)).Rows);
         Assert.Single((await Sut(ctx).SearchAsync("Zebedee Quennell", 1, 20)).Rows);
+    }
+
+    [Fact]
+    public async Task PartOfAnOrganisationName_FindsEveryoneFromThatOrganisation_AndShowsTheOrganisation()
+    {
+        var marker = Guid.NewGuid().ToString("N")[..12];
+        var organisation = $"Oakfield {marker} Academy";
+        var first = $"org-a-{Guid.NewGuid():N}@example.test";
+        var second = $"org-b-{Guid.NewGuid():N}@example.test";
+        await SeedSubscriberAsync(first, signedIn: true, organisationName: organisation);
+        await SeedSubscriberAsync(second, signedIn: true, organisationName: organisation);
+        await SeedSubscriberAsync($"org-c-{Guid.NewGuid():N}@example.test", signedIn: true,
+            organisationName: $"Elsewhere {Guid.NewGuid():N} School");
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync($"oakfield {marker.ToUpperInvariant()}", 1, 20);
+
+        Assert.Equal(2, page.Total);
+        Assert.Equal(new[] { first, second }.Order(StringComparer.Ordinal), page.Rows.Select(r => r.Email));
+        Assert.All(page.Rows, r => Assert.Equal([organisation], r.Organisations));
+    }
+
+    [Theory]
+    [InlineData("urn")]
+    [InlineData("ukprn")]
+    [InlineData("laestab")]
+    public async Task AnOrganisationNumber_FindsThePerson(string which)
+    {
+        var number = Random.Shared.NextInt64(1_000_000_000, 9_999_999_999).ToString();
+        var email = $"orgnum-{Guid.NewGuid():N}@example.test";
+        await SeedSubscriberAsync(email, signedIn: true, organisationName: "Numbered School",
+            urn: which == "urn" ? number : null,
+            ukprn: which == "ukprn" ? number : null,
+            laestab: which == "laestab" ? number : null);
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync(number, 1, 20);
+
+        var row = Assert.Single(page.Rows);
+        Assert.Equal(email, row.Email);
+    }
+
+    [Fact]
+    public async Task APersonWithNoOrganisation_HasNoOrganisationsOnTheirRow()
+    {
+        var email = $"noorg-{Guid.NewGuid():N}@example.test";
+        await SeedSubscriberAsync(email);
+        await using var ctx = fixture.CreateContext();
+
+        var row = Assert.Single((await Sut(ctx).SearchAsync(email, 1, 20)).Rows);
+        Assert.Empty(row.Organisations);
     }
 
     [Fact]

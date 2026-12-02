@@ -45,6 +45,8 @@ public sealed class QueryRedactionTests
     [InlineData("/notifications/confirm/abc123", true)]
     [InlineData("/Notifications/Confirm/abc123", true)]
     [InlineData("/notifications/confirm/", true)]
+    [InlineData("/notifications/preferences/abc123", true)]
+    [InlineData("/Notifications/Preferences/abc123", true)]
     [InlineData("/notifications", false)]
     [InlineData("/notifications/unsubscribe/abc123", false)]
     [InlineData("/admin/pages", false)]

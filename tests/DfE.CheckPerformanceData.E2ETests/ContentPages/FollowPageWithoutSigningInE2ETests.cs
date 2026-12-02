@@ -30,6 +30,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
     {
         var address = $"e2e-follow-{Guid.NewGuid():N}@example.test";
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        await ClearRateLimitsAsync(conn);
         try
         {
             await using var anonymous = await Browser.NewContextAsync();
@@ -83,6 +84,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
     {
         var address = $"e2e-follow-{Guid.NewGuid():N}@example.test";
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        await ClearRateLimitsAsync(conn);
         try
         {
             await using var anonymous = await Browser.NewContextAsync();
@@ -133,12 +135,13 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
     }
 
     // The body of the confirmation email holds the link. The email log stores the body for a sent
-    // email and for one that a stack without a GOV.UK Notify key only logs.
+    // email and for one that a stack without a GOV.UK Notify key only logs. When the template could
+    // not be used (for example, no link base is set), the row holds the link as ConfirmUrl instead.
     private static async Task<string> ConfirmPathFromTheEmailLogAsync(NpgsqlConnection conn, string address)
     {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT personalisation ->> 'body' FROM email_log_entries
+            SELECT COALESCE(personalisation ->> 'body', personalisation ->> 'ConfirmUrl') FROM email_log_entries
             WHERE recipient = @address AND client_reference = 'page-follow-confirmation'
             ORDER BY created_at_utc DESC LIMIT 1
             """;
@@ -162,6 +165,17 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
         cmd.Parameters.AddWithValue("address", address);
         cmd.Parameters.AddWithValue("page", Guid.Parse(TestPageId));
         return (long)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    // The sign-up limit is 10 requests for each client in an hour, and every request from the
+    // browser tests comes from one address. The counters are cleared before each test that submits
+    // the form, so running the suite again within the hour does not reach the limit. Only sign-up
+    // and test-send counters live in this table.
+    private static async Task ClearRateLimitsAsync(NpgsqlConnection conn)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM notification_rate_limits";
+        await cmd.ExecuteNonQueryAsync();
     }
 
     private static async Task CleanUpAsync(NpgsqlConnection conn, string address)

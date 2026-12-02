@@ -358,4 +358,48 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         await using var read = fixture.CreateContext();
         Assert.False(await read.PageSubscriptions.AnyAsync(s => s.PageNodeId == _pageId));
     }
+
+    // ── The whole chain to the email log ────────────────────────────────────
+
+    // The browser tests read the confirmation link from the email log. This pins the chain they
+    // rely on: the seeded template, the real mailer, and a body that holds the whole token.
+    [Fact]
+    public async Task TheSeededTemplate_PutsAWorkingConfirmLinkInTheLoggedEmailBody()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var settings = Options.Create(new DfE.CheckPerformanceData.Application.Notify.NotifySettings { LinkBaseUrl = "https://cpd.example" });
+        var templates = new EmailTemplateService(ctx, settings);
+        await templates.EnsureSystemTemplatesAsync();
+
+        var client = Substitute.For<DfE.CheckPerformanceData.Application.Notify.INotifyEmailClient>();
+        client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns(new DfE.CheckPerformanceData.Application.Notify.NotifySendResult { Id = "fake" });
+        var runtime = Substitute.For<DfE.CheckPerformanceData.Application.Notify.INotifyRuntime>();
+        runtime.GetChannelAsync(Arg.Any<DfE.CheckPerformanceData.Application.Notify.NotifyChannelPurpose>(), Arg.Any<CancellationToken>())
+            .Returns(new DfE.CheckPerformanceData.Application.Notify.NotifyChannel(
+                client, null, true, DfE.CheckPerformanceData.Application.Notify.NotifyMockReason.NoKey, "template", null));
+        var log = Substitute.For<IEmailLog>();
+        EmailLogRecord? logged = null;
+        await log.RecordAsync(Arg.Do<EmailLogRecord>(r => logged = r), Arg.Any<CancellationToken>());
+        var mailer = new DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer(
+            runtime, settings, templates, log, NullLogger<DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>.Instance);
+        var sut = new OpenSignupService(
+            ctx, new SubscriberTokenService(ctx), mailer, new PostgresRateLimiter(ctx),
+            Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
+
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+
+        Assert.NotNull(logged);
+        Assert.Null(logged.OutcomeDetail is { } detail && detail.Contains("not allowed") ? detail : null);
+        Assert.Equal("page-follow-confirmation", logged.ClientReference);
+        Assert.Equal("Confirm you want emails about KS4 guidance", logged.Subject);
+        var body = (string)logged.Personalisation["body"]!;
+        Assert.Contains("you can ignore this email", body);
+        var match = System.Text.RegularExpressions.Regex.Match(body, @"https://cpd\.example/notifications/confirm/([A-Za-z0-9_-]+)\)");
+        Assert.True(match.Success, body);
+        Assert.NotNull(await sut.PreviewConfirmAsync(match.Groups[1].Value));
+    }
 }

@@ -43,14 +43,22 @@ public static class QueryRedaction
     // even though it sits outside /admin entirely.
     private const string ConfirmSignupPathPrefix = "/notifications/confirm/";
 
+    // The preferences page of a subscriber with no DfE Sign-in account. Its token does not expire
+    // and can stop every subscription that person has, so it is kept from third parties and from
+    // the next page's referrer in the same way.
+    private const string TokenPreferencesPathPrefix = "/notifications/preferences/";
+
     /// <summary>
     /// Whether third-party analytics (tag manager, session recording) must not run on a request to
     /// <paramref name="path"/>, and the referrer sent when leaving it must be suppressed. True for
-    /// every fully-redacted admin path and the public confirmation-token page.
+    /// every fully-redacted admin path, the public confirmation-token page and the preferences page
+    /// reached by a token.
     /// </summary>
     public static bool SuppressesThirdPartyAnalytics(string? path) =>
         IsFullyRedactedPath(path)
-        || (path is not null && path.StartsWith(ConfirmSignupPathPrefix, StringComparison.OrdinalIgnoreCase));
+        || (path is not null
+            && (path.StartsWith(ConfirmSignupPathPrefix, StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith(TokenPreferencesPathPrefix, StringComparison.OrdinalIgnoreCase)));
 
     public static string? Redact(string? query, bool maskAll = false)
     {

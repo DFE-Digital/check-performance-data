@@ -187,4 +187,19 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
 
         Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == page));
     }
+
+    // Belt and braces over the revoke at sign-in: a link only ever opens a row with no DfE
+    // Sign-in account, whatever happened to the row since the link was made.
+    [Fact]
+    public async Task Get_ForARowThatNowHasADfESignInAccount_IsNull()
+    {
+        await FollowAsync("Page");
+        var token = await ManageTokenAsync();
+        await using var ctx = fixture.CreateContext();
+        await ctx.Subscribers.Where(s => s.Id == _subscriberId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.UserSub, $"dsi-{_subscriberId:N}"));
+
+        Assert.Null(await Sut(ctx).GetAsync(token));
+        Assert.False(await Sut(ctx).StopPageAsync(token, Guid.NewGuid()));
+    }
 }

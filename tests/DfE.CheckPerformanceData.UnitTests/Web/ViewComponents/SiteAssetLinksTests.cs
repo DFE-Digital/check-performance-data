@@ -38,6 +38,7 @@ public sealed class SiteAssetLinksTests
     [InlineData("/admin/notifications/subscribers")]
     [InlineData("/Admin/Notifications/Lists")]
     [InlineData("/notifications/confirm/abc")]
+    [InlineData("/notifications/preferences/abc")]
     public void PersonalDataPages_GetTheCssButNotTheJavaScript(string path)
     {
         var links = SiteAssetLinks.For(Both, new PathString(path), Query());

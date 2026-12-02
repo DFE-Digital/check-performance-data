@@ -54,7 +54,7 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
         return true;
     }
 
-    // Unknown, revoked, expired and other-purpose tokens all give null, so a guess cannot be told
+    // Unknown, revoked, expired, other-purpose and signed-in-row tokens all give null, so a guess cannot be told
     // from a link that stopped working.
     private async Task<Guid?> SubscriberForAsync(string token, CancellationToken cancellationToken)
     {
@@ -63,9 +63,12 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
 
         var scope = SubscriberTokenScope.ManagePreferences.ToString();
         var now = DateTime.UtcNow;
+        // Only a row with no DfE Sign-in account. Sign-in revokes these links when it claims or
+        // merges the row; this check holds even if a row gets an account some other way.
         return await dbContext.SubscriberTokens
             .Where(t => t.TokenHash == hash && t.Scope == scope && t.RevokedAtUtc == null
-                        && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > now))
+                        && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > now)
+                        && t.Subscriber.UserSub == null)
             .Select(t => (Guid?)t.SubscriberId)
             .SingleOrDefaultAsync(cancellationToken);
     }

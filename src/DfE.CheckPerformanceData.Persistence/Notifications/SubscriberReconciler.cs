@@ -116,6 +116,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
                 // so attaching a subject to the row grants no capability that did not already exist.
                 var claimed = byAddress[0];
                 claimed.UserSub = identity.UserSub;
+                await RevokePreferencesLinksAsync(claimed.Id, cancellationToken);
                 Refresh(claimed, identity, email);
                 outcome = ReconcileOutcome.Claimed;
 
@@ -157,6 +158,17 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         }, cancellationToken);
 
         return outcome;
+    }
+
+    // A preferences link opens the page of a subscriber with no DfE Sign-in account. Once the row
+    // belongs to an account, the signed-in settings page replaces it, so the links stop working.
+    private async Task RevokePreferencesLinksAsync(Guid subscriberId, CancellationToken cancellationToken)
+    {
+        var scope = nameof(SubscriberTokenScope.ManagePreferences);
+        var links = await _dbContext.SubscriberTokens
+            .Where(t => t.SubscriberId == subscriberId && t.Scope == scope && t.RevokedAtUtc == null)
+            .ToListAsync(cancellationToken);
+        foreach (var link in links) link.RevokedAtUtc = DateTime.UtcNow;
     }
 
     private void Refresh(Subscriber subscriber, SubscriberIdentity identity, string email)
@@ -274,7 +286,14 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             .ToListAsync(cancellationToken);
 
         foreach (var token in tokens)
+        {
             token.SubscriberId = survivor.Id;
+
+            // A preferences link was for somebody with no account. On the survivor it would show
+            // and change a signed-in account's subscriptions, so it stops working instead.
+            if (token.Scope == nameof(SubscriberTokenScope.ManagePreferences))
+                token.RevokedAtUtc ??= DateTime.UtcNow;
+        }
 
         // Send history is re-pointed too, for the same reason: a recipient row is a real email
         // that genuinely went out (or is still due to), and cascade-deleting one with the row it's

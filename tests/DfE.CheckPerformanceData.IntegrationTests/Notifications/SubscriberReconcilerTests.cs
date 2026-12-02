@@ -363,6 +363,50 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal(mineId, (await verify.PageSubscriptions.SingleAsync(s => s.PageNodeId == both)).SubscriberId);
     }
 
+    // ── Preferences links stop when the row gets a DfE Sign-in account ─────
+
+    private async Task<string> ManageTokenAsync(Guid subscriberId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await new SubscriberTokenService(ctx).MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+    }
+
+    // The preferences link was for somebody with no account. Once the row belongs to an account,
+    // the link would show and change that account's subscriptions, so it stops working.
+    [Fact]
+    public async Task Reconcile_Claim_RevokesThePreferencesLinks()
+    {
+        var anonId = await AnonymousAsync();
+        await FollowPageAsync(anonId);
+        var token = await ManageTokenAsync(anonId);
+
+        await using (var ctx = fixture.CreateContext())
+            await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null(await new TokenPreferencesService(verify).GetAsync(token));
+        Assert.NotNull((await verify.SubscriberTokens.SingleAsync(t => t.Scope == "ManagePreferences" && t.SubscriberId == anonId)).RevokedAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_Merge_RevokesThePreferencesLinks_ButKeepsUnsubscribeLinks()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var pageId = await FollowPageAsync(anonId);
+        var manage = await ManageTokenAsync(anonId);
+        string unsubscribe;
+        await using (var mint = fixture.CreateContext())
+            unsubscribe = await new SubscriberTokenService(mint).MintAsync(anonId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+
+        await using (var ctx = fixture.CreateContext())
+            await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null(await new TokenPreferencesService(verify).GetAsync(manage));
+        Assert.NotNull(await new SubscriberTokenService(verify).DescribeAsync(unsubscribe));
+    }
+
     // ── Case 0 — nothing to do ──────────────────────────────────────────────
 
     [Fact]

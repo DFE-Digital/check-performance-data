@@ -84,6 +84,10 @@ else
                         <div class="govuk-hint govuk-!-font-size-16">
                             @KindLabel(send.Kind)@(send.TemplateName is not null ? $" · {send.TemplateName} version {send.TemplateVersion}" : "")
                         </div>
+                        @if (Model.CanOpenEmailLog)
+                        {
+                            <a class="govuk-link govuk-!-font-size-16" href="/admin/notifications/email-log?q=@send.Id">Email log<span class="govuk-visually-hidden"> for the send "@send.Subject"</span></a>
+                        }
                     </td>
                     <td class="govuk-table__cell">
                         @if (send.PageDeleted)

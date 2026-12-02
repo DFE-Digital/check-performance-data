@@ -131,7 +131,12 @@
     }
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Recipients</dt>
-        <dd class="govuk-summary-list__value">@send.RecipientCount.ToString("N0") when the send was queued</dd>
+        <dd class="govuk-summary-list__value">@send.RecipientCount.ToString("N0") when the send was queued
+            @if (Model.CanOpenEmailLog)
+            {
+                <div><a class="govuk-link" href="/admin/notifications/email-log?q=@send.Id">View these emails in the email log</a></div>
+            }
+        </dd>
     </div>
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Delivery</dt>

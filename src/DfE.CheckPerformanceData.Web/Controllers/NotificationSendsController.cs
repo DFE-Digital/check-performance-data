@@ -43,7 +43,8 @@ public sealed class NotificationSendsController(
             CurrentPage = pageNumber,
             TotalPages = totalPages,
             CanOpenPages = await access.CanAccessAsync(User, AdminNavKeys.ContentPages),
-            CanOpenTemplates = await access.CanAccessAsync(User, AdminNavKeys.NotificationTemplates)
+            CanOpenTemplates = await access.CanAccessAsync(User, AdminNavKeys.NotificationTemplates),
+            CanOpenEmailLog = await access.CanAccessAsync(User, AdminNavKeys.EmailLog)
         };
         ViewData["AdminWide"] = true;
         return View(model);
@@ -80,7 +81,8 @@ public sealed class NotificationSendsController(
             CanOpenPages = await access.CanAccessAsync(User, AdminNavKeys.ContentPages),
             CanOpenTemplates = await access.CanAccessAsync(User, AdminNavKeys.NotificationTemplates),
             CanOpenRules = await access.CanAccessAsync(User, AdminNavKeys.NotificationRules),
-            CanOpenSuppressions = await access.CanAccessAsync(User, AdminNavKeys.MailingLists)
+            CanOpenSuppressions = await access.CanAccessAsync(User, AdminNavKeys.MailingLists),
+            CanOpenEmailLog = await access.CanAccessAsync(User, AdminNavKeys.EmailLog)
         };
         ViewData["AdminWide"] = true;
         return View(model);

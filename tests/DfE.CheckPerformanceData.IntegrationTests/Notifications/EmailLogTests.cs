@@ -129,6 +129,19 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Search_matches_the_client_reference_so_a_send_can_list_its_emails()
+    {
+        var reference = Guid.NewGuid().ToString();
+        await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.Sent, "first") with { ClientReference = reference }, Future.AddMinutes(110));
+        await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.Sent, "second") with { ClientReference = reference }, Future.AddMinutes(111));
+        await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.Sent, "other") with { ClientReference = Guid.NewGuid().ToString() }, Future.AddMinutes(112));
+
+        var found = await Sut().ListAsync(1, 20, null, reference);
+
+        Assert.Equal(["second", "first"], found.Entries.Select(e => e.Subject));
+    }
+
+    [Fact]
     public async Task Search_treats_percent_underscore_and_backslash_literally()
     {
         var token = "zq" + Guid.NewGuid().ToString("N")[..8];

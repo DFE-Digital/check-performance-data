@@ -79,6 +79,7 @@ public sealed class EmailLog : IEmailLog
             query = db.EmailLogEntries.FromSqlInterpolated($@"
                 SELECT * FROM email_log_entries
                 WHERE recipient ILIKE {pattern}
+                   OR client_reference ILIKE {pattern}
                    OR subject ILIKE {pattern}
                    OR CASE WHEN jsonb_typeof(personalisation) = 'object'
                            THEN EXISTS (SELECT 1 FROM jsonb_each_text(personalisation) AS v

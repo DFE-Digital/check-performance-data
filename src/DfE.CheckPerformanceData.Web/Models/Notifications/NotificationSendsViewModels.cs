@@ -9,6 +9,7 @@ public sealed class NotificationSendsIndexViewModel
     public required int TotalPages { get; init; }
     public required bool CanOpenPages { get; init; }
     public required bool CanOpenTemplates { get; init; }
+    public bool CanOpenEmailLog { get; init; }
 }
 
 public sealed class NotificationSendDetailViewModel
@@ -22,6 +23,7 @@ public sealed class NotificationSendDetailViewModel
     public required bool CanStop { get; init; }
     public required bool CanOpenPages { get; init; }
     public required bool CanOpenTemplates { get; init; }
+    public bool CanOpenEmailLog { get; init; }
     public required bool CanOpenRules { get; init; }
     public required bool CanOpenSuppressions { get; init; }
 }

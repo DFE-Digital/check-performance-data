@@ -75,4 +75,44 @@ public sealed class NotificationSendHistoryRenderTests
         var formGroupCount = System.Text.RegularExpressions.Regex.Matches(formBody, "govuk-form-group").Count;
         Assert.Equal(1, formGroupCount);
     }
+
+    [Fact]
+    public async Task Index_LinksEachSendToItsEmailLogEntries_ByTheSendId_WhenAllowed()
+    {
+        var summary = Summary();
+        NotificationSendsIndexViewModel Model(bool allowed) => new()
+        {
+            Page = new NotificationSendPage([summary], 1),
+            CurrentPage = 1, TotalPages = 1, CanOpenPages = false, CanOpenTemplates = false,
+            CanOpenEmailLog = allowed
+        };
+
+        var allowedHtml = await RazorPartialRenderer.RenderAsync(IndexPath, Model(true));
+        var deniedHtml = await RazorPartialRenderer.RenderAsync(IndexPath, Model(false));
+
+        Assert.Contains($"href=\"/admin/notifications/email-log?q={summary.Id}\"", allowedHtml);
+        Assert.Contains("for the send \"Test subject\"</span>", allowedHtml);
+        Assert.DoesNotContain("/admin/notifications/email-log", deniedHtml);
+    }
+
+    [Fact]
+    public async Task Detail_LinksToTheEmailLogEntriesOfTheSend_WhenAllowed()
+    {
+        var send = Summary();
+        NotificationSendDetailViewModel Model(bool allowed) => new()
+        {
+            Send = send,
+            Recipients = new NotificationRecipientPage([], 0),
+            Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 1, PageSize = 50,
+            CanStop = false, CanOpenPages = false, CanOpenTemplates = false,
+            CanOpenRules = false, CanOpenSuppressions = false, CanOpenEmailLog = allowed
+        };
+
+        var allowedHtml = await RazorPartialRenderer.RenderAsync(DetailPath, Model(true));
+        var deniedHtml = await RazorPartialRenderer.RenderAsync(DetailPath, Model(false));
+
+        Assert.Contains($"href=\"/admin/notifications/email-log?q={send.Id}\"", allowedHtml);
+        Assert.DoesNotContain("/admin/notifications/email-log", deniedHtml);
+    }
 }

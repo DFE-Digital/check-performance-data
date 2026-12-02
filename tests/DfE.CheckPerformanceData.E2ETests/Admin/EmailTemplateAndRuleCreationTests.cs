@@ -49,7 +49,7 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
         await Page.Locator("#Body").FillAsync(body);
     }
 
-    private ILocator Banner => Page.Locator(".govuk-notification-banner__heading");
+    private ILocator Banner => Page.Locator(".govuk-notification-banner--success .govuk-notification-banner__heading");
 
     private ILocator RuleRow(string ruleName) =>
         Page.Locator("tr.govuk-table__row", new() { HasText = ruleName });

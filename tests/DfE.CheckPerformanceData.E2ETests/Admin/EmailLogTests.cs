@@ -36,7 +36,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
             // A faked Notify logs the test and reports it in a banner. A real one in trial mode
             // refuses the synthetic address, which the page reports as an error. Either way the
             // email did not go, which is all this test needs.
-            await Expect(Page.Locator(".govuk-notification-banner, .govuk-error-summary").First).ToBeVisibleAsync();
+            await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='test-send-banner-title'], .govuk-error-summary").First).ToBeVisibleAsync();
 
             // The newest row is the test that was just sent.
             await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
@@ -56,7 +56,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
             // synthetic address, and the banner says why.
             await Page.GetByRole(AriaRole.Button, new() { Name = "Resend this email" }).ClickAsync();
             await Page.WaitForURLAsync(new Regex($"{Regex.Escape(LogPath)}$"));
-            await Expect(Page.Locator(".govuk-notification-banner"))
+            await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='email-log-flash-title']"))
                 .ToContainTextAsync(new Regex(@"The email (was not sent|could not be sent)\."));
 
             // The new attempt is a row of its own, newest first; the original no longer offers a
@@ -108,12 +108,12 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
             var templateId = await FindMailingListConfirmationTemplateIdAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
             await Page.Locator("#send-to-me").ClickAsync();
-            await Expect(Page.Locator(".govuk-notification-banner, .govuk-error-summary").First).ToBeVisibleAsync();
+            await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='test-send-banner-title'], .govuk-error-summary").First).ToBeVisibleAsync();
 
             await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
             var newest = Page.Locator("table.govuk-table tbody tr").First;
             id = await RowIdAsync(newest);
-            var recipient = (await newest.Locator("td").Nth(1).InnerTextAsync()).Trim();
+            var recipient = await RecipientAsync(newest);
 
             // Searching by the address keeps the row, and only rows for that address.
             await Page.GetByLabel("Search by email address, subject or content").FillAsync(recipient.ToUpperInvariant());
@@ -123,7 +123,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
             var count = await rows.CountAsync();
             for (var i = 0; i < count; i++)
             {
-                Assert.Equal(recipient, (await rows.Nth(i).Locator("td").Nth(1).InnerTextAsync()).Trim());
+                Assert.Equal(recipient, await RecipientAsync(rows.Nth(i)));
             }
 
             // Something that is nowhere in the log finds nothing.
@@ -257,6 +257,13 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
             await Expect(rows.Filter(new() { HasText = recipient })).ToHaveCountAsync(1);
         }
     }
+
+    // The "To" cell can link the address to the subscriber page, with a visually hidden suffix
+    // for screen readers. Only the address itself is wanted here.
+    private static async Task<string> RecipientAsync(ILocator row) =>
+        (await row.Locator("td").Nth(1).EvaluateAsync<string>(
+            "cell => { const copy = cell.cloneNode(true); copy.querySelectorAll('.govuk-visually-hidden').forEach(e => e.remove()); return copy.textContent; }"))
+        .Trim();
 
     private static async Task<Guid> RowIdAsync(ILocator row)
     {

@@ -314,7 +314,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
 
             await Page.Locator($"form[action$='/{key}/delete'] button[type=submit]").ClickAsync();
             await Page.WaitForURLAsync("**/admin/notifications/lists");
-            await Expect(Page.Locator(".govuk-notification-banner")).ToContainTextAsync("has been deleted");
+            await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='mailing-lists-flash-title']")).ToContainTextAsync("has been deleted");
             await Expect(Page.Locator($"a[href$='/lists/{key}']")).ToHaveCountAsync(0);
 
             var response = await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists/{key}");

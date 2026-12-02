@@ -139,13 +139,15 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
             // The email log row for this person links to their page, by id.
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/email-log?q={Uri.EscapeDataString(person.Email)}");
             var row = Page.Locator("table.govuk-table tbody tr", new() { HasText = person.EmailSubject });
-            await row.GetByRole(AriaRole.Link, new() { Name = person.Email }).ClickAsync();
+            // The row's View and Delete links name the address in their hidden suffix, so find the
+            // subscriber link by where it goes.
+            await row.Locator($"a[href='{IndexPath}/{person.Id}']").ClickAsync();
             await Page.WaitForURLAsync(new Regex($"{IndexPath}/{person.Id}$"));
             await Expect(Page.Locator("h1")).ToHaveTextAsync(person.Email);
 
             // The mailing list page links each member to their page.
             await Page.GetByRole(AriaRole.Link, new() { Name = person.ListName }).ClickAsync();
-            await Page.GetByRole(AriaRole.Link, new() { Name = person.Email }).ClickAsync();
+            await Page.Locator($"main a[href='{IndexPath}/{person.Id}']").ClickAsync();
             await Page.WaitForURLAsync(new Regex($"{IndexPath}/{person.Id}$"));
         }
         finally

@@ -77,6 +77,21 @@ public sealed class SubscriberAdminViewRenderTests
         Assert.Matches(@"Remove from list\s*<span class=""govuk-visually-hidden"">\s*KS4 updates</span>", html);
     }
 
+    // A form with its own action attribute gets no antiforgery token from the form tag helper.
+    // Without one the POST fails validation, so each form must add the token itself.
+    [Fact]
+    public async Task Person_EveryPostForm_CarriesAnAntiforgeryToken()
+    {
+        var html = await RenderPersonAsync(PersonWith(), canSeeLists: true, canManageFollows: true);
+
+        var forms = Regex.Matches(html, @"<form[^>]*method=""post""[^>]*>.*?</form>", RegexOptions.Singleline);
+        Assert.True(forms.Count >= 3, $"Expected the remove and stop-following forms, found {forms.Count}.");
+        foreach (Match form in forms)
+        {
+            Assert.Contains("name=\"__RequestVerificationToken\"", form.Value);
+        }
+    }
+
     [Fact]
     public async Task Person_RemoveFromListButton_ShowsOnlyWithTheMailingListsGrant()
     {

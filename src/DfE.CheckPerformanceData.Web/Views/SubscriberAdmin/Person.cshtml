@@ -178,6 +178,7 @@ else
                     {
                         <td class="govuk-table__cell">
                             <form method="post" action="@baseUrl/lists/@list.MailingListId/remove">
+                                @Html.AntiForgeryToken()
                                 <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0"
                                         data-module="govuk-button">Remove from list<span class="govuk-visually-hidden"> @list.ListName</span></button>
                             </form>
@@ -231,6 +232,7 @@ else
                     {
                         <td class="govuk-table__cell">
                             <form method="post" action="@baseUrl/pages/@followedPage.PageId/stop-following">
+                                @Html.AntiForgeryToken()
                                 <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0"
                                         data-module="govuk-button">Stop following<span class="govuk-visually-hidden"> @followedPage.PageTitle</span></button>
                             </form>

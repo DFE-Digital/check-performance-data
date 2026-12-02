@@ -1,7 +1,10 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.JoinListViewModel
 @using DfE.CheckPerformanceData.Application.Notifications
 @{
-    ViewData["Title"] = Model.ListName is null ? "Mailing list" : $"Join {Model.ListName}";
+    // The same words as the page's one h1.
+    ViewData["Title"] = Model.ListName is not null ? $"Get emails about {Model.ListName}"
+        : Model.IsClosed ? "This mailing list is closed"
+        : "This mailing list is not available";
     var invalid = Model.Outcome == OpenSignupOutcome.InvalidAddress;
     var limited = Model.Outcome == OpenSignupOutcome.RateLimited;
     var invalidName = Model.Outcome == OpenSignupOutcome.InvalidName;

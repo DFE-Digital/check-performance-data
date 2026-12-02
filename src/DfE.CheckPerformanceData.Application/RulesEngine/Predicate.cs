@@ -38,7 +38,8 @@ public abstract record Predicate
     /// <summary>
     /// True iff the looked-up country (via <paramref name="CountryField"/>) has
     /// the named language as one of its official languages, per the
-    /// country-languages lookup blob.
+    /// country-languages lookup blob. A country code that is not in the lookup is
+    /// Unknown, not false (#994).
     /// </summary>
     public sealed record OfficialLanguageIs(string CountryField, string Language) : Predicate;
 

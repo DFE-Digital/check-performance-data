@@ -118,6 +118,7 @@ public static class WorkerServiceExtensions
         services.AddSingleton<IRulesEngine, RulesEngine>();
         services.AddSingleton<IRuleContextMapper, RuleContextMapper>();
         services.AddSingleton<RuleSetValidator>();
+        services.AddSingleton<DfE.CheckPerformanceData.Application.RulesConfig.LookupsValidator>();
 
         services.AddRulesProvider(configuration);
 

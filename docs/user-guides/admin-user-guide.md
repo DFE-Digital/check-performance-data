@@ -541,6 +541,8 @@ To change a branch, select its edit icon. To reorder branches, use the up and do
 
 > **Warning** The remove icon removes the country straight away. The service does not ask you to confirm. To bring it back, roll back to an earlier version.
 
+A new release of the service can bring a newer country list. That list replaces the current one, and your earlier changes are lost. Your changes stay until a release brings a newer list.
+
 #### Version history and rollback
 
 Every change to the decision rules is saved as a new version. Select **Version history** on the *Rules Engine configuration* screen to see them.

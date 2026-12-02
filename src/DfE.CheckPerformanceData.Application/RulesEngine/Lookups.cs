@@ -9,9 +9,16 @@ namespace DfE.CheckPerformanceData.Application.RulesEngine;
 /// Country code (ISO 3166-1 alpha-2 or alpha-3) → list of official language names.
 /// Lookup is case-insensitive on the language but exact on the country code.
 /// </param>
-public sealed record Lookups(IReadOnlyDictionary<string, IReadOnlyList<string>> CountryLanguages)
+/// <param name="Version">
+/// The document version (<c>yyyy.MM.dd-NN</c> for the seed, <c>yyyy.MM.dd-HHmmss</c> for an admin
+/// save). The seeder compares it to decide if the bundled seed replaces the stored map.
+/// </param>
+public sealed record Lookups(IReadOnlyDictionary<string, IReadOnlyList<string>> CountryLanguages, string? Version = null)
 {
     public static readonly Lookups Empty = new(new Dictionary<string, IReadOnlyList<string>>());
+
+    /// <summary>True when the country code is in the map, so the map can say which languages are official there.</summary>
+    public bool IsKnownCountry(string countryCode) => CountryLanguages.ContainsKey(countryCode);
 
     /// <summary>Returns true iff the country is known and has the language as an official language.</summary>
     public bool CountryHasOfficialLanguage(string countryCode, string language)

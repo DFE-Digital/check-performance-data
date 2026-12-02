@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using DfE.CheckPerformanceData.Application.RulesConfig;
 using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -164,6 +165,20 @@ public sealed class AdminRulesControllerTests
         var svc = Substitute.For<IRulesConfigService>();
         svc.GetLookupsAsync(Arg.Any<CancellationToken>())
             .Returns<(Lookups, string?)>(_ => throw new RulesConfigNotFoundException("country-languages.json not found"));
+
+        var result = await NewController(svc).Lookups(default);
+
+        var model = Assert.IsType<LookupsViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Lookups_Empty_When_TheStoredBlobCannotBeRead()
+    {
+        // For example the flat format, before the worker seeder replaces it.
+        var svc = Substitute.For<IRulesConfigService>();
+        svc.GetLookupsAsync(Arg.Any<CancellationToken>())
+            .Returns<(Lookups, string?)>(_ => throw new JsonException("The country-languages JSON has no \"countries\" object."));
 
         var result = await NewController(svc).Lookups(default);
 

@@ -110,28 +110,51 @@ public sealed class SeedRulesValidationTests
     }
 
     [Fact]
-    public void SeedCountryLanguagesJson_Parses()
+    public void SeedCountryLanguagesJson_ParsesAndPassesValidation()
     {
         var json = File.ReadAllText(Path.Combine(SeedDir, "country-languages.json"));
 
-        var parsed = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json, RulesJson.Options);
-        Assert.NotNull(parsed);
+        var lookups = LookupsJson.Parse(json);
 
-        // Strip the comment key and assert there's at least one real entry.
-        var realEntries = parsed.Where(kvp => !kvp.Key.StartsWith('_')).ToList();
-        Assert.NotEmpty(realEntries);
+        Assert.NotEmpty(lookups.CountryLanguages);
+        var validation = new DfE.CheckPerformanceData.Application.RulesConfig.LookupsValidator().Validate(lookups);
+        Assert.True(validation.IsValid, string.Join("\n  ", validation.Errors));
+    }
 
-        // Every real entry must be an array of non-empty strings.
-        foreach (var (code, value) in realEntries)
-        {
-            Assert.Equal(JsonValueKind.Array, value.ValueKind);
-            Assert.True(value.GetArrayLength() > 0, $"Country '{code}' has empty language list.");
-            foreach (var lang in value.EnumerateArray())
-            {
-                Assert.Equal(JsonValueKind.String, lang.ValueKind);
-                Assert.False(string.IsNullOrWhiteSpace(lang.GetString()), $"Country '{code}' has empty language.");
-            }
-        }
+    [Fact]
+    public void SeedCountryLanguagesJson_HasAVersionThatTheSeederCanCompare()
+    {
+        // The seeder replaces the stored map only when this version is newer, so it must have
+        // the seed form yyyy.MM.dd-NN.
+        var json = File.ReadAllText(Path.Combine(SeedDir, "country-languages.json"));
+
+        var version = LookupsJson.Parse(json).Version;
+
+        Assert.NotNull(version);
+        Assert.Matches(@"^\d{4}\.\d{2}\.\d{2}-\d{2}$", version);
+    }
+
+    [Fact]
+    public void SeedCountryLanguagesJson_HasEachCountryThatTheJourneyOffersAndNoOther()
+    {
+        // #994: a country code that is not in the map makes officialLanguageIs Unknown, so
+        // each country that the journey offers must be in the seed. The journey offers the
+        // FCDO CSV and the hand-written entries in SeedCountries.
+        var json = File.ReadAllText(Path.Combine(SeedDir, "country-languages.json"));
+        var seedCodes = LookupsJson.Parse(json).CountryLanguages.Keys.ToHashSet(StringComparer.Ordinal);
+
+        var csvPath = Path.Combine(SeedDir, "..", "..",
+            "DfE.CheckPerformanceData.Persistence", "Seeding", "Data", "FCDO_Geographical_Names_Index.csv");
+        var fcdoCodes = File.ReadLines(csvPath, System.Text.Encoding.Latin1)
+            .Skip(1)
+            .Select(line => line.Split(',', 2)[0].Trim())
+            .Where(code => code.Length > 0)
+            .Concat(DfE.CheckPerformanceData.Persistence.Seeding.SeedCountries.HandWrittenCodes)
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.NotEmpty(fcdoCodes);
+        Assert.Empty(fcdoCodes.Except(seedCodes).Order());
+        Assert.Empty(seedCodes.Except(fcdoCodes).Order());
     }
 
     [Fact]

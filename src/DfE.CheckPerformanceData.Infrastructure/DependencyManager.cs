@@ -129,7 +129,8 @@ public static class DependencyManager
         // Self-seed the rules-config blobs from the image-bundled JSON when absent. Registered as a
         // hosted service *before* the provider below so it runs first and the provider's initial
         // synchronous load sees freshly-seeded rules (reporting Healthy instead of cold-fallback on a
-        // fresh environment). Idempotent: existing blobs are never overwritten.
+        // fresh environment). Version-gated: a stored blob is replaced only when the bundled seed's
+        // version is newer, or when the stored blob is not valid.
         services.TryAddSingleton<IRulesConfigStore, BlobRulesConfigStore>();
         services.AddHostedService<RulesConfigSeeder>();
 

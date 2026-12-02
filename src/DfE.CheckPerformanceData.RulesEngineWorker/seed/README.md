@@ -7,6 +7,8 @@ This folder holds the seed configuration the rules engine reads from blob storag
 | `rules.json` | `RulesEngine.Evaluate(...)` | Business users (post-deploy) |
 | `country-languages.json` | `OfficialLanguageIs` predicate lookup | Business users (post-deploy) |
 
+Both files carry a `version` (`yyyy.MM.dd-NN`). On start-up the worker replaces a stored file only when the bundled version is newer, so **bump the version each time you change a file**. An admin save stamps `yyyy.MM.dd-HHmmss`, so it survives until a later seed version ships. `country-languages.json` has the form `{ "version": "…", "countries": { "FR": ["French"] } }`.
+
 The schema is defined by `DfE.CheckPerformanceData.Application.RulesEngine` (`RuleSet`, `Predicate`, `FieldCatalogue`). The unit test project's `SeedRulesValidationTests` pins both files to the schema — break the schema and the build fails.
 
 ## Local development

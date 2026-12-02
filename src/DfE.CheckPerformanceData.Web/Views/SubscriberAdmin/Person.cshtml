@@ -259,7 +259,7 @@ else
                             @email.Subject
                         }
                     </td>
-                    <td class="govuk-table__cell">@EmailLogDisplay.TemplateLabel(email.TemplateKey)</td>
+                    <td class="govuk-table__cell">@EmailLogDisplay.TemplateLabel(email.TemplateKey, email.ClientReference)</td>
                     <td class="govuk-table__cell">
                         <strong class="govuk-tag @EmailLogDisplay.StatusTagModifier(email.Outcome)">@EmailLogDisplay.StatusLabel(email.Outcome)</strong>
                     </td>

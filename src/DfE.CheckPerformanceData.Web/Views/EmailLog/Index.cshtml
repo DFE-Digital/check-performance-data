@@ -75,11 +75,26 @@ else
                 var rowName = $" email to {entry.Recipient} on {when}";
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">@when</td>
-                    <td class="govuk-table__cell notification-send-wrap-text">@entry.Recipient</td>
+                    <td class="govuk-table__cell notification-send-wrap-text">
+                        @if (Model.CanOpenSubscribers && Model.SubscriberIds.TryGetValue(entry.Recipient, out var subscriberId))
+                        {
+                            <a class="govuk-link" href="/admin/notifications/subscribers/@subscriberId">@entry.Recipient<span class="govuk-visually-hidden"> (subscriber page)</span></a>
+                        }
+                        else
+                        {
+                            @entry.Recipient
+                        }
+                    </td>
                     <td class="govuk-table__cell notification-send-wrap-text">@entry.Subject</td>
                     <td class="govuk-table__cell">
                         @EmailLogDisplay.SourceLabel(entry.Source)
-                        <div class="govuk-hint govuk-!-font-size-16 govuk-!-margin-bottom-0">@EmailLogDisplay.TemplateLabel(entry.TemplateKey)</div>
+                        <div class="govuk-hint govuk-!-font-size-16 govuk-!-margin-bottom-0">
+                            @EmailLogDisplay.TemplateLabel(entry.TemplateKey, entry.ClientReference)
+                            @if (Model.CanOpenSends && EmailLogDisplay.SendIdOf(entry.ClientReference) is { } sendId)
+                            {
+                                <text>(</text><a class="govuk-link" href="/admin/notifications/sends/@sendId">send<span class="govuk-visually-hidden"> for@(rowName)</span></a><text>)</text>
+                            }
+                        </div>
                     </td>
                     <td class="govuk-table__cell">
                         <strong class="govuk-tag @EmailLogDisplay.StatusTagModifier(entry.Outcome)">@EmailLogDisplay.StatusLabel(entry.Outcome)</strong>

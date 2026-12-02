@@ -49,7 +49,8 @@ public sealed record SubscriberPageRow(string PageTitle, Guid PageId, DateTime F
 
 /// <summary>One row of the email log for the address. <paramref name="Id"/> is the log entry id.</summary>
 public sealed record SubscriberRecentEmailRow(
-    Guid Id, DateTime CreatedAtUtc, string Subject, string TemplateKey, EmailLogOutcome Outcome);
+    Guid Id, DateTime CreatedAtUtc, string Subject, string TemplateKey, EmailLogOutcome Outcome,
+    string? ClientReference = null);
 
 /// <summary>Everything the person page shows about one address, gathered across every subscriber
 /// row that shares it.</summary>
@@ -77,4 +78,10 @@ public interface ISubscriberDirectory
     /// <summary>Reads every row sharing the address that <paramref name="id"/> belongs to. Null
     /// when the id does not exist.</summary>
     Task<SubscriberPerson?> GetPersonAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>Finds a subscriber id for each address that has one, so a page can link to the
+    /// person page by id. Addresses are matched in normalised form; the keys of the result are
+    /// the normalised addresses. Addresses with no subscriber are left out.</summary>
+    Task<IReadOnlyDictionary<string, Guid>> FindIdsByAddressesAsync(
+        IReadOnlyCollection<string> addresses, CancellationToken cancellationToken = default);
 }

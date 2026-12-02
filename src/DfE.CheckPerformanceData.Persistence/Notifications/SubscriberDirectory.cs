@@ -205,11 +205,12 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             .Where(e => e.Recipient == email)
             .OrderByDescending(e => e.CreatedAtUtc)
             .Take(RecentEmailCount)
-            .Select(e => new { e.Id, e.CreatedAtUtc, e.Subject, e.TemplateKey, e.Outcome })
+            .Select(e => new { e.Id, e.CreatedAtUtc, e.Subject, e.TemplateKey, e.Outcome, e.ClientReference })
             .ToListAsync(cancellationToken))
             .Select(e => new SubscriberRecentEmailRow(
                 e.Id, e.CreatedAtUtc, e.Subject, e.TemplateKey,
-                Enum.TryParse<EmailLogOutcome>(e.Outcome, out var outcome) ? outcome : EmailLogOutcome.Failed))
+                Enum.TryParse<EmailLogOutcome>(e.Outcome, out var outcome) ? outcome : EmailLogOutcome.Failed,
+                e.ClientReference))
             .ToList();
         var liveTokenCount = await _dbContext.SubscriberTokens
             .CountAsync(t => ids.Contains(t.SubscriberId) && t.RevokedAtUtc == null
@@ -225,6 +226,24 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
         return new SubscriberPerson(
             email, accounts, lists, pages, recentEmailRows, status, reason, suppressedAtUtc, liveTokenCount);
     }
+
+    public async Task<IReadOnlyDictionary<string, Guid>> FindIdsByAddressesAsync(
+        IReadOnlyCollection<string> addresses, CancellationToken cancellationToken = default)
+    {
+        var wanted = addresses.Where(a => !string.IsNullOrWhiteSpace(a)).Distinct().ToList();
+        if (wanted.Count == 0) return new Dictionary<string, Guid>();
+
+        var rows = await _dbContext.Subscribers
+            .Where(s => wanted.Contains(s.EmailNormalised))
+            .OrderBy(s => s.Id)
+            .Select(s => new { s.EmailNormalised, s.Id })
+            .ToListAsync(cancellationToken);
+
+        // Several rows can share an address; any of them opens the same person page, so the
+        // lowest id is the one used.
+        return rows.GroupBy(r => r.EmailNormalised).ToDictionary(g => g.Key, g => g.First().Id);
+    }
+
 
     // ── Internals ───────────────────────────────────────────────────────────
 

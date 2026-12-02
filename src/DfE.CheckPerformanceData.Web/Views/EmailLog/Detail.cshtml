@@ -45,7 +45,16 @@
     </div>
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">To</dt>
-        <dd class="govuk-summary-list__value notification-send-wrap-text">@entry.Recipient</dd>
+        <dd class="govuk-summary-list__value notification-send-wrap-text">
+            @if (Model.CanOpenSubscribers && Model.SubscriberId is { } subscriberId)
+            {
+                <a class="govuk-link" href="/admin/notifications/subscribers/@subscriberId">@entry.Recipient<span class="govuk-visually-hidden"> (subscriber page)</span></a>
+            }
+            else
+            {
+                @entry.Recipient
+            }
+        </dd>
     </div>
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Subject</dt>
@@ -55,7 +64,13 @@
         <dt class="govuk-summary-list__key">Type</dt>
         <dd class="govuk-summary-list__value">
             @EmailLogDisplay.SourceLabel(entry.Source)
-            <div class="govuk-hint govuk-!-margin-bottom-0">@EmailLogDisplay.TemplateLabel(entry.TemplateKey)</div>
+            <div class="govuk-hint govuk-!-margin-bottom-0">
+                @EmailLogDisplay.TemplateLabel(entry.TemplateKey, entry.ClientReference)
+                @if (Model.CanOpenSends && EmailLogDisplay.SendIdOf(entry.ClientReference) is { } sendId)
+                {
+                    <text>(</text><a class="govuk-link" href="/admin/notifications/sends/@sendId">view the send</a><text>)</text>
+                }
+            </div>
         </dd>
     </div>
     <div class="govuk-summary-list__row">

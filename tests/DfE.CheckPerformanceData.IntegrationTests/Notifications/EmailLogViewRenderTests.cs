@@ -225,6 +225,107 @@ public sealed class EmailLogViewRenderTests
         Assert.Contains("/resend\"", html);
     }
 
+    private static readonly Guid SubscriberId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+
+    private static EmailLogEntryView WithReference(EmailLogEntryView entry, string reference) =>
+        entry with { ClientReference = reference };
+
+    [Fact]
+    public async Task Index_LinksTheRecipientToThePersonPage_ByIdAndNeverByAddress()
+    {
+        var model = IndexOf(Entry());
+        var html = await RenderAsync("Index", new EmailLogIndexViewModel
+        {
+            Page = model.Page, Status = "", CurrentPage = 1, TotalPages = 1,
+            CanOpenSubscribers = true,
+            SubscriberIds = new Dictionary<string, Guid> { ["head@school.test"] = SubscriberId }
+        });
+
+        Assert.Contains($"href=\"/admin/notifications/subscribers/{SubscriberId}\"", html);
+        Assert.DoesNotContain("href=\"/admin/notifications/subscribers/head", html);
+    }
+
+    [Fact]
+    public async Task Index_DoesNotLinkTheRecipient_WhenTheViewerCannotOpenSubscribers_OrNoSubscriberExists()
+    {
+        var page = IndexOf(Entry()).Page;
+        var noGrant = await RenderAsync("Index", new EmailLogIndexViewModel
+        {
+            Page = page, Status = "", CurrentPage = 1, TotalPages = 1, CanOpenSubscribers = false,
+            SubscriberIds = new Dictionary<string, Guid> { ["head@school.test"] = SubscriberId }
+        });
+        var noSubscriber = await RenderAsync("Index", new EmailLogIndexViewModel
+        {
+            Page = page, Status = "", CurrentPage = 1, TotalPages = 1, CanOpenSubscribers = true
+        });
+
+        Assert.DoesNotContain("/admin/notifications/subscribers/", noGrant);
+        Assert.DoesNotContain("/admin/notifications/subscribers/", noSubscriber);
+    }
+
+    [Fact]
+    public async Task Index_LabelsEachRowByWhatItIs_AndLinksAPageChangeRowToItsSend()
+    {
+        var sendId = Guid.NewGuid();
+        var page = new EmailLogPage(
+        [
+            WithReference(Entry(), "list-signup-confirmation"),
+            WithReference(Entry(), "admin-test-email"),
+            WithReference(Entry(), sendId.ToString())
+        ], 3);
+
+        var html = await RenderAsync("Index", new EmailLogIndexViewModel
+        {
+            Page = page, Status = "", CurrentPage = 1, TotalPages = 1, CanOpenSends = true
+        });
+
+        Assert.Contains("Mailing list confirmation", html);
+        Assert.Contains("Test email", html);
+        Assert.Contains("Page change", html);
+        Assert.Contains($"href=\"/admin/notifications/sends/{sendId}\"", html);
+    }
+
+    [Fact]
+    public async Task Index_DoesNotLinkTheSend_WhenTheViewerCannotOpenSends()
+    {
+        var sendId = Guid.NewGuid();
+        var html = await RenderAsync("Index", new EmailLogIndexViewModel
+        {
+            Page = new EmailLogPage([WithReference(Entry(), sendId.ToString())], 1),
+            Status = "", CurrentPage = 1, TotalPages = 1, CanOpenSends = false
+        });
+
+        Assert.DoesNotContain("/admin/notifications/sends/", html);
+    }
+
+    [Fact]
+    public async Task Detail_LinksTheRecipientAndTheSend_AndShowsTheLabel()
+    {
+        var sendId = Guid.NewGuid();
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel
+        {
+            Entry = WithReference(Entry(), sendId.ToString()),
+            CanOpenSubscribers = true, SubscriberId = SubscriberId, CanOpenSends = true
+        });
+
+        Assert.Contains($"href=\"/admin/notifications/subscribers/{SubscriberId}\"", html);
+        Assert.Contains($"href=\"/admin/notifications/sends/{sendId}\"", html);
+        Assert.Contains("Page change", html);
+    }
+
+    [Fact]
+    public async Task Detail_WithoutGrants_ShowsNoLinks()
+    {
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel
+        {
+            Entry = WithReference(Entry(), Guid.NewGuid().ToString()),
+            CanOpenSubscribers = false, SubscriberId = SubscriberId, CanOpenSends = false
+        });
+
+        Assert.DoesNotContain("/admin/notifications/subscribers/", html);
+        Assert.DoesNotContain("/admin/notifications/sends/", html);
+    }
+
     [Fact]
     public async Task ConfirmDelete_PostsToTheDeleteActionWithAnAntiforgeryToken()
     {

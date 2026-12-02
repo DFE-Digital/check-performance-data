@@ -1,0 +1,39 @@
+using DfE.CheckPerformanceData.Web.Models.Notifications;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
+
+public sealed class EmailLogDisplayTests
+{
+    [Theory]
+    [InlineData("Generic", "list-signup-confirmation", "Mailing list confirmation")]
+    [InlineData("Generic", "admin-test-email", "Test email")]
+    [InlineData("Generic", "template-test-send", "Template test")]
+    [InlineData("Generic", "page-change-preview", "Preview")]
+    [InlineData("Generic", "3f2b8f3e-6f1c-4d57-9d7e-0a1b2c3d4e5f", "Page change")]
+    [InlineData("Generic", null, "Email template")]
+    [InlineData("Generic", "something-else", "Email template")]
+    [InlineData("ListSignupConfirmation", null, "Mailing list confirmation")]
+    [InlineData("SubmissionReceived", "3f2b8f3e-6f1c-4d57-9d7e-0a1b2c3d4e5f", "Submission received")]
+    public void TemplateLabel_NamesTheEmailByItsReferenceThenItsTemplate(
+        string templateKey, string? clientReference, string expected)
+    {
+        Assert.Equal(expected, EmailLogDisplay.TemplateLabel(templateKey, clientReference));
+    }
+
+    [Fact]
+    public void TemplateLabel_WithoutAReference_StillWorksForTheOldCall()
+    {
+        Assert.Equal("Dead letter queue alert", EmailLogDisplay.TemplateLabel("DlqThreshold"));
+    }
+
+    [Fact]
+    public void SendIdOf_ReadsASendIdFromTheReference_AndNothingElse()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.Equal(id, EmailLogDisplay.SendIdOf(id.ToString()));
+        Assert.Null(EmailLogDisplay.SendIdOf("admin-test-email"));
+        Assert.Null(EmailLogDisplay.SendIdOf(null));
+        Assert.Null(EmailLogDisplay.SendIdOf(Guid.Empty.ToString()));
+    }
+}

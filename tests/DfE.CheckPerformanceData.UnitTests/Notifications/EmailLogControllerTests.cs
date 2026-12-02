@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Admin;
 using System.Reflection;
 using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Notifications;
@@ -18,17 +19,20 @@ public sealed class EmailLogControllerTests
     private readonly IEmailLog _log = Substitute.For<IEmailLog>();
     private readonly IEmailLogResender _resender = Substitute.For<IEmailLogResender>();
     private readonly ISettingService _settings = Substitute.For<ISettingService>();
+    private readonly ISubscriberDirectory _subscribers = Substitute.For<ISubscriberDirectory>();
+    private readonly IAdminAccessPolicy _access = Substitute.For<IAdminAccessPolicy>();
 
     public EmailLogControllerTests()
     {
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(true);
         _log.ListAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<EmailLogOutcome?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new EmailLogPage([], 0));
     }
 
     private EmailLogController Build(string identityName = "admin@education.gov.uk")
     {
-        var controller = new EmailLogController(_log, _resender, _settings);
+        var controller = new EmailLogController(_log, _resender, _settings, _subscribers, _access);
         var httpContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, identityName)], "test"))
@@ -73,6 +77,57 @@ public sealed class EmailLogControllerTests
     }
 
     // ── List ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Index_LooksUpSubscriberIdsForTheRecipients_WhenTheViewerMaySeeSubscribers()
+    {
+        var entry = Entry();
+        var subscriberId = Guid.NewGuid();
+        _log.ListAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<EmailLogOutcome?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new EmailLogPage([entry], 1));
+        _subscribers.FindIdsByAddressesAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<string, Guid> { [entry.Recipient] = subscriberId });
+
+        var result = await Build().Index(null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<EmailLogIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.CanOpenSubscribers);
+        Assert.True(model.CanOpenSends);
+        Assert.Equal(subscriberId, model.SubscriberIds[entry.Recipient]);
+    }
+
+    [Fact]
+    public async Task Index_WithoutTheSubscribersGrant_DoesNotLookUpOrLink()
+    {
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.Subscribers).Returns(false);
+        _log.ListAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<EmailLogOutcome?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new EmailLogPage([Entry()], 1));
+
+        var result = await Build().Index(null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<EmailLogIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.CanOpenSubscribers);
+        Assert.Empty(model.SubscriberIds);
+        await _subscribers.DidNotReceive().FindIdsByAddressesAsync(
+            Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Detail_CarriesTheSubscriberIdAndTheGrants()
+    {
+        var entry = Entry();
+        var subscriberId = Guid.NewGuid();
+        _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
+        _subscribers.FindIdsByAddressesAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<string, Guid> { [entry.Recipient] = subscriberId });
+
+        var result = await Build().Detail(entry.Id, null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<EmailLogDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(subscriberId, model.SubscriberId);
+        Assert.True(model.CanOpenSubscribers);
+        Assert.True(model.CanOpenSends);
+    }
 
     [Fact]
     public async Task Index_PageSizeComesFromTheCmsPageLengthSetting()

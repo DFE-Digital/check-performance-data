@@ -317,6 +317,40 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
         Assert.Equal("ListSignupConfirmation", mail.TemplateKey);
     }
 
+    [Fact]
+    public async Task Person_RecentEmails_CarryTheClientReference()
+    {
+        var email = $"person-ref-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(email);
+        await using (var seed = fixture.CreateContext())
+        {
+            var row = LogRow(email, "Test", DateTime.UtcNow, "Sent");
+            row.ClientReference = "admin-test-email";
+            seed.EmailLogEntries.Add(row);
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var person = await Sut(ctx).GetPersonAsync(subscriberId);
+
+        Assert.Equal("admin-test-email", Assert.Single(person!.RecentEmails).ClientReference);
+    }
+
+    [Fact]
+    public async Task FindIdsByAddresses_ReturnsAnIdPerKnownAddress_AndLeavesOutTheRest()
+    {
+        var known = $"find-known-{Guid.NewGuid():N}@example.test";
+        var unknown = $"find-unknown-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(known);
+        await using var ctx = fixture.CreateContext();
+
+        var found = await Sut(ctx).FindIdsByAddressesAsync([known, unknown, known]);
+
+        Assert.Equal(subscriberId, found[known]);
+        Assert.False(found.ContainsKey(unknown));
+        Assert.Empty(await Sut(ctx).FindIdsByAddressesAsync([]));
+    }
+
     private EmailLogEntry LogRow(string recipient, string subject, DateTime createdAtUtc, string outcome)
     {
         var entry = new EmailLogEntry

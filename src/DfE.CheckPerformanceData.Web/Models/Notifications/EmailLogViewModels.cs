@@ -14,6 +14,13 @@ public sealed class EmailLogIndexViewModel
 
     public required int CurrentPage { get; init; }
     public required int TotalPages { get; init; }
+
+    /// <summary>The subscriber id for each recipient address that has one, so a row can link to
+    /// the person page by id. The address never goes in a URL.</summary>
+    public IReadOnlyDictionary<string, Guid> SubscriberIds { get; init; } = new Dictionary<string, Guid>();
+
+    public bool CanOpenSubscribers { get; init; }
+    public bool CanOpenSends { get; init; }
 }
 
 /// <summary>One row of the log, for its own page and for the delete confirmation. The status filter
@@ -30,6 +37,12 @@ public sealed class EmailLogDetailViewModel
     /// when it still exists. <see cref="OriginalDeleted"/> says which.</summary>
     public EmailLogEntryView? Original { get; init; }
     public bool OriginalDeleted { get; init; }
+
+    /// <summary>The subscriber for this recipient, when one exists.</summary>
+    public Guid? SubscriberId { get; init; }
+
+    public bool CanOpenSubscribers { get; init; }
+    public bool CanOpenSends { get; init; }
 
     public string ListUrl => EmailLogListQuery.ListUrl(EmailLogListQuery.ParseOutcome(Status), CurrentPage, Search);
 
@@ -121,15 +134,38 @@ public static class EmailLogDisplay
         _ => "Notifications email"
     };
 
-    /// <summary>The template key in words. Journey keys are type names, so they are split at
-    /// their capitals; anything unrecognised is shown as it is stored.</summary>
-    public static string TemplateLabel(string templateKey) => templateKey switch
+    /// <summary>What the email is, in words. A published template is sent as "Generic", so its
+    /// client reference says more: a fixed word for a list confirmation or a test, a send id for a
+    /// page-change email. Journey keys are type names, so they are split at their capitals;
+    /// anything unrecognised is shown as it is stored.</summary>
+    public static string TemplateLabel(string templateKey, string? clientReference = null)
     {
-        "Generic" => "Email template",
-        "ListSignupConfirmation" => "Mailing list confirmation",
-        "DlqThreshold" => "Dead letter queue alert",
-        _ => SplitWords(templateKey)
-    };
+        if (templateKey == "Generic")
+        {
+            var byReference = clientReference switch
+            {
+                "list-signup-confirmation" => "Mailing list confirmation",
+                "admin-test-email" => "Test email",
+                "template-test-send" => "Template test",
+                "page-change-preview" => "Preview",
+                _ => SendIdOf(clientReference) is null ? null : "Page change"
+            };
+            if (byReference is not null) return byReference;
+        }
+
+        return templateKey switch
+        {
+            "Generic" => "Email template",
+            "ListSignupConfirmation" => "Mailing list confirmation",
+            "DlqThreshold" => "Dead letter queue alert",
+            _ => SplitWords(templateKey)
+        };
+    }
+
+    /// <summary>The send a page-change email belongs to: its client reference is the send id.
+    /// Null for any other reference.</summary>
+    public static Guid? SendIdOf(string? clientReference) =>
+        Guid.TryParse(clientReference, out var id) && id != Guid.Empty ? id : null;
 
     private static string SplitWords(string key)
     {

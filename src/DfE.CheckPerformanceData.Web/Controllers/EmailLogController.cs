@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -17,7 +18,9 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 public sealed class EmailLogController(
     IEmailLog log,
     IEmailLogResender resender,
-    ISettingService settings) : Controller
+    ISettingService settings,
+    ISubscriberDirectory subscribers,
+    IAdminAccessPolicy access) : Controller
 {
     private const string ResultBannerKey = "EmailLogResult";
     private const string ResultBannerKindKey = "EmailLogResultKind";
@@ -40,6 +43,12 @@ public sealed class EmailLogController(
             pageNumber = totalPages;
         }
 
+        var canOpenSubscribers = await access.CanAccessAsync(User, AdminNavKeys.Subscribers);
+        var ids = canOpenSubscribers
+            ? await subscribers.FindIdsByAddressesAsync(
+                result.Entries.Select(e => e.Recipient).Distinct().ToList(), ct)
+            : new Dictionary<string, Guid>();
+
         ViewData["AdminWide"] = true;
         return View(new EmailLogIndexViewModel
         {
@@ -47,7 +56,10 @@ public sealed class EmailLogController(
             Status = EmailLogListQuery.ToStatus(outcome),
             Search = search,
             CurrentPage = pageNumber,
-            TotalPages = totalPages
+            TotalPages = totalPages,
+            CanOpenSubscribers = canOpenSubscribers,
+            CanOpenSends = await access.CanAccessAsync(User, AdminNavKeys.NotificationSends),
+            SubscriberIds = ids
         });
     }
 
@@ -60,8 +72,18 @@ public sealed class EmailLogController(
 
         var original = entry.ResendOfId is { } originalId ? await log.GetAsync(originalId, ct) : null;
 
+        var canOpenSubscribers = await access.CanAccessAsync(User, AdminNavKeys.Subscribers);
+        Guid? subscriberId = null;
+        if (canOpenSubscribers)
+        {
+            var ids = await subscribers.FindIdsByAddressesAsync([entry.Recipient], ct);
+            subscriberId = ids.TryGetValue(entry.Recipient, out var found) ? found : null;
+        }
+
         ViewData["AdminWide"] = true;
-        return View(DetailModel(entry, status, q, page, original));
+        return View(DetailModel(
+            entry, status, q, page, original, canOpenSubscribers, subscriberId,
+            await access.CanAccessAsync(User, AdminNavKeys.NotificationSends)));
     }
 
     [HttpPost("/admin/notifications/email-log/{id:guid}/resend")]
@@ -124,8 +146,12 @@ public sealed class EmailLogController(
 
     private static EmailLogDetailViewModel DetailModel(
         EmailLogEntryView entry, string? status, string? q, string? page,
-        EmailLogEntryView? original = null) => new()
+        EmailLogEntryView? original = null, bool canOpenSubscribers = false, Guid? subscriberId = null,
+        bool canOpenSends = false) => new()
     {
+        CanOpenSubscribers = canOpenSubscribers,
+        SubscriberId = subscriberId,
+        CanOpenSends = canOpenSends,
         Entry = entry,
         Original = original,
         OriginalDeleted = entry.ResendOfId is not null && original is null,

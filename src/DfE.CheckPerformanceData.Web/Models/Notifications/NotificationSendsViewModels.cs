@@ -10,6 +10,8 @@ public sealed class NotificationSendsIndexViewModel
     public required bool CanOpenPages { get; init; }
     public required bool CanOpenTemplates { get; init; }
     public bool CanOpenEmailLog { get; init; }
+    public Guid? PageFilterId { get; init; }
+    public IReadOnlyList<NotificationSendPageOption> PageOptions { get; init; } = [];
 }
 
 public sealed class NotificationSendDetailViewModel
@@ -26,6 +28,12 @@ public sealed class NotificationSendDetailViewModel
     public bool CanOpenEmailLog { get; init; }
     public required bool CanOpenRules { get; init; }
     public required bool CanOpenSuppressions { get; init; }
+    public Guid? PageFilterId { get; init; }
+
+    /// <summary>The send history, still filtered to the page the admin came from.</summary>
+    public string HistoryUrl => PageFilterId is { } id
+        ? $"/admin/notifications/sends?pageId={id}"
+        : "/admin/notifications/sends";
 }
 
 public sealed class NotificationSendStopViewModel

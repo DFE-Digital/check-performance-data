@@ -20,11 +20,15 @@ public sealed class NotificationSendHistory : INotificationSendHistory
     }
 
     public async Task<NotificationSendPage> ListAsync(
-        int page, int pageSize, CancellationToken ct = default)
+        int page, int pageSize, Guid? pageNodeId = null, CancellationToken ct = default)
     {
-        var total = await _dbContext.NotificationSends.CountAsync(ct);
+        var sends = pageNodeId is { } filterId
+            ? _dbContext.NotificationSends.Where(s => s.PageNodeId == filterId)
+            : _dbContext.NotificationSends;
 
-        var headers = await _dbContext.NotificationSends
+        var total = await sends.CountAsync(ct);
+
+        var headers = await sends
             .OrderByDescending(s => s.CreatedAtUtc).ThenByDescending(s => s.Id)
             .Skip((page - 1) * pageSize).Take(pageSize)
             .Select(HeaderProjection)
@@ -32,6 +36,20 @@ public sealed class NotificationSendHistory : INotificationSendHistory
 
         var summaries = await BuildSummariesAsync(headers, ct);
         return new NotificationSendPage(summaries, total);
+    }
+
+    public async Task<IReadOnlyList<NotificationSendPageOption>> ListPagesWithSendsAsync(
+        CancellationToken ct = default)
+    {
+        var rows = await _dbContext.PageNodes.IgnoreQueryFilters()
+            .Where(p => _dbContext.NotificationSends.Any(s => s.PageNodeId == p.Id))
+            .Select(p => new { p.Id, p.Title, Deleted = p.DeletedDate != null })
+            .ToListAsync(ct);
+
+        return rows
+            .OrderBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase).ThenBy(r => r.Id)
+            .Select(r => new NotificationSendPageOption(r.Id, r.Title, r.Deleted))
+            .ToList();
     }
 
     public async Task<NotificationSendSummary?> GetAsync(Guid sendId, CancellationToken ct = default)

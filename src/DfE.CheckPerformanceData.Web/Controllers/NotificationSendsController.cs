@@ -24,16 +24,17 @@ public sealed class NotificationSendsController(
 
     [HttpGet("/admin/notifications/sends")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<IActionResult> Index(string? page, CancellationToken ct)
+    public async Task<IActionResult> Index(string? page, string? pageId, CancellationToken ct)
     {
         var pageSize = await ResolvePageSizeAsync();
         var pageNumber = ParsePage(page);
+        var pageFilter = ParsePageFilter(pageId);
 
-        var result = await history.ListAsync(pageNumber, pageSize, ct);
+        var result = await history.ListAsync(pageNumber, pageSize, pageFilter, ct);
         var totalPages = TotalPages(result.Total, pageSize);
         if (pageNumber > totalPages && totalPages > 0)
         {
-            result = await history.ListAsync(totalPages, pageSize, ct);
+            result = await history.ListAsync(totalPages, pageSize, pageFilter, ct);
             pageNumber = totalPages;
         }
 
@@ -42,6 +43,8 @@ public sealed class NotificationSendsController(
             Page = result,
             CurrentPage = pageNumber,
             TotalPages = totalPages,
+            PageFilterId = pageFilter,
+            PageOptions = await history.ListPagesWithSendsAsync(ct),
             CanOpenPages = await access.CanAccessAsync(User, AdminNavKeys.ContentPages),
             CanOpenTemplates = await access.CanAccessAsync(User, AdminNavKeys.NotificationTemplates),
             CanOpenEmailLog = await access.CanAccessAsync(User, AdminNavKeys.EmailLog)
@@ -52,7 +55,7 @@ public sealed class NotificationSendsController(
 
     [HttpGet("/admin/notifications/sends/{id:guid}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<IActionResult> Detail(Guid id, string? state, string? page, CancellationToken ct)
+    public async Task<IActionResult> Detail(Guid id, string? state, string? page, string? pageId, CancellationToken ct)
     {
         var send = await history.GetAsync(id, ct);
         if (send is null) return NotFound();
@@ -77,6 +80,7 @@ public sealed class NotificationSendsController(
             CurrentPage = pageNumber,
             TotalPages = totalPages,
             PageSize = pageSize,
+            PageFilterId = ParsePageFilter(pageId),
             CanStop = send.CanBeStopped && await access.CanAccessAsync(User, AdminNavKeys.NotificationSend),
             CanOpenPages = await access.CanAccessAsync(User, AdminNavKeys.ContentPages),
             CanOpenTemplates = await access.CanAccessAsync(User, AdminNavKeys.NotificationTemplates),
@@ -153,6 +157,11 @@ public sealed class NotificationSendsController(
 
     private static int ParsePage(string? value) =>
         int.TryParse(value, out var parsed) && parsed > 0 ? parsed : 1;
+
+    // An unknown, garbled or empty value means no filter, so a stale or hand-edited link still
+    // shows the whole history instead of an error.
+    private static Guid? ParsePageFilter(string? value) =>
+        Guid.TryParse(value, out var parsed) && parsed != Guid.Empty ? parsed : null;
 
     private static int TotalPages(int total, int pageSize) =>
         pageSize <= 0 ? 0 : Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));

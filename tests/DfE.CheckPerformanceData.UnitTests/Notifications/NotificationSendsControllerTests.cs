@@ -92,36 +92,95 @@ public sealed class NotificationSendsControllerTests
     public async Task Index_PageSizeComesFromTheCmsPageLengthSetting()
     {
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(7);
-        _history.ListAsync(1, 7, Arg.Any<CancellationToken>())
+        _history.ListAsync(1, 7, null, Arg.Any<CancellationToken>())
             .Returns(new NotificationSendPage([], 0));
 
-        var result = await Build().Index(null, CancellationToken.None);
+        var result = await Build().Index(null, null, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<NotificationSendsIndexViewModel>(view.Model);
         Assert.Equal(0, model.Page.Total);
-        await _history.Received(1).ListAsync(1, 7, Arg.Any<CancellationToken>());
+        await _history.Received(1).ListAsync(1, 7, null, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Index_NonPositivePageLength_FallsBackToTwenty()
     {
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(0);
-        _history.ListAsync(1, 20, Arg.Any<CancellationToken>()).Returns(new NotificationSendPage([], 0));
+        _history.ListAsync(1, 20, null, Arg.Any<CancellationToken>()).Returns(new NotificationSendPage([], 0));
 
-        await Build().Index(null, CancellationToken.None);
+        await Build().Index(null, null, CancellationToken.None);
 
-        await _history.Received(1).ListAsync(1, 20, Arg.Any<CancellationToken>());
+        await _history.Received(1).ListAsync(1, 20, null, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Index_PageThatIsNotANumber_ShowsPageOne()
     {
-        _history.ListAsync(1, 20, Arg.Any<CancellationToken>()).Returns(new NotificationSendPage([], 0));
+        _history.ListAsync(1, 20, null, Arg.Any<CancellationToken>()).Returns(new NotificationSendPage([], 0));
 
-        await Build().Index("not-a-number", CancellationToken.None);
+        await Build().Index("not-a-number", null, CancellationToken.None);
 
-        await _history.Received(1).ListAsync(1, 20, Arg.Any<CancellationToken>());
+        await _history.Received(1).ListAsync(1, 20, null, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Index_WithAPageId_FiltersTheHistoryByThatPage_AndOffersThePageOptions()
+    {
+        var pageId = Guid.NewGuid();
+        _history.ListAsync(1, 20, pageId, Arg.Any<CancellationToken>())
+            .Returns(new NotificationSendPage([Send()], 1));
+        _history.ListPagesWithSendsAsync(Arg.Any<CancellationToken>())
+            .Returns([new NotificationSendPageOption(pageId, "Guidance", false)]);
+
+        var result = await Build().Index(null, pageId.ToString(), CancellationToken.None);
+
+        var model = Assert.IsType<NotificationSendsIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(pageId, model.PageFilterId);
+        Assert.Equal(1, model.Page.Total);
+        Assert.Equal(pageId, Assert.Single(model.PageOptions).Id);
+    }
+
+    [Theory]
+    [InlineData("not-a-guid")]
+    [InlineData("")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task Index_WithAGarbledPageId_AppliesNoFilter(string pageId)
+    {
+        _history.ListAsync(1, 20, null, Arg.Any<CancellationToken>()).Returns(new NotificationSendPage([], 0));
+
+        var result = await Build().Index(null, pageId, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationSendsIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.PageFilterId);
+        await _history.Received(1).ListAsync(1, 20, null, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Index_PageNumberBeyondTheFilteredResults_ClampsWithinTheFilter()
+    {
+        var pageId = Guid.NewGuid();
+        _history.ListAsync(Arg.Any<int>(), 20, pageId, Arg.Any<CancellationToken>())
+            .Returns(new NotificationSendPage([], 25));
+
+        await Build().Index("9", pageId.ToString(), CancellationToken.None);
+
+        await _history.Received(1).ListAsync(2, 20, pageId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Detail_CarriesThePageFilterForTheBackLink()
+    {
+        var pageId = Guid.NewGuid();
+        var send = Send();
+        _history.GetAsync(send.Id, Arg.Any<CancellationToken>()).Returns(send);
+        _history.GetRecipientsAsync(send.Id, Arg.Any<RecipientStateFilter>(), 1, 20, Arg.Any<CancellationToken>())
+            .Returns(new NotificationRecipientPage([], 0));
+
+        var result = await Build().Detail(send.Id, null, null, pageId.ToString(), CancellationToken.None);
+
+        var model = Assert.IsType<NotificationSendDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(pageId, model.PageFilterId);
     }
 
     [Fact]
@@ -129,7 +188,7 @@ public sealed class NotificationSendsControllerTests
     {
         _history.GetAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((NotificationSendSummary?)null);
 
-        var result = await Build().Detail(Guid.NewGuid(), null, null, CancellationToken.None);
+        var result = await Build().Detail(Guid.NewGuid(), null, null, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
@@ -147,7 +206,7 @@ public sealed class NotificationSendsControllerTests
             .Returns(new NotificationRecipientPage([], 0));
         _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(granted);
 
-        var result = await Build().Detail(send.Id, null, null, CancellationToken.None);
+        var result = await Build().Detail(send.Id, null, null, null, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<NotificationSendDetailViewModel>(view.Model);

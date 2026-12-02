@@ -51,7 +51,33 @@
 <p class="govuk-body-l">Emails sent to people who follow a page, newest first.</p>
 <p class="govuk-body">Test emails sent from a template are listed on that template, not here.</p>
 
-@if (Model.Page.Sends.Count == 0)
+@if (Model.PageOptions.Count > 0 || Model.PageFilterId is not null)
+{
+    <form method="get" action="/admin/notifications/sends" class="govuk-!-margin-bottom-6">
+        <div class="govuk-form-group">
+            <label class="govuk-label govuk-label--s" for="send-history-page">Page</label>
+            <select class="govuk-select" id="send-history-page" name="pageId">
+                <option value="">All pages</option>
+                @foreach (var option in Model.PageOptions)
+                {
+                    <option value="@option.Id" selected="@(option.Id == Model.PageFilterId)">@option.Title@(option.Deleted ? " (deleted)" : "")</option>
+                }
+            </select>
+        </div>
+        <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0" data-module="govuk-button">Filter</button>
+    </form>
+}
+
+@if (Model.PageFilterId is not null)
+{
+    <p class="govuk-body govuk-!-font-weight-bold">@Model.Page.Total.ToString("N0") @(Model.Page.Total == 1 ? "send" : "sends") for this page</p>
+}
+
+@if (Model.Page.Sends.Count == 0 && Model.PageFilterId is not null)
+{
+    <p class="govuk-body">No emails have been sent about this page.</p>
+}
+else if (Model.Page.Sends.Count == 0)
 {
     <p class="govuk-body">
         No emails have been sent yet. When an editor publishes a page and chooses to email the
@@ -129,6 +155,8 @@ else
     {
         currentPage = Model.CurrentPage,
         totalPages = Model.TotalPages,
-        urlBuilder = (Func<int, string>)(p => $"/admin/notifications/sends?page={p}")
+        urlBuilder = (Func<int, string>)(p => Model.PageFilterId is { } filterId
+            ? $"/admin/notifications/sends?pageId={filterId}&page={p}"
+            : $"/admin/notifications/sends?page={p}")
     })
 }

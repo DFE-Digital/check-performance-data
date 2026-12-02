@@ -17,6 +17,7 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly List<Guid> _sendIds = [];
     private readonly List<Guid> _subscriberIds = [];
+    private readonly List<Guid> _otherPageIds = [];
 
     public async Task InitializeAsync()
     {
@@ -36,7 +37,7 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
         await ctx.NotificationSendRecipients.Where(r => _sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
-        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId || _otherPageIds.Contains(p.Id)).ExecuteDeleteAsync();
     }
 
     private NotificationSendHistory Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
@@ -48,14 +49,15 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
     private async Task<Guid> SeedSendAsync(
         DateTime createdAtUtc, string subject, IReadOnlyList<SeededRow> rows,
         DateTime? completedAtUtc = null, DateTime? cancelledAtUtc = null, string? cancelledBy = null,
-        string? createdBy = "editor@school.test", string? ruleKey = null, Guid? templateVersionId = null)
+        string? createdBy = "editor@school.test", string? ruleKey = null, Guid? templateVersionId = null,
+        Guid? pageNodeId = null)
     {
         var sendId = Guid.NewGuid();
         _sendIds.Add(sendId);
         await using var ctx = fixture.CreateContext();
         ctx.NotificationSends.Add(new NotificationSend
         {
-            Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = subject,
+            Id = sendId, Kind = "PageChanged", PageNodeId = pageNodeId ?? _pageId, Subject = subject,
             CreatedAtUtc = createdAtUtc, CreatedBy = createdBy, RecipientCount = rows.Count,
             CompletedAtUtc = completedAtUtc, CancelledAtUtc = cancelledAtUtc, CancelledBy = cancelledBy,
             RuleKey = ruleKey, EmailTemplateVersionId = templateVersionId
@@ -82,6 +84,87 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
 
         await ctx.SaveChangesAsync();
         return sendId;
+    }
+
+    private async Task<Guid> SeedOtherPageAsync(string title, bool deleted = false)
+    {
+        var id = Guid.NewGuid();
+        _otherPageIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        var slug = id.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = id, Segment = slug, Path = $"history-{slug}", Title = title,
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow,
+            DeletedDate = deleted ? DateTime.UtcNow : null
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    [Fact]
+    public async Task List_FilteredByPage_ReturnsOnlyThatPagesSends_AndItsOwnTotal()
+    {
+        var baseline = DateTime.UtcNow.AddYears(6);
+        var other = await SeedOtherPageAsync("Other page");
+        var mine1 = await SeedSendAsync(baseline, "Mine 1", [new SeededRow("Sent")]);
+        var mine2 = await SeedSendAsync(baseline.AddHours(1), "Mine 2", [new SeededRow("Sent")]);
+        await SeedSendAsync(baseline.AddHours(2), "Theirs", [new SeededRow("Sent")], pageNodeId: other);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).ListAsync(1, 20, _pageId);
+
+        Assert.Equal(2, result.Total);
+        Assert.Equal([mine2, mine1], result.Sends.Select(s => s.Id));
+    }
+
+    [Fact]
+    public async Task List_FilteredByPage_PagesWithinTheFilteredSet()
+    {
+        var baseline = DateTime.UtcNow.AddYears(6);
+        for (var i = 0; i < 3; i++)
+        {
+            await SeedSendAsync(baseline.AddHours(i), $"Mine {i}", [new SeededRow("Sent")]);
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var page2 = await Sut(ctx).ListAsync(2, 2, _pageId);
+
+        Assert.Equal(3, page2.Total);
+        Assert.Single(page2.Sends);
+    }
+
+    [Fact]
+    public async Task List_FilteredByAPageWithNoSends_IsEmpty()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).ListAsync(1, 20, Guid.NewGuid());
+
+        Assert.Equal(0, result.Total);
+        Assert.Empty(result.Sends);
+    }
+
+    [Fact]
+    public async Task PagesWithSends_ListsEachPageOnce_IncludingDeletedPages_AndSkipsPagesWithNoSends()
+    {
+        var deleted = await SeedOtherPageAsync("Gone page", deleted: true);
+        var neverSent = await SeedOtherPageAsync("Quiet page");
+        var baseline = DateTime.UtcNow.AddYears(6);
+        await SeedSendAsync(baseline, "A", [new SeededRow("Sent")]);
+        await SeedSendAsync(baseline.AddHours(1), "B", [new SeededRow("Sent")]);
+        await SeedSendAsync(baseline.AddHours(2), "C", [new SeededRow("Sent")], pageNodeId: deleted);
+        await using var ctx = fixture.CreateContext();
+
+        var options = await Sut(ctx).ListPagesWithSendsAsync();
+
+        Assert.Single(options, o => o.Id == _pageId);
+        Assert.Equal("History page", options.Single(o => o.Id == _pageId).Title);
+        Assert.False(options.Single(o => o.Id == _pageId).Deleted);
+        var gone = options.Single(o => o.Id == deleted);
+        Assert.Equal("Gone page", gone.Title);
+        Assert.True(gone.Deleted);
+        Assert.DoesNotContain(options, o => o.Id == neverSent);
     }
 
     [Fact]

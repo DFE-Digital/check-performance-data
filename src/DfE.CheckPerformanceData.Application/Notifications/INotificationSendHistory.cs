@@ -45,6 +45,10 @@ public sealed record NotificationSendSummary
 
 public sealed record NotificationSendPage(IReadOnlyList<NotificationSendSummary> Sends, int Total);
 
+/// <summary>One page that has at least one send, for the history's page filter. A deleted page is
+/// still listed, so its sends stay reachable.</summary>
+public sealed record NotificationSendPageOption(Guid Id, string Title, bool Deleted);
+
 /// <summary>One recipient row, already masked — the service never returns a full address, so no
 /// view further down the chain can show one by accident.</summary>
 public sealed record NotificationRecipientRow(
@@ -60,7 +64,13 @@ public sealed record NotificationRecipientPage(IReadOnlyList<NotificationRecipie
 /// </summary>
 public interface INotificationSendHistory
 {
-    Task<NotificationSendPage> ListAsync(int page, int pageSize, CancellationToken ct = default);
+    /// <summary>Newest first. When <paramref name="pageNodeId"/> is set, only that page's sends are
+    /// listed and counted.</summary>
+    Task<NotificationSendPage> ListAsync(
+        int page, int pageSize, Guid? pageNodeId = null, CancellationToken ct = default);
+
+    /// <summary>Every page that has at least one send, deleted pages included, ordered by title.</summary>
+    Task<IReadOnlyList<NotificationSendPageOption>> ListPagesWithSendsAsync(CancellationToken ct = default);
 
     Task<NotificationSendSummary?> GetAsync(Guid sendId, CancellationToken ct = default);
 

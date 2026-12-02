@@ -191,6 +191,113 @@ public sealed class NotificationSendsViewRenderTests
         Assert.Equal(1, retryingCount);
     }
 
+    private static NotificationSendsIndexViewModel FilterModel(
+        Guid? selected, int total = 1, int currentPage = 1, int totalPages = 1, params NotificationSendPageOption[] options) => new()
+        {
+            Page = new NotificationSendPage(total == 0 ? [] : [Send()], total),
+            CurrentPage = currentPage, TotalPages = totalPages,
+            CanOpenPages = false, CanOpenTemplates = false,
+            PageFilterId = selected, PageOptions = options
+        };
+
+    [Fact]
+    public async Task Index_PageFilter_OffersAllPagesAndEachPage_WithDeletedOnesLabelled()
+    {
+        var live = Guid.NewGuid();
+        var gone = Guid.NewGuid();
+        var model = FilterModel(null, 1, 1, 1,
+            new NotificationSendPageOption(live, "KS4 guidance", false),
+            new NotificationSendPageOption(gone, "Old page", true));
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("<form", html);
+        Assert.Contains("method=\"get\"", html);
+        Assert.Contains("name=\"pageId\"", html);
+        Assert.Contains(">All pages</option>", html);
+        Assert.Contains($"value=\"{live}\"", html);
+        Assert.Contains("KS4 guidance</option>", html);
+        Assert.Contains("Old page (deleted)</option>", html);
+        Assert.Contains(">Filter", html);
+        Assert.DoesNotContain("for this page", html);
+    }
+
+    [Fact]
+    public async Task Index_PageFilter_MarksTheChosenPageSelected_AndShowsTheCount()
+    {
+        var live = Guid.NewGuid();
+        var model = FilterModel(live, 3, 1, 1, new NotificationSendPageOption(live, "KS4 guidance", false));
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Matches("value=\"" + live + "\"\\s+selected", html);
+        Assert.Contains("3 sends for this page", html);
+    }
+
+    [Fact]
+    public async Task Index_PageFilter_OneSend_UsesTheSingularCount()
+    {
+        var live = Guid.NewGuid();
+        var model = FilterModel(live, 1, 1, 1, new NotificationSendPageOption(live, "KS4 guidance", false));
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("1 send for this page", html);
+    }
+
+    [Fact]
+    public async Task Index_PageFilter_KeepsThePageIdInThePagerLinks()
+    {
+        var live = Guid.NewGuid();
+        var model = FilterModel(live, 60, 1, 3, new NotificationSendPageOption(live, "KS4 guidance", false));
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains($"/admin/notifications/sends?pageId={live}&amp;page=2", html);
+    }
+
+    [Fact]
+    public async Task Index_PageFilter_WithNoSends_ShowsAFilterEmptyState_AndStillShowsTheFilter()
+    {
+        var live = Guid.NewGuid();
+        var model = FilterModel(live, 0, 1, 0, new NotificationSendPageOption(live, "KS4 guidance", false));
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("No emails have been sent about this page.", html);
+        Assert.DoesNotContain("No emails have been sent yet.", html);
+        Assert.Contains("name=\"pageId\"", html);
+    }
+
+    [Fact]
+    public async Task Index_UnfilteredLinksOmitThePageId()
+    {
+        var model = FilterModel(null, 60, 1, 3);
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("/admin/notifications/sends?page=2", html);
+        Assert.DoesNotContain("pageId=", html);
+    }
+
+    [Fact]
+    public void Detail_HistoryUrl_KeepsThePageFilter_WhenThereIsOne()
+    {
+        var live = Guid.NewGuid();
+        var model = DetailModel(live);
+
+        Assert.Equal($"/admin/notifications/sends?pageId={live}", model.HistoryUrl);
+        Assert.Equal("/admin/notifications/sends", DetailModel(null).HistoryUrl);
+    }
+
+    private static NotificationSendDetailViewModel DetailModel(Guid? pageFilter) => new()
+    {
+        Send = Send(), Recipients = new NotificationRecipientPage([], 0), Filter = RecipientStateFilter.All,
+        CurrentPage = 1, TotalPages = 1, CanStop = false, PageSize = 20,
+        CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false,
+        PageFilterId = pageFilter
+    };
+
     [Fact]
     public async Task Index_PageChangeKind_RendersAsPageChanged()
     {

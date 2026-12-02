@@ -76,28 +76,25 @@ public sealed class EmailTemplateValidatorTests
     }
 
     [Fact]
-    public void AMissingUnsubscribeLink_BlocksPublishingButNotSaving()
+    public void AMissingUnsubscribeLink_DoesNotBlockSavingOrPublishing()
     {
-        var savingErrors = EmailTemplateValidator.Validate(
-            EmailTemplateTriggers.PagePublished, "Subject", "{{PageTitle}} changed", forPublish: false);
-        Assert.Empty(savingErrors);
-
-        var publishingErrors = EmailTemplateValidator.Validate(
-            EmailTemplateTriggers.PagePublished, "Subject", "{{PageTitle}} changed", forPublish: true);
-        Assert.Contains(publishingErrors, e => e.Field == "Body" && e.Message.Contains("{{UnsubscribeUrl}}"));
+        // The service adds the unsubscribe footer itself when the body does not place the link.
+        foreach (var forPublish in new[] { false, true })
+        {
+            var errors = EmailTemplateValidator.Validate(
+                EmailTemplateTriggers.PagePublished, "Subject", "{{PageTitle}} changed", forPublish);
+            Assert.Empty(errors);
+        }
     }
 
     [Fact]
-    public void ARequiredLinkInTheSubjectOnly_StillBlocksPublishing()
+    public void TheUnsubscribePlaceholder_IsNotRequiredToPublish()
     {
-        // A subject is plain text, so a required link placed there is not a link the recipient
-        // can click. It must not count as present.
-        var errors = EmailTemplateValidator.Validate(
-            EmailTemplateTriggers.PagePublished, "Subject {{UnsubscribeUrl}}", "{{PageTitle}} changed",
-            forPublish: true);
-
-        Assert.Contains(errors, e => e.Field == "Body" && e.Message.Contains("{{UnsubscribeUrl}}"));
+        var trigger = EmailTemplateCatalogue.ForTrigger(EmailTemplateTriggers.PagePublished)!;
+        var placeholder = Assert.Single(trigger.Placeholders, p => p.Name == "UnsubscribeUrl");
+        Assert.False(placeholder.RequiredToPublish);
     }
+
 
     [Fact]
     public void ALinkPlaceholderInTheSubject_IsAnError()

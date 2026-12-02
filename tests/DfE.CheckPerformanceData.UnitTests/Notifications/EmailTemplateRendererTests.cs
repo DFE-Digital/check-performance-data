@@ -19,6 +19,46 @@ public sealed class EmailTemplateRendererTests
         Assert.Equal("See Exclusions for details.", rendered.Body);
     }
 
+    private const string UnsubscribeLink = "https://cpd.example.gov.uk/notifications/unsubscribe/tok";
+
+    [Fact]
+    public void PageChangeBodyWithoutTheUnsubscribePlaceholder_GetsTheFooterOnce()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "See {{PageTitle}}.",
+            Values(("PageTitle", "Exclusions"), ("UnsubscribeUrl", UnsubscribeLink)),
+            "https://cpd.example.gov.uk");
+
+        Assert.Equal(
+            "See Exclusions.\n\n[Stop getting emails about this page](" + UnsubscribeLink + ")",
+            rendered.Body);
+    }
+
+    [Theory]
+    [InlineData("See {{PageTitle}}. [Stop]({{UnsubscribeUrl}})")]
+    [InlineData("See {{PageTitle}}. [Stop]({{ unsubscribeurl }})")]
+    public void PageChangeBodyThatPlacesTheLink_GetsNoFooter(string body)
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", body,
+            Values(("PageTitle", "Exclusions"), ("UnsubscribeUrl", UnsubscribeLink)),
+            "https://cpd.example.gov.uk");
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(rendered.Body, "unsubscribe/tok"));
+        Assert.DoesNotContain("Stop getting emails", rendered.Body);
+    }
+
+    [Fact]
+    public void OtherTriggers_NeverGetTheUnsubscribeFooter()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.ListSignupConfirmation, "x", "Confirm {{ConfirmUrl}}",
+            Values(("ConfirmUrl", "https://cpd.example.gov.uk/c"), ("UnsubscribeUrl", "https://cpd.example.gov.uk/u")),
+            "https://cpd.example.gov.uk");
+
+        Assert.DoesNotContain("Stop getting emails", rendered.Body);
+    }
+
     [Fact]
     public void PlaceholderNames_MatchIgnoringCaseAndInnerSpace()
     {

@@ -75,11 +75,9 @@ public static class EmailTemplateCatalogue
                     "ManageUrl", "A link to the person's email preferences", PlaceholderKind.Url,
                     "/notifications"),
                 new TemplatePlaceholder(
-                    "UnsubscribeUrl", "A link that stops emails about this page", PlaceholderKind.Url,
-                    "/notifications/unsubscribe/sample", RequiredToPublish: true)
-                {
-                    RequiredMessage = "The email must include {{UnsubscribeUrl}} so people can stop getting these emails"
-                }
+                    "UnsubscribeUrl",
+                    "A link that stops emails about this page. Optional: when the email does not use it, the service adds a link at the end",
+                    PlaceholderKind.Url, "/notifications/unsubscribe/sample")
             ]),
         new EmailTriggerDefinition(
             EmailTemplateTriggers.ListSignupConfirmation,

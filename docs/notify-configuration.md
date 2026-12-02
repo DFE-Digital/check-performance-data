@@ -202,8 +202,10 @@ environment).
 In the Notify template settings, do not select **Add an unsubscribe link**. The service adds its
 own link:
 
-- Each page-change email has one unsubscribe link in its footer, from the `{{UnsubscribeUrl}}`
-  placeholder. The template cannot be published without it.
+- Each page-change email has one unsubscribe link in its footer. If the template places the link with
+  `{{UnsubscribeUrl}}`, the service uses that. If it does not, the service adds the footer line
+  "Stop getting emails about this page" at the end of the email. The email never has two links.
+  Previews and template test sends show the same footer.
 - The service also sends the same link to Notify as the one-click unsubscribe URL. Notify puts it in
   the `List-Unsubscribe` email header, so mail clients show an **Unsubscribe** button.
 - That button sends a POST with no body, or with `List-Unsubscribe=One-Click`, to

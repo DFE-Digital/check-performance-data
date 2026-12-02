@@ -460,16 +460,16 @@ public sealed class EmailTemplatesAdminControllerTests
     // ── Publish ──────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Publish_WithoutAnUnsubscribeLink_IsRefused_AndNothingIsSaved()
+    public async Task Publish_WithAnUnknownPlaceholder_IsRefused_AndNothingIsSaved()
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
-            .Returns(new EmailTemplateDetail { Summary = Summary(id), Draft = Draft(body: "No link here") });
+            .Returns(new EmailTemplateDetail { Summary = Summary(id), Draft = Draft(body: "Bad {{Nope}}") });
 
-        var result = await Sut().Publish(id, new EmailTemplateEditForm { Subject = "S", Body = "No link here" }, CancellationToken.None);
+        var result = await Sut().Publish(id, new EmailTemplateEditForm { Subject = "S", Body = "Bad {{Nope}}" }, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Contains(model.Errors, e => e.Message.Contains("{{UnsubscribeUrl}}"));
+        Assert.Contains(model.Errors, e => e.Message.Contains("{{Nope}}"));
         await _templates.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default!, default!, default, default);
         await _templates.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default, default);
     }

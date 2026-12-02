@@ -80,7 +80,7 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
     }
 
     [Fact]
-    public async Task PublishingWithoutTheUnsubscribeLink_IsRefusedWithAClearError()
+    public async Task PublishingWithoutTheUnsubscribeLink_Succeeds_BecauseTheFooterIsAddedAutomatically()
     {
         try
         {
@@ -91,16 +91,8 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
             await FillDraftAsync("{{PageTitle}} changed", "# {{PageTitle}}\n\n[Read the page]({{PageUrl}})");
             await Page.GetByRole(AriaRole.Button, new() { Name = "Publish now" }).ClickAsync();
 
-            var summary = Page.Locator(".govuk-error-summary");
-            await Expect(summary).ToBeVisibleAsync();
-            await Expect(summary).ToContainTextAsync("{{UnsubscribeUrl}}");
-            await Expect(summary).ToContainTextAsync("stop getting these emails");
-
-            // Nothing went live: the template has no version in use.
-            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates");
-            var row = Page.Locator("tr", new() { HasText = name });
-            await Expect(row).ToBeVisibleAsync();
-            await Expect(row.Locator(".govuk-tag--green")).ToHaveCountAsync(0);
+            await Expect(Banner).ToContainTextAsync("is now in use");
+            await Expect(Page.Locator(".govuk-error-summary")).ToHaveCountAsync(0);
         }
         finally
         {

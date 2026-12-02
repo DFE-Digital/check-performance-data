@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DfE.CheckPerformanceData.Application.RulesConfig;
 using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -683,6 +684,13 @@ public sealed class AdminRulesController(IRulesConfigService rules) : Controller
         }
         catch (RulesConfigNotFoundException)
         {
+            return (null, null);
+        }
+        catch (JsonException)
+        {
+            // The stored blob is not in the current format, for example before the worker seeder
+            // replaces it. Show no lookups. A save with no ETag only creates a blob, so it cannot
+            // overwrite the stored one.
             return (null, null);
         }
     }

@@ -22,6 +22,15 @@ public sealed class LookupsJsonTests
         Assert.Equal(2, lookups.CountryLanguages.Count);
     }
 
+    [Theory]
+    [InlineData("""{ "countries": { "FR": null } }""")]
+    [InlineData("""{ "countries": { "FR": ["French", null] } }""")]
+    public void Parse_Throws_WhenALanguageListOrLanguageIsNull(string json)
+    {
+        // A hand-edited blob can hold a null. The seeder treats only JsonException as "not valid".
+        Assert.Throws<JsonException>(() => LookupsJson.Parse(json));
+    }
+
     [Fact]
     public void Parse_Throws_WhenCountriesIsMissing()
     {

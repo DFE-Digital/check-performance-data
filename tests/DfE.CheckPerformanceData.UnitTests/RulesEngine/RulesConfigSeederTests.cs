@@ -368,6 +368,20 @@ public sealed class RulesConfigSeederTests : IDisposable
     }
 
     [Fact]
+    public async Task StartAsync_RestoresLookupsSeed_WhenStoredHasANullLanguageList()
+    {
+        // A hand-edited null must not stop worker start-up. The seeder restores the seed.
+        WriteSeedFile(LookupsBlobName, LookupsContent);
+        SetStored(RulesConfigType.Rules, RulesContent);
+        SetStored(RulesConfigType.Lookups,
+            """{ "version": "2027.01.01-01", "countries": { "FR": null } }""", etag: "etag-5");
+
+        await NewSeeder().StartAsync(CancellationToken.None);
+
+        await _store.Received(1).WriteAsync(RulesConfigType.Lookups, LookupsContent, "etag-5", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task StartAsync_RestoresLookupsSeed_WhenStoredVersionNewerButInvalid()
     {
         WriteSeedFile(LookupsBlobName, LookupsContent);

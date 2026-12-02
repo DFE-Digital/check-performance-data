@@ -59,9 +59,9 @@ public sealed class Ks2RemovalRulesTests
     [Fact]
     public void Eal_CountryNotInLookup_GoesToScrutiny()
     {
-        // #994: WS (Samoa) is not in the lookup. The engine cannot say that English is not
-        // an official language there, so no approve rule may match.
-        var decision = EvaluateEal(OnCutoff, OnCutoff, evidence: false, country: "WS");
+        // #994: ZZ is not in the lookup. The engine cannot say that English is not an official
+        // language there, so no approve rule may match.
+        var decision = EvaluateEal(OnCutoff, OnCutoff, evidence: false, country: "ZZ");
 
         Assert.Equal(DecisionStatus.Scrutiny, decision.Status);
         Assert.Equal("EAL-DEF", decision.MatchedRuleId);
@@ -155,10 +155,10 @@ public sealed class Ks2RemovalRulesTests
         Evaluate(outcomeKey, WindowStart, fields);
 
     private static Decision Evaluate(string outcomeKey, DateOnly windowStart, Dictionary<string, FieldValue> fields) =>
-        new RulesEngineImpl().Evaluate(LoadSeedRules(), new RuleContext(outcomeKey, "KS2", fields, windowStart), SeedCountries);
+        new RulesEngineImpl().Evaluate(LoadSeedRules(), new RuleContext(outcomeKey, "KS2", fields, windowStart), PolandOnlyLookup);
 
-    // The EAL rules need the origin country in the lookup (#994). PL is in the seed map.
-    private static readonly Lookups SeedCountries = new(new Dictionary<string, IReadOnlyList<string>>
+    // A one-country stub, not the seed map. The EAL rules need the origin country in the lookup (#994).
+    private static readonly Lookups PolandOnlyLookup = new(new Dictionary<string, IReadOnlyList<string>>
     {
         ["PL"] = new[] { "Polish" },
     });

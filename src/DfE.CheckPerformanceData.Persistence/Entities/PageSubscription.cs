@@ -16,4 +16,10 @@ public sealed class PageSubscription
     public Guid PageNodeId { get; set; }
 
     public DateTime CreatedAtUtc { get; set; }
+
+    // The name a visitor who is not signed in gave on the follow form, when the Email sign-up
+    // widget asks for one. Stored only after the confirmation link is clicked. Null for a
+    // signed-in follower: their name comes from DfE Sign-in.
+    public string? FirstName { get; set; }
+    public string? LastName { get; set; }
 }

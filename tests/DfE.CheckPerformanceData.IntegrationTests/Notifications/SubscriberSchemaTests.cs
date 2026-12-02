@@ -99,10 +99,13 @@ public sealed class SubscriberSchemaTests(PostgresFixture fixture) : IAsyncLifet
         };
     }
 
-    // ── The signed-in-only rule for page watching ────────────────────────────
+    // ── Who can follow a page ────────────────────────────────────────────────
+    //
+    // A page follow needs a subscriber who is signed in, or who clicked the link in a confirmation
+    // email. An address that somebody only typed into a form must never get page-change emails.
 
     [Fact]
-    public async Task PageSubscription_ForAnAnonymousSubscriber_IsRejectedByTheDatabase()
+    public async Task PageSubscription_ForAnUnconfirmedAnonymousSubscriber_IsRejectedByTheDatabase()
     {
         await using var ctx = fixture.CreateContext();
         var subscriber = Anonymous();
@@ -120,7 +123,35 @@ public sealed class SubscriberSchemaTests(PostgresFixture fixture) : IAsyncLifet
         });
 
         var ex = await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
-        Assert.Contains("requires a signed-in subscriber", ex.InnerException!.Message);
+        Assert.Contains("requires a signed-in or confirmed subscriber", ex.InnerException!.Message);
+    }
+
+    [Fact]
+    public async Task PageSubscription_ForAConfirmedAnonymousSubscriber_IsAccepted_WithTheNamesItWasGiven()
+    {
+        await using var ctx = fixture.CreateContext();
+        var subscriber = Anonymous();
+        subscriber.ConfirmedAtUtc = DateTime.UtcNow;
+        var page = Page();
+        ctx.Subscribers.Add(subscriber);
+        ctx.PageNodes.Add(page);
+        await ctx.SaveChangesAsync();
+
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(),
+            SubscriberId = subscriber.Id,
+            PageNodeId = page.Id,
+            CreatedAtUtc = DateTime.UtcNow,
+            FirstName = "Sam",
+            LastName = "Jones"
+        });
+        await ctx.SaveChangesAsync();
+
+        await using var read = fixture.CreateContext();
+        var row = await read.PageSubscriptions.SingleAsync(s => s.SubscriberId == subscriber.Id);
+        Assert.Equal("Sam", row.FirstName);
+        Assert.Equal("Jones", row.LastName);
     }
 
     [Fact]

@@ -58,15 +58,17 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     private static async Task<IReadOnlyList<ClaimedRecipient>> ClaimAsync(NotificationOutbox sut, int n) =>
         (await sut.ClaimAsync(n, int.MaxValue)).Recipients;
 
-    private async Task<Guid> FollowerAsync(bool confirmed = true, bool suppressed = false, string? email = null)
+    private async Task<Guid> FollowerAsync(
+        bool confirmed = true, bool suppressed = false, string? email = null, bool signedIn = true)
     {
         var id = Guid.NewGuid();
         _subscriberIds.Add(id);
         await using var ctx = fixture.CreateContext();
         ctx.Subscribers.Add(new Subscriber
         {
-            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = email ?? $"{id:N}@school.test",
-            Origin = "SignedIn",
+            Id = id, UserSub = signedIn ? $"dsi-{id:N}" : null,
+            EmailNormalised = email ?? $"{id:N}@school.test",
+            Origin = signedIn ? "SignedIn" : "Anonymous",
             ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
             SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
             CreatedAtUtc = DateTime.UtcNow
@@ -256,10 +258,9 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     [Fact]
     public async Task Enqueue_TwoAccountsOnOneAddress_EmailsItOnce_AndRecordsTheOther()
     {
-        // Page-following requires a signed-in subscriber (SubscriberSchemaTests), so the address
-        // this collapses on this surface is always two DfE Sign-in accounts — the partial unique
-        // indexes allow two accounts to share a mailbox deliberately. The earlier-created row is
-        // kept, and the later one is recorded rather than silently dropped.
+        // Two DfE Sign-in accounts can share a mailbox — the partial unique indexes allow it
+        // deliberately. The earlier-created row is kept, and the later one is recorded rather than
+        // silently dropped. The anonymous case is the next test.
         var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";
         var earlier = await FollowerAsync(email: sharedEmail);
         var later = await FollowerAsync(email: sharedEmail);
@@ -276,6 +277,35 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             r => r.NotificationSendId == sendId && r.SubscriberId == later);
         Assert.Equal("Skipped", duplicate.Status);
         Assert.Equal("DuplicateAddress", duplicate.SkipReason);
+    }
+
+    [Fact]
+    public async Task Enqueue_AConfirmedFollowerWhoIsNotSignedIn_IsEmailed()
+    {
+        var anonymous = await FollowerAsync(signedIn: false);
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+
+        var row = await ctx.NotificationSendRecipients.SingleAsync(
+            r => r.NotificationSendId == sendId && r.SubscriberId == anonymous);
+        Assert.Equal("Pending", row.Status);
+    }
+
+    [Fact]
+    public async Task Enqueue_AnAccountAndAnAnonymousFollowerOnOneAddress_EmailsItOnce()
+    {
+        var sharedEmail = $"shared-{Guid.NewGuid():N}@school.test";
+        await FollowerAsync(email: sharedEmail);
+        await FollowerAsync(email: sharedEmail, signedIn: false);
+        await using var ctx = fixture.CreateContext();
+
+        var sendId = await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+
+        var send = await ctx.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Equal(1, send.RecipientCount);
+        Assert.Equal(1, await ctx.NotificationSendRecipients.CountAsync(
+            r => r.NotificationSendId == sendId && r.Status == "Pending"));
     }
 
     [Fact]

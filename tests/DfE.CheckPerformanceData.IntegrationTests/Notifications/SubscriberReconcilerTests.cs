@@ -305,6 +305,64 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         return listId;
     }
 
+    // A confirmed anonymous row can follow a page (it clicked the link in a confirmation email).
+    private async Task<Guid> FollowPageAsync(Guid subscriberId, Guid? pageId = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        var id = pageId ?? Guid.NewGuid();
+        if (pageId is null)
+        {
+            _pageIds.Add(id);
+            var slug = id.ToString("N")[..12];
+            ctx.PageNodes.Add(new PageNode
+            {
+                Id = id, Segment = slug, Path = $"recon-{slug}", Title = "Recon page",
+                PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+            });
+        }
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = id, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    // ── Page follows move with the identity ─────────────────────────────────
+
+    [Fact]
+    public async Task Reconcile_Claim_KeepsThePagesTheAnonymousRowFollows()
+    {
+        var anonId = await AnonymousAsync();
+        var pageId = await FollowPageAsync(anonId);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var follow = await verify.PageSubscriptions.SingleAsync(s => s.PageNodeId == pageId);
+        var owner = await verify.Subscribers.SingleAsync(s => s.Id == follow.SubscriberId);
+        Assert.Equal(_sub, owner.UserSub);
+    }
+
+    [Fact]
+    public async Task Reconcile_Merge_RePointsTheAnonymousRowsPageFollows_AndDropsAPageBothFollow()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var onlyAnon = await FollowPageAsync(anonId);
+        var both = await FollowPageAsync(mineId);
+        await FollowPageAsync(anonId, both);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.Id == anonId));
+        Assert.Equal(mineId, (await verify.PageSubscriptions.SingleAsync(s => s.PageNodeId == onlyAnon)).SubscriberId);
+        Assert.Equal(mineId, (await verify.PageSubscriptions.SingleAsync(s => s.PageNodeId == both)).SubscriberId);
+    }
+
     // ── Case 0 — nothing to do ──────────────────────────────────────────────
 
     [Fact]
@@ -516,10 +574,10 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     [Fact]
     public async Task Reconcile_CollisionWithADuplicateAddressSkip_KeepsTheRealSentRecordInstead()
     {
-        // Unreachable via a real send today (anonymous rows can't follow a page yet), but the
-        // collision rule must still not be the one thing that deletes history if that ever
-        // changes: a duplicate-address placeholder carries no delivery evidence at all, so it
-        // must never win over a row that genuinely records an email having gone out.
+        // A confirmed anonymous row and a signed-in row on one address can both follow a page, so
+        // one of them is skipped as a duplicate address. The collision rule must not delete history:
+        // a duplicate-address placeholder carries no delivery evidence at all, so it must never win
+        // over a row that genuinely records an email having gone out.
         var mineId = await SignedInAsync();
         var anonId = await AnonymousAsync();
         var sendId = await SeedSendAsync();

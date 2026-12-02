@@ -16,6 +16,8 @@ internal sealed class PageSubscriptionConfiguration : IEntityTypeConfiguration<P
         builder.Property(x => x.PageNodeId).HasColumnName("page_node_id");
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.FirstName).HasColumnName("first_name").HasMaxLength(50).IsPersonalData();
+        builder.Property(x => x.LastName).HasColumnName("last_name").HasMaxLength(50).IsPersonalData();
 
         // Following the same page twice is the same thing as following it once. Enforced here rather
         // than by a read-then-insert, which races with a double-submitted form.

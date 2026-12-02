@@ -3006,6 +3006,18 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
 
+                    b.Property<string>("FirstName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("first_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("LastName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("last_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
                     b.Property<Guid>("PageNodeId")
                         .HasColumnType("uuid")
                         .HasColumnName("page_node_id");

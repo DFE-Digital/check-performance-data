@@ -190,6 +190,16 @@ public sealed class SubscribeWidgetRenderTests
         Assert.DoesNotContain("method=\"post\"", html);
     }
 
+    // The link says whether this widget asks for a name, so two widgets on one page can differ.
+    [Fact]
+    public async Task PageMode_SignedOut_OpenAndAsksForAName_LinksToTheFormWithNames()
+    {
+        var html = await RenderAsync(
+            Widget(("mode", "page"), ("requireSignIn", "false"), ("askName", "true")), signedIn: false, Reader(following: false));
+
+        Assert.Contains($"href=\"/notifications/pages/{PageId}/follow?name=true\"", html);
+    }
+
     [Fact]
     public async Task PageMode_SignedIn_OpenToEveryone_StillPostsTheFollowForm()
     {

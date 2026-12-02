@@ -64,7 +64,7 @@
                 in it.
             </p>
 
-            <form method="post" action="/notifications/pages/@Model.PageId/follow">
+            <form method="post" action="@(Model.AskName ? $"/notifications/pages/{Model.PageId}/follow?name=true" : $"/notifications/pages/{Model.PageId}/follow")">
                 @Html.AntiForgeryToken()
                 @if (Model.AskName)
                 {

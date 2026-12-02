@@ -136,26 +136,32 @@ public sealed class NotificationsController : Controller
 
     [HttpGet("pages/{page:guid}/follow")]
     [AllowAnonymous]
-    public async Task<IActionResult> FollowPageForm(Guid page, CancellationToken cancellationToken)
+    public async Task<IActionResult> FollowPageForm(Guid page, CancellationToken cancellationToken, bool name = false)
     {
         // A signed-in visitor never needs the address form: the sign-in route follows the page.
         if (UserSub() is not null) return RedirectToAction(nameof(SignInToFollow), new { page });
 
         var source = await _sourceCheck.GetOpenPageFollowAsync(page, cancellationToken);
-        return FollowPageView(page, source);
+        return FollowPageView(page, WithNames(source, name));
     }
+
+    // Name fields show only when the visitor came from a widget that asks for them ("name" on the
+    // link) AND the published page has such a widget. Two widgets on one page can then differ.
+    private static OpenPageFollowSource? WithNames(OpenPageFollowSource? source, bool name) =>
+        source is null ? null : source with { AskName = source.AskName && name };
 
     [HttpPost("pages/{page:guid}/follow")]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RequestFollowPage(
-        Guid page, string? email, string? firstName, string? lastName, CancellationToken cancellationToken)
+        Guid page, string? email, string? firstName, string? lastName, CancellationToken cancellationToken,
+        bool name = false)
     {
         if (UserSub() is not null) return RedirectToAction(nameof(SignInToFollow), new { page });
 
         // Checked again on the POST: the form can be posted without the GET. The answer depends
         // only on the page, never on the address, so it tells nobody who follows the page.
-        var source = await _sourceCheck.GetOpenPageFollowAsync(page, cancellationToken);
+        var source = WithNames(await _sourceCheck.GetOpenPageFollowAsync(page, cancellationToken), name);
         if (source is null) return FollowPageView(page, null);
 
         var outcome = await _openSignup.RequestPageFollowAsync(

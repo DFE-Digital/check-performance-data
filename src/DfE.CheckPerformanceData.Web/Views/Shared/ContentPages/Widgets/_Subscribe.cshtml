@@ -49,7 +49,9 @@
                     IsForm = false,
                     Href = SubscribeWidgetSettings.RequiresSignIn(Model)
                         ? $"/notifications/sign-in?page={pageNodeId}"
-                        : $"/notifications/pages/{pageNodeId}/follow",
+                        : SubscribeWidgetSettings.AsksName(Model)
+                            ? $"/notifications/pages/{pageNodeId}/follow?name=true"
+                            : $"/notifications/pages/{pageNodeId}/follow",
                     ShowBell = showBell
                 };
             }

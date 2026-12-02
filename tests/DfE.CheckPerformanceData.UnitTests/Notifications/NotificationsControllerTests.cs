@@ -868,13 +868,37 @@ public class NotificationsControllerTests
     {
         AllowOpenPageFollow(askName: true);
 
-        var result = await Sut(signedIn: false).FollowPageForm(SourcePage, CancellationToken.None);
+        var result = await Sut(signedIn: false).FollowPageForm(SourcePage, CancellationToken.None, name: true);
 
         var model = Assert.IsType<FollowPageViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.False(model.SignInOnly);
         Assert.Equal("KS4 guidance", model.PageTitle);
         Assert.True(model.AskName);
         Assert.Equal(SourcePage, model.PageId);
+    }
+
+    // The page has a widget that asks for a name, but the visitor came from one that does not.
+    [Fact]
+    public async Task FollowPageForm_FromAWidgetThatDoesNotAskForAName_ShowsNoNameFields()
+    {
+        AllowOpenPageFollow(askName: true);
+
+        var result = await Sut(signedIn: false).FollowPageForm(SourcePage, CancellationToken.None);
+
+        var model = Assert.IsType<FollowPageViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.AskName);
+    }
+
+    // Asking for names needs a widget on the published page that asks for them.
+    [Fact]
+    public async Task FollowPageForm_AskingForNames_OnAPageWhoseWidgetsDoNotAsk_ShowsNoNameFields()
+    {
+        AllowOpenPageFollow(askName: false);
+
+        var result = await Sut(signedIn: false).FollowPageForm(SourcePage, CancellationToken.None, name: true);
+
+        var model = Assert.IsType<FollowPageViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.AskName);
     }
 
     [Fact]
@@ -908,7 +932,7 @@ public class NotificationsControllerTests
             .Returns(OpenSignupOutcome.Accepted);
 
         var result = await Sut(signedIn: false).RequestFollowPage(
-            SourcePage, "someone@example.test", "Sam", "Jones", CancellationToken.None);
+            SourcePage, "someone@example.test", "Sam", "Jones", CancellationToken.None, name: true);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.Equal("~/Views/Notifications/CheckYourEmail.cshtml", view.ViewName);

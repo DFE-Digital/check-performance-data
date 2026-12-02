@@ -123,8 +123,9 @@ public interface IPagePublishNotifier
     /// <summary>
     /// Sends exactly one email, to the acting editor, rendered from the real template with the real
     /// data. Publishes nothing and queues nothing. The cheapest possible moment to notice a broken
-    /// template is before a thousand people see it.
+    /// template is before a thousand people see it. <paramref name="sentBy"/> is the editor's
+    /// identity, recorded on the email log row.
     /// </summary>
     Task<bool> SendMeACopyAsync(
-        Guid pageNodeId, string email, CancellationToken cancellationToken = default);
+        Guid pageNodeId, string email, string? sentBy = null, CancellationToken cancellationToken = default);
 }

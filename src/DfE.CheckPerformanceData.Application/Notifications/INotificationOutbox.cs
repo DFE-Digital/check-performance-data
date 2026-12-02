@@ -12,6 +12,10 @@ public sealed record ClaimedRecipient
     public Guid? EmailTemplateVersionId { get; init; }
 
     public Guid? PageNodeId { get; init; }
+
+    /// <summary>Who started the send, so the email log can say who it was sent by.</summary>
+    public string? SentBy { get; init; }
+
     public required int Attempts { get; init; }
 
     /// <summary>

@@ -28,7 +28,9 @@ public enum EmailLogSource
 /// One attempt to send an email, as a sender reports it. <paramref name="Personalisation"/> is
 /// exactly what was (or would have been) handed to Notify, so a resend can rebuild the same email.
 /// <paramref name="OutcomeDetail"/> is the reason a row was not sent, or the error a failed one got
-/// back; it must never carry an API key.
+/// back; it must never carry an API key. <paramref name="SentBy"/> is who caused the send; when it is
+/// null the log uses <see cref="EmailLogSentByScope.Current"/>, and an email nobody asked for
+/// (a list confirmation, a journey email) stays null.
 /// </summary>
 public sealed record EmailLogRecord(
     EmailLogSource Source,
@@ -41,7 +43,8 @@ public sealed record EmailLogRecord(
     string? UnsubscribeUrl,
     EmailLogOutcome Outcome,
     string? OutcomeDetail,
-    string? NotifyMessageId);
+    string? NotifyMessageId,
+    string? SentBy = null);
 
 /// <summary>One row of the email log: everything recorded about the attempt, plus whether somebody
 /// has since resent it. Personalisation values come back as the text that was stored.</summary>
@@ -62,6 +65,10 @@ public sealed record EmailLogEntryView
     public string? NotifyMessageId { get; init; }
     public DateTime? ResentAtUtc { get; init; }
     public string? ResentBy { get; init; }
+
+    /// <summary>Who caused the send, as stored: the admin's sign-in name or id. Null for an email
+    /// the service sent on its own. Mask it with <see cref="RecipientMask.MaskIdentity"/> to show it.</summary>
+    public string? SentBy { get; init; }
 
     /// <summary>Set on the row a resend wrote: the entry that was resent. Null for a first send, and
     /// for a resend whose original has since been deleted.</summary>

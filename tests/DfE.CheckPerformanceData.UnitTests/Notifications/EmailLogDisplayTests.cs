@@ -36,4 +36,18 @@ public sealed class EmailLogDisplayTests
         Assert.Null(EmailLogDisplay.SendIdOf(null));
         Assert.Null(EmailLogDisplay.SendIdOf(Guid.Empty.ToString()));
     }
+
+    [Fact]
+    public void SentByLabel_NullOrBlank_IsTheAutomaticService()
+    {
+        Assert.Equal("Service (automatic)", EmailLogDisplay.SentByLabel(null));
+        Assert.Equal("Service (automatic)", EmailLogDisplay.SentByLabel("  "));
+    }
+
+    [Fact]
+    public void SentByLabel_MasksAnAddress_AndShowsAnythingElseAsItIs()
+    {
+        Assert.Equal("j•••@e•••.uk", EmailLogDisplay.SentByLabel("jane@education.gov.uk"));
+        Assert.Equal("Jane Admin", EmailLogDisplay.SentByLabel("Jane Admin"));
+    }
 }

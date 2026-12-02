@@ -34,6 +34,7 @@ public sealed class EmailLogResender : IEmailLogResender
         // The senders write the new row, so the scope is how it learns which entry it repeats.
         EmailResendResult? attempt;
         using (EmailLogResendScope.Begin(id))
+        using (EmailLogSentByScope.Begin(resentBy))
         {
             attempt = await AttemptAsync(entry, ct);
         }

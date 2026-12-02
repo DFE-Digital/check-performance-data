@@ -225,7 +225,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     }
 
     public async Task<bool> SendMeACopyAsync(
-        Guid pageNodeId, string email, CancellationToken cancellationToken = default)
+        Guid pageNodeId, string email, string? sentBy = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(email)) return false;
 
@@ -235,13 +235,17 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // No unsubscribe link: this is not a subscription email, it is a proof to the person who is
         // about to authorise one. Giving it a working unsubscribe link would let an editor
         // accidentally unsubscribe themselves from something they never joined.
-        var outcome = await _mailer.SendRenderedAsync(
-            email,
-            $"[Preview] {preview.Subject}",
-            preview.Body,
-            unsubscribeUrl: null,
-            clientReference: "page-change-preview",
-            cancellationToken);
+        NotifySendOutcome outcome;
+        using (EmailLogSentByScope.Begin(sentBy))
+        {
+            outcome = await _mailer.SendRenderedAsync(
+                email,
+                $"[Preview] {preview.Subject}",
+                preview.Body,
+                unsubscribeUrl: null,
+                clientReference: "page-change-preview",
+                cancellationToken);
+        }
 
         return outcome.Succeeded;
     }

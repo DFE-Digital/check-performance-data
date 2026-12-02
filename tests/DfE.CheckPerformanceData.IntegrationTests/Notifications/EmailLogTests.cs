@@ -357,4 +357,41 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         Assert.False(await check.MailingLists.AnyAsync(l => l.Id == pending.Id));
         Assert.Equal(EntityState.Added, callerDb.Entry(pending).State);
     }
+
+    [Fact]
+    public async Task SentBy_is_stored_from_the_record()
+    {
+        var to = NewRecipient();
+        await RecordAtAsync(Entry(to, subject: "by record") with { SentBy = "admin-1" }, Future.AddMinutes(20));
+
+        var row = (await Sut().ListAsync(1, 10, null, to)).Entries.Single();
+
+        Assert.Equal("admin-1", row.SentBy);
+        Assert.Equal("admin-1", (await Sut().GetAsync(row.Id))!.SentBy);
+    }
+
+    [Fact]
+    public async Task SentBy_falls_back_to_the_ambient_scope_and_a_record_value_wins()
+    {
+        var to = NewRecipient();
+        using (EmailLogSentByScope.Begin("scoped-admin"))
+        {
+            await RecordAtAsync(Entry(to, subject: "by scope"), Future.AddMinutes(21));
+            await RecordAtAsync(Entry(to, subject: "by both") with { SentBy = "explicit" }, Future.AddMinutes(22));
+        }
+
+        var rows = (await Sut().ListAsync(1, 10, null, to)).Entries;
+
+        Assert.Equal("scoped-admin", rows.Single(r => r.Subject == "by scope").SentBy);
+        Assert.Equal("explicit", rows.Single(r => r.Subject == "by both").SentBy);
+    }
+
+    [Fact]
+    public async Task SentBy_is_null_for_an_automatic_email()
+    {
+        var to = NewRecipient();
+        await RecordAtAsync(Entry(to, subject: "automatic"), Future.AddMinutes(23));
+
+        Assert.Null((await Sut().ListAsync(1, 10, null, to)).Entries.Single().SentBy);
+    }
 }

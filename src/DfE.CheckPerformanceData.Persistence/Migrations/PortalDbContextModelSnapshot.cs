@@ -1722,6 +1722,11 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("resent_by");
 
+                    b.Property<string>("SentBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("sent_by");
+
                     b.Property<string>("Source")
                         .IsRequired()
                         .HasMaxLength(20)

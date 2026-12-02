@@ -35,4 +35,13 @@ public sealed class RecipientMaskTests
     {
         Assert.Equal("ABCDEF01", RecipientMask.Fingerprint("ABCDEF0123456789"));
     }
+
+    [Fact]
+    public void MaskIdentity_MasksAnAddress_AndLeavesADisplayNameOrOpaqueIdAlone()
+    {
+        Assert.Equal("j•••@g•••.com", RecipientMask.MaskIdentity("  Jane.Smith@Gmail.com "));
+        Assert.Equal("Jane Admin", RecipientMask.MaskIdentity("Jane Admin"));
+        Assert.Equal("system", RecipientMask.MaskIdentity("system"));
+        Assert.Null(RecipientMask.MaskIdentity(null));
+    }
 }

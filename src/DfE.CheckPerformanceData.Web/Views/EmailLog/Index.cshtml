@@ -63,6 +63,7 @@ else
                 <th scope="col" class="govuk-table__header">Date</th>
                 <th scope="col" class="govuk-table__header">To</th>
                 <th scope="col" class="govuk-table__header">Subject</th>
+                <th scope="col" class="govuk-table__header">Sent by</th>
                 <th scope="col" class="govuk-table__header">Type</th>
                 <th scope="col" class="govuk-table__header">Status</th>
                 <th scope="col" class="govuk-table__header">Actions</th>
@@ -85,7 +86,10 @@ else
                             @entry.Recipient
                         }
                     </td>
-                    <td class="govuk-table__cell notification-send-wrap-text">@entry.Subject</td>
+                    <td class="govuk-table__cell notification-send-wrap-text">
+                        <a class="govuk-link" href="@($"/admin/notifications/email-log/{entry.Id}{detailQuery}")">@entry.Subject<span class="govuk-visually-hidden">@rowName</span></a>
+                    </td>
+                    <td class="govuk-table__cell notification-send-wrap-text">@EmailLogDisplay.SentByLabel(entry.SentBy)</td>
                     <td class="govuk-table__cell">
                         @EmailLogDisplay.SourceLabel(entry.Source)
                         <div class="govuk-hint govuk-!-font-size-16 govuk-!-margin-bottom-0">

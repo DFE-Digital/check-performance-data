@@ -46,8 +46,12 @@ public sealed class TestEmailService(
         var body = TestEmailComposer.ComposePlain(
             sender.DisplayName ?? string.Empty, clock.GetUtcNow().UtcDateTime, request.Body);
 
-        var outcome = await mailer.SendRenderedAsync(
-            normalised, subject, body, unsubscribeUrl: null, ClientReference, cancellationToken);
+        NotifySendOutcome outcome;
+        using (EmailLogSentByScope.Begin(sender.SentBy))
+        {
+            outcome = await mailer.SendRenderedAsync(
+                normalised, subject, body, unsubscribeUrl: null, ClientReference, cancellationToken);
+        }
 
         TestEmailStatus status;
         NotifyMockReason? mockReason = null;

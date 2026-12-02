@@ -114,6 +114,11 @@ public static class EmailLogListQuery
 /// <summary>How a row of the log reads on screen.</summary>
 public static class EmailLogDisplay
 {
+    /// <summary>Who caused the send, for display. An address is masked the way the send history
+    /// masks it; no sender means the service sent it on its own.</summary>
+    public static string SentByLabel(string? sentBy) =>
+        string.IsNullOrWhiteSpace(sentBy) ? "Service (automatic)" : RecipientMask.MaskIdentity(sentBy)!;
+
     public static string StatusLabel(EmailLogOutcome outcome) => outcome switch
     {
         EmailLogOutcome.Sent => "Sent",

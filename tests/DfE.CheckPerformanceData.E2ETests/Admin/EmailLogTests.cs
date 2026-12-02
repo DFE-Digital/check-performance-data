@@ -317,4 +317,41 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
         var end = beforeTitle.IndexOf('"', start);
         return beforeTitle[start..end].TrimEnd('/').Split('/').Last();
     }
+
+    [Fact]
+    public async Task TheSubjectOpensTheEntry_AndATestEmailNamesWhoSentIt()
+    {
+        Guid? id = null;
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+
+            var templateId = await FindMailingListConfirmationTemplateIdAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
+            await Page.Locator("#send-to-me").ClickAsync();
+            await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='test-send-banner-title'], .govuk-error-summary").First).ToBeVisibleAsync();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
+            var newest = Page.Locator("table.govuk-table tbody tr").First;
+            id = await RowIdAsync(newest);
+            await Expect(Page.Locator("table.govuk-table thead th", new() { HasText = "Sent by" })).ToHaveCountAsync(1);
+
+            // A test email is sent by the signed-in admin, never by the service.
+            var sentByCell = newest.Locator("td").Nth(3);
+            await Expect(sentByCell).Not.ToBeEmptyAsync();
+            await Expect(sentByCell).Not.ToContainTextAsync("Service (automatic)");
+
+            // The subject is a link to the entry.
+            await newest.Locator("td").Nth(2).Locator($"a[href^='{LogPath}/{id}']").ClickAsync();
+            await Expect(Page.Locator("h1")).ToContainTextAsync("[TEST]");
+            var sentByRow = Page.Locator(".govuk-summary-list__row", new() { HasText = "Sent by" });
+            await Expect(sentByRow).ToHaveCountAsync(1);
+            await Expect(sentByRow).Not.ToContainTextAsync("Service (automatic)");
+        }
+        finally
+        {
+            await DeleteQuietlyAsync(id);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
 }

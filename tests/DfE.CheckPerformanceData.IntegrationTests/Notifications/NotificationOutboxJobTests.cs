@@ -880,4 +880,25 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.Equal("Sent", (await verify.NotificationSendRecipients
             .SingleAsync(r => r.NotificationSendId == sendId)).Status);
     }
+
+    [Fact]
+    public async Task ADrainStampsEachEmailAsSentByWhoStartedTheSend()
+    {
+        await SeedSendAsync(watchers: 2);
+        var seen = new List<string?>();
+        _mailer.SendRenderedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                seen.Add(EmailLogSentByScope.Current);
+                return new NotifySendOutcome { Succeeded = true, MessageId = "notify-abc" };
+            });
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        // SeedSendAsync starts the send as "editor".
+        Assert.Equal(2, seen.Count);
+        Assert.All(seen, s => Assert.Equal("editor", s));
+        Assert.Null(EmailLogSentByScope.Current);
+    }
 }

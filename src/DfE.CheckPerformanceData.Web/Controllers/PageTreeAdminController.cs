@@ -320,7 +320,7 @@ public sealed class PageTreeAdminController(
     {
         // Publishes nothing and queues nothing: exactly one email, to the person about to authorise
         // the real one. The cheapest possible moment to notice a broken template.
-        var sent = await publishNotifier.SendMeACopyAsync(id, currentUser.Email, cancellationToken);
+        var sent = await publishNotifier.SendMeACopyAsync(id, currentUser.Email, User.Identity?.Name, cancellationToken);
 
         TempData["NotificationBanner"] = sent
             ? $"A preview has been sent to {currentUser.Email}. Nothing has been published."

@@ -301,4 +301,24 @@ public sealed class EmailLogResenderTests
         await _log.Received(1).MarkResentAsync(
             entry.Id, Arg.Is<string>(s => !string.IsNullOrWhiteSpace(s)), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task AResend_IsStampedAsSentByWhoeverResentIt()
+    {
+        var entry = StoredGeneric();
+        string? seenInside = null;
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                seenInside = EmailLogSentByScope.Current;
+                return new NotifySendOutcome { Succeeded = true, MessageId = "m" };
+            });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(ResentBy, seenInside);
+        Assert.Null(EmailLogSentByScope.Current);
+    }
 }

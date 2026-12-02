@@ -254,4 +254,23 @@ public sealed class TestEmailServiceTests : IAsyncLifetime
         var count = await ctx.AuditEntries.CountAsync(a => a.EntityType == "NotifyTestEmail" && a.UserId == sender.UserId);
         Assert.Equal(0, count);
     }
+
+    [Fact]
+    public async Task SendAsync_StampsTheEmailAsSentByTheSignedInAdmin()
+    {
+        string? seen = null;
+        _mailer.SendRenderedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                seen = EmailLogSentByScope.Current;
+                return new NotifySendOutcome { Succeeded = true, MessageId = "n-1" };
+            });
+        await using var ctx = _fixture.CreateContext();
+
+        await Sut(ctx).SendAsync(
+            new TestEmailRequest("recipient@example.com", "My subject", "My typed body"), Sender("admin-subject-1"));
+
+        Assert.Equal("jane.admin@education.gov.uk", seen);
+        Assert.Null(EmailLogSentByScope.Current);
+    }
 }

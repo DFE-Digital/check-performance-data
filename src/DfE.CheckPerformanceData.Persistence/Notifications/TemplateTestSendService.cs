@@ -177,8 +177,12 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         var composed = TestEmailComposer.Compose(
             rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime, label);
 
-        var outcome = await _mailer.SendRenderedAsync(
-            normalisedAddress, composed.Subject, composed.Body, unsubscribeUrl: null, ClientReference, cancellationToken);
+        NotifySendOutcome outcome;
+        using (EmailLogSentByScope.Begin(sender.SentBy))
+        {
+            outcome = await _mailer.SendRenderedAsync(
+                normalisedAddress, composed.Subject, composed.Body, unsubscribeUrl: null, ClientReference, cancellationToken);
+        }
 
         TemplateTestSendStatus status;
         NotifyMockReason? mockReason = null;
@@ -321,8 +325,12 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         var label = state.IsLive ? state.ServiceLabel : null;
         var composed = TestEmailComposer.Compose(rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime, label);
 
-        var outcome = await _mailer.SendRenderedAsync(
-            normalised, composed.Subject, composed.Body, unsubscribeUrl: null, ClientReference, cancellationToken);
+        NotifySendOutcome outcome;
+        using (EmailLogSentByScope.Begin(sender.SentBy))
+        {
+            outcome = await _mailer.SendRenderedAsync(
+                normalised, composed.Subject, composed.Body, unsubscribeUrl: null, ClientReference, cancellationToken);
+        }
 
         TemplateTestSendStatus status;
         NotifyMockReason? mockReason = null;

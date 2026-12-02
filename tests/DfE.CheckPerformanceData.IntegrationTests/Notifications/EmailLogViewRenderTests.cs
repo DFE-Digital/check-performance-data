@@ -380,4 +380,49 @@ public sealed class EmailLogViewRenderTests
 
         return writer.ToString();
     }
+
+    [Fact]
+    public async Task Index_SubjectLinksToTheEntry_AndKeepsTheViewLink()
+    {
+        var entry = Entry(EmailLogOutcome.Sent);
+
+        var html = await RenderAsync("Index", IndexOf(entry));
+
+        var href = $"/admin/notifications/email-log/{entry.Id}";
+        Assert.Matches(
+            $"<a class=\"govuk-link\" href=\"{href}[^\"]*\">Confirm your email address<span class=\"govuk-visually-hidden\"> email to head@school.test on 1 Jul 2026 13:30</span></a>",
+            html);
+        Assert.Contains(">View<span class=\"govuk-visually-hidden\">", html);
+    }
+
+    [Fact]
+    public async Task Index_ShowsSentBy_MaskedForAnAddress_AndAutomaticWhenNull()
+    {
+        var byAdmin = Entry(EmailLogOutcome.Sent) with { SentBy = "jane.admin@education.gov.uk" };
+        var byName = Entry(EmailLogOutcome.Sent) with { SentBy = "Jane Admin" };
+        var automatic = Entry(EmailLogOutcome.Sent);
+
+        var html = await RenderAsync("Index", IndexOf(byAdmin, byName, automatic));
+
+        Assert.Contains(">Sent by</th>", html);
+        Assert.Contains(System.Text.Encodings.Web.HtmlEncoder.Default.Encode("j•••@e•••.uk"), html);
+        Assert.DoesNotContain("jane.admin@education.gov.uk", html);
+        Assert.Contains("Jane Admin", html);
+        Assert.Contains("Service (automatic)", html);
+    }
+
+    [Fact]
+    public async Task Detail_ShowsSentBy_MaskedForAnAddress_AndAutomaticWhenNull()
+    {
+        var admin = await RenderAsync("Detail", new EmailLogDetailViewModel
+        {
+            Entry = Entry(EmailLogOutcome.Sent) with { SentBy = "jane.admin@education.gov.uk" }
+        });
+        var automatic = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = Entry(EmailLogOutcome.Sent) });
+
+        Assert.Contains("Sent by", admin);
+        Assert.Contains(System.Text.Encodings.Web.HtmlEncoder.Default.Encode("j•••@e•••.uk"), admin);
+        Assert.DoesNotContain("jane.admin@education.gov.uk", admin);
+        Assert.Contains("Service (automatic)", automatic);
+    }
 }

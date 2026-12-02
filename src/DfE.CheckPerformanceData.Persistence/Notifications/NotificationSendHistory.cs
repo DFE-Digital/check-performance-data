@@ -231,21 +231,16 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 TemplateVersion = version?.VersionId,
                 RuleKey = header.RuleKey,
                 RuleName = rule?.Name,
-                SentBy = MaskIdentity(header.CreatedBy),
+                SentBy = RecipientMask.MaskIdentity(header.CreatedBy),
                 RecipientCount = header.RecipientCount,
                 Counts = counts,
                 StoppedAtUtc = header.CancelledAtUtc,
-                StoppedBy = MaskIdentity(header.CancelledBy)
+                StoppedBy = RecipientMask.MaskIdentity(header.CancelledBy)
             });
         }
 
         return result;
     }
-
-    // Masks the identity string when it looks like an address; a display name or opaque subject id
-    // is shown as it is, because there is nothing there to protect.
-    private static string? MaskIdentity(string? value) =>
-        value is not null && value.Contains('@') ? RecipientMask.Mask(value.Trim().ToLowerInvariant()) : value;
 
     private sealed class HeaderRow
     {

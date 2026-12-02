@@ -46,6 +46,7 @@ public sealed class EmailLog : IEmailLog
                 Outcome = Fit(record.Outcome.ToString(), OutcomeLength)!,
                 OutcomeDetail = Fit(record.OutcomeDetail, OutcomeDetailLength),
                 NotifyMessageId = Fit(record.NotifyMessageId, NotifyMessageIdLength),
+                SentBy = Fit(record.SentBy ?? EmailLogSentByScope.Current, SentByLength),
                 ResendOfId = EmailLogResendScope.Current
             };
 
@@ -178,6 +179,7 @@ public sealed class EmailLog : IEmailLog
         NotifyMessageId = e.NotifyMessageId,
         ResentAtUtc = e.ResentAtUtc is { } resent ? DateTime.SpecifyKind(resent, DateTimeKind.Utc) : null,
         ResentBy = e.ResentBy,
+        SentBy = e.SentBy,
         ResendOfId = e.ResendOfId
     };
 

@@ -243,15 +243,20 @@ public sealed class NotificationOutboxJob : BackgroundService
             return;
         }
 
-        var outcome = await mailer.SendRenderedAsync(
-            recipient.Email,
-            rendered.Subject,
-            rendered.Body,
-            unsubscribeUrl: unsubscribeUrl,
-            // The send id, so reconciling delivery statuses later costs one Notify call per 250
-            // recipients rather than one per recipient.
-            clientReference: recipient.SendId.ToString(),
-            cancellationToken);
+        // The email log names whoever started the send, not the worker that drains it.
+        NotifySendOutcome outcome;
+        using (EmailLogSentByScope.Begin(recipient.SentBy))
+        {
+            outcome = await mailer.SendRenderedAsync(
+                recipient.Email,
+                rendered.Subject,
+                rendered.Body,
+                unsubscribeUrl: unsubscribeUrl,
+                // The send id, so reconciling delivery statuses later costs one Notify call per 250
+                // recipients rather than one per recipient.
+                clientReference: recipient.SendId.ToString(),
+                cancellationToken);
+        }
 
         if (outcome.Succeeded)
         {

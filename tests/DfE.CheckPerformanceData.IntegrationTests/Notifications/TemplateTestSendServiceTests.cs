@@ -774,4 +774,41 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
             .Where(a => a.EntityId == _draftVersionRowId.ToString() && a.EntityType == "EmailTemplateTest")
             .ToListAsync());
     }
+
+    [Fact]
+    public async Task SendToSelf_StampsTheEmailAsSentByTheSignedInAdmin()
+    {
+        string? seen = null;
+        _mailer.SendRenderedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                seen = EmailLogSentByScope.Current;
+                return new NotifySendOutcome { Succeeded = true, MessageId = "n-1" };
+            });
+        await using var ctx = _fixture.CreateContext();
+
+        await Sut(ctx).SendToSelfAsync(_templateId, 2, Sender("admin-subject-2"));
+
+        Assert.Equal("jane.admin@education.gov.uk", seen);
+        Assert.Null(EmailLogSentByScope.Current);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_StampsEveryEmailAsSentByTheSignedInAdmin()
+    {
+        var seen = new List<string?>();
+        _mailer.SendRenderedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                seen.Add(EmailLogSentByScope.Current);
+                return new NotifySendOutcome { Succeeded = true, MessageId = "n-1" };
+            });
+        await using var ctx = _fixture.CreateContext();
+
+        await Sut(ctx).SendToAddressesAsync(
+            _templateId, 2, Sender("admin-subject-3"), "one@example.com, two@example.com");
+
+        Assert.NotEmpty(seen);
+        Assert.All(seen, s => Assert.Equal("jane.admin@education.gov.uk", s));
+    }
 }

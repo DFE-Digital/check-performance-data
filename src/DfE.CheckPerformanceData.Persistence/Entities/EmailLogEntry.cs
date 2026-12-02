@@ -44,6 +44,10 @@ public sealed class EmailLogEntry
     public DateTime? ResentAtUtc { get; set; }
     public string? ResentBy { get; set; }
 
+    /// <summary>Who caused the send: the admin's sign-in name or id, or whoever started the
+    /// page-change send. Null for an email the service sent on its own.</summary>
+    public string? SentBy { get; set; }
+
     /// <summary>Set on the row a resend wrote: the entry it was a resend of. Cleared if that entry
     /// is deleted.</summary>
     public Guid? ResendOfId { get; set; }

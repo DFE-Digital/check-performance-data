@@ -254,6 +254,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                         sub.email_normalised        AS "Email",
                         s.email_template_version_id AS "EmailTemplateVersionId",
                         s.page_node_id              AS "PageNodeId",
+                        s.created_by                AS "SentBy",
                         r.attempts                  AS "Attempts",
                         EXISTS (
                             SELECT 1 FROM subscribers x
@@ -271,6 +272,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                     Email = r.Email,
                     EmailTemplateVersionId = r.EmailTemplateVersionId,
                     PageNodeId = r.PageNodeId,
+                    SentBy = r.SentBy,
                     Attempts = r.Attempts,
                     Suppressed = r.Suppressed
                 })
@@ -603,6 +605,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         public string Email { get; set; } = string.Empty;
         public Guid? EmailTemplateVersionId { get; set; }
         public Guid? PageNodeId { get; set; }
+        public string? SentBy { get; set; }
         public int Attempts { get; set; }
         public bool Suppressed { get; set; }
     }

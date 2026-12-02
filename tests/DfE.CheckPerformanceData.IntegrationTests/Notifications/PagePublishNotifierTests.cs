@@ -1044,4 +1044,24 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         Assert.Equal(PublishAndNotifyResult.NoRule, result);
         Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
     }
+
+    [Fact]
+    public async Task SendMeACopy_StampsTheEmailAsSentByTheEditor()
+    {
+        await AddWatchersAsync(1);
+        await PublishTemplateAsync();
+        string? seen = null;
+        _mailer.SendRenderedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                seen = EmailLogSentByScope.Current;
+                return new NotifySendOutcome { Succeeded = true, MessageId = "n-1" };
+            });
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).SendMeACopyAsync(_pageId, "editor@school.test", "editor-subject-1");
+
+        Assert.Equal("editor-subject-1", seen);
+        Assert.Null(EmailLogSentByScope.Current);
+    }
 }

@@ -196,6 +196,41 @@ public sealed class RulesConfigServiceTests
     }
 
     [Fact]
+    public async Task SaveLookups_stamps_a_version_so_the_seeder_keeps_the_edit()
+    {
+        var store = new FakeStore();
+        var svc = new RulesConfigService(store, new FakeRepo(), new RuleSetValidator(), new LookupsValidator(),
+            new FakeUser(), new FixedTime(new DateTimeOffset(2026, 12, 2, 13, 45, 2, TimeSpan.Zero)));
+
+        await svc.SaveLookupsAsync(
+            new Lookups(new Dictionary<string, IReadOnlyList<string>> { ["GB"] = ["English"] }, "2026.01.01-01"), null);
+
+        var written = LookupsJson.Parse(store.Content[RulesConfigType.Lookups]);
+        Assert.Equal("2026.12.02-134502", written.Version);
+        Assert.Equal(["English"], written.CountryLanguages["GB"]);
+    }
+
+    [Fact]
+    public async Task Rollback_to_lookups_version_in_flat_format_returns_error_and_writes_nothing()
+    {
+        var store = new FakeStore();
+        var repo = new FakeRepo();
+        await repo.AddVersionAsync(RulesConfigType.Lookups, 1, "{\"GB\":[\"English\"]}", "someone", DateTime.UtcNow);
+        var svc = NewService(store, repo);
+
+        var result = await svc.RollbackAsync(repo.Versions[0].Id, expectedETag: null);
+
+        Assert.False(result.Saved);
+        Assert.NotEmpty(result.Errors);
+        Assert.Equal(0, store.Writes);
+    }
+
+    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
     public async Task ImportRules_valid_json_writes_version_and_import_audit()
     {
         var store = new FakeStore();
@@ -252,7 +287,8 @@ public sealed class RulesConfigServiceTests
         var repo = new FakeRepo();
         var svc = NewService(store, repo);
 
-        var result = await svc.ImportLookupsAsync("{\"GB\":[\"English\",\"Welsh\"]}", expectedETag: null);
+        var result = await svc.ImportLookupsAsync(
+            "{\"version\":\"2026.12.02-01\",\"countries\":{\"GB\":[\"English\",\"Welsh\"]}}", expectedETag: null);
 
         Assert.True(result.Saved);
         Assert.Equal(1, store.Writes);

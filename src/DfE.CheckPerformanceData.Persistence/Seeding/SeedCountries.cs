@@ -30,6 +30,12 @@ public static class SeedCountries
         ("GG", "Guernsey", CountryKind.CrownDependency),
     ];
 
+    /// <summary>
+    /// Codes of the countries that are not in the FCDO CSV. The rules engine's country-languages
+    /// seed must have each of them (#994).
+    /// </summary>
+    public static IEnumerable<string> HandWrittenCodes => HandWrittenEntries.Select(e => e.Code);
+
     // Runs unconditionally on startup in every environment (see Program.cs). Idempotent and
     // content-aware: it reseeds only when the table is empty or the seed inputs (embedded CSV
     // bytes, hand-written entries, or SeedFormatVersion) have changed since the last seed,

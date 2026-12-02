@@ -49,7 +49,7 @@ public sealed class BlobRulesProviderTests
         """;
 
     private const string ValidLookupsJson = """
-        { "AU": ["English"], "FR": ["French"] }
+        { "version": "2026.12.02-01", "countries": { "AU": ["English"], "FR": ["French"] } }
         """;
 
     private const string InvalidRulesJson_MissingOtherwise = """
@@ -93,24 +93,18 @@ public sealed class BlobRulesProviderTests
     }
 
     [Fact]
-    public async Task RefreshAsync_LookupsWithUnderscoreCommentKeys_ParsesAndSkipsThem()
+    public async Task RefreshAsync_LookupsWithoutCountriesObject_KeepsPreviousSnapshot()
     {
-        // The seed country-languages.json carries a "_comment" string entry by
-        // convention; the provider must skip underscore-prefixed keys, not reject
-        // the whole document.
+        // A flat code → languages map is not the format. The provider must not install it.
         var (sut, reader, _) = Build();
         reader.FetchAsync(RulesBlobName, null, Arg.Any<CancellationToken>())
               .Returns(RulesBlobFetch.Success(ValidRulesJson, "etag-rules-1"));
         reader.FetchAsync(LookupsBlobName, null, Arg.Any<CancellationToken>())
-              .Returns(RulesBlobFetch.Success(
-                  """{ "_comment": "ISO code -> official languages", "AU": ["English"] }""",
-                  "etag-lookups-1"));
+              .Returns(RulesBlobFetch.Success("""{ "AU": ["English"] }""", "etag-lookups-1"));
 
         await sut.RefreshAsync(CancellationToken.None);
 
-        Assert.Equal(RulesHealth.Healthy, sut.Current.Health);
-        Assert.True(sut.Current.Lookups.CountryHasOfficialLanguage("AU", "English"));
-        Assert.False(sut.Current.Lookups.CountryHasOfficialLanguage("_comment", "English"));
+        Assert.Equal(RulesHealth.ColdFallback, sut.Current.Health);
     }
 
     [Fact]

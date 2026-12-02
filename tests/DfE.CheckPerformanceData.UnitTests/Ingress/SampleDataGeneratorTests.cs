@@ -19,6 +19,17 @@ public sealed class SampleDataGeneratorTests
         return data;
     }
 
+    public static TheoryData<string> SchemasThatNameAGenerator()
+    {
+        var data = new TheoryData<string>();
+        foreach (var (file, schema) in Schemas().OrderBy(s => s.File, StringComparer.Ordinal))
+        {
+            if (schema["x-ingress"]?["sample"] is not null)
+                data.Add(file);
+        }
+        return data;
+    }
+
     private static readonly SampleDataGenerators Registry = new(SampleDataGeneratorCatalogue.All);
 
     private static IEnumerable<(string File, JObject Schema)> Schemas() =>
@@ -78,6 +89,22 @@ public sealed class SampleDataGeneratorTests
             if (row.TryGetValue("URN", out var urn)) Assert.Equal("123456", urn);
             if (row.TryGetValue("LAESTAB", out var laestab)) Assert.Equal("9334290", laestab);
         });
+    }
+
+    [Theory]
+    [MemberData(nameof(SchemasThatNameAGenerator))]
+    public void A_generator_gives_a_value_to_each_property_that_its_schema_requires(string file)
+    {
+        var text = File.ReadAllText(Path.Combine(IngressFolder, file));
+        var schema = JObject.Parse(text);
+        var generator = Registry.Find(schema["x-ingress"]!["sample"]!.Value<string>()!)!;
+        var required = (schema["required"] as JArray ?? new JArray()).Select(r => r.Value<string>()!).ToList();
+
+        var rows = generator.Rows(new SampleSchool("9334290", "123456"), SampleSchemaShape.From(JSchema.Parse(text))).ToList();
+
+        Assert.NotEmpty(rows);
+        Assert.All(rows, row => Assert.All(required, property =>
+            Assert.False(string.IsNullOrWhiteSpace(row.GetValueOrDefault(property)), $"{file}: a generated row has no {property}.")));
     }
 
     [Fact]

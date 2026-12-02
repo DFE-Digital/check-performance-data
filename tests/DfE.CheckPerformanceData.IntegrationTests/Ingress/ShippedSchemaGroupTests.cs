@@ -47,6 +47,38 @@ public sealed class ShippedSchemaGroupTests
         Assert.All(dataset.Groups, group => Assert.Contains(dataset.Columns, c => c.Group == group.Key));
     }
 
+    // The identifiers with no group show above the first heading, so every ungrouped field sits
+    // before the first grouped one, and an ungrouped field never names a sub-group.
+    [Theory]
+    [MemberData(nameof(GroupedSchemas))]
+    public void The_ungrouped_fields_of_a_grouped_schema_come_before_the_first_group(string file)
+    {
+        var dataset = Parse(file);
+        var lead = 0;
+        while (lead < dataset.Columns.Count && dataset.Columns[lead].Group is null) lead++;
+
+        Assert.All(dataset.Columns.Skip(lead), c => Assert.NotNull(c.Group));
+        Assert.All(dataset.Columns.Take(lead), c => Assert.Null(c.SubGroup));
+    }
+
+    // A group that declares sub-groups needs every one of its fields to name a declared
+    // sub-group, and each declared sub-group needs a field. Then a typo cannot hide a field or
+    // leave an empty sub-heading.
+    [Theory]
+    [MemberData(nameof(GroupedSchemas))]
+    public void Every_field_of_a_sub_grouped_group_names_a_declared_sub_group(string file)
+    {
+        var dataset = Parse(file);
+        foreach (var group in dataset.Groups.Where(g => g.Subgroups.Count > 0))
+        {
+            var subKeys = group.Subgroups.Select(s => s.Key).ToHashSet();
+            var fields = dataset.Columns.Where(c => c.Group == group.Key).ToList();
+
+            Assert.All(fields, c => Assert.Contains(c.SubGroup, subKeys));
+            Assert.All(group.Subgroups, s => Assert.Contains(fields, c => c.SubGroup == s.Key));
+        }
+    }
+
     private static ExerciseDataset Parse(string file)
     {
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(IngressFolder, file)));

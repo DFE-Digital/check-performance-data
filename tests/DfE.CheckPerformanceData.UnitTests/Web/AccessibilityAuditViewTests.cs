@@ -439,6 +439,16 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Contains("<h3 class=\"govuk-heading-m\">@group.Title</h3>", view);
 	}
 
+	[Fact]
+	public void VerticalSummary_SubGroupTitlesAreHeadingsOneLevelBelowTheirGroup()
+	{
+		// Each sub-group's title is a real heading one level below its group, so a screen reader
+		// user can move between the sub-groups.
+		var view = ReadView("Views", "CheckYourPupilData", "_VerticalSummary.cshtml");
+
+		Assert.Contains("<h4 class=\"govuk-heading-s\">@subSection.Title</h4>", view);
+	}
+
 	[Theory]
 	[InlineData("_ExerciseTable.cshtml")]
 	[InlineData("_RawExerciseTable.cshtml")]

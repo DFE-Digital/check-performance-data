@@ -1,9 +1,12 @@
+using System.Text.Json;
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.LandingPage;
 using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 using DfE.CheckPerformanceData.Domain.Enums;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Journey;
@@ -163,50 +166,78 @@ public sealed class ChangeTypeSelectionServiceTests
         Assert.Equal(new JourneyStart(true, "first-page"), start);
     }
 
-    [Fact]
-    public async Task A_flow_with_a_pupil_search_keeps_the_previous_request_state()
+    private static readonly string[] FieldsThatAStartSets =
+        [nameof(RequestState.SelectedWhatToChange), nameof(RequestState.CheckingWindow)];
+
+    private static readonly string[] FieldsThatAStartKeeps = [nameof(RequestState.SelectedNextStep)];
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_start_clears_each_field_of_the_previous_request(bool flowHasAPupilSearch)
     {
         _flowService.GetPupilDataChangesAsync(WindowType).Returns([WhatToChange.Remove]);
-        _flowService.GetConfigAsync(WhatToChange.Remove, WindowType).Returns(FlowWithPupilSearch);
+        _flowService.GetConfigAsync(WhatToChange.Remove, WindowType)
+            .Returns(flowHasAPupilSearch ? FlowWithPupilSearch : FlowWithoutPupilSearch);
         var journey = StaleJourney();
 
         await _sut.StartJourneyAsync(journey, Window, WhatToChange.Remove);
 
-        Assert.Equal("REF", journey.ReferenceNumber);
-        Assert.Equal("stale-pupil", journey.SelectedPupilId);
-        Assert.Single(journey.QuestionAnswers);
-        Assert.Single(journey.QuestionHistory);
+        Assert.Empty(FieldsThatDifferFromANewRequest(journey).Except(FieldsThatAStartSets).Except(FieldsThatAStartKeeps));
+        Assert.Equal(WhatToChange.Remove, journey.SelectedWhatToChange);
+        Assert.Same(Window, journey.CheckingWindow);
+        Assert.Equal(NextSteps.RequestChange, journey.SelectedNextStep);
     }
 
     [Fact]
-    public async Task A_flow_without_a_pupil_search_clears_the_previous_request_state()
+    public async Task A_start_with_the_change_type_of_the_previous_request_clears_it_too()
     {
-        _flowService.GetPupilDataChangesAsync(WindowType).Returns([WhatToChange.Add]);
-        _flowService.GetConfigAsync(WhatToChange.Add, WindowType).Returns(FlowWithoutPupilSearch);
+        _flowService.GetPupilDataChangesAsync(WindowType).Returns([WhatToChange.Remove]);
+        _flowService.GetConfigAsync(WhatToChange.Remove, WindowType).Returns(FlowWithPupilSearch);
         var journey = StaleJourney();
+        journey.SelectedWhatToChange = WhatToChange.Remove;
 
-        await _sut.StartJourneyAsync(journey, Window, WhatToChange.Add);
+        await _sut.StartJourneyAsync(journey, Window, WhatToChange.Remove);
 
-        Assert.Null(journey.ReferenceNumber);
-        Assert.Null(journey.SelectedPupil);
-        Assert.Null(journey.SelectedPupilId);
-        Assert.Null(journey.SelectedPupilLabel);
-        Assert.Null(journey.MatchedPupil);
-        Assert.Null(journey.MatchedPupilId);
-        Assert.Null(journey.MatchedPupilLabel);
-        Assert.Null(journey.SelectedResult);
-        Assert.Null(journey.SelectedResultQualification);
-        Assert.Null(journey.SelectedQualification);
-        Assert.Null(journey.OriginCountryCode);
-        Assert.Null(journey.OriginCountryLanguages);
-        Assert.Empty(journey.QuestionAnswers);
-        Assert.Empty(journey.QuestionHistory);
-        Assert.Equal(WhatToChange.Add, journey.SelectedWhatToChange);
-        Assert.Same(Window, journey.CheckingWindow);
+        Assert.Empty(FieldsThatDifferFromANewRequest(journey).Except(FieldsThatAStartSets).Except(FieldsThatAStartKeeps));
+    }
+
+    [Fact]
+    public void The_stale_journey_of_these_tests_fills_each_field()
+    {
+        var writableFields = typeof(RequestState).GetProperties().Where(p => p.CanWrite).Select(p => p.Name);
+
+        Assert.Empty(writableFields.Except(FieldsThatDifferFromANewRequest(StaleJourney())));
+    }
+
+    [Fact]
+    public async Task After_a_start_the_first_page_of_the_new_flow_opens()
+    {
+        _flowService.GetPupilDataChangesAsync(WindowType).Returns([WhatToChange.Remove]);
+        _flowService.GetConfigAsync(WhatToChange.Remove, WindowType).Returns(FlowWithPupilSearch);
+        var journey = StaleJourney();
+        var navigation = new QuestionFlowService(
+            Substitute.For<IQuestionFlowConfigSource>(), new MemoryCache(Options.Create(new MemoryCacheOptions())));
+
+        await _sut.StartJourneyAsync(journey, Window, WhatToChange.Remove);
+
+        Assert.Null(navigation.GetNavigationGuard(FlowWithPupilSearch, journey, FlowWithPupilSearch.FirstPageId));
+    }
+
+    private static IEnumerable<string> FieldsThatDifferFromANewRequest(RequestState journey)
+    {
+        var newRequest = new RequestState();
+        return typeof(RequestState).GetProperties()
+            .Where(p => p.CanWrite)
+            .Where(p => JsonSerializer.Serialize(p.GetValue(journey)) != JsonSerializer.Serialize(p.GetValue(newRequest)))
+            .Select(p => p.Name);
     }
 
     private static RequestState StaleJourney() => new()
     {
+        SelectedNextStep = NextSteps.RequestChange,
+        SelectedWhatToChange = WhatToChange.IncorrectGrade,
+        CheckingWindow = Window,
         ReferenceNumber = "REF",
         SelectedPupil = new PupilDto { Id = Guid.NewGuid(), Firstname = "A", Surname = "B", Sex = "F", DateOfBirth = "01/09/2010", Age = 0, Cypmd_Id = "", Identifier = "X" },
         SelectedPupilId = "stale-pupil",
@@ -220,6 +251,9 @@ public sealed class ChangeTypeSelectionServiceTests
         OriginCountryCode = "FR",
         OriginCountryLanguages = ["French"],
         QuestionAnswers = new() { ["q"] = new QuestionAnswer { TextValue = "x" } },
-        QuestionHistory = ["first-page"]
+        QuestionHistory = ["page-of-another-flow"],
+        DuplicateCheck = PupilDuplicateCheckResult.Build([]),
+        IncludeSearchLabel = "D, C",
+        IncludeMatchedPupils = [new PupilSuggestionDto(Guid.NewGuid(), "D, C", "C", "D", "01/09/2010")]
     };
 }

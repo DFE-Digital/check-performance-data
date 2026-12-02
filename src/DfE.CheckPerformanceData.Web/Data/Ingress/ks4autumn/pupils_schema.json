@@ -5,6 +5,7 @@
   "description": "One row of the supplier's (LDS) KS4 Autumn pupil file, transcribed from the LDS Data Spec tab 'KS4 Pupil Autumn Data (Restruc)' (reviewed 24/06/2026). Field references are the CSV headers; the 'Column heading provided on file' is the heading of the CSV a school downloads, in column order A-BM. The EBacc fields the specification marks removed (2026) have no column and are left out. MATCHREF is in the LDS ingress file but has no column in the school's download. Like the results schemas, it sets no maxLength.",
   "type": "object",
   "additionalProperties": false,
+  "required": ["URN"],
   "x-ingress": {
     "collection": "pupils",
     "pageTab": "pupils",
@@ -347,10 +348,7 @@
       }
     },
     "URN": {
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": "integer",
       "description": "School Unique Reference number",
       "x-csv": {
         "columns": {

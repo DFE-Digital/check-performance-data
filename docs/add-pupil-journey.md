@@ -29,16 +29,17 @@ The what-to-change page (`WhatToChangeController`) shows **Add a pupil to data**
 no Add journey (KS2 September 2027 requirements) and Post16 has none either. The POST uses the same
 rule, so a posted Add for a window with no flow file is refused.
 
-### Starting clean: the pupil-search-less reset
+### Starting clean
 
 `IChangeTypeSelectionService.StartJourneyAsync` clears the whole per-request identity — reference number, selected pupil, matched pupil,
-selected result, answers, history — whenever the chosen flow has **no `PageType.PupilSearch` page**.
+selected result, answers, history — when a journey starts from What to change. Until #945 it did
+this only for a flow with **no `PageType.PupilSearch` page**.
 
-This is not an Add special case, it is the invariant Add was the first flow to need. Every other
-journey opens with a pupil search, and `JourneyController.PupilSearchPost` unconditionally
-regenerates the reference and the selected pupil and nulls the matched pupil and result on every
-selection — so those flows have always started clean by accident of their shape. A flow without one
-inherits whatever the previous journey left in session. Two things went wrong before this reset
+This is not an Add special case. Add was the first flow to need it. Each other journey opens with
+a pupil search, and `JourneyController.PupilSearchPost` sets a new reference and selected pupil
+and clears the matched pupil and result on each selection. That does not protect the start of a
+journey: the page opens before the user selects a pupil (#945). A flow without a pupil search has
+nothing that refreshes the request. Two things went wrong on the Add journey before this reset
 existed:
 
 - **A submitted request's reference was reused.** `SummaryConfirm` clears every other per-request
@@ -53,8 +54,8 @@ existed:
   unrelated pupil's name and CYPMD id, and that pupil's full `PupilDto` was persisted into the Add
   request's journey blob.
 
-Keying the reset on the flow's shape rather than on `WhatToChange.Add` means the next
-pupil-search-less journey inherits the guarantee instead of the bug.
+The reset runs for each change type that has a flow config. The rule is in
+`docs/request-journey.md`, Stage 2.
 
 ## The synthetic pupil
 

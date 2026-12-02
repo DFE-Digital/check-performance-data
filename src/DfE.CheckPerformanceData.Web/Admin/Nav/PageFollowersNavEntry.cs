@@ -12,5 +12,5 @@ public sealed record PageFollowersNavEntry : IAdminNavEntry
         "See which pages people follow, how many followers each has, and remove someone from a page.";
     public string Url => "/admin/notifications/pages";
     public bool Enabled => true;
-    public int Order => 37;
+    public int Order => 40;
 }

@@ -12,5 +12,5 @@ public sealed record NotifySettingsNavEntry : IAdminNavEntry
         "The GOV.UK Notify API key, the email template and reply-to IDs, and whether the system sends email.";
     public string Url => "/admin/notifications/settings";
     public bool Enabled => true;
-    public int Order => 60;
+    public int Order => 90;
 }

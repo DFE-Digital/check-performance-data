@@ -11,5 +11,5 @@ public sealed record NotificationRulesNavEntry : IAdminNavEntry
     public string Description => "Decide which pages can notify the people watching them, and with which template.";
     public string Url => "/admin/notifications/rules";
     public bool Enabled => true;
-    public int Order => 40;
+    public int Order => 80;
 }

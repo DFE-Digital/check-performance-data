@@ -11,5 +11,5 @@ public sealed record MailingListsNavEntry : IAdminNavEntry
     public string Description => "Create mailing lists, see who has joined, and export them.";
     public string Url => "/admin/notifications/lists";
     public bool Enabled => true;
-    public int Order => 30;
+    public int Order => 20;
 }

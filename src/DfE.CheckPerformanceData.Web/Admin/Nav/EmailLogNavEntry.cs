@@ -12,5 +12,5 @@ public sealed record EmailLogNavEntry : IAdminNavEntry
         "Every email the service has tried to send, whether it went or not, with the option to resend or delete it.";
     public string Url => "/admin/notifications/email-log";
     public bool Enabled => true;
-    public int Order => 55;
+    public int Order => 60;
 }

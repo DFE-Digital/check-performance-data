@@ -9,5 +9,5 @@ public sealed record EmailTemplatesNavEntry : IAdminNavEntry
     public string Description => "Write, preview and publish the emails sent to people who follow pages or join mailing lists.";
     public string Url => "/admin/notifications/templates";
     public bool Enabled => true;
-    public int Order => 20;
+    public int Order => 70;
 }

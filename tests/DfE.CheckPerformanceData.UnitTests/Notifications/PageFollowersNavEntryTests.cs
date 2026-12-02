@@ -17,7 +17,7 @@ public sealed class PageFollowersNavEntryTests
         Assert.Equal("Pages", entry.Title);
         Assert.Equal("/admin/notifications/pages", entry.Url);
         Assert.True(entry.Enabled);
-        Assert.Equal(37, entry.Order);
+        Assert.Equal(40, entry.Order);
     }
 
     [Fact]

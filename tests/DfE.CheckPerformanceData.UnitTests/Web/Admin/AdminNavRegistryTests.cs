@@ -114,7 +114,7 @@ public sealed class AdminNavRegistryTests
 		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
 		Assert.Equal("Email log", entry.Title);
 		Assert.Equal("/admin/notifications/email-log", entry.Url);
-		Assert.Equal(55, entry.Order);
+		Assert.Equal(60, entry.Order);
 		Assert.True(entry.Enabled);
 	}
 
@@ -134,7 +134,7 @@ public sealed class AdminNavRegistryTests
 			.ToList();
 
 		Assert.Equal(
-			["Statistics", "Email templates", "Mailing lists", "Subscribers", "Pages", "Email rules", "Send history", "Email log", "Email settings"],
+			["Statistics", "Mailing lists", "Subscribers", "Pages", "Send history", "Email log", "Email templates", "Email rules", "Email settings"],
 			children);
 	}
 
@@ -168,7 +168,7 @@ public sealed class AdminNavRegistryTests
 
 		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
 		Assert.Equal("/admin/notifications/templates", entry.Url);
-		Assert.Equal(20, entry.Order);
+		Assert.Equal(70, entry.Order);
 		Assert.True(entry.Enabled);
 	}
 
@@ -185,7 +185,7 @@ public sealed class AdminNavRegistryTests
 
 		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
 		Assert.Equal("/admin/notifications/lists", entry.Url);
-		Assert.Equal(30, entry.Order);
+		Assert.Equal(20, entry.Order);
 		Assert.True(entry.Enabled);
 	}
 
@@ -202,7 +202,7 @@ public sealed class AdminNavRegistryTests
 
 		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
 		Assert.Equal("/admin/notifications/subscribers", entry.Url);
-		Assert.Equal(35, entry.Order);
+		Assert.Equal(30, entry.Order);
 		Assert.True(entry.Enabled);
 	}
 
@@ -219,7 +219,7 @@ public sealed class AdminNavRegistryTests
 
 		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
 		Assert.Equal("/admin/notifications/rules", entry.Url);
-		Assert.Equal(40, entry.Order);
+		Assert.Equal(80, entry.Order);
 		Assert.True(entry.Enabled);
 	}
 
@@ -283,15 +283,15 @@ public sealed class AdminNavRegistryTests
 			.ToArray();
 		Assert.Equal(new[] { 10, 20 }, messagesOrders);
 
-		// Notifications group has nine children: Statistics (10), Email templates (20),
-		// Mailing lists (30), Subscribers (35), Pages (37), Email rules (40), Send history (50), Email log (55)
-		// and Email settings (60).
+		// Notifications group has nine children: Statistics (10), Mailing lists (20), Subscribers (30),
+		// Pages (40), Send history (50), Email log (60), Email templates (70), Email rules (80) and
+		// Email settings (90).
 		var notificationsOrders = entries
 			.Where(e => e.ParentKey == AdminNavKeys.NotificationsGroup)
 			.Select(e => e.Order)
 			.OrderBy(o => o)
 			.ToArray();
-		Assert.Equal(new[] { 10, 20, 30, 35, 37, 40, 50, 55, 60 }, notificationsOrders);
+		Assert.Equal(new[] { 10, 20, 30, 40, 50, 60, 70, 80, 90 }, notificationsOrders);
 	}
 
 	// --- DeletedPages_Tile_Links_To_Admin_Route ---

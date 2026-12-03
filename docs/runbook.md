@@ -68,8 +68,10 @@ runs, the app logs nothing and this alert stays silent. StatusCake covers that c
 
 **Find the cause.**
 
-1. In Logit, search the web deployment for `app.StatusCode:>=500`. `app.RequestPath` shows which
-   pages fail. Read the entries logged at the same time for the exception.
+1. In Logit, search the web deployment for `_exists_:app.RequestMethod AND app.StatusCode:>=500`.
+   The request log is the only web entry with `app.RequestMethod`. DfE Sign-in lookups also log
+   `app.StatusCode`, for the response of DfE Sign-in. `app.RequestPath` shows which pages fail.
+   Read the entries logged at the same time for the exception.
 2. Check if a deploy finished just before the errors started.
 3. Open `/healthcheck`. If it fails, see [StatusCake alerts](#statuscake-alerts).
 4. If every page that reads the database fails, check the database server in the Azure portal.
@@ -140,6 +142,8 @@ for `Dlq:RetentionDays` days (90 by default).
    the time.
 2. In Logit, search the worker deployment for the message id from the alert:
    `app.MessageId:"<id>"`. The `MessageProcessingFailed` entries hold the exception.
+   The alert names one message. After it, other dead letters on the same queue raise no alert for
+   5 minutes, so check `/admin/queues/dlq` for all of them.
 
 **Fix it or reduce the effect.** Correct the cause, then
 [replay the message](#replay-dead-lettered-messages). Do not purge a dead letter unless the
@@ -176,7 +180,8 @@ an open checking window.
 **What it means.** A queue has held more than 50 messages for 15 minutes. The worker is stuck,
 slow, or has more work than it can clear. The numbers are the worker settings
 `QueueBacklog:DepthThreshold` and `QueueBacklog:SustainedFor`. The worker raises this event
-itself. If no worker pod runs, nothing raises it.
+itself. If no worker pod runs, nothing raises it. Each queue raises its own alert, at most once an
+hour while its backlog lasts.
 
 **Find the cause.**
 
@@ -266,8 +271,9 @@ The five rule files in `docs/alerts/` are ElastAlert rules. Nobody has run them 
 them you need access to the production Logit stack.
 
 1. In Logit Discover, check the field names that the rules use (`kubernetes.deployment.name`,
-   `app.EventId.Name`, `app.StatusCode`, `app.Queue`) and the index pattern. Correct the files in
-   a pull request if they differ.
+   `app.EventId.Name`, `app.StatusCode`, `app.RequestMethod`, `app.Queue`) and the index pattern.
+   Correct the files in a pull request if they differ. Two rules group by `app.Queue`
+   (`query_key`). Check that Logit accepts that field for it.
 2. Get a webhook address for the alert channel. Logit documents two destinations for Teams:
    [Microsoft Teams](https://logit.io/docs/log-management/alerting/destinations/ms-teams/) and
    [Microsoft Power Automate](https://logit.io/docs/log-management/alerting/destinations/ms-power-automate/).

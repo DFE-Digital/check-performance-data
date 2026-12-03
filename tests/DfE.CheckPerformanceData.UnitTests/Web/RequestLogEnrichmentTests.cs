@@ -117,7 +117,7 @@ public sealed class RequestLogEnrichmentTests
     {
         public Dictionary<string, object?> Properties { get; } = [];
 
-        public void Set(string propertyName, object value, bool destructureObjects = false) =>
+        public void Set(string propertyName, object? value, bool destructureObjects = false) =>
             Properties[propertyName] = value;
 
         public void SetException(Exception exception)

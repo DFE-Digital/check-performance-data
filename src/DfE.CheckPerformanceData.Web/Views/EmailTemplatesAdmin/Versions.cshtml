@@ -1,3 +1,4 @@
+@using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Application.PageTree
 @using DfE.CheckPerformanceData.Web.Extensions
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
@@ -28,25 +29,17 @@
 <span class="govuk-caption-l">@Model.Name</span>
 <h1 class="govuk-heading-l">Version history</h1>
 
-<div class="moj-scrollable-pane moj-scrollable-pane--contained" role="region" tabindex="0" aria-label="Version history">
 <table class="govuk-table">
     <caption class="govuk-table__caption govuk-visually-hidden">Version history</caption>
     <thead class="govuk-table__head">
         <tr class="govuk-table__row">
             <th scope="col" class="govuk-table__header">Version</th>
             <th scope="col" class="govuk-table__header">Status</th>
-            <th scope="col" class="govuk-table__header">In use from (UK time)</th>
-            <th scope="col" class="govuk-table__header">In use until (UK time)</th>
-            <th scope="col" class="govuk-table__header">Last saved (UK time)</th>
-            <th scope="col" class="govuk-table__header">Saved by</th>
+            <th scope="col" class="govuk-table__header">In use from</th>
+            <th scope="col" class="govuk-table__header">In use until</th>
+            <th scope="col" class="govuk-table__header">Last saved</th>
             <th scope="col" class="govuk-table__header">Dates set by</th>
-            <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Preview</span></th>
-            <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Edit</span></th>
-            @if (Model.CanManageDates)
-            {
-                <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Change dates</span></th>
-                <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Delete</span></th>
-            }
+            <th scope="col" class="govuk-table__header">Actions</th>
         </tr>
     </thead>
     <tbody class="govuk-table__body">
@@ -76,45 +69,59 @@
                 </td>
                 <td class="govuk-table__cell">
                     @((version.UpdatedAtUtc ?? version.CreatedAtUtc).ToLondonString(LondonTime.Friendly))
+                    by @EmailTemplateVersionsViewModel.DisplayUser(version.UpdatedBy ?? version.CreatedBy)
                 </td>
-                <td class="govuk-table__cell">@EmailTemplateVersionsViewModel.DisplayUser(version.UpdatedBy ?? version.CreatedBy)</td>
                 <td class="govuk-table__cell">
                     @(version.PublishedAtUtc.ToLondonString(LondonTime.Friendly) is { Length: > 0 } published ? $"{published} by {EmailTemplateVersionsViewModel.DisplayUser(version.PublishedBy)}" : "—")
                 </td>
                 <td class="govuk-table__cell">
-                    <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/preview">
-                        Preview<span class="govuk-visually-hidden"> version @version.VersionId</span>
-                    </a>
-                </td>
-                <td class="govuk-table__cell">
-                    @if (isDraft)
-                    {
-                        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">
-                            Edit<span class="govuk-visually-hidden"> version @version.VersionId</span>
-                        </a>
-                    }
-                </td>
-                @if (Model.CanManageDates)
-                {
-                    <td class="govuk-table__cell">
-                        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/schedule">
-                            @(isDraft ? "Schedule" : "Change dates")<span class="govuk-visually-hidden"> version @version.VersionId</span>
-                        </a>
-                    </td>
-                    <td class="govuk-table__cell">
-                        @if (version.CanDelete)
-                        {
-                            <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/delete">
-                                Delete<span class="govuk-visually-hidden"> version @version.VersionId</span>
+                    <ul class="govuk-list">
+                        <li>
+                            <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/preview">
+                                Preview<span class="govuk-visually-hidden"> version @version.VersionId</span>
                             </a>
+                        </li>
+                        @if (isDraft)
+                        {
+                            <li>
+                                <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">
+                                    Edit<span class="govuk-visually-hidden"> version @version.VersionId</span>
+                                </a>
+                            </li>
                         }
-                    </td>
-                }
+                        @if (Model.CanManageDates)
+                        {
+                            <li>
+                                <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/schedule">
+                                    @(isDraft ? "Schedule" : "Change dates")<span class="govuk-visually-hidden"> version @version.VersionId</span>
+                                </a>
+                            </li>
+                            @if (version.CanDelete)
+                            {
+                                <li>
+                                    <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/delete">
+                                        Delete<span class="govuk-visually-hidden"> version @version.VersionId</span>
+                                    </a>
+                                </li>
+                            }
+                            else if (version.DeleteBlockedBy is { } blocked)
+                            {
+                                <li class="govuk-hint govuk-!-margin-bottom-0">
+                                    @(blocked switch
+                                    {
+                                        TemplateVersionDeleteBlock.IsLive => "In use, cannot be deleted",
+                                        TemplateVersionDeleteBlock.IsScheduled => "Scheduled, cannot be deleted",
+                                        _ => $"Used for {version.SendCount} email{(version.SendCount == 1 ? "" : "s")}, cannot be deleted"
+                                    })
+                                </li>
+                            }
+                        }
+                    </ul>
+                </td>
             </tr>
         }
     </tbody>
 </table>
-</div>
 
 @if (Model.DeletedCount > 0)
 {

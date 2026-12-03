@@ -146,21 +146,21 @@ public sealed class EmailTemplateViewSourceTests
     }
 
     [Fact]
-    public void VersionActionsSitInSeparateCells()
+    public void VersionActionsAreStackedInOneListedCell()
     {
         var view = ReadView("Versions.cshtml");
         var bodyStart = view.IndexOf("<tbody", StringComparison.Ordinal);
 
-        // Each action link lives in its own <td>, not stacked inside a single actions cell — a
-        // screen reader announces each link's cell separately instead of running them together.
-        var previewCellIndex = view.IndexOf("Preview<span", bodyStart, StringComparison.Ordinal);
-        var editCellIndex = view.IndexOf("Edit<span", bodyStart, StringComparison.Ordinal);
-        Assert.True(previewCellIndex > 0);
-        Assert.True(editCellIndex > 0);
+        // The links are a govuk-list inside a single actions cell, so the table fits at desktop
+        // width without sideways scrolling; each link keeps its visually hidden version suffix.
+        var previewIndex = view.IndexOf("Preview<span", bodyStart, StringComparison.Ordinal);
+        var editIndex = view.IndexOf("Edit<span", bodyStart, StringComparison.Ordinal);
+        Assert.True(previewIndex > 0);
+        Assert.True(editIndex > 0);
 
-        var betweenLinks = view[previewCellIndex..editCellIndex];
-        Assert.Contains("</td>", betweenLinks);
-        Assert.Contains("<td", betweenLinks);
+        var betweenLinks = view[previewIndex..editIndex];
+        Assert.DoesNotContain("</td>", betweenLinks);
+        Assert.Contains("govuk-list", view);
     }
 
     [Fact]

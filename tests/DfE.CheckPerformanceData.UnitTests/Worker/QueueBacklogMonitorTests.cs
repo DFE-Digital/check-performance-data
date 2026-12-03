@@ -51,6 +51,7 @@ public sealed class QueueBacklogMonitorTests
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Equal(OperationalLog.BacklogSustained, entry.EventId);
         Assert.Equal("QueueBacklogSustained", entry.EventId.Name);
+        Assert.Equal(5003, entry.EventId.Id);
         Assert.Equal(
             "Queue backlog: zendesk has held more than 50 messages for 15 minutes (depth now 75)",
             entry.Message.Replace("\"", string.Empty));

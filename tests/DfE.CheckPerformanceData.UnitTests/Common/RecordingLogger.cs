@@ -20,10 +20,11 @@ public sealed record RecordedLog(LogLevel Level, EventId EventId, string Message
         };
 }
 
-// Records level, event id and the rendered message of every log call. Asserting those through an
-// NSubstitute ILogger is awkward (the generic TState), and the access-refusal tests need all
-// three: the level is the alerting contract, the event id is the one name Logit searches for, and
-// the message is where personal data would leak if anyone "improved" a template.
+// Records the level, event id, rendered message, exception and property names of every log call.
+// Asserting those through an NSubstitute ILogger is awkward (the generic TState), and the
+// access-refusal tests need the first three: the level is the alerting contract, the event id is
+// the one name Logit searches for, and the message is where personal data would leak if anyone
+// "improved" a template.
 public sealed class RecordingLogger<T> : ILogger<T>
 {
     private readonly List<RecordedLog> _entries = [];

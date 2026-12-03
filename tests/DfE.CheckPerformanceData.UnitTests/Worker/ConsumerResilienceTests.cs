@@ -163,6 +163,7 @@ public sealed class ConsumerResilienceTests
         var entry = Assert.Single(logger.Entries, e => e.EventId == OperationalLog.ProcessingFailed);
         Assert.Equal(LogLevel.Error, entry.Level);
         Assert.Equal("MessageProcessingFailed", entry.EventId.Name);
+        Assert.Equal(5001, entry.EventId.Id);
         Assert.Equal(new[] { "Attempt", "MessageId", "Queue" }, entry.PropertyNames);
         Assert.IsType<InvalidOperationException>(entry.Exception);
         Assert.Equal(
@@ -179,6 +180,7 @@ public sealed class ConsumerResilienceTests
         var entry = Assert.Single(logger.Entries, e => e.EventId == OperationalLog.DeadLettered);
         Assert.Equal(LogLevel.Error, entry.Level);
         Assert.Equal("MessageDeadLettered", entry.EventId.Name);
+        Assert.Equal(5002, entry.EventId.Id);
         Assert.Equal(new[] { "Attempts", "FailureType", "MessageId", "Queue" }, entry.PropertyNames);
         Assert.Null(entry.Exception);
         Assert.Contains(PoisonMessageId.ToString(), entry.Message);

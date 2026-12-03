@@ -1,0 +1,15 @@
+@using DfE.CheckPerformanceData.Application.Common
+@inject IHtmlRenderingService Renderer
+@model string
+@* The content of an option's own hint. A subLabel that carries markup renders only through
+   the sanitised renderer (FR-008); a plain subLabel stays auto-encoded and renders
+   byte-identical (FR-004). ContainsMarkup is the same tag test RenderHtml uses to pick its
+   HTML path, so a plain value such as "aged < 5" never enters the sanitised path. *@
+@if (Renderer.ContainsMarkup(Model))
+{
+    @Html.Raw(Renderer.RenderHtml(Model))
+}
+else
+{
+    @Model
+}

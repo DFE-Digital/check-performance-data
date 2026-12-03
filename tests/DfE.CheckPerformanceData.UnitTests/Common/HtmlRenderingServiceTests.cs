@@ -180,6 +180,38 @@ public sealed class HtmlRenderingServiceTests
         Assert.Contains("after", result);
     }
 
+    // --- ContainsMarkup ---
+
+    [Theory]
+    [InlineData("<a href=\"https://example.com\">text</a>")]
+    [InlineData("The pupil is under <li>age</li>")]
+    [InlineData("the <value> here")]
+    public void ContainsMarkup_IsTrue_WhenContentCarriesAnHtmlTag(string content)
+    {
+        Assert.True(_sut.ContainsMarkup(content));
+    }
+
+    [Theory]
+    [InlineData("The pupil is aged < 5")]
+    [InlineData("Tell us the code, for example 9(1)(h) & 9(1)(i)")]
+    [InlineData("1 < 2 and 2 < 3")]
+    [InlineData("")]
+    public void ContainsMarkup_IsFalse_WhenContentIsPlainText(string content)
+    {
+        Assert.False(_sut.ContainsMarkup(content));
+    }
+
+    // The whole point of the predicate: a lone "<" with no tag after it must not take the
+    // HTML path, or a plain hint would gain a Markdown <p> wrapper instead of rendering as typed.
+    [Fact]
+    public void ContainsMarkup_FalseForALoneLessThan_MatchesRenderHtmlTakingTheMarkdownPath()
+    {
+        var content = "The pupil is aged < 5";
+        Assert.False(_sut.ContainsMarkup(content));
+        // The Markdown path wraps plain text in a paragraph element.
+        Assert.Contains("<p>", _sut.RenderHtml(content));
+    }
+
     // --- GOV.UK Frontend attribute pass-through ---
 
     [Fact]

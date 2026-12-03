@@ -49,7 +49,9 @@ public sealed class RadioRenderTests
             }));
 
         Assert.Contains("id=\"q_why_removed-not-returned-after-agreed-leave-item-hint\"", html);
-        // The hint keeps its described-by association, so screen readers announce the link.
+        // The described-by association is kept, so the hint's words are read with the option.
+        // A screen reader reads the link's label out of the association; the link itself is
+        // announced by its own text, not by the described-by relationship.
         Assert.Contains("aria-describedby=\"q_why_removed-not-returned-after-agreed-leave-item-hint\"", html);
         Assert.Contains("href=\"https://www.legislation.gov.uk/uksi/2024/208/made\"", html);
         Assert.Contains("class=\"govuk-link\"", html);
@@ -92,6 +94,25 @@ public sealed class RadioRenderTests
         Assert.DoesNotContain("<span", html);
     }
 
+    // FR-004, the edge that separated Contains('<') from the renderer's tag test: a lone
+    // "<" with no tag after it is not markup. ContainsMarkup must not route it through the
+    // sanitiser, or the value would gain a Markdown <p> wrapper instead of rendering as typed.
+    [Fact]
+    public async Task PlainSubLabel_WithALoneLessThan_RendersAutoEncodedAndUnwrapped()
+    {
+        var html = await RenderAsync(WhyRemovedQuestion(
+            new QuestionOption
+            {
+                Value = "under-age",
+                Label = "Under age",
+                SubLabel = "The pupil is aged < 5"
+            }));
+
+        Assert.Contains("The pupil is aged &lt; 5", html);
+        // The Markdown path wraps plain text in a <p>; the auto-encoded path must not.
+        Assert.DoesNotContain("<p", html);
+    }
+
     // The host mirrors CheckboxRenderTests.RenderAsync. The partial renders through the real
     // Razor view engine, so the output here is what the browser receives for the option hint.
     private static async Task<string> RenderAsync(Question question)
@@ -105,7 +126,7 @@ public sealed class RadioRenderTests
                     services.AddControllersWithViews()
                         .AddApplicationPart(typeof(PageController).Assembly);
                     services.AddGovUkFrontend();
-                    // _Radio.cshtml @inject-s the renderer for the sanitised subLabel path.
+                    // _OptionSubLabel.cshtml @inject-s the renderer for the sanitised subLabel path.
                     services.AddScoped<IHtmlRenderingService, HtmlRenderingService>();
                 });
                 web.Configure(_ => { });

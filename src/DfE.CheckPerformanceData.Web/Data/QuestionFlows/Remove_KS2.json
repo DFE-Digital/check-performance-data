@@ -474,12 +474,7 @@
           "characterLimit": 500,
           "validationFailure": "Explain how the evidence supports removing {pupilName}",
           "optionalWhen": [
-            {
-              "anyOf": [
-                { "answer": "reason", "in": ["english-not-first-language"] },
-                { "answer": "reason", "in": ["child-missing-education"] }
-              ]
-            },
+            { "answer": "reason", "in": ["english-not-first-language", "child-missing-education"] },
             {
               "anyOf": [
                 { "answer": "reason", "in": ["child-missing-education"] },

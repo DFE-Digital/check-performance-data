@@ -218,32 +218,17 @@ await StartIncludeJourneyAsync();
     // option or the empty-state row so the dismissal happens after the last render, not before.
     private async Task WaitForSuggestionsRenderedAsync()
     {
-        var deadline = DateTime.UtcNow.AddMilliseconds(10_000);
-        while (DateTime.UtcNow < deadline)
-        {
-            var hasOption = await Page.Locator("li[role='option']").First.IsVisibleAsync();
-            var hasNoResults = await Page.Locator(".autocomplete__option--no-results").CountAsync() > 0;
-            if (hasOption || hasNoResults)
-            {
-                return;
-            }
-
-            await Page.WaitForTimeoutAsync(100);
-        }
-
-        // The query may legitimately still be fetching; the menu-closed wait below still guards
-        // Continue, so continue rather than fail here.
+        // Retry until a suggestion renders. Failing here is right: an outcome that never
+        // renders means the dismissal below runs mid-fetch and the test is unreliable.
+        await Expect(
+            Page.Locator("li[role='option'], .autocomplete__option--no-results").First)
+            .ToBeVisibleAsync();
     }
 
     private async Task WaitForMenuClosedAsync()
     {
-        var deadline = DateTime.UtcNow.AddMilliseconds(10_000);
-        while (await Page.Locator(".autocomplete__menu--visible").CountAsync() > 0 && DateTime.UtcNow < deadline)
-        {
-            await Page.WaitForTimeoutAsync(100);
-        }
-
-        Assert.Equal(0, await Page.Locator(".autocomplete__menu--visible").CountAsync());
+        // The menu must be dismissed before the caller clicks Continue.
+        await Expect(Page.Locator(".autocomplete__menu--visible")).ToHaveCountAsync(0);
     }
 
     }

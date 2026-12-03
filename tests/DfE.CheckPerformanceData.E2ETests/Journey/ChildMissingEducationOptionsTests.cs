@@ -83,6 +83,28 @@ public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture)
             .ToContainTextAsync("Provide evidence for the removal of Alice Smith");
     }
 
+    [RetryFact]
+    public async Task RemoveFlow_ChildMissingEducation_EvidenceExplanationIsOptional()
+    {
+        await SeedHelpers.CleanupDevRequestsAsync(Fixture.SeedClient);
+
+        await NavigateToReasonPageAsync("child-missing-education");
+        await Page.Locator("input[name='q_why_removed'][value='other']").CheckAsync();
+        await FillDateAsync("date-removed-from-roll", day: 1, month: 9, year: 2025);
+        await ContinueAsync();
+
+        // The explanation is optional on child missing education (KS4 June aligns with KS2);
+        // the file upload stays required. The suffix is appended to the label, not the heading.
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Level = 1 }))
+            .ToContainTextAsync("Provide evidence for the removal of Alice Smith");
+        // The upload question keeps its plain heading — no "(optional)" suffix.
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Level = 2, Name = "Upload files" }))
+            .ToHaveTextAsync("Upload files");
+        // The explanation question is labelled optional.
+        await Expect(Page.Locator("label[for='q_how_evidence_supports']"))
+            .ToHaveTextAsync("Explain how the evidence supports removing Alice Smith (optional)");
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────
 
     private async Task ContinueAsync() =>

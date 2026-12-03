@@ -296,21 +296,6 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Contains("id=\"@(optionId + \"-item-hint\")\"", view.Replace("@(optionId+\"-item-hint\")", "@(optionId + \"-item-hint\")"));
 	}
 
-	[Theory]
-	[InlineData("_Radio.cshtml")]
-	[InlineData("_Checkbox.cshtml")]
-	public void OptionGroups_RouteMarkupSubLabels_ThroughTheSanitisedRenderer(string partial)
-	{
-		// FR-008: a subLabel that carries markup renders only through the sanitised HTML
-		// service; a plain subLabel keeps the auto-encoded path and renders byte-identical.
-		// Views must never emit raw HTML for a hint.
-		var view = ReadView("Views", "Journey", partial);
-
-		Assert.Contains("@inject IHtmlRenderingService Renderer", view);
-		Assert.Contains("@Html.Raw(Renderer.RenderHtml(option.SubLabel))", view);
-		Assert.Contains("@option.SubLabel", view);
-	}
-
 	[Fact]
 	public void RadioGroup_CarriesTheGovUkFrontendModule()
 	{

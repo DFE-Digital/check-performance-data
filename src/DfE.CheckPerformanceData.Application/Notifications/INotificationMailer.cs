@@ -59,6 +59,15 @@ public interface INotificationMailer
         string email,
         IReadOnlyDictionary<string, string?> personalisation,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends a page follow confirmation again, rendered from the page title and confirm link the
+    /// email log stored, through the template published now. Recorded as a new row like any other send.
+    /// </summary>
+    Task<EmailResendResult> ResendPageFollowConfirmationAsync(
+        string email,
+        IReadOnlyDictionary<string, string?> personalisation,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

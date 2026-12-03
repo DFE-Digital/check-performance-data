@@ -104,6 +104,24 @@ public sealed class NotificationMailer : INotificationMailer
             ["PageTitle"] = pageTitle,
             ["ConfirmUrl"] = Absolute(confirmUrl)
         };
+        var (succeeded, _) = await SendPageFollowConfirmationCoreAsync(email, values, cancellationToken);
+        return succeeded;
+    }
+
+    public async Task<EmailResendResult> ResendPageFollowConfirmationAsync(
+        string email,
+        IReadOnlyDictionary<string, string?> personalisation,
+        CancellationToken cancellationToken = default)
+    {
+        // The stored values are what the first attempt rendered with, the confirm url already absolute.
+        var values = new Dictionary<string, string?>(personalisation);
+        var (_, result) = await SendPageFollowConfirmationCoreAsync(email, values, cancellationToken);
+        return result;
+    }
+
+    private async Task<(bool Succeeded, EmailResendResult Result)> SendPageFollowConfirmationCoreAsync(
+        string email, Dictionary<string, string?> values, CancellationToken cancellationToken)
+    {
         var rendered = await _templates.RenderPublishedAsync(
             EmailTemplateCatalogue.PageFollowConfirmationKey, values, cancellationToken);
 
@@ -127,13 +145,26 @@ public sealed class NotificationMailer : INotificationMailer
                     EmailLogRecording.Snapshot(values.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty))),
                     PageFollowClientReference, UnsubscribeUrl: null, EmailLogOutcome.NotSent, notSent, NotifyMessageId: null),
                 _logger);
-            return false;
+            return (false, new EmailResendResult(EmailLogOutcome.NotSent, notSent));
         }
 
         var outcome = await SendGenericTemplateAsync(
             email, rendered!.Subject, rendered.Body, unsubscribeUrl: null,
             clientReference: PageFollowClientReference, cancellationToken);
-        return outcome.Succeeded;
+        if (!outcome.Succeeded)
+        {
+            return (false, new EmailResendResult(
+                EmailLogOutcome.Failed,
+                outcome.Error is null ? null : EmailLogRecording.DescribeNotifyError(outcome.Error)));
+        }
+
+        return outcome.Mocked
+            ? (true, new EmailResendResult(
+                EmailLogOutcome.NotSent,
+                outcome.MockReason is { } reason
+                    ? NotifyMockReasonSentence.For(reason)
+                    : "GOV.UK Notify is not set up to send emails."))
+            : (true, new EmailResendResult(EmailLogOutcome.Sent, null, outcome.MessageId));
     }
 
     public async Task<EmailResendResult> ResendListConfirmationAsync(

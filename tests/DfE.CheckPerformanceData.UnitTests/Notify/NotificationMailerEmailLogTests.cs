@@ -294,6 +294,71 @@ public sealed class NotificationMailerEmailLogTests
         Assert.Equal("https://cpd.example.gov.uk/unsubscribe/x", Assert.Single(_rows).UnsubscribeUrl);
     }
 
+    private static readonly Dictionary<string, string?> StoredFollowValues = new()
+    {
+        ["PageTitle"] = "Check your data",
+        ["ConfirmUrl"] = "https://cpd.example.gov.uk/notifications/confirm/abc"
+    };
+
+    private void PublishedFollowTemplate() =>
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.PageFollowConfirmationKey,
+                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "Confirm", Body = "Confirm here", RejectedLinks = [] });
+
+    [Fact]
+    public async Task ResendPageFollowConfirmation_Sent_RendersFromStoredValuesAndRecordsARow()
+    {
+        ClientReturns("message-f1");
+        PublishedFollowTemplate();
+
+        var result = await Sut().ResendPageFollowConfirmationAsync("alice@example.org", StoredFollowValues);
+
+        Assert.Equal(EmailLogOutcome.Sent, result.Outcome);
+        Assert.Equal("message-f1", result.NotifyMessageId);
+        await _templates.Received(1).RenderPublishedAsync(
+            EmailTemplateCatalogue.PageFollowConfirmationKey,
+            Arg.Is<IReadOnlyDictionary<string, string?>>(v =>
+                v["PageTitle"] == "Check your data"
+                && v["ConfirmUrl"] == "https://cpd.example.gov.uk/notifications/confirm/abc"),
+            Arg.Any<CancellationToken>());
+        Assert.Equal(EmailLogOutcome.Sent, Assert.Single(_rows).Outcome);
+    }
+
+    [Fact]
+    public async Task ResendPageFollowConfirmation_NothingPublished_IsNotSentWithTheReason()
+    {
+        var result = await Sut().ResendPageFollowConfirmationAsync("alice@example.org", StoredFollowValues);
+
+        Assert.Equal(EmailLogOutcome.NotSent, result.Outcome);
+        Assert.Contains("No page follow confirmation template is published", result.Detail);
+        Assert.Equal(EmailLogOutcome.NotSent, Assert.Single(_rows).Outcome);
+    }
+
+    [Fact]
+    public async Task ResendPageFollowConfirmation_ClientThrows_IsFailed()
+    {
+        PublishedFollowTemplate();
+        ClientThrows(new InvalidOperationException("boom"));
+
+        var result = await Sut().ResendPageFollowConfirmationAsync("alice@example.org", StoredFollowValues);
+
+        Assert.Equal(EmailLogOutcome.Failed, result.Outcome);
+        Assert.Equal(EmailLogOutcome.Failed, Assert.Single(_rows).Outcome);
+    }
+
+    [Fact]
+    public async Task ResendPageFollowConfirmation_MockedChannel_IsNotSent()
+    {
+        ClientReturns();
+        PublishedFollowTemplate();
+
+        var result = await Sut(mocked: true, mockReason: NotifyMockReason.SendingOff)
+            .ResendPageFollowConfirmationAsync("alice@example.org", StoredFollowValues);
+
+        Assert.Equal(EmailLogOutcome.NotSent, result.Outcome);
+    }
+
     [Fact]
     public async Task ResendListConfirmation_Sent_UsesTheConfiguredTemplateAndTheStoredValues()
     {

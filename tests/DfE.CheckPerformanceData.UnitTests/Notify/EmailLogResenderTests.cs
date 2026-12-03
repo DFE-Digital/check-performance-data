@@ -254,6 +254,24 @@ public sealed class EmailLogResenderTests
         await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task PageFollowConfirmation_GoesBackThroughTheMailerWithTheStoredValues()
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["PageTitle"] = "Check your data", ["ConfirmUrl"] = "https://cpd.example.gov.uk/notifications/confirm/abc"
+        };
+        var entry = Stored(EmailLogSource.Module, NotificationMailer.PageFollowConfirmationTemplateKey, values,
+            EmailLogOutcome.NotSent);
+        _mailer.ResendPageFollowConfirmationAsync("alice@example.org", values, Arg.Any<CancellationToken>())
+            .Returns(new EmailResendResult(EmailLogOutcome.NotSent, "No page follow confirmation template is published."));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotSent, result.Status);
+        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+    }
+
     // --- Journey emails ---
 
     [Theory]

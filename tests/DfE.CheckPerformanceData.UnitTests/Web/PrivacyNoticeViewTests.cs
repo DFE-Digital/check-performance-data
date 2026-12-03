@@ -36,6 +36,16 @@ public sealed class PrivacyNoticeViewTests
 	}
 
 	[Fact]
+	public void SaysUnconfirmedSignUpsAreDeleted_WithoutNamingANumberOfDaysForTheDeletion()
+	{
+		var view = ReadPrivacyView();
+
+		Assert.Contains("If you do not confirm, the link stops working after 7 days and we then delete your details.", view);
+		// Admins can change how long the deletion waits, so the notice must not promise a number.
+		Assert.DoesNotContain("delete your details after", view);
+	}
+
+	[Fact]
 	public void EmailUpdatesSectionFollowsHowAndWhyWeUseYourPersonalData()
 	{
 		var view = ReadPrivacyView();

@@ -91,7 +91,7 @@ the service owner decides if schools must be told.
 
 ## Worker not ready
 
-**What it means.** One part of the worker's `/healthz/ready` check failed 6 or more times in 2
+**What it means.** One part of the worker's `/healthz/ready` check failed 5 or more times in 2
 minutes. The alert names the part. The rule counts each part on its own, and counts the failures
 of both worker pods together. The check has two parts:
 

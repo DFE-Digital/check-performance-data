@@ -3,7 +3,7 @@ name: "CPD production - worker readiness check failing"
 type: frequency
 index: "*-*"
 query_key: app.HealthCheckName
-num_events: 6
+num_events: 5
 timeframe:
   minutes: 2
 realert:
@@ -17,6 +17,6 @@ alert:
 ms_power_automate_webhook_url: "SET-IN-LOGIT-NEVER-COMMIT"
 alert_subject: "CPD production: the worker's readiness check is failing"
 alert_text_type: alert_text_only
-alert_text: "The worker's {0} check failed 6 or more times in 2 minutes. The rule counts both worker pods together. Runbook: https://github.com/DFE-Digital/check-performance-data/blob/main/docs/runbook.md#worker-not-ready"
+alert_text: "The worker's {0} check failed 5 or more times in 2 minutes. The rule counts both worker pods together. Runbook: https://github.com/DFE-Digital/check-performance-data/blob/main/docs/runbook.md#worker-not-ready"
 alert_text_args:
   - app.HealthCheckName

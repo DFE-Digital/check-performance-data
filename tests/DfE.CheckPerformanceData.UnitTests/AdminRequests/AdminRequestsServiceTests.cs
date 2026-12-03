@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.FileStorage;
 using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RequestSubmission;
@@ -30,6 +31,10 @@ public class AdminRequestsServiceTests
         Substitute.For<IWindowService>();
     private readonly IZendeskTicketLinks _ticketLinks =
         Substitute.For<IZendeskTicketLinks>();
+    private readonly IRequestBlobClient _requestBlobClient =
+        Substitute.For<IRequestBlobClient>();
+    private readonly IFileStorageService _fileStorage =
+        Substitute.For<IFileStorageService>();
     private readonly AdminRequestsService _sut;
 
     public AdminRequestsServiceTests()
@@ -39,7 +44,8 @@ public class AdminRequestsServiceTests
             .Returns([]);
         _ticketLinks.TicketUrl(Arg.Any<string?>()).Returns((string?)null);
 
-        _sut = new AdminRequestsService(_repository, _windowService, _ticketLinks);
+        _sut = new AdminRequestsService(
+            _repository, _windowService, _ticketLinks, _requestBlobClient, _fileStorage);
     }
 
     private sealed class FakeTimeProvider(DateTimeOffset now) : TimeProvider
@@ -186,5 +192,195 @@ public class AdminRequestsServiceTests
         var result = await _sut.GetForWindowAsync(WindowId, null, CancellationToken.None);
 
         Assert.Equal("https://esfa.zendesk.com/agent/tickets/91568", Assert.Single(result!.Rows).ZendeskTicketUrl);
+    }
+
+    // ── #882 request details page ────────────────────────────────────────────────────
+
+    private const string Reference = "CYPMD_KS4June_TEST01";
+
+    private static AdminRequestDetails Details() => new()
+    {
+        WindowId = WindowId,
+        ReferenceNumber = Reference,
+        RequestTypeDescription = "Remove a pupil",
+        Status = RequestStatus.Submitted,
+        SubmittedByName = "Test User",
+        Submitted = new DateTime(2026, 11, 18, 9, 0, 0, DateTimeKind.Utc),
+        OrganisationUrn = 100001,
+        CrmId = "123"
+    };
+
+    private static RequestDocument Document(params FileRecord[] files) => new()
+    {
+        ChangeRequestId = Guid.NewGuid(),
+        ReferenceNumber = Reference,
+        SubmittedBy = new UserDetails { UserId = "u1", DisplayName = "Test User" },
+        CheckingWindowType = "KS4June",
+        RequestTypeCode = "Remove - other",
+        School = new SchoolDetails { Urn = "100001", Name = "Test School" },
+        Pupil = new PupilDetails
+        {
+            Id = "p1", CypmdId = "1", Firstname = "Test", Surname = "Pupil",
+            DateOfBirth = "01/01/2010", Sex = "F", Age = 16, Upn = "A000000000000"
+        },
+        Answers =
+        [
+            new AnswerRecord
+            {
+                QuestionId = "evidence", QuestionTitle = "Upload files", Type = "FileUpload", Files = [.. files]
+            }
+        ]
+    };
+
+    private static FileRecord StoredFile(string stored, string original) => new()
+    {
+        OriginalFileName = original, StoredFileName = stored, PageCount = 1, FileSizeBytes = 10
+    };
+
+    private void SetupRequest(RequestDocument? document)
+    {
+        _repository.GetDetailsAsync(WindowId, Reference, Arg.Any<CancellationToken>()).Returns(Details());
+        _requestBlobClient.GetRequestAsync(WindowId, Reference).Returns(document);
+    }
+
+    [Fact]
+    public async Task GetDetailsAsync_IsNullWhenTheWindowHasNoSuchRequest()
+    {
+        _repository.GetDetailsAsync(WindowId, Reference, Arg.Any<CancellationToken>())
+            .Returns((AdminRequestDetails?)null);
+
+        Assert.Null(await _sut.GetDetailsAsync(WindowId, Reference, CancellationToken.None));
+        await _requestBlobClient.DidNotReceiveWithAnyArgs().GetRequestAsync(default, default!);
+    }
+
+    [Fact]
+    public async Task GetDetailsAsync_AddsTheTicketLinkAndTheDocument()
+    {
+        var document = Document();
+        SetupRequest(document);
+        _ticketLinks.TicketUrl("123").Returns("https://example.test/agent/tickets/123");
+
+        var details = await _sut.GetDetailsAsync(WindowId, Reference, CancellationToken.None);
+
+        Assert.NotNull(details);
+        Assert.Equal("https://example.test/agent/tickets/123", details.ZendeskTicketUrl);
+        Assert.Same(document, details.Document);
+    }
+
+    [Fact]
+    public async Task GetDetailsAsync_KeepsTheDatabaseFields_WhenTheDocumentIsMissing()
+    {
+        SetupRequest(null);
+
+        var details = await _sut.GetDetailsAsync(WindowId, Reference, CancellationToken.None);
+
+        Assert.NotNull(details);
+        Assert.Equal(Reference, details.ReferenceNumber);
+        Assert.Null(details.Document);
+    }
+
+    [Fact]
+    public async Task GetDetailsAsync_ExplainsTheStoredTrace()
+    {
+        var trace = new DecisionTrace(
+        [
+            new BranchTrace("OW", TraceResult.True,
+                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)], DecisionStatus.Scrutiny, IsDefault: true),
+        ]);
+        _repository.GetDetailsAsync(WindowId, Reference, Arg.Any<CancellationToken>())
+            .Returns(Details() with { DecisionTrace = DecisionTraceJson.Serialize(trace) });
+
+        var details = await _sut.GetDetailsAsync(WindowId, Reference, CancellationToken.None);
+
+        Assert.NotNull(details?.Explanation);
+        Assert.Equal("OW", Assert.Single(details.Explanation.Rules).RuleId);
+    }
+
+    [Fact]
+    public async Task GetDetailsAsync_NarratesTheStoredTrace_WithTheAnswersFromTheDocument()
+    {
+        // #995: the stored trace keeps each rule's status and each condition's reason, so the
+        // plain-English text can say what the closest rule could have done.
+        var trace = new DecisionTrace(
+        [
+            new BranchTrace("ACC", TraceResult.Unknown,
+                [new ConditionTrace(TraceOperator.OfficialLanguageIs, "countryOfOrigin", ["English"],
+                    new TraceValue(TraceValueKind.Known, "\"WS\""), TraceResult.Unknown, Negated: true,
+                    Reason: TraceReason.CountryNotInLookup)],
+                DecisionStatus.AutoApproved),
+            new BranchTrace("DEF", TraceResult.True,
+                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)], DecisionStatus.Scrutiny, IsDefault: true),
+        ]);
+        var document = Document();
+        document.Answers.Add(new AnswerRecord
+        {
+            QuestionId = "country-originally-from", QuestionTitle = "Which country?", Type = "Autocomplete", Value = "Samoa"
+        });
+        SetupRequest(document);
+        _repository.GetDetailsAsync(WindowId, Reference, Arg.Any<CancellationToken>())
+            .Returns(Details() with { DecisionTrace = DecisionTraceJson.Serialize(trace), Outcome = DecisionStatus.Scrutiny });
+
+        var details = await _sut.GetDetailsAsync(WindowId, Reference, CancellationToken.None);
+
+        Assert.NotNull(details?.Narrative);
+        Assert.Equal("The closest rule could have approved it. It did not apply because:", details.Narrative.ReasonsIntro);
+        Assert.Equal(
+            ["Samoa is not in the country language list, so the rule cannot tell if English is an official language there."],
+            details.Narrative.Reasons);
+    }
+
+    [Fact]
+    public async Task GetDetailsAsync_HasNoExplanation_WhenTheStoredTraceCannotBeRead()
+    {
+        _repository.GetDetailsAsync(WindowId, Reference, Arg.Any<CancellationToken>())
+            .Returns(Details() with { DecisionTrace = "R1 → false" });
+
+        var details = await _sut.GetDetailsAsync(WindowId, Reference, CancellationToken.None);
+
+        Assert.NotNull(details);
+        Assert.Null(details.Explanation);
+    }
+
+    [Fact]
+    public async Task GetRequestDocumentJsonAsync_ReturnsIndentedJson()
+    {
+        SetupRequest(Document());
+
+        var json = await _sut.GetRequestDocumentJsonAsync(WindowId, Reference, CancellationToken.None);
+
+        Assert.Contains($"\"ReferenceNumber\": \"{Reference}\"", json);
+    }
+
+    [Fact]
+    public async Task GetRequestDocumentJsonAsync_IsNullWhenTheDocumentIsMissing()
+    {
+        SetupRequest(null);
+
+        Assert.Null(await _sut.GetRequestDocumentJsonAsync(WindowId, Reference, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GetEvidenceAsync_ServesAListedFile_UnderItsOriginalName()
+    {
+        SetupRequest(Document(StoredFile("stored-1", "Evidence.pdf")));
+        _fileStorage.GetAsync(WindowId, "stored-1").Returns([1, 2, 3]);
+
+        var file = await _sut.GetEvidenceAsync(WindowId, Reference, "stored-1", CancellationToken.None);
+
+        Assert.NotNull(file);
+        Assert.Equal("Evidence.pdf", file.FileName);
+        Assert.Equal([1, 2, 3], file.Content);
+    }
+
+    [Fact]
+    public async Task GetEvidenceAsync_RefusesAFileTheRequestDoesNotList()
+    {
+        // A stored file name from another request must not be readable through this request.
+        SetupRequest(Document(StoredFile("stored-1", "Evidence.pdf")));
+
+        var file = await _sut.GetEvidenceAsync(WindowId, Reference, "stored-2", CancellationToken.None);
+
+        Assert.Null(file);
+        await _fileStorage.DidNotReceiveWithAnyArgs().GetAsync(default, default!);
     }
 }

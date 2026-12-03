@@ -1,0 +1,29 @@
+@using DfE.CheckPerformanceData.Application.RequestSubmission
+@model PupilDetails
+@* One pupil from the request document: the request's pupil, or the matched pupil of a merge. *@
+<govuk-summary-list>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Name</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@($"{Model.Firstname} {Model.Surname}".Trim())</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>UPN</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(string.IsNullOrEmpty(Model.Upn) ? "—" : Model.Upn)</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Date of birth</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@Model.DateOfBirth</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Inclusion status (Pincl)</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.Pincl > 0 ? Model.Pincl.ToString() : "Not supplied")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>MatchRef</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(Model.MatchRef > 0 ? Model.MatchRef.ToString() : "Not supplied")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Entry date</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(string.IsNullOrEmpty(Model.EntryDate) ? "Not supplied" : Model.EntryDate)</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+</govuk-summary-list>

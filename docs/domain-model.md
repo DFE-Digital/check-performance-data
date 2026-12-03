@@ -324,7 +324,23 @@ reader it is named for.
 `TicketUrl(crmId)` gives `https://{Subdomain}.{Domain}.com/agent/tickets/{CrmId}` from
 `ZendeskSettings`. It gives null when the CrmId is not a ticket id, when `Zendesk:UseFake` is true
 (or not set), or when the host settings are not set. `AdminRequestsService` puts the address on each
-`AdminRequestRow`, and the requests page shows a link only when the address is not null.
+`AdminRequestRow` and on `AdminRequestDetails`. A page shows a link only when the address is not null.
+
+**`IAdminRequestsService` request details** — one request for an admin (#882)
+`GetDetailsAsync(windowId, reference)` returns `AdminRequestDetails`: the `ChangeRequest` fields, the
+decision and its trace, the Zendesk link, and the `RequestDocument` from blob storage. The repository
+finds the row by the window id and the reference together, so a reference from another window
+returns null. The service reads the stored trace JSON and adds a `DecisionExplanation` from
+`DecisionExplainer`: a summary, a verdict and plain reasons for each rule, and the full trace lines.
+It also adds a `DecisionNarrative` from `DecisionNarrator` (#995): "This went to {outcome}
+because…" in plain English, with the question titles and answer labels from the request document.
+The explanation and the narrative are null when the stored trace cannot be read. The narrative is
+also null when the request has no outcome. The document is null when its blob
+does not exist. `GetRequestDocumentJsonAsync` returns
+the document as indented JSON. `GetEvidenceAsync` returns one evidence file under its original name,
+but only when the request document lists that stored file name. The details page
+(`admin/windows/{windowId}/requests/{reference}`) and its JSON and evidence routes are gated on
+`ManageWindow`, are `no-store`, and log each JSON or evidence access by id.
 
 Rules the move settled:
 

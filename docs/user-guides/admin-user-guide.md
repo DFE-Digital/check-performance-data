@@ -1225,7 +1225,9 @@ The table has these columns, in this order:
 | Zendesk Id | The ticket number, once one exists. When the service knows the Zendesk address, the number is a link that opens the ticket in a new tab. |
 | Processing | For a submitted request: where it is on its way to a ticket (*Decided*, *TicketQueued*, *TicketCreating* or *TicketCreated*), or *Waiting for decision*. A dash for any other request. |
 
-For a request the rules engine has decided, select **Decision trace for** and the reference under the row to see how the engine reached its decision. The trace lists each condition the engine checked and whether it was true, ending with the rule that decided.
+Select a reference to open the request details page. For a request the rules engine has decided, the **Why this outcome** section says in plain English why the request got its outcome. For example: "This went to Scrutiny because no rule could approve or reject it. The closest rule could have approved it. It did not apply because: The answer to “What is the pupil's first language?” was “Not known”." Use this text to answer a school's question about an outcome.
+
+Open **Technical detail** to see each rule the engine tried, with its rule id, and the full trace.
 
 ### Who can do what
 

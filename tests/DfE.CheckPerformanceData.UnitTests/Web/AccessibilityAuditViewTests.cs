@@ -222,6 +222,45 @@ public sealed class AccessibilityAuditViewTests
 			view);
 	}
 
+	// ── #882 Admin request details page ─────────────────────────────────────────────
+
+	[Fact]
+	public void AdminRequestDetails_TitleMatchesItsHeading()
+	{
+		var view = ReadView("Views", "AdminRequests", "Details.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = $\"Request {Model.ReferenceNumber}\";", view);
+		Assert.Contains("<h1 class=\"govuk-heading-xl\">Request @Model.ReferenceNumber</h1>", view);
+	}
+
+	[Fact]
+	public void AdminRequestDetails_EvidenceLinks_NameTheirRequest()
+	{
+		// A request can have several uploads, so each link names its request for screen readers.
+		var view = ReadView("Views", "AdminRequests", "Details.cshtml");
+
+		Assert.Contains(
+			"<span class=\"govuk-visually-hidden\">, evidence for request @Model.ReferenceNumber</span>",
+			view);
+	}
+
+	[Fact]
+	public void AdminRequestJson_TitleMatchesItsHeading()
+	{
+		var view = ReadView("Views", "AdminRequests", "Json.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = $\"Request document for {Model.ReferenceNumber}\";", view);
+		Assert.Contains("<h1 class=\"govuk-heading-xl\">Request document for @Model.ReferenceNumber</h1>", view);
+	}
+
+	[Fact]
+	public void AdminRequests_ReferenceLinksToTheDetailsPage()
+	{
+		var view = ReadView("Views", "AdminRequests", "Index.cshtml");
+
+		Assert.Contains("href=\"/admin/windows/@Model.WindowId/requests/@row.ReferenceNumber\"", view);
+	}
+
 	// ── #379 Repeated "Continue" buttons on the landing page ──────────────────────────
 
 	[Fact]

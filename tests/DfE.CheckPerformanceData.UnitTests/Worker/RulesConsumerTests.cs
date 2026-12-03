@@ -48,7 +48,7 @@ public sealed class RulesConsumerTests
     {
         // A non-null rules snapshot + decision are prerequisites for processing to run at all
         // (the consumer reads snapshot.Version unconditionally); the decision content is irrelevant here.
-        StubDecision(new Decision(DecisionStatus.AutoApproved, "AutoApproved-outcome", "R-1", []));
+        StubDecision(new Decision(DecisionStatus.AutoApproved, "AutoApproved-outcome", "R-1", DecisionTrace.Empty));
         var consumer = CreateConsumer();
 
         await consumer.ProcessMessageBodyAsync(ValidMessage, CancellationToken.None);
@@ -62,7 +62,7 @@ public sealed class RulesConsumerTests
     [Fact]
     public async Task ProcessMessage_PersistsDecisionInTransaction()
     {
-        StubDecision(new Decision(DecisionStatus.AutoApproved, "AutoApproved-outcome", "R-1", []));
+        StubDecision(new Decision(DecisionStatus.AutoApproved, "AutoApproved-outcome", "R-1", DecisionTrace.Empty));
         var consumer = CreateConsumer();
 
         await consumer.ProcessMessageBodyAsync(ValidMessage, CancellationToken.None);
@@ -76,7 +76,7 @@ public sealed class RulesConsumerTests
     public async Task ProcessMessage_EmitsRequestDecisionEvent_WithDecisionMetadata()
     {
         var analytics = Substitute.For<IAnalyticsService>();
-        StubDecision(new Decision(DecisionStatus.AutoApproved, "Deceased", "EAL-1", []));
+        StubDecision(new Decision(DecisionStatus.AutoApproved, "Deceased", "EAL-1", DecisionTrace.Empty));
         var consumer = CreateConsumer(analytics);
 
         await consumer.ProcessMessageBodyAsync(ValidMessage, CancellationToken.None);
@@ -103,7 +103,7 @@ public sealed class RulesConsumerTests
         // MatchedRuleId; the event flags them so the metric can separate genuine rule
         // outcomes from error fallbacks.
         var analytics = Substitute.For<IAnalyticsService>();
-        StubDecision(new Decision(DecisionStatus.Scrutiny, "_unknown", "_engine_error", []));
+        StubDecision(new Decision(DecisionStatus.Scrutiny, "_unknown", "_engine_error", DecisionTrace.Empty));
         var consumer = CreateConsumer(analytics);
 
         await consumer.ProcessMessageBodyAsync(ValidMessage, CancellationToken.None);
@@ -122,7 +122,7 @@ public sealed class RulesConsumerTests
         var analytics = Substitute.For<IAnalyticsService>();
         analytics.TrackAsync(Arg.Any<AnalyticsEvent>(), Arg.Any<CancellationToken>())
             .Returns(_ => throw new InvalidOperationException("analytics sink down"));
-        StubDecision(new Decision(DecisionStatus.Scrutiny, "k", "r", []));
+        StubDecision(new Decision(DecisionStatus.Scrutiny, "k", "r", DecisionTrace.Empty));
         var consumer = CreateConsumer(analytics);
 
         // Does not throw.
@@ -191,49 +191,101 @@ public sealed class RulesConsumerTests
     // --- The decision trace is persisted so the reason survives the worker process ---
 
     [Fact]
-    public void TruncateTrace_JoinsLinesVerbatim()
+    public void SerializeTrace_StoresTheTraceAsJsonThatReadsBack()
     {
-        var trace = new[]
-        {
-            "checkingWindowType == \"KS4June\" → true (got \"KS4June\")",
-            "pupilAge >= 16 → false (got 14)",
-        };
+        var trace = new DecisionTrace(
+        [
+            new BranchTrace("R1", TraceResult.False,
+            [
+                new ConditionTrace(TraceOperator.Eq, "checkingWindowType", ["\"KS2\""],
+                    new TraceValue(TraceValueKind.Known, "\"KS4June\""), TraceResult.False),
+            ]),
+        ]);
 
-        var stored = RulesConsumer.TruncateTrace(trace);
+        var stored = RulesConsumer.SerializeTrace(trace);
 
-        Assert.Equal(string.Join(Environment.NewLine, trace), stored);
+        Assert.Equal(trace.ToLines(), DecisionTraceJson.TryParse(stored)!.ToLines());
     }
 
     [Fact]
-    public void TruncateTrace_ReturnsNull_ForAnEmptyTrace()
+    public void SerializeTrace_ReturnsNull_ForAnEmptyTrace()
     {
-        // Null, not "": "no trace recorded" and "decided before the column existed" must read
-        // the same way to the admin page, which hides the detail row for both.
-        Assert.Null(RulesConsumer.TruncateTrace([]));
+        // Null, not "": the admin page shows "No trace recorded" for both.
+        Assert.Null(RulesConsumer.SerializeTrace(DecisionTrace.Empty));
     }
 
     [Fact]
-    public void TruncateTrace_BoundsAnOversizedTrace()
+    public void SerializeTrace_DropsTheEarliestRulesFirst_WhenTheTraceIsTooLong()
     {
-        // The engine caps the line COUNT but not the line WIDTH: a leaf line renders its field's
-        // value verbatim, and a free-text journey answer reaches the rule context intact. The
-        // write site is what keeps an outsized trace from failing the write.
-        var trace = new[] { new string('x', 20_000) };
+        // A free-text answer can make a value long. The rule that matched is last, and it stays.
+        var longValue = new TraceValue(TraceValueKind.Known, new string('x', 30_000));
+        var branches = Enumerable.Range(0, 5)
+            .Select(i => new BranchTrace($"R{i}", TraceResult.False,
+                [new ConditionTrace(TraceOperator.Eq, "f", ["\"a\""], longValue, TraceResult.False)]))
+            .Append(new BranchTrace("OW", TraceResult.True,
+                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)], DecisionStatus.Scrutiny, IsDefault: true))
+            .ToList();
 
-        var stored = RulesConsumer.TruncateTrace(trace)!;
+        var stored = RulesConsumer.SerializeTrace(new DecisionTrace(branches))!;
+        var read = DecisionTraceJson.TryParse(stored)!;
 
-        Assert.True(stored.Length < 20_000);
-        Assert.EndsWith("... trace truncated.", stored, StringComparison.Ordinal);
+        Assert.True(stored.Length <= RulesConsumer.MaxPersistedTraceChars);
+        Assert.True(read.Truncated);
+        Assert.Equal("OW", read.Branches[^1].RuleId);
+        Assert.True(read.Branches.Count < branches.Count);
     }
 
     [Fact]
-    public void TruncateTrace_PreservesASyntheticFallbackReason()
+    public void SerializeTrace_KeepsASyntheticFallbackReason()
     {
         // A mapper or engine fault still has a reason worth recording — it is the only
         // explanation an admin gets for a synthetic Scrutiny.
         var decision = Decision.SyntheticScrutiny("_mapper_error", "Could not parse 'not-a-date'.");
 
-        Assert.Equal("Could not parse 'not-a-date'.", RulesConsumer.TruncateTrace(decision.Trace));
+        var read = DecisionTraceJson.TryParse(RulesConsumer.SerializeTrace(decision.Trace))!;
+
+        Assert.Equal("Could not parse 'not-a-date'.", read.Note);
+    }
+
+    [Fact]
+    public void SerializeTrace_FitsAnEscapedNote_WithoutThrowing()
+    {
+        // Each apostrophe escapes to six characters in JSON, so 20,000 of them make a note
+        // longer than the limit, although the note itself is shorter than half the limit.
+        var note = new string('\'', 20_000);
+
+        var stored = RulesConsumer.SerializeTrace(new DecisionTrace([], note));
+
+        Assert.NotNull(stored);
+        Assert.True(stored.Length <= RulesConsumer.MaxPersistedTraceChars);
+        Assert.True(DecisionTraceJson.TryParse(stored)!.Truncated);
+    }
+
+    [Fact]
+    public void TraceSummary_HasRuleIdsAndResults_AndNoAnswerValues()
+    {
+        // The log must not hold personal data (AGENTS.md). The admin page reads the stored JSON.
+        var trace = new DecisionTrace(
+        [
+            new BranchTrace("EAL-ACC", TraceResult.False,
+                [new ConditionTrace(TraceOperator.Gte, "schoolAdmissionDate", ["2023-09-01"],
+                    new TraceValue(TraceValueKind.Known, "2023-08-31"), TraceResult.False)]),
+            new BranchTrace("EAL-DEF", TraceResult.True,
+                [new ConditionTrace(TraceOperator.Otherwise, null, [], null, TraceResult.True)], DecisionStatus.Scrutiny, IsDefault: true),
+        ]);
+
+        var summary = RulesConsumer.TraceSummary(trace);
+
+        Assert.Equal("EAL-ACC=false, EAL-DEF=true", summary);
+    }
+
+    [Fact]
+    public void TraceSummary_LeavesOutTheNote()
+    {
+        // A mapper note can quote an answer.
+        var summary = RulesConsumer.TraceSummary(new DecisionTrace([], "Could not parse '14/03/2023'."));
+
+        Assert.Equal("(no rules tried)", summary);
     }
 
     private RulesConsumer CreateConsumer(IAnalyticsService analytics) =>

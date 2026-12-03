@@ -1,0 +1,91 @@
+using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+/// <summary>
+/// Deletes sign-ups that nobody confirmed. A request from someone who is not signed in lives in
+/// two places only: an anonymous subscriber row with no confirmation time, and the confirmation
+/// token that carries any name they typed. The list or page membership is created at the moment
+/// they confirm, so there is no pending membership row to remove.
+///
+/// Everything runs in one transaction. The subscription ledger needs no entry: only rows with no
+/// memberships are deleted, so the ledger triggers never fire. The email log holds the
+/// confirmation email sent to the address, so those rows go too, as they do on an erasure.
+/// </summary>
+public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : IUnconfirmedSignupPurgeService
+{
+    private const string ConfirmScope = nameof(SubscriberTokenScope.ConfirmAddress);
+
+    public Task<UnconfirmedSignupPurgeResult> PurgeAsync(
+        DateTime cutoffUtc, CancellationToken cancellationToken = default) =>
+        dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            dbContext.ChangeTracker.Clear();
+
+            // The newest request for an address, not the row's creation time, sets the clock: asking
+            // again for a confirmation email starts the wait again.
+            var doomed = await dbContext.Subscribers
+                .Where(s => s.UserSub == null
+                    && s.ConfirmedAtUtc == null
+                    && s.SuppressedAtUtc == null
+                    && s.CreatedAtUtc < cutoffUtc
+                    && !s.ListSubscriptions.Any()
+                    && !s.PageSubscriptions.Any()
+                    && !s.Tokens.Any(t => t.CreatedAtUtc >= cutoffUtc))
+                .Select(s => new { s.Id, s.EmailNormalised })
+                .ToListAsync(cancellationToken);
+
+            var ids = doomed.Select(d => d.Id).ToArray();
+            var emails = doomed.Select(d => d.EmailNormalised).Distinct().ToArray();
+
+            // Tokens go with the subscriber (cascade).
+            var subscribers = ids.Length == 0
+                ? 0
+                : await dbContext.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync(cancellationToken);
+
+            var emailLogRows = emails.Length == 0
+                ? 0
+                : await dbContext.EmailLogEntries
+                    .Where(e => emails.Contains(e.Recipient.ToLower()))
+                    .ExecuteDeleteAsync(cancellationToken);
+
+            // An anonymous person who did confirm once may have asked for a second list and never
+            // clicked. That request is just an unused token, and any name typed with it.
+            var pendingRequests = await dbContext.SubscriberTokens
+                .Where(t => t.Scope == ConfirmScope
+                    && t.UsedAtUtc == null
+                    && t.CreatedAtUtc < cutoffUtc
+                    && t.Subscriber.UserSub == null)
+                .ExecuteDeleteAsync(cancellationToken);
+
+            var result = new UnconfirmedSignupPurgeResult(subscribers, pendingRequests, emailLogRows);
+
+            if (result.Total > 0)
+            {
+                // Counts only. The automatic audit cannot see an ExecuteDelete.
+                dbContext.AuditEntries.Add(new AuditEntry
+                {
+                    EntityType = "Subscriber",
+                    EntityId = "unconfirmed-signups",
+                    Action = "PurgeUnconfirmed",
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        subscriberRows = subscribers,
+                        pendingRequests,
+                        emailLogRows,
+                        cutoffUtc
+                    }),
+                    Timestamp = DateTime.UtcNow,
+                    UserId = "system"
+                });
+                await dbContext.SaveChangesAsync(cancellationToken);
+            }
+
+            return result;
+        }, cancellationToken);
+}

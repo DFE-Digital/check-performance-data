@@ -152,6 +152,8 @@ public static class DependencyManager
 
         services.AddScoped<Application.Notifications.ISubscriberErasureService,
             Notifications.SubscriberErasureService>();
+        services.AddScoped<Application.Notifications.IUnconfirmedSignupPurgeService,
+            Notifications.UnconfirmedSignupPurgeService>();
 
         services.AddScoped<Application.Notifications.Statistics.INotificationStatsService,
             Notifications.NotificationStatsService>();

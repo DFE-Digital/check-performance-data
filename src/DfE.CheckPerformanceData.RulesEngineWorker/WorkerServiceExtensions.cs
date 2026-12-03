@@ -98,6 +98,7 @@ public static class WorkerServiceExtensions
         services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddScoped<INotificationOutbox, NotificationOutbox>();
+        services.AddScoped<IUnconfirmedSignupPurgeService, UnconfirmedSignupPurgeService>();
         services.AddScoped<ISubscriptionReader, SubscriptionReader>();
         services.AddScoped<IDeliveryStatusReconciler, DeliveryStatusReconciler>();
         services.AddScoped<IPageNodeService, PageNodeService>();
@@ -144,6 +145,10 @@ public static class WorkerServiceExtensions
             new EmailLogRetentionJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<ILogger<EmailLogRetentionJob>>()));
+        services.AddHostedService(sp =>
+            new UnconfirmedSignupPurgeJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<UnconfirmedSignupPurgeJob>>()));
 
         // Drains the notification outbox. Lives here rather than in the web app: a fan-out in a
         // request-serving process competes with requests for threads and dies with the pod, whereas

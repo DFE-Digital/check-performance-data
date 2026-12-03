@@ -251,3 +251,18 @@ Neither uses the shared production or pre-production allowance. Either set `NOTI
 and the Notify values in `.env` (see `.env.example`) before the containers start, or enter the key
 and template id on the Email settings page once they're running — the admin route takes effect
 immediately, with no restart.
+
+### Unconfirmed sign-ups
+
+Somebody who is not signed in can ask to join a mailing list or follow a page. Nothing starts
+until they click the link in the confirmation email, and that link stops working after 7 days. A
+daily worker job deletes the requests that nobody confirmed. The Email settings page has two
+settings for it:
+
+- **Delete unconfirmed sign-ups automatically.** On by default. When it is off, the job deletes
+  nothing. The privacy notice says unconfirmed sign-ups are deleted, so tell the data protection
+  officer before you turn it off.
+- **Days to wait before deleting.** A whole number from 1 to 365. The default is 7.
+
+Confirmed, signed-in and suppressed subscribers are never deleted. A new request for the same
+address starts the wait again. The job logs how many rows it deleted, never an address.

@@ -1,0 +1,232 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Deleting sign-ups that nobody confirmed. The dangerous mistake is deleting somebody who did
+/// confirm, or who is signed in, so most of these tests prove what is kept.
+/// </summary>
+[Collection(nameof(PostgresCollection))]
+public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) : IAsyncLifetime
+{
+    private static readonly DateTime Now = new(2026, 12, 3, 10, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Cutoff = Now.AddDays(-7);
+
+    private readonly List<Guid> _subscriberIds = [];
+    private readonly List<Guid> _listIds = [];
+    private readonly List<string> _emails = [];
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.SubscriptionEvents
+            .Where(e => e.MailingListId != null && _listIds.Contains(e.MailingListId.Value))
+            .ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
+        await ctx.EmailLogEntries.Where(e => _emails.Contains(e.Recipient)).ExecuteDeleteAsync();
+    }
+
+    private async Task<UnconfirmedSignupPurgeResult> PurgeAsync(DateTime? cutoff = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await new UnconfirmedSignupPurgeService(ctx).PurgeAsync(cutoff ?? Cutoff);
+    }
+
+    private async Task<Guid> SeedAsync(
+        DateTime createdAtUtc, bool signedIn = false, bool confirmed = false, bool suppressed = false,
+        string? email = null)
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        email ??= $"purge-{id:N}@example.test";
+        _emails.Add(email);
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = signedIn ? $"dsi-{id:N}" : null, EmailNormalised = email,
+            Origin = signedIn ? "SignedIn" : "Anonymous",
+            ConfirmedAtUtc = signedIn || confirmed ? createdAtUtc : null,
+            SuppressedAtUtc = suppressed ? createdAtUtc : null,
+            CreatedAtUtc = createdAtUtc
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task SeedTokenAsync(
+        Guid subscriberId, DateTime createdAtUtc, string scope = "ConfirmAddress", string? pendingFirstName = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        ctx.SubscriberTokens.Add(new SubscriberToken
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, TokenHash = Guid.NewGuid().ToString("N"),
+            Scope = scope, CreatedAtUtc = createdAtUtc, ExpiresAtUtc = createdAtUtc.AddDays(7),
+            PendingFirstName = pendingFirstName
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    private async Task SeedListMembershipAsync(Guid subscriberId)
+    {
+        var listId = Guid.NewGuid();
+        _listIds.Add(listId);
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = listId, Key = $"purge-{listId:N}"[..30], Name = "Purge test list", CreatedAtUtc = Now
+        });
+        await ctx.SaveChangesAsync();
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, MailingListId = listId, CreatedAtUtc = Now
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    private async Task SeedEmailLogAsync(string recipient)
+    {
+        await using var ctx = fixture.CreateContext();
+        ctx.EmailLogEntries.Add(new EmailLogEntry
+        {
+            Id = Guid.NewGuid(), CreatedAtUtc = Now.AddDays(-9), Source = "Module",
+            TemplateKey = "ListSignupConfirmation", Recipient = recipient, Subject = "Confirm", Outcome = "Sent"
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    private async Task<bool> SubscriberExistsAsync(Guid id)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.Subscribers.AnyAsync(s => s.Id == id);
+    }
+
+    private async Task<int> TokenCountAsync(Guid subscriberId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.SubscriberTokens.CountAsync(t => t.SubscriberId == subscriberId);
+    }
+
+    [Fact]
+    public async Task AnOldUnconfirmedSignup_IsDeleted_WithItsTokensAndLoggedConfirmationEmail()
+    {
+        var email = $"purge-old-{Guid.NewGuid():N}@example.test";
+        var id = await SeedAsync(Now.AddDays(-9), email: email);
+        await SeedTokenAsync(id, Now.AddDays(-9), pendingFirstName: "Pat");
+        await SeedEmailLogAsync(email);
+
+        var result = await PurgeAsync();
+
+        Assert.False(await SubscriberExistsAsync(id));
+        Assert.Equal(0, await TokenCountAsync(id));
+        await using var ctx = fixture.CreateContext();
+        Assert.False(await ctx.EmailLogEntries.AnyAsync(e => e.Recipient == email));
+        Assert.Equal(1, result.Subscribers);
+        Assert.Equal(1, result.EmailLogRows);
+    }
+
+    [Fact]
+    public async Task ARecentUnconfirmedSignup_IsKept()
+    {
+        var id = await SeedAsync(Now.AddDays(-2));
+        await SeedTokenAsync(id, Now.AddDays(-2));
+
+        await PurgeAsync();
+
+        Assert.True(await SubscriberExistsAsync(id));
+        Assert.Equal(1, await TokenCountAsync(id));
+    }
+
+    [Fact]
+    public async Task AnOldSignupThatAskedAgainRecently_IsKept()
+    {
+        var id = await SeedAsync(Now.AddDays(-30));
+        await SeedTokenAsync(id, Now.AddDays(-30));
+        await SeedTokenAsync(id, Now.AddDays(-1));
+
+        await PurgeAsync();
+
+        Assert.True(await SubscriberExistsAsync(id));
+        // The earlier, unused request goes; the recent one stays.
+        Assert.Equal(1, await TokenCountAsync(id));
+    }
+
+    [Fact]
+    public async Task AConfirmedAnonymousSubscriber_IsKept()
+    {
+        var id = await SeedAsync(Now.AddDays(-30), confirmed: true);
+
+        await PurgeAsync();
+
+        Assert.True(await SubscriberExistsAsync(id));
+    }
+
+    [Fact]
+    public async Task ASignedInSubscriber_IsKept()
+    {
+        var id = await SeedAsync(Now.AddDays(-30), signedIn: true);
+
+        await PurgeAsync();
+
+        Assert.True(await SubscriberExistsAsync(id));
+    }
+
+    [Fact]
+    public async Task ASuppressedAddress_IsKept_SoTheBlockSurvives()
+    {
+        var id = await SeedAsync(Now.AddDays(-30), suppressed: true);
+
+        await PurgeAsync();
+
+        Assert.True(await SubscriberExistsAsync(id));
+    }
+
+    [Fact]
+    public async Task AnAnonymousSubscriberWithAConfirmedMembership_IsKept()
+    {
+        // Unconfirmed on the row, yet a list membership exists: whatever the cause, never delete it.
+        var id = await SeedAsync(Now.AddDays(-30));
+        await SeedListMembershipAsync(id);
+
+        await PurgeAsync();
+
+        Assert.True(await SubscriberExistsAsync(id));
+    }
+
+    [Fact]
+    public async Task AnOldPendingRequestFromAConfirmedSubscriber_IsDeleted_AndTheSubscriberKept()
+    {
+        var id = await SeedAsync(Now.AddDays(-60), confirmed: true);
+        await SeedTokenAsync(id, Now.AddDays(-30), pendingFirstName: "Pat");
+        await SeedTokenAsync(id, Now.AddDays(-30), scope: "UnsubscribeAll");
+        await SeedTokenAsync(id, Now.AddDays(-1), pendingFirstName: "Sam");
+
+        var result = await PurgeAsync();
+
+        Assert.True(await SubscriberExistsAsync(id));
+        Assert.Equal(2, await TokenCountAsync(id));
+        Assert.Equal(1, result.PendingRequests);
+        await using var ctx = fixture.CreateContext();
+        Assert.False(await ctx.SubscriberTokens.AnyAsync(t => t.SubscriberId == id && t.PendingFirstName == "Pat"));
+    }
+
+    [Fact]
+    public async Task AnEarlierCutoff_KeepsWhatAShorterWaitWouldDelete()
+    {
+        var id = await SeedAsync(Now.AddDays(-20));
+
+        await PurgeAsync(Now.AddDays(-30));
+        Assert.True(await SubscriberExistsAsync(id));
+
+        await PurgeAsync(Now.AddDays(-10));
+        Assert.False(await SubscriberExistsAsync(id));
+    }
+}

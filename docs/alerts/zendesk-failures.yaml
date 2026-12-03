@@ -2,7 +2,7 @@
 name: "CPD production - Zendesk ticket failures"
 type: frequency
 index: "*-*"
-num_events: 3
+num_events: 6
 timeframe:
   minutes: 10
 realert:
@@ -16,4 +16,4 @@ alert:
 ms_power_automate_webhook_url: "SET-IN-LOGIT-NEVER-COMMIT"
 alert_subject: "CPD production: the worker cannot create Zendesk tickets"
 alert_text_type: alert_text_only
-alert_text: "The worker failed 3 or more times in 10 minutes on the zendesk queue. Runbook: https://github.com/DFE-Digital/check-performance-data/blob/main/docs/runbook.md#zendesk-failures"
+alert_text: "The worker failed 6 or more times in 10 minutes on the zendesk queue. Runbook: https://github.com/DFE-Digital/check-performance-data/blob/main/docs/runbook.md#zendesk-failures"

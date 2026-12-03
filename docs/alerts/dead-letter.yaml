@@ -13,7 +13,7 @@ alert:
 ms_power_automate_webhook_url: "SET-IN-LOGIT-NEVER-COMMIT"
 alert_subject: "CPD production: a message went to the dead-letter store"
 alert_text_type: alert_text_only
-alert_text: "Message {0} on queue {1} failed {2} times and is now a dead letter. Runbook: https://github.com/DFE-Digital/check-performance-data/blob/main/docs/runbook.md#dead-letters"
+alert_text: "Message {0} on queue {1} is now a dead letter after {2} attempts. Runbook: https://github.com/DFE-Digital/check-performance-data/blob/main/docs/runbook.md#dead-letters"
 alert_text_args:
   - app.MessageId
   - app.Queue

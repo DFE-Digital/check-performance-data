@@ -2,7 +2,7 @@
 name: "CPD production - worker readiness check failing"
 type: frequency
 index: "*-*"
-num_events: 3
+num_events: 6
 timeframe:
   minutes: 2
 realert:
@@ -10,12 +10,12 @@ realert:
 filter:
   - query:
       query_string:
-        query: 'kubernetes.deployment.name:"check-performance-data-worker-production" AND app.EventId.Name:"HealthCheckEnd" AND app.HealthStatus:"Unhealthy"'
+        query: 'kubernetes.deployment.name:"check-performance-data-worker-production" AND ((app.EventId.Name:"HealthCheckEnd" AND app.HealthStatus:"Unhealthy") OR app.EventId.Name:"HealthCheckError")'
 alert:
   - ms_power_automate
 ms_power_automate_webhook_url: "SET-IN-LOGIT-NEVER-COMMIT"
 alert_subject: "CPD production: the worker's readiness check is failing"
 alert_text_type: alert_text_only
-alert_text: "The worker's {0} check failed 3 or more times in 2 minutes. Runbook: https://github.com/DFE-Digital/check-performance-data/blob/main/docs/runbook.md#worker-not-ready"
+alert_text: "The worker's {0} check failed 6 or more times in 2 minutes. Runbook: https://github.com/DFE-Digital/check-performance-data/blob/main/docs/runbook.md#worker-not-ready"
 alert_text_args:
   - app.HealthCheckName

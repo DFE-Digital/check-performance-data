@@ -64,7 +64,7 @@ public sealed class QueueBacklogMonitor : BackgroundService
             await using var scope = _scopeFactory.CreateAsyncScope();
             await RunOnceAsync(scope.ServiceProvider, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogError(ex, "Queue backlog sample failed.");
         }

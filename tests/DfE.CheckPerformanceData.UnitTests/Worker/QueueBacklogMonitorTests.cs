@@ -56,4 +56,39 @@ public sealed class QueueBacklogMonitorTests
             entry.Message.Replace("\"", string.Empty));
         Assert.Equal(new[] { "Depth", "DepthThreshold", "Queue", "SustainedMinutes" }, entry.PropertyNames);
     }
+
+    [Fact]
+    public async Task A_sample_that_times_out_is_logged_and_the_monitor_keeps_sampling()
+    {
+        var calls = 0;
+        var queueAdmin = Substitute.For<IQueueAdminService>();
+        queueAdmin.GetQueueDepthsAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => Interlocked.Increment(ref calls) == 1
+                ? Task.FromException<IReadOnlyList<QueueDepth>>(new TaskCanceledException("timeout"))
+                : Task.FromResult<IReadOnlyList<QueueDepth>>([]));
+
+        await using var services = new ServiceCollection()
+            .AddSingleton(queueAdmin)
+            .BuildServiceProvider();
+
+        var logger = new RecordingLogger<QueueBacklogMonitor>();
+        var options = Options.Create(new QueueBacklogOptions { SampleInterval = TimeSpan.FromMilliseconds(20) });
+        var monitor = new QueueBacklogMonitor(
+            services.GetRequiredService<IServiceScopeFactory>(), options, TimeProvider.System, logger);
+
+        using var cts = new CancellationTokenSource();
+        await monitor.StartAsync(cts.Token);
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (calls < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        await cts.CancelAsync();
+        await monitor.StopAsync(CancellationToken.None);
+
+        Assert.True(calls >= 2, "the monitor should sample again after a cancelled sample");
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error && e.Message == "Queue backlog sample failed.");
+    }
 }

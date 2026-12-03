@@ -13,7 +13,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Worker;
 /// </summary>
 public sealed class WorkerReadinessLogContractTests
 {
-    private sealed class CapturingProvider : ILoggerProvider
+    internal sealed class CapturingProvider : ILoggerProvider
     {
         public List<RecordedLog> Entries { get; } = [];
 

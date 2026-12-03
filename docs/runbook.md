@@ -91,8 +91,9 @@ the service owner decides if schools must be told.
 
 ## Worker not ready
 
-**What it means.** The worker's `/healthz/ready` check failed 6 or more times in 2 minutes. The
-rule counts the failures of both worker pods together. The check has two parts:
+**What it means.** One part of the worker's `/healthz/ready` check failed 6 or more times in 2
+minutes. The alert names the part. The rule counts each part on its own, and counts the failures
+of both worker pods together. The check has two parts:
 
 - `queue`: that pod cannot reach the database, or cannot read the queues. It cannot take
   messages. Requests wait on the queue until a pod can take them.
@@ -272,9 +273,10 @@ The five rule files in `docs/alerts/` are ElastAlert rules. Nobody has run them 
 them you need access to the production Logit stack.
 
 1. In Logit Discover, check the field names that the rules use (`kubernetes.deployment.name`,
-   `app.EventId.Name`, `app.StatusCode`, `app.RequestMethod`, `app.Queue`) and the index pattern.
-   Correct the files in a pull request if they differ. Two rules group by `app.Queue`
-   (`query_key`). Check that Logit accepts that field for it.
+   `app.EventId.Name`, `app.StatusCode`, `app.RequestMethod`, `app.Queue`, `app.HealthCheckName`,
+   `app.HealthStatus`) and the index pattern. Correct the files in a pull request if they differ.
+   Three rules group their alerts (`query_key`): two by `app.Queue` and one by
+   `app.HealthCheckName`. Check that Logit accepts these fields for it.
 2. Get a webhook address for the alert channel. Logit documents two destinations for Teams:
    [Microsoft Teams](https://logit.io/docs/log-management/alerting/destinations/ms-teams/) and
    [Microsoft Power Automate](https://logit.io/docs/log-management/alerting/destinations/ms-power-automate/).

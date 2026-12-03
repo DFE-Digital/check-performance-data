@@ -4,7 +4,13 @@ using DfE.CheckPerformanceData.Application.Logging;
 using DfE.CheckPerformanceData.Application.UnitTests.Common;
 using DfE.CheckPerformanceData.Application.UnitTests.Web;
 using DfE.CheckPerformanceData.Web.Diagnostics;
+using DfE.CheckPerformanceData.Application.Queue;
+using DfE.CheckPerformanceData.Application.UnitTests.Worker;
+using DfE.CheckPerformanceData.RulesEngineWorker.Health;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Alerts;
 
@@ -14,9 +20,21 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Alerts;
 public sealed partial class AlertRuleFilesTests
 {
     private const int RuleFileCount = 5;
-    private const string QueryKeyLine = "query_key: app.Queue";
+    private const string QueryKeyPrefix = "query_key: ";
+    private const string QueueProperty = "app.Queue";
+    private const string HealthCheckNameProperty = "app.HealthCheckName";
     private const string PropertyPrefix = "app.";
-    private static readonly string[] HealthCheckEventNames = ["HealthCheckEnd", "HealthCheckError"];
+    private const string HealthCheckEndEvent = "HealthCheckEnd";
+    private const string HealthCheckErrorEvent = "HealthCheckError";
+
+    public static TheoryData<string, string[]> ExpectedEventNames => new()
+    {
+        { "dead-letter.yaml", [OperationalLog.DeadLettered.Name!] },
+        { "queue-backlog.yaml", [OperationalLog.BacklogSustained.Name!] },
+        { "zendesk-failures.yaml", [OperationalLog.ProcessingFailed.Name!] },
+        { "worker-not-ready.yaml", [HealthCheckEndEvent, HealthCheckErrorEvent] },
+        { "web-5xx.yaml", [] },
+    };
 
     [Fact]
     public void The_rule_files_are_the_five_documented_rules()
@@ -24,35 +42,27 @@ public sealed partial class AlertRuleFilesTests
         Assert.Equal(RuleFileCount, RuleFiles().Length);
     }
 
-    [Fact]
-    public void Every_event_name_in_a_rule_is_an_operational_log_event_or_a_health_check_event()
+    [Theory]
+    [MemberData(nameof(ExpectedEventNames))]
+    public void A_rule_matches_exactly_the_log_events_that_it_is_for(string fileName, string[] expected)
     {
-        string[] known =
-        [
-            OperationalLog.ProcessingFailed.Name!,
-            OperationalLog.DeadLettered.Name!,
-            OperationalLog.BacklogSustained.Name!,
-            .. HealthCheckEventNames,
-        ];
+        var actual = EventName().Matches(File.ReadAllText(RulePath(fileName)))
+            .Select(m => m.Groups["name"].Value)
+            .Distinct()
+            .Order(StringComparer.Ordinal);
 
-        var unknown = RuleFiles()
-            .SelectMany(file => EventName().Matches(File.ReadAllText(file))
-                .Select(m => (File: Path.GetFileName(file), Name: m.Groups["name"].Value)))
-            .Where(use => !known.Contains(use.Name))
-            .Select(use => $"{use.File}: {use.Name}")
-            .ToList();
-
-        Assert.Empty(unknown);
+        Assert.Equal(expected.Order(StringComparer.Ordinal), actual);
     }
 
     [Theory]
-    [InlineData("dead-letter.yaml")]
-    [InlineData("queue-backlog.yaml")]
-    public void A_queue_rule_groups_its_alerts_by_queue(string fileName)
+    [InlineData("dead-letter.yaml", QueueProperty)]
+    [InlineData("queue-backlog.yaml", QueueProperty)]
+    [InlineData("worker-not-ready.yaml", HealthCheckNameProperty)]
+    public void A_rule_groups_its_alerts_by_the_property_that_it_names(string fileName, string property)
     {
         var lines = File.ReadAllLines(RulePath(fileName));
 
-        Assert.Contains(QueryKeyLine, lines);
+        Assert.Contains(QueryKeyPrefix + property, lines);
     }
 
     [Fact]
@@ -74,9 +84,34 @@ public sealed partial class AlertRuleFilesTests
     }
 
     [Fact]
+    public void The_zendesk_rule_matches_the_zendesk_queue_and_a_property_that_its_log_entry_writes()
+    {
+        var query = QueryLine("zendesk-failures.yaml");
+        var logger = new RecordingLogger<AlertRuleFilesTests>();
+        logger.MessageProcessingFailed(new InvalidOperationException(), Guid.NewGuid(), QueueOptions.ZendeskQueue, 1);
+
+        Assert.Contains($"{QueueProperty}:\"{QueueOptions.ZendeskQueue}\"", query);
+        Assert.Contains(PropertyName(QueueProperty), Assert.Single(logger.Entries).PropertyNames);
+    }
+
+    [Fact]
+    public async Task The_worker_readiness_rule_matches_what_the_framework_health_check_log_writes()
+    {
+        var query = QueryLine("worker-not-ready.yaml");
+        var ended = await FrameworkEntryAsync(
+            HealthCheckEndEvent, () => HealthCheckResult.Unhealthy("failed"));
+        var errored = await FrameworkEntryAsync(
+            HealthCheckErrorEvent, () => throw new InvalidOperationException("failed"));
+
+        Assert.Contains($"app.HealthStatus:\"{nameof(HealthStatus.Unhealthy)}\"", query);
+        Assert.Contains("HealthStatus", ended.PropertyNames);
+        AssertRuleReadsOnly("worker-not-ready.yaml", ended, errored);
+    }
+
+    [Fact]
     public void The_web_5xx_rule_matches_properties_that_the_request_log_sets()
     {
-        var query = File.ReadAllLines(RulePath("web-5xx.yaml")).Single(l => l.TrimStart().StartsWith("query:", StringComparison.Ordinal));
+        var query = QueryLine("web-5xx.yaml");
         var diagnosticContext = new RequestLogEnrichmentTests.RecordingDiagnosticContext();
         RequestLogEnrichment.Enrich(diagnosticContext, new DefaultHttpContext());
 
@@ -86,15 +121,31 @@ public sealed partial class AlertRuleFilesTests
         Assert.Contains("RequestMethod", diagnosticContext.Properties.Keys);
     }
 
-    private static void AssertRuleReadsOnly(string fileName, RecordedLog entry)
+    private static void AssertRuleReadsOnly(string fileName, params RecordedLog[] entries)
     {
         var lines = File.ReadAllLines(RulePath(fileName));
 
         var read = AlertTextArgs(lines).Append(QueryKeyProperty(lines)).ToList();
 
         Assert.NotEmpty(read);
-        Assert.All(read, name => Assert.Contains(name, entry.PropertyNames));
+        Assert.All(read, name => Assert.All(entries, entry => Assert.Contains(name, entry.PropertyNames)));
     }
+
+    private static async Task<RecordedLog> FrameworkEntryAsync(string eventName, Func<HealthCheckResult> check)
+    {
+        using var provider = new WorkerReadinessLogContractTests.CapturingProvider();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(provider).SetMinimumLevel(LogLevel.Trace));
+        services.AddHealthChecks().AddCheck("queue", check, tags: [WorkerHealthExtensions.ReadyTag]);
+        await using var container = services.BuildServiceProvider();
+
+        await container.GetRequiredService<HealthCheckService>().CheckHealthAsync();
+
+        return Assert.Single(provider.Entries, e => e.EventId.Name == eventName);
+    }
+
+    private static string QueryLine(string fileName) =>
+        File.ReadAllLines(RulePath(fileName)).Single(l => l.TrimStart().StartsWith("query:", StringComparison.Ordinal));
 
     private static IEnumerable<string> AlertTextArgs(string[] lines) =>
         lines.SkipWhile(l => l != "alert_text_args:")
@@ -103,7 +154,7 @@ public sealed partial class AlertRuleFilesTests
             .Select(l => PropertyName(l.TrimStart()[2..].Trim()));
 
     private static string QueryKeyProperty(string[] lines) =>
-        PropertyName(lines.Single(l => l.StartsWith("query_key:", StringComparison.Ordinal))["query_key:".Length..].Trim());
+        PropertyName(lines.Single(l => l.StartsWith(QueryKeyPrefix, StringComparison.Ordinal))[QueryKeyPrefix.Length..].Trim());
 
     private static string PropertyName(string field)
     {

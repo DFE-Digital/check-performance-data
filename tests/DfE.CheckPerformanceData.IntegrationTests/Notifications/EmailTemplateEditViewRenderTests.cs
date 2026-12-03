@@ -1,0 +1,136 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
+using DfE.CheckPerformanceData.Web.Models.EmailTemplates;
+
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// Renders the template edit page through the real Razor view engine to pin the status tags and
+/// the draft line an administrator reads first.
+/// </summary>
+public sealed class EmailTemplateEditViewRenderTests
+{
+    private const string ViewPath = "/Views/EmailTemplatesAdmin/Edit.cshtml";
+
+    private static EmailTemplateEditViewModel Model(
+        int? published = null,
+        int? scheduled = null,
+        int? draft = null,
+        string? draftSavedBy = null) => new()
+        {
+            Id = Guid.NewGuid(),
+            Name = "Page published",
+            Key = "page-published",
+            TriggerLabel = "A page is published",
+            Placeholders = [],
+            Subject = "Subject",
+            Body = "Body",
+            PublishedVersion = published,
+            LiveFromUtc = published is null ? null : new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc),
+            NextScheduledVersion = scheduled,
+            NextScheduledFromUtc = scheduled is null ? null : new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc),
+            DraftVersion = draft,
+            DraftSavedAtUtc = draft is null ? null : new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc),
+            DraftSavedBy = draftSavedBy,
+            CanPublish = true
+        };
+
+    private static ITemplateTestSendService NoRecentTestSends()
+    {
+        var service = Substitute.For<ITemplateTestSendService>();
+        service.RecentAsync(Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<TemplateTestSendRecord>>([]));
+        return service;
+    }
+
+    private static async Task<string> RenderAsync(EmailTemplateEditViewModel model)
+    {
+        var html = await RazorPartialRenderer.RenderAsync(
+            ViewPath, model, configureServices: services => services.AddSingleton(NoRecentTestSends()));
+        Assert.DoesNotContain("else if", html);
+        Assert.DoesNotContain("NextScheduledVersion", html);
+        return html;
+    }
+
+    [Fact]
+    public async Task NothingPublishedOrScheduled_ShowsNotInUse()
+    {
+        var html = await RenderAsync(Model());
+
+        Assert.Contains("govuk-tag--red\">Not in use", html);
+        Assert.DoesNotContain("govuk-tag--green", html);
+        Assert.DoesNotContain("govuk-tag--blue", html);
+        Assert.DoesNotContain("Unpublished changes", html);
+    }
+
+    [Fact]
+    public async Task NothingPublishedWithADraft_ShowsNotInUseAndUnpublishedChanges()
+    {
+        var html = await RenderAsync(Model(draft: 1));
+
+        Assert.Contains("govuk-tag--red\">Not in use", html);
+        Assert.Contains("govuk-tag--yellow\">Unpublished changes", html);
+    }
+
+    [Fact]
+    public async Task NothingPublishedButScheduled_ShowsScheduledNotNotInUse()
+    {
+        var html = await RenderAsync(Model(scheduled: 2));
+
+        Assert.Contains("govuk-tag--blue\">Scheduled", html);
+        Assert.Contains("version 2 from", html);
+        Assert.DoesNotContain("Not in use</strong>", html);
+        Assert.DoesNotContain("govuk-tag--green", html);
+    }
+
+    [Fact]
+    public async Task ScheduledWithADraft_AlsoShowsUnpublishedChanges()
+    {
+        var html = await RenderAsync(Model(scheduled: 2, draft: 3));
+
+        Assert.Contains("govuk-tag--blue\">Scheduled", html);
+        Assert.Contains("govuk-tag--yellow\">Unpublished changes", html);
+    }
+
+    [Fact]
+    public async Task Published_ShowsInUse()
+    {
+        var html = await RenderAsync(Model(published: 1));
+
+        Assert.Contains("govuk-tag--green\">In use", html);
+        Assert.Contains("version 1", html);
+        Assert.DoesNotContain("govuk-tag--red", html);
+    }
+
+    [Fact]
+    public async Task PublishedWithScheduledAndDraft_ShowsAllThree()
+    {
+        var html = await RenderAsync(Model(published: 1, scheduled: 2, draft: 3));
+
+        Assert.Contains("govuk-tag--green\">In use", html);
+        Assert.Contains("govuk-tag--blue\">Version 2 scheduled", html);
+        Assert.Contains("govuk-tag--yellow\">Unpublished changes", html);
+    }
+
+    [Fact]
+    public async Task TheDraftLine_ShowsAReadableSavedBy_NotTheRawUserId()
+    {
+        var subject = "8f14e45f-ceea-467a-9575-1b2c3d4e5f60";
+
+        var html = await RenderAsync(Model(draft: 1, draftSavedBy: subject));
+
+        Assert.DoesNotContain(subject, html);
+        Assert.Contains("by An administrator", html);
+    }
+
+    [Fact]
+    public async Task TheDraftLine_ForASystemSave_UsesTheSameWordingAsVersionHistory()
+    {
+        var html = await RenderAsync(Model(draft: 1, draftSavedBy: "system"));
+
+        Assert.Contains("by Automatically, when the service started", html);
+    }
+}

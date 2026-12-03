@@ -52,7 +52,11 @@
 <h1 class="govuk-heading-l">@Model.Name</h1>
 
 <p>
-    @if (Model.PublishedVersion is null)
+    @if (Model.PublishedVersion is null && Model.NextScheduledVersion is not null)
+    {
+        <strong class="govuk-tag govuk-tag--blue">Scheduled &ndash; version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToLondonString(LondonTime.Friendly)</strong>
+    }
+    else if (Model.PublishedVersion is null)
     {
         <strong class="govuk-tag govuk-tag--red">Not in use</strong>
     }
@@ -63,18 +67,10 @@
         {
             <strong class="govuk-tag govuk-tag--blue">Version @Model.NextScheduledVersion scheduled</strong>
         }
-        @if (Model.HasUnpublishedDraft)
-        {
-            <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
-        }
     }
-    else if (Model.NextScheduledVersion is not null)
+    @if (Model.HasUnpublishedDraft)
     {
-        <strong class="govuk-tag govuk-tag--blue">Scheduled &ndash; version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToLondonString(LondonTime.Friendly)</strong>
-        @if (Model.HasUnpublishedDraft)
-        {
-            <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
-        }
+        <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
     }
 </p>
 
@@ -122,7 +118,7 @@
         <dd class="govuk-summary-list__value">
             @if (Model.HasUnpublishedDraft)
             {
-                @:Version @Model.DraftVersion – last saved @(Model.DraftSavedAtUtc?.ToString("dd MMM yyyy HH:mm") ?? "just now") by @(Model.DraftSavedBy ?? "unknown")
+                @:Version @Model.DraftVersion – last saved @(Model.DraftSavedAtUtc?.ToString("dd MMM yyyy HH:mm") ?? "just now") by @EmailTemplateVersionsViewModel.DisplayUser(Model.DraftSavedBy)
             }
             else
             {

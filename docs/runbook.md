@@ -174,11 +174,12 @@ message can also raise it, if it fails again after a replay.
 - When Zendesk works again, the worker retries the messages that are still on the queue.
 - [Replay](#replay-dead-lettered-messages) the messages that became dead letters.
 
-**If a replay fails with "Could not claim ticket creation".** The worker stopped during a call to
-Zendesk, for example when a pod stopped in a deploy. The request stays in the `TicketCreating`
-state, so each try and each replay fails. In Logit, the `MessageProcessingFailed` entry shows
-`Could not claim ticket creation for Reference=<reference>: ProcessingStatus=TicketCreating, row
-found=True.` To clear it:
+**If a replay fails with "Could not claim ticket creation".** The worker took the request for ticket
+creation but could not finish or hand it back. This happens when the pod stops during a call to
+Zendesk (for example in a deploy), when a call to Zendesk times out, or when a database write fails
+after the call. The request stays in the `TicketCreating` state, so each try and each replay fails.
+In Logit, the `MessageProcessingFailed` entry shows `Could not claim ticket creation for
+Reference=<reference>: ProcessingStatus=TicketCreating, row found=True.` To clear it:
 
 1. In Zendesk, search for the reference. The stopped call can have created the ticket.
 2. If there is no ticket, a developer with access to the production database sets the request back

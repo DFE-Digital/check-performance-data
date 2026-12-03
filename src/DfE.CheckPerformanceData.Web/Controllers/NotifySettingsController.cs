@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
@@ -24,7 +25,8 @@ public sealed class NotifySettingsController(
     IAdminAccessPolicy adminAccess,
     INotifyKeyVerifier keyVerifier,
     IConfiguration configuration,
-    IHostEnvironment environment) : Controller
+    IHostEnvironment environment,
+    ISettingService settings) : Controller
 {
     // Internal so the impersonation email page, which returns here, reports through the same banner.
     internal const string BannerHeadingKey = "NotifySettingsBannerHeading";
@@ -46,6 +48,8 @@ public sealed class NotifySettingsController(
             ServiceLabel = state.ServiceLabel,
             IsLive = state.IsLive,
             SendingEnabled = snapshot.SendingEnabled,
+            UnconfirmedDeleteEnabled = await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
+            UnconfirmedDeleteDays = await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays),
             Version = snapshot.Version,
             HasApiKey = snapshot.HasApiKey,
             ApiKeyName = state.KeyName,
@@ -264,6 +268,41 @@ public sealed class NotifySettingsController(
         TempData[BannerBodyKey] = sendingEnabled.Value
             ? await SendingOnMessageAsync()
             : "Emails already being handed to GOV.UK Notify may still go out over the next minute.";
+        TempData[BannerIsSuccessKey] = true;
+        return Redirect("/admin/notifications/settings");
+    }
+
+    [HttpGet("/admin/notifications/settings/unconfirmed-signups")]
+    public async Task<IActionResult> UnconfirmedSignups() =>
+        View(new NotifyUnconfirmedSignupsFormModel
+        {
+            DeleteEnabled = await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
+            Days = (await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays)).ToString()
+        });
+
+    // The two values save together or not at all. SettingService writes them through the audited
+    // settings table, so each change is recorded with who made it.
+    [HttpPost("/admin/notifications/settings/unconfirmed-signups")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UnconfirmedSignups(string? deleteEnabled, string? days)
+    {
+        var enabled = string.Equals(deleteEnabled, "true", StringComparison.OrdinalIgnoreCase);
+        var validation = UnconfirmedSignupPurgeRules.ValidateDays(days);
+        if (!validation.IsValid)
+        {
+            return View(new NotifyUnconfirmedSignupsFormModel
+            {
+                DeleteEnabled = enabled, Days = days, DaysError = validation.Error
+            });
+        }
+
+        await settings.SaveManyAsync(new Dictionary<string, string?>
+        {
+            [SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] = enabled ? "true" : "false",
+            [SettingKeys.NotificationsUnconfirmedSignupPurgeDays] = validation.Days!.Value.ToString()
+        });
+
+        TempData[BannerHeadingKey] = "Unconfirmed sign-up settings saved";
         TempData[BannerIsSuccessKey] = true;
         return Redirect("/admin/notifications/settings");
     }

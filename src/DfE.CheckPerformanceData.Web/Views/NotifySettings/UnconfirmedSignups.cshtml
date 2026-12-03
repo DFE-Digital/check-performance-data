@@ -1,0 +1,70 @@
+@using DfE.CheckPerformanceData.Web.Models.NotifySettings
+@model NotifyUnconfirmedSignupsFormModel
+@{
+    ViewData["Title"] = "Unconfirmed sign-ups";
+}
+
+@section BackLink {
+    <a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+}
+
+@if (Model.DaysError is not null)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    <li><a href="#days">@Model.DaysError</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<h1 class="govuk-heading-l">Unconfirmed sign-ups</h1>
+
+<p class="govuk-body">
+    The privacy notice says unconfirmed sign-ups are deleted. If you turn this off, tell the data protection officer.
+</p>
+
+<form method="post" action="/admin/notifications/settings/unconfirmed-signups" novalidate>
+    @Html.AntiForgeryToken()
+
+    <div class="govuk-form-group">
+        <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+            <div class="govuk-checkboxes__item">
+                <input class="govuk-checkboxes__input" id="deleteEnabled" name="deleteEnabled" type="checkbox"
+                       value="true" aria-describedby="deleteEnabled-hint" @(Model.DeleteEnabled ? "checked" : null) />
+                <label class="govuk-label govuk-checkboxes__label" for="deleteEnabled">
+                    Delete unconfirmed sign-ups automatically
+                </label>
+                <div id="deleteEnabled-hint" class="govuk-hint govuk-checkboxes__hint">
+                    This deletes email addresses and names from people who were not signed in and never clicked the confirmation link.
+                    Confirmed subscribers and signed-in people are never deleted.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="govuk-form-group @(Model.DaysError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="days">Days to wait before deleting</label>
+        <div id="days-hint" class="govuk-hint">
+            Enter a whole number from 1 to 365. The confirmation link stops working after 7 days.
+        </div>
+        @if (Model.DaysError is not null)
+        {
+            <p class="govuk-error-message" id="days-error"><span class="govuk-visually-hidden">Error:</span> @Model.DaysError</p>
+        }
+        <input class="govuk-input govuk-input--width-3 @(Model.DaysError is not null ? "govuk-input--error" : "")"
+               id="days" name="days" type="text" inputmode="numeric" spellcheck="false" value="@Model.Days"
+               aria-describedby="days-hint@(Model.DaysError is not null ? " days-error" : "")" />
+    </div>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true">
+            Save
+        </button>
+        <a class="govuk-link" href="/admin/notifications/settings">Cancel</a>
+    </div>
+</form>

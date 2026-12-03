@@ -26,6 +26,7 @@ public sealed class NotifySettingsControllerTests
     private readonly DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy _adminAccess =
         Substitute.For<DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy>();
     private readonly INotifyKeyVerifier _keyVerifier = Substitute.For<INotifyKeyVerifier>();
+    private readonly ISettingService _settings = Substitute.For<ISettingService>();
 
     private NotifySettingsController Sut(
         NotifySettings? configured = null, bool useFake = true,
@@ -54,7 +55,7 @@ public sealed class NotifySettingsControllerTests
         var controller = new NotifySettingsController(
             _store, _runtime, _currentUser,
             Options.Create(configured ?? new NotifySettings()), new NotifyUseFakeSetting(useFake), _adminAccess,
-            _keyVerifier, config, env)
+            _keyVerifier, config, env, _settings)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -502,5 +503,56 @@ public sealed class NotifySettingsControllerTests
         await Sut().Verify(CancellationToken.None);
 
         await _keyVerifier.Received(1).VerifyAsync("admin-1", Arg.Any<CancellationToken>());
+    }
+
+    // ── Unconfirmed sign-ups ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task UnconfirmedSignupsGet_ShowsTheStoredValues()
+    {
+        _settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled).Returns(false);
+        _settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns(14);
+
+        var result = await Sut().UnconfirmedSignups();
+
+        var model = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.DeleteEnabled);
+        Assert.Equal("14", model.Days);
+    }
+
+    [Fact]
+    public async Task UnconfirmedSignupsPost_SavesBothValuesTogether_AndReturnsToTheSettingsPage()
+    {
+        var result = await Sut().UnconfirmedSignups("true", " 30 ");
+
+        Assert.Equal("/admin/notifications/settings", Assert.IsType<RedirectResult>(result).Url);
+        await _settings.Received(1).SaveManyAsync(Arg.Is<IReadOnlyDictionary<string, string?>>(d =>
+            d.Count == 2
+            && d[SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] == "true"
+            && d[SettingKeys.NotificationsUnconfirmedSignupPurgeDays] == "30"));
+    }
+
+    [Fact]
+    public async Task UnconfirmedSignupsPost_UntickedBox_SavesOff()
+    {
+        await Sut().UnconfirmedSignups(null, "7");
+
+        await _settings.Received(1).SaveManyAsync(Arg.Is<IReadOnlyDictionary<string, string?>>(d =>
+            d[SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] == "false"));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("366")]
+    [InlineData("abc")]
+    [InlineData("")]
+    public async Task UnconfirmedSignupsPost_InvalidDays_ShowsTheErrorAndSavesNothing(string days)
+    {
+        var result = await Sut().UnconfirmedSignups("true", days);
+
+        var model = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.NotNull(model.DaysError);
+        Assert.Equal(days, model.Days);
+        await _settings.DidNotReceiveWithAnyArgs().SaveManyAsync(default!);
     }
 }

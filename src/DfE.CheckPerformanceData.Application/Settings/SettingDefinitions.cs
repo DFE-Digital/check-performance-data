@@ -37,6 +37,8 @@ public static class SettingKeys
     public const string NotificationsMaxRecipientsPerSend = "Notifications:MaxRecipientsPerSend";
     public const string NotificationsSendsPerMinute = "Notifications:SendsPerMinute";
     public const string NotificationsEmailLogRetentionDays = "Notifications:EmailLogRetentionDays";
+    public const string NotificationsUnconfirmedSignupPurgeEnabled = "Notifications:UnconfirmedSignupPurgeEnabled";
+    public const string NotificationsUnconfirmedSignupPurgeDays = "Notifications:UnconfirmedSignupPurgeDays";
 
     // Site-wide CSS and JavaScript for the public pages. Edited on their own admin page rather
     // than the general settings list, because the values are large and need their own permission.
@@ -178,6 +180,16 @@ public static class SettingDefinitions
             "Number of days a row in the email log is kept before it is deleted. The log holds recipient addresses and the full content of each email.",
             "90",
             SettingKind.Int),
+        new(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled,
+            "Whether sign-ups and page follows that nobody confirmed are deleted automatically. Edited under Email settings.",
+            "true",
+            SettingKind.Bool,
+            ManagedElsewhere: true),
+        new(SettingKeys.NotificationsUnconfirmedSignupPurgeDays,
+            "Number of days to wait before an unconfirmed sign-up is deleted. Edited under Email settings.",
+            "7",
+            SettingKind.Int,
+            ManagedElsewhere: true),
         new(SettingKeys.SiteCss,
             "Custom CSS served to every public page. Edited under Site CSS and JavaScript.",
             "",

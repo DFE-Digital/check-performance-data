@@ -7,6 +7,10 @@ public sealed class NotifySettingsIndexViewModel
     public required string ServiceLabel { get; init; }
     public required bool IsLive { get; init; }
     public required bool SendingEnabled { get; init; }
+
+    /// <summary>Whether sign-ups and page follows that nobody confirmed are deleted automatically.</summary>
+    public bool UnconfirmedDeleteEnabled { get; init; } = true;
+    public int UnconfirmedDeleteDays { get; init; } = 7;
     public required int Version { get; init; }
 
     public required bool HasApiKey { get; init; }
@@ -85,4 +89,11 @@ public sealed class DevImpersonationEmailViewModel
 
     /// <summary>The address this browser's impersonated role uses when no replacement is set.</summary>
     public string DefaultEmail { get; init; } = DfE.CheckPerformanceData.Web.Authentication.DevImpersonationTicketBuilder.SyntheticEmail;
+}
+
+public sealed class NotifyUnconfirmedSignupsFormModel
+{
+    public required bool DeleteEnabled { get; init; }
+    public string? Days { get; init; }
+    public string? DaysError { get; init; }
 }

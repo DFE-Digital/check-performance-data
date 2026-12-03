@@ -170,6 +170,36 @@
     </div>
 </dl>
 
+<h2 class="govuk-heading-m govuk-!-margin-top-8">Unconfirmed sign-ups</h2>
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Delete unconfirmed sign-ups automatically</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.UnconfirmedDeleteEnabled)
+            {
+                <strong class="govuk-tag govuk-tag--green">On</strong>
+            }
+            else
+            {
+                <strong class="govuk-tag govuk-tag--grey">Off</strong>
+            }
+        </dd>
+        <dd class="govuk-summary-list__actions">
+            <a class="govuk-link" href="/admin/notifications/settings/unconfirmed-signups">Change<span class="govuk-visually-hidden"> automatic deletion of unconfirmed sign-ups</span></a>
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Days to wait before deleting</dt>
+        <dd class="govuk-summary-list__value">@Model.UnconfirmedDeleteDays</dd>
+        <dd class="govuk-summary-list__actions">
+            <a class="govuk-link" href="/admin/notifications/settings/unconfirmed-signups">Change<span class="govuk-visually-hidden"> days to wait before deleting</span></a>
+        </dd>
+    </div>
+</dl>
+<p class="govuk-hint">
+    The privacy notice says unconfirmed sign-ups are deleted. If you turn this off, tell the data protection officer.
+</p>
+
 <div class="govuk-inset-text">
     Email sending here covers sign-up confirmations, page-change emails and test emails.
     Submission confirmation emails are set up separately and are not affected.

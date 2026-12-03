@@ -42,6 +42,25 @@ public sealed class NotifySettingsTests(PlaywrightFixture fixture) : PageTest
     }
 
     [Fact]
+    public async Task UnconfirmedSignups_ShowsOnTheSettingsPage_AndRefusesBadDaysWithoutSaving()
+    {
+        await SignInAsAdminAsync();
+
+        await Page.GotoAsync(Url("/admin/notifications/settings"));
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Unconfirmed sign-ups" })).ToBeVisibleAsync();
+        await Expect(Page.GetByText("Days to wait before deleting").First).ToBeVisibleAsync();
+
+        await Page.GotoAsync(Url("/admin/notifications/settings/unconfirmed-signups"));
+        await Page.Locator("#days").FillAsync("0");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Save" }).ClickAsync();
+
+        var summary = Page.Locator(".govuk-error-summary");
+        await Expect(summary).ToContainTextAsync("The number of days must be between 1 and 365");
+        await Expect(summary.Locator("a")).ToHaveAttributeAsync("href", "#days");
+        await Expect(Page.Locator("#days-error")).ToBeVisibleAsync();
+    }
+
+    [Fact]
     public async Task AMalformedApiKey_IsRefusedWithAnErrorSummary_AndNothingIsSaved()
     {
         await SignInAsAdminAsync();

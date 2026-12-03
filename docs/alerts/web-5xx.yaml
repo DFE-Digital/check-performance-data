@@ -1,0 +1,19 @@
+# Not yet created or tested in Logit. See docs/runbook.md, "Set up and test the alerts".
+name: "CPD production - web app 5xx responses"
+type: frequency
+index: "*-*"
+num_events: 10
+timeframe:
+  minutes: 5
+realert:
+  minutes: 30
+filter:
+  - query:
+      query_string:
+        query: 'kubernetes.deployment.name:"check-performance-data-production" AND app.StatusCode:>=500'
+alert:
+  - ms_power_automate
+ms_power_automate_webhook_url: "SET-IN-LOGIT-NEVER-COMMIT"
+alert_subject: "CPD production: the web app is returning 5xx responses"
+alert_text_type: alert_text_only
+alert_text: "The web app returned 10 or more 5xx responses in 5 minutes. Runbook: https://github.com/DFE-Digital/check-performance-data/blob/main/docs/runbook.md#web-app-errors"

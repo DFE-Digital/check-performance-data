@@ -123,6 +123,7 @@
           "type": "Radio",
           "title": "What is {pupilName}'s first language?",
           "summaryTitle": "First language",
+          "hint": "Select one option",
           "validationFailure": "Select {pupilName}'s first language",
           "options": [
             { "value": "english", "label": "English" },
@@ -144,8 +145,8 @@
         {
           "id": "country-originally-from",
           "type": "Autocomplete",
-          "title": "What country is {pupilName} originally from?",
-          "hint": "Start typing to see a list of countries",
+          "title": "Which country is {pupilName} originally from?",
+          "hint": "Type to search for a country",
           "summaryTitle": "Country of origin",
           "validationFailure": "Enter the country {pupilName} is originally from",
           "dataSource": "countries"
@@ -263,6 +264,7 @@
           "type": "Radio",
           "title": "Is {pupilName} continuing with KS2 studies?",
           "summaryTitle": "Continuing with KS2 studies",
+          "hint": "Select one option",
           "validationFailure": "Select yes if {pupilName} is continuing with KS2 studies",
           "options": [
             { "value": "yes", "label": "Yes" },
@@ -311,7 +313,7 @@
           "id": "country-moved-to",
           "type": "Autocomplete",
           "title": "What country did {pupilName} move to?",
-          "hint": "Start typing to see a list of countries",
+          "hint": "Type to search for a country",
           "summaryTitle": "Country moved to",
           "validationFailure": "Enter the country {pupilName} moved to",
           "dataSource": "countries"
@@ -388,6 +390,7 @@
           "type": "Radio",
           "title": "Has {pupilName} sat any tests as a year 6 pupil?",
           "summaryTitle": "Sat tests as year 6",
+          "hint": "Select one option",
           "validationFailure": "Select yes if {pupilName} has sat any tests as a year 6 pupil",
           "options": [
             { "value": "yes", "label": "Yes" },
@@ -408,6 +411,7 @@
           "type": "Radio",
           "title": "Which severe health issue has had a profound effect on {pupilName} and their ability to access education?",
           "summaryTitle": "Health issue",
+          "hint": "Select one option",
           "validationFailure": "Select the severe health issue that has had a profound effect on {pupilName}",
           "options": [
             { "value": "terminal-illness", "label": "Terminal illness diagnosis, including some life-limiting conditions" },
@@ -420,6 +424,7 @@
           "type": "Radio",
           "title": "Has {pupilName} sat any tests as a year 6 pupil?",
           "summaryTitle": "Sat tests as year 6",
+          "hint": "Select one option",
           "validationFailure": "Select yes if {pupilName} has sat any tests as a year 6 pupil",
           "options": [
             { "value": "yes", "label": "Yes" },

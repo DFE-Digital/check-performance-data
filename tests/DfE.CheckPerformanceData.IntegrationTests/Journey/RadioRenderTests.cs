@@ -49,9 +49,8 @@ public sealed class RadioRenderTests
             }));
 
         Assert.Contains("id=\"q_why_removed-not-returned-after-agreed-leave-item-hint\"", html);
-        // The described-by association is kept, so the hint's words are read with the option.
-        // A screen reader reads the link's label out of the association; the link itself is
-        // announced by its own text, not by the described-by relationship.
+        // The described-by association is kept, so the hint text is announced with the option.
+        // The link markup (href and class) survives the sanitised renderer in that hint.
         Assert.Contains("aria-describedby=\"q_why_removed-not-returned-after-agreed-leave-item-hint\"", html);
         Assert.Contains("href=\"https://www.legislation.gov.uk/uksi/2024/208/made\"", html);
         Assert.Contains("class=\"govuk-link\"", html);

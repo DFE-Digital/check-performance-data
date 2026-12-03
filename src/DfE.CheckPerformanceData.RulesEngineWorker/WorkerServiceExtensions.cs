@@ -13,6 +13,7 @@ using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Observability;
 using DfE.CheckPerformanceData.Persistence.Repositories;
 using DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
+using DfE.CheckPerformanceData.RulesEngineWorker.Health;
 using DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 using DfE.CheckPerformanceData.RulesEngineWorker.Zendesk;
 using Microsoft.EntityFrameworkCore;
@@ -105,6 +106,10 @@ public static class WorkerServiceExtensions
 
         services.AddOptions<QueueBacklogOptions>()
             .Bind(configuration.GetSection(QueueBacklogOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddOptions<WorkerHealthOptions>()
+            .Bind(configuration.GetSection(WorkerHealthOptions.SectionName))
             .ValidateDataAnnotations()
             .ValidateOnStart();
         services.AddHostedService(sp =>

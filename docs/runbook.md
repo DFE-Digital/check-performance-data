@@ -100,8 +100,9 @@ rule counts the failures of both worker pods together. The check has two parts:
   every request to Scrutiny. Zendesk tickets are still created, but each request needs a manual
   check.
 
-Kubernetes restarts a pod after 5 failed checks, 5 seconds apart. Schools can still submit
-requests while the web app works.
+Kubernetes restarts a pod after 5 failed checks, 5 seconds apart. Each part of the check fails if
+it takes more than `WorkerHealth:CheckTimeout` (2 seconds by default). So a database that does not
+answer also makes the check fail. Schools can still submit requests while the web app works.
 
 **Find the cause.**
 

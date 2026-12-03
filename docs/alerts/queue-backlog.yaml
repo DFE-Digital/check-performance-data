@@ -2,6 +2,7 @@
 name: "CPD production - queue backlog"
 type: any
 index: "*-*"
+query_key: app.Queue
 realert:
   minutes: 60
 filter:

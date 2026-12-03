@@ -2,6 +2,7 @@
 name: "CPD production - message dead-lettered"
 type: any
 index: "*-*"
+query_key: app.Queue
 realert:
   minutes: 5
 filter:

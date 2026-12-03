@@ -10,7 +10,7 @@ realert:
 filter:
   - query:
       query_string:
-        query: 'kubernetes.deployment.name:"check-performance-data-production" AND app.StatusCode:>=500'
+        query: 'kubernetes.deployment.name:"check-performance-data-production" AND _exists_:app.RequestMethod AND app.StatusCode:>=500'
 alert:
   - ms_power_automate
 ms_power_automate_webhook_url: "SET-IN-LOGIT-NEVER-COMMIT"

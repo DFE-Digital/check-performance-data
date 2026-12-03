@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using DfE.CheckPerformanceData.Web.Diagnostics;
 using Microsoft.AspNetCore.Http;
+using Serilog;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Web;
 
@@ -90,11 +91,37 @@ public sealed class RequestLogEnrichmentTests
         Assert.True(RequestLogEnrichment.IsImpersonating(context));
     }
 
+    [Fact]
+    public void Enrich_ServerErrorOnAPost_SetsTheNumericStatusCodeAndTheMethod()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Response.StatusCode = 500;
+        var diagnosticContext = new RecordingDiagnosticContext();
+
+        RequestLogEnrichment.Enrich(diagnosticContext, context);
+
+        Assert.Equal(500, Assert.IsType<int>(diagnosticContext.Properties["StatusCode"]));
+        Assert.Equal("POST", diagnosticContext.Properties["RequestMethod"]);
+    }
+
     private static HttpResponse Response(int status, string? location)
     {
         var context = new DefaultHttpContext();
         context.Response.StatusCode = status;
         if (location is not null) context.Response.Headers.Location = location;
         return context.Response;
+    }
+
+    internal sealed class RecordingDiagnosticContext : IDiagnosticContext
+    {
+        public Dictionary<string, object?> Properties { get; } = [];
+
+        public void Set(string propertyName, object value, bool destructureObjects = false) =>
+            Properties[propertyName] = value;
+
+        public void SetException(Exception exception)
+        {
+        }
     }
 }

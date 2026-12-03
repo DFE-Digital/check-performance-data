@@ -10,7 +10,7 @@ webhook address to this file.
 - The alerts on this page are meant to go to the team's alert channel in Microsoft Teams.
 - The cluster's alerts for the web app go to the platform receiver `TEAMS_WEBHOOK_CYPD`.
 - The deploy, backup and replication monitor workflows pass the repository secret
-  `TEAMS_WEBHOOK_URL` to the platform's shared actions, so that they can post to Teams.
+  `TEAMS_WEBHOOK_URL` to the platform's shared actions. Those actions can post to Teams.
 - StatusCake alerts go to the contact groups in `statuscake_contact_groups`
   (`terraform/application/config/production.tfvars.json`).
 - The dead-letter depth email goes to the addresses in the admin setting `Dlq:AlertRecipients`.
@@ -62,9 +62,9 @@ When you create, change or test an alert, update its state here.
 ## Web app errors
 
 **What it means.** The web app answered 10 or more requests with a 5xx status in 5 minutes.
-Most of those requests are users who saw the error page. Some can be the health probes of
-Kubernetes and StatusCake. The rule reads the web app's own log: if no web pod runs, the app logs
-nothing and this alert stays silent. StatusCake covers that case.
+They can be users who saw the error page, or the health probes of Kubernetes and StatusCake.
+Probes have `app.RequestPath` `/healthcheck`. The rule reads the web app's own log. If no web pod
+runs, the app logs nothing and this alert stays silent. StatusCake covers that case.
 
 **Find the cause.**
 
@@ -116,16 +116,17 @@ requests while the web app works.
 - If the pods are stuck, restart them:
   `kubectl -n schoolstandards-production rollout restart deployment/check-performance-data-worker-production`
 - When a pod is ready again, it takes the waiting messages. Check `/admin/queues`.
-- After a `rules-readiness` failure, requests went to Scrutiny without rules. Tell the service
-  owner. `/admin/observability` shows the decisions over time.
+- After a `rules-readiness` failure, the requests that pod took in that time went to Scrutiny
+  without rules. Tell the service owner. `/admin/observability` shows the decisions over time.
 
 **Who to tell.** Tell the service owner if requests have waited for more than an hour in an open
 checking window.
 
 ## Dead letters
 
-**What it means.** The worker tried a message 5 times (`QueueOptions.MaxAttempts`), the last try
-failed, and the worker moved the message to the dead-letter store. The request it carries is stuck:
+**What it means.** The worker tried a message 5 times (`QueueOptions.MaxAttempts`) and the last
+try failed. The worker then moved the message to the dead-letter store. The request it carries is
+stuck:
 
 - on the `rules-engine` queue, the request has no decision
 - on the `zendesk` queue, the request has no Zendesk ticket
@@ -150,7 +151,8 @@ request has been handled in another way.
 
 **What it means.** The worker failed 6 or more times in 10 minutes on the `zendesk` queue. Those
 attempts did not create a ticket. The worker tries each message up to 5 times, then moves it to
-the dead-letter store. So this alert means that more than one message is failing.
+the dead-letter store. So this alert usually means that more than one message is failing. One
+message can also raise it, if it fails again after a replay.
 
 **Find the cause.**
 
@@ -171,7 +173,7 @@ an open checking window.
 
 ## Queue backlog
 
-**What it means.** A queue has held more than 50 messages for 15 minutes. The worker is stopped,
+**What it means.** A queue has held more than 50 messages for 15 minutes. The worker is stuck,
 slow, or has more work than it can clear. The numbers are the worker settings
 `QueueBacklog:DepthThreshold` and `QueueBacklog:SustainedFor`. The worker raises this event
 itself. If no worker pod runs, nothing raises it.
@@ -279,8 +281,9 @@ them you need access to the production Logit stack.
      development. Copy the rule and change the deployment name to that environment's worker.
    - There, 5 failed tries of one message log `MessageProcessingFailed` 5 times and then
      `MessageDeadLettered`. For the Zendesk rule, set `num_events` to 5 for the test.
-   - There, set the worker's `QueueBacklog__DepthThreshold` and `QueueBacklog__SustainedFor` low
-     to raise `QueueBacklogSustained`.
+   - There, set the worker's `QueueBacklog__DepthThreshold` and `QueueBacklog__SustainedFor` low.
+     Then keep 2 or more messages on a queue for longer than that time. The worker logs
+     `QueueBacklogSustained`.
    - The platform has one Logit subscription for each Azure subscription. The logs of that
      environment may be in another Logit stack than production's.
 5. Ask the platform team to add the worker deployment to `alertable_apps` in the cluster

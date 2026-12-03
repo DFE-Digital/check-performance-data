@@ -34,6 +34,16 @@ public interface INotificationMailer
         string email, string pageTitle, string confirmUrl, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Tells a signed-in person that they now follow a page, from the published "Page follow
+    /// welcome" template. <paramref name="pagePath"/> and <paramref name="unsubscribePath"/> are
+    /// made absolute against the configured link base. Returns false, and sends nothing, when no
+    /// template is published or it has a link that is not allowed. Never throws for a Notify outage.
+    /// </summary>
+    Task<bool> SendPageFollowWelcomeAsync(
+        string email, string pageTitle, string pagePath, string unsubscribePath,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sends words already rendered from an administrator-authored template. Returns Notify's own
     /// message id on success, which is the join key for reconciling delivery status later, and null
     /// on failure — the outbox decides whether that failure is worth retrying.

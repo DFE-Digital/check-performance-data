@@ -108,6 +108,9 @@ public static class DependencyManager
         services.AddScoped<Application.Notifications.ISubscriptionService,
             Notifications.SubscriptionService>();
 
+        services.AddScoped<Application.Notifications.IPageFollowWelcomeService,
+            Notifications.PageFollowWelcomeService>();
+
         services.AddScoped<Application.Notifications.ISubscriberTokenService,
             Notifications.SubscriberTokenService>();
 

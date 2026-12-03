@@ -499,4 +499,72 @@ public sealed class NotificationMailerTests
         await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
             default!, default!, default!, default, default, default, default);
     }
+
+    // --- Page follow welcome: sent to signed-in people when they start following a page ----------
+
+    [Fact]
+    public async Task PageFollowWelcome_UsesThePublishedTemplate_WithAbsoluteLinks_AndTheOneClickUnsubscribeHeader()
+    {
+        IReadOnlyDictionary<string, string?>? captured = null;
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.PageFollowWelcomeKey,
+                Arg.Do<IReadOnlyDictionary<string, string?>>(d => captured = d), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "Following KS4", Body = "You are following it" });
+        ClientReturns(Result());
+        var settings = RealSettings();
+        settings.LinkBaseUrl = "https://cpd.example";
+        var sut = Sut(settings, templateId: ValidTemplateId, replyToId: null);
+
+        var result = await sut.SendPageFollowWelcomeAsync(
+            "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.True(result);
+        Assert.Equal("KS4 guidance", captured!["PageTitle"]);
+        Assert.Equal("https://cpd.example/guidance/ks4", captured["PageUrl"]);
+        Assert.Equal("https://cpd.example/notifications/unsubscribe/abc", captured["UnsubscribeUrl"]);
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org",
+            ValidTemplateId,
+            Arg.Is<Dictionary<string, object>>(d =>
+                (string)d["subject"] == "Following KS4" && (string)d["body"] == "You are following it"),
+            "page-follow-welcome",
+            Arg.Any<string>(),
+            "https://cpd.example/notifications/unsubscribe/abc",
+            Arg.Any<IReadOnlyList<string>?>());
+    }
+
+    [Fact]
+    public async Task PageFollowWelcome_WithNoPublishedTemplate_SendsNothing_AndSaysSo()
+    {
+        ClientReturns(Result());
+        var sut = Sut(RealSettings());
+
+        var result = await sut.SendPageFollowWelcomeAsync(
+            "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.False(result);
+        await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
+            default!, default!, default!, default, default, default, default);
+    }
+
+    [Fact]
+    public async Task PageFollowWelcome_WhenTheTemplateHasALinkThatIsNotAllowed_SendsNothing()
+    {
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.PageFollowWelcomeKey,
+                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate
+            {
+                Subject = "s", Body = "b", RejectedLinks = ["https://elsewhere.example/"]
+            });
+        ClientReturns(Result());
+        var sut = Sut(RealSettings());
+
+        var result = await sut.SendPageFollowWelcomeAsync(
+            "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.False(result);
+        await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
+            default!, default!, default!, default, default, default, default);
+    }
 }

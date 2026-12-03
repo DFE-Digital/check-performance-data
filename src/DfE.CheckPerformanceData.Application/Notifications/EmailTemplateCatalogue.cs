@@ -10,8 +10,10 @@ public static class EmailTemplateTriggers
     public const string PagePublished = "PagePublished";
     public const string ListSignupConfirmation = "ListSignupConfirmation";
     public const string PageFollowConfirmation = "PageFollowConfirmation";
+    public const string PageFollowWelcome = "PageFollowWelcome";
 
-    public static readonly IReadOnlyList<string> All = [PagePublished, ListSignupConfirmation, PageFollowConfirmation];
+    public static readonly IReadOnlyList<string> All =
+        [PagePublished, ListSignupConfirmation, PageFollowConfirmation, PageFollowWelcome];
 }
 
 /// <summary>
@@ -59,6 +61,7 @@ public static class EmailTemplateCatalogue
 {
     public const string ListSignupConfirmationKey = "list-signup-confirmation";
     public const string PageFollowConfirmationKey = "page-follow-confirmation";
+    public const string PageFollowWelcomeKey = "page-follow-welcome";
 
     public static IReadOnlyList<EmailTriggerDefinition> Triggers { get; } =
     [
@@ -114,6 +117,22 @@ public static class EmailTemplateCatalogue
                 {
                     RequiredMessage = "The email must include {{ConfirmUrl}} so people can confirm their email address"
                 }
+            ]),
+        new EmailTriggerDefinition(
+            EmailTemplateTriggers.PageFollowWelcome,
+            "Someone who is signed in starts following a page",
+            "Sent once, when a signed-in person starts following a page. Not sent if they already follow it.",
+            [
+                new TemplatePlaceholder(
+                    "PageTitle", "The title of the page they now follow", PlaceholderKind.Text,
+                    "Key stage 4 performance tables: what has changed"),
+                new TemplatePlaceholder(
+                    "PageUrl", "A link to the page", PlaceholderKind.Url,
+                    "/guidance/key-stage-4-performance-tables"),
+                new TemplatePlaceholder(
+                    "UnsubscribeUrl",
+                    "A link that stops emails about this page. Optional: when the email does not use it, the service adds a link at the end",
+                    PlaceholderKind.Url, "/notifications/unsubscribe/sample")
             ])
     ];
 
@@ -174,6 +193,23 @@ public static class EmailTemplateCatalogue
             If you did not ask for these emails, you can ignore this email. We will not send you anything unless you confirm.
 
             If the link does not work, ask again from the page to get a new one.
+            """),
+        new SystemEmailTemplate(
+            PageFollowWelcomeKey,
+            "Page follow welcome",
+            "Tells a signed-in person that they now follow a page, and how to stop.",
+            EmailTemplateTriggers.PageFollowWelcome,
+            "You are now following {{PageTitle}}",
+            """
+            # You are now following {{PageTitle}}
+
+            You will get an email from Check performance data when this page is updated.
+
+            [Read the page]({{PageUrl}})
+
+            ---
+
+            ^ [Stop getting emails about this page]({{UnsubscribeUrl}})
             """)
     ];
 

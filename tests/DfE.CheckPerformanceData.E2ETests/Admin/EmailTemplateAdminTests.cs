@@ -32,6 +32,7 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
             Assert.Contains("Page changed", body);
             Assert.Contains("Mailing list confirmation", body);
             Assert.Contains("Page follow confirmation", body);
+            Assert.Contains("Page follow welcome", body);
         }
         finally
         {

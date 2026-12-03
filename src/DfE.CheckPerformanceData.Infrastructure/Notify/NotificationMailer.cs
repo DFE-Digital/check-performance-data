@@ -26,6 +26,7 @@ public sealed class NotificationMailer : INotificationMailer
     private const string ListSignupClientReference = "list-signup-confirmation";
     public const string PageFollowConfirmationTemplateKey = "PageFollowConfirmation";
     private const string PageFollowClientReference = "page-follow-confirmation";
+    private const string PageFollowWelcomeClientReference = "page-follow-welcome";
 
     public NotificationMailer(
         INotifyRuntime runtime,
@@ -106,6 +107,36 @@ public sealed class NotificationMailer : INotificationMailer
         };
         var (succeeded, _) = await SendPageFollowConfirmationCoreAsync(email, values, cancellationToken);
         return succeeded;
+    }
+
+    public async Task<bool> SendPageFollowWelcomeAsync(
+        string email, string pageTitle, string pagePath, string unsubscribePath,
+        CancellationToken cancellationToken = default)
+    {
+        var values = PageChangedEmailValues.ForWelcome(pageTitle, pagePath, unsubscribePath, _settings.LinkBaseUrl);
+        var rendered = await _templates.RenderPublishedAsync(
+            EmailTemplateCatalogue.PageFollowWelcomeKey, values, cancellationToken);
+
+        // The template is seeded at start-up, so this is reached only when an administrator has
+        // taken it out of use, or it has a link that is not allowed. The follow itself is kept.
+        if (rendered is null)
+        {
+            _logger.LogWarning("A page follow welcome was not sent: no template is published.");
+            return false;
+        }
+
+        if (!rendered.IsSendable)
+        {
+            _logger.LogWarning(
+                "A page follow welcome was not sent: the published template has a link that is not allowed ({RejectedLinks}).",
+                string.Join(", ", rendered.RejectedLinks));
+            return false;
+        }
+
+        var outcome = await SendGenericTemplateAsync(
+            email, rendered.Subject, rendered.Body, unsubscribePath,
+            clientReference: PageFollowWelcomeClientReference, cancellationToken);
+        return outcome.Succeeded;
     }
 
     public async Task<EmailResendResult> ResendPageFollowConfirmationAsync(

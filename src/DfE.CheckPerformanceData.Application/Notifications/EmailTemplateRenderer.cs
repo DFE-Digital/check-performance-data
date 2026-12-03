@@ -46,12 +46,12 @@ public static partial class EmailTemplateRenderer
         "\n\n[Stop getting emails about this page]({{" + UnsubscribePlaceholder + "}})";
 
     // The one place that decides about the footer, so a real send, a preview and a test send all
-    // show the same email. A page-change body that places the link itself gets nothing added, so
+    // show the same email. A page-change or welcome body that places the link itself gets nothing added, so
     // there is never a second link. With no link value there is nothing to point at, so no footer.
     private static string WithUnsubscribeFooter(
         string trigger, string body, IReadOnlyDictionary<string, string?> values)
     {
-        if (trigger != EmailTemplateTriggers.PagePublished) return body;
+        if (trigger is not (EmailTemplateTriggers.PagePublished or EmailTemplateTriggers.PageFollowWelcome)) return body;
         if (!values.TryGetValue(UnsubscribePlaceholder, out var link) || string.IsNullOrWhiteSpace(link)) return body;
         if (PlaceholdersIn(body).Contains(UnsubscribePlaceholder, StringComparer.OrdinalIgnoreCase)) return body;
         return body.TrimEnd() + UnsubscribeFooter;

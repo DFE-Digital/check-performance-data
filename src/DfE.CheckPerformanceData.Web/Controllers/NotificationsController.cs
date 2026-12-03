@@ -33,6 +33,7 @@ public sealed class NotificationsController : Controller
     private readonly ICurrentUserService _currentUser;
     private readonly IOpenSignupSourceCheck _sourceCheck;
     private readonly ITokenPreferencesService _tokenPreferences;
+    private readonly IPageFollowWelcomeService _welcome;
     private readonly ILogger<NotificationsController> _logger;
 
     public NotificationsController(
@@ -44,6 +45,7 @@ public sealed class NotificationsController : Controller
         ICurrentUserService currentUser,
         IOpenSignupSourceCheck sourceCheck,
         ITokenPreferencesService tokenPreferences,
+        IPageFollowWelcomeService welcome,
         ILogger<NotificationsController> logger)
     {
         _subscriptions = subscriptions;
@@ -54,6 +56,7 @@ public sealed class NotificationsController : Controller
         _currentUser = currentUser;
         _sourceCheck = sourceCheck;
         _tokenPreferences = tokenPreferences;
+        _welcome = welcome;
         _logger = logger;
     }
 
@@ -82,7 +85,7 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        await _subscriptions.FollowPageAsync(await IdentityAsync(userSub), pageNodeId, cancellationToken);
+        await FollowAndWelcomeAsync(userSub, pageNodeId, cancellationToken);
 
         TempData["NotificationBanner"] = "You will get an email when this page changes.";
         return await RedirectToPageAsync(pageNodeId, cancellationToken);
@@ -126,7 +129,7 @@ public sealed class NotificationsController : Controller
         // exactly that, and the action is trivially reversible from the same control. Scoped to the
         // caller's own subject, so the worst a forged link achieves is subscribing its own clicker
         // to a page, which they can undo in one click.
-        await _subscriptions.FollowPageAsync(await IdentityAsync(userSub), page, cancellationToken);
+        await FollowAndWelcomeAsync(userSub, page, cancellationToken);
 
         TempData["NotificationBanner"] = "You will get an email when this page changes.";
         return await RedirectToPageAsync(page, cancellationToken);
@@ -675,6 +678,14 @@ public sealed class NotificationsController : Controller
     {
         var value = User?.FindFirst(primary)?.Value ?? User?.FindFirst(fallback)?.Value;
         return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    // The welcome email goes only with a follow this call created, so a second click, a replayed
+    // POST or a sign-in bounce for a page already followed sends nothing.
+    private async Task FollowAndWelcomeAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken)
+    {
+        var created = await _subscriptions.FollowPageAsync(await IdentityAsync(userSub), pageNodeId, cancellationToken);
+        if (created) await _welcome.SendAsync(userSub, pageNodeId, cancellationToken);
     }
 
     private Task<SubscriberIdentity> IdentityAsync(string userSub) =>

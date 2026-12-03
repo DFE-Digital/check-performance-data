@@ -169,6 +169,7 @@ public static class EmailLogDisplay
             {
                 "list-signup-confirmation" => "Mailing list confirmation",
                 "page-follow-confirmation" => "Page follow confirmation",
+                "page-follow-welcome" => "Page follow welcome",
                 "admin-test-email" => "Test email",
                 "template-test-send" => "Template test",
                 "page-change-preview" => "Preview",

@@ -10,9 +10,10 @@ public interface ISubscriptionService
     /// <summary>
     /// Follow a page. Creates the subscriber row on first use — signing in alone does not, because
     /// most people who sign in never subscribe to anything and a row per login would make this the
-    /// service's largest personal-data store for no benefit.
+    /// service's largest personal-data store for no benefit. Returns true when this call created
+    /// the follow, and false when the person already followed the page.
     /// </summary>
-    Task FollowPageAsync(
+    Task<bool> FollowPageAsync(
         SubscriberIdentity identity, Guid pageNodeId, CancellationToken cancellationToken = default);
 
     Task UnfollowPageAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken = default);

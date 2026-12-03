@@ -30,6 +30,7 @@ public class NotificationsControllerTests
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly IOpenSignupSourceCheck _sourceCheck = Substitute.For<IOpenSignupSourceCheck>();
     private readonly ITokenPreferencesService _tokenPreferences = Substitute.For<ITokenPreferencesService>();
+    private readonly IPageFollowWelcomeService _welcome = Substitute.For<IPageFollowWelcomeService>();
     private readonly CapturingLogger _logger = new();
 
     // The page an Email sign-up widget sent the visitor from. The source check is a substitute that
@@ -48,7 +49,7 @@ public class NotificationsControllerTests
 
         var controller = new NotificationsController(
             _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck, _tokenPreferences,
-            _logger);
+            _welcome, _logger);
         var httpContext = new DefaultHttpContext();
         if (signedIn)
         {
@@ -131,6 +132,42 @@ public class NotificationsControllerTests
 
         Assert.IsType<ChallengeResult>(result);
         await _subscriptions.DidNotReceiveWithAnyArgs().GetPreferencesAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task FollowPage_ForANewFollow_SendsTheWelcomeEmail()
+    {
+        var pageId = Guid.NewGuid();
+        _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        await Sut().FollowPage(pageId, CancellationToken.None);
+
+        await _welcome.Received(1).SendAsync(UserSub, pageId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task FollowPage_WhenAlreadyFollowing_SendsNoWelcomeEmail()
+    {
+        var pageId = Guid.NewGuid();
+        _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
+            .Returns(false);
+
+        await Sut().FollowPage(pageId, CancellationToken.None);
+
+        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task SignInToFollow_ForANewFollow_SendsTheWelcomeEmail()
+    {
+        var pageId = Guid.NewGuid();
+        _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        await Sut().SignInToFollow(pageId, CancellationToken.None);
+
+        await _welcome.Received(1).SendAsync(UserSub, pageId, Arg.Any<CancellationToken>());
     }
 
     [Fact]

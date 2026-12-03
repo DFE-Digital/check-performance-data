@@ -24,4 +24,16 @@ public static class PageChangedEmailValues
         ["ManageUrl"] = EmailLinkGuard.Absolute(managePath ?? "/notifications", linkBaseUrl),
         ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(unsubscribePath ?? "/notifications", linkBaseUrl)
     };
+
+    /// <summary>
+    /// The values for the "you are now following this page" email. The page link is built the same
+    /// way as in a page-change email, so the two cannot point at different addresses.
+    /// </summary>
+    public static Dictionary<string, string?> ForWelcome(
+        string pageTitle, string pagePath, string unsubscribePath, string? linkBaseUrl) => new()
+    {
+        ["PageTitle"] = pageTitle,
+        ["PageUrl"] = EmailLinkGuard.Absolute("/" + pagePath.TrimStart('/'), linkBaseUrl),
+        ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(unsubscribePath, linkBaseUrl)
+    };
 }

@@ -49,6 +49,19 @@ public sealed class EmailTemplateRendererTests
     }
 
     [Fact]
+    public void PageFollowWelcomeBodyWithoutTheUnsubscribePlaceholder_GetsTheFooter()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PageFollowWelcome, "x", "You follow {{PageTitle}}.",
+            Values(("PageTitle", "Exclusions"), ("UnsubscribeUrl", UnsubscribeLink)),
+            "https://cpd.example.gov.uk");
+
+        Assert.Equal(
+            "You follow Exclusions.\n\n[Stop getting emails about this page](" + UnsubscribeLink + ")",
+            rendered.Body);
+    }
+
+    [Fact]
     public void OtherTriggers_NeverGetTheUnsubscribeFooter()
     {
         var rendered = EmailTemplateRenderer.Render(

@@ -22,17 +22,17 @@ public sealed class SubscriptionService : ISubscriptionService
         _dbContext = dbContext;
     }
 
-    public async Task FollowPageAsync(
+    public async Task<bool> FollowPageAsync(
         SubscriberIdentity identity, Guid pageNodeId, CancellationToken cancellationToken = default)
     {
-        if (pageNodeId == Guid.Empty) return;
+        if (pageNodeId == Guid.Empty) return false;
 
         var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
 
         if (await _dbContext.PageSubscriptions.AnyAsync(
                 s => s.SubscriberId == subscriber.Id && s.PageNodeId == pageNodeId, cancellationToken))
         {
-            return;
+            return false;
         }
 
         _dbContext.PageSubscriptions.Add(new PageSubscription
@@ -43,7 +43,9 @@ public sealed class SubscriptionService : ISubscriptionService
             CreatedAtUtc = DateTime.UtcNow
         });
 
-        await SaveToleratingDuplicateAsync(cancellationToken);
+        // False when a double-submitted form lost the race: the other request made the follow, so
+        // it is the one that sends the welcome email.
+        return await SaveToleratingDuplicateAsync(cancellationToken);
     }
 
     public async Task UnfollowPageAsync(
@@ -279,11 +281,12 @@ public sealed class SubscriptionService : ISubscriptionService
     // Two tabs, or a double-submitted form, can both pass the existence check and both insert. The
     // unique index turns the loser into a violation, which means "already subscribed" — the end
     // state the caller asked for.
-    private async Task SaveToleratingDuplicateAsync(CancellationToken cancellationToken)
+    private async Task<bool> SaveToleratingDuplicateAsync(CancellationToken cancellationToken)
     {
         try
         {
             await _dbContext.SaveChangesAsync(cancellationToken);
+            return true;
         }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
         {
@@ -291,6 +294,7 @@ public sealed class SubscriptionService : ISubscriptionService
         })
         {
             // Intentionally swallowed: the row exists, which is what was wanted.
+            return false;
         }
     }
 

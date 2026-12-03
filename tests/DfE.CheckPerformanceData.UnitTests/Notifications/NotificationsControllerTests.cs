@@ -10,6 +10,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
@@ -28,6 +30,7 @@ public class NotificationsControllerTests
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly IOpenSignupSourceCheck _sourceCheck = Substitute.For<IOpenSignupSourceCheck>();
     private readonly ITokenPreferencesService _tokenPreferences = Substitute.For<ITokenPreferencesService>();
+    private readonly CapturingLogger _logger = new();
 
     // The page an Email sign-up widget sent the visitor from. The source check is a substitute that
     // refuses by default, so a test that wants the address form has to say so.
@@ -44,7 +47,8 @@ public class NotificationsControllerTests
         _currentUser.Ukprn.Returns("10001234");
 
         var controller = new NotificationsController(
-            _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck, _tokenPreferences);
+            _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck, _tokenPreferences,
+            _logger);
         var httpContext = new DefaultHttpContext();
         if (signedIn)
         {
@@ -1099,5 +1103,97 @@ public class NotificationsControllerTests
 
         var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(sut.SignupConfirmed()).Model);
         Assert.Equal("/notifications/preferences/manage-tok", model.ManagePath);
+    }
+
+    // ── Spam trap on the two forms a visitor who is not signed in can post ──
+
+    private sealed class CapturingLogger : ILogger<NotificationsController>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception)));
+    }
+
+    [Fact]
+    public async Task RequestJoinList_WhenTheSpamTrapIsFilled_LooksAccepted_ButCreatesAndSendsNothing()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
+        });
+        AllowOpenSignupFromTheSourcePage();
+
+        var result = await Sut(signedIn: false).RequestJoinList(
+            "ks4", "bot@example.test", cancellationToken: CancellationToken.None, from: SourcePage,
+            website: "http://spam.example");
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Contains("CheckYourEmail", view.ViewName);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.Equal("KS4 updates", model.ListName);
+        await _openSignup.DidNotReceiveWithAnyArgs().RequestAsync(default!, default!, default!, default, default);
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.DoesNotContain("bot@example.test", entry.Message);
+        Assert.DoesNotContain("spam.example", entry.Message);
+    }
+
+    [Fact]
+    public async Task RequestJoinList_WhenTheSpamTrapIsEmpty_TakesTheNormalPath()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
+        });
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.Accepted);
+        AllowOpenSignupFromTheSourcePage();
+
+        await Sut(signedIn: false).RequestJoinList(
+            "ks4", "someone@example.test", cancellationToken: CancellationToken.None, from: SourcePage, website: "");
+
+        await _openSignup.Received(1).RequestAsync(
+            "someone@example.test", "ks4", Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
+        Assert.Empty(_logger.Entries);
+    }
+
+    [Fact]
+    public async Task RequestFollowPage_WhenTheSpamTrapIsFilled_LooksAccepted_ButCreatesAndSendsNothing()
+    {
+        AllowOpenPageFollow();
+
+        var result = await Sut(signedIn: false).RequestFollowPage(
+            SourcePage, "bot@example.test", null, null, CancellationToken.None, website: "http://spam.example");
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("~/Views/Notifications/CheckYourEmail.cshtml", view.ViewName);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.True(model.ForPage);
+        Assert.Equal("KS4 guidance", model.ListName);
+        await _openSignup.DidNotReceiveWithAnyArgs().RequestPageFollowAsync(default!, default!, default!, default, default);
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.DoesNotContain("bot@example.test", entry.Message);
+        Assert.DoesNotContain("spam.example", entry.Message);
+    }
+
+    [Fact]
+    public async Task RequestFollowPage_WhenTheSpamTrapIsEmpty_TakesTheNormalPath()
+    {
+        AllowOpenPageFollow();
+        _openSignup.RequestPageFollowAsync(
+                Arg.Any<string>(), Arg.Any<OpenPageFollowSource>(), Arg.Any<string>(),
+                Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.Accepted);
+
+        await Sut(signedIn: false).RequestFollowPage(
+            SourcePage, "someone@example.test", null, null, CancellationToken.None, website: null);
+
+        await _openSignup.Received(1).RequestPageFollowAsync(
+            "someone@example.test", Arg.Any<OpenPageFollowSource>(), Arg.Any<string>(),
+            Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
+        Assert.Empty(_logger.Entries);
     }
 }

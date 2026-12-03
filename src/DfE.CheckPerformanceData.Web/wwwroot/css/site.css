@@ -2825,3 +2825,14 @@ dialog.seed-progress-modal {
   box-shadow: 0 -2px #ffdd00, 0 4px #0b0c0c;
   text-decoration: none;
 }
+
+/* Spam trap field on the forms open to people who are not signed in. Off-screen rather than
+   display: none, because some bots skip fields that are not rendered. */
+.app-spam-trap {
+  position: absolute;
+  left: -10000px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}

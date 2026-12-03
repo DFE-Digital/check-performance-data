@@ -7,6 +7,7 @@ using DfE.CheckPerformanceData.Web.Models.Notifications;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
 
@@ -32,6 +33,7 @@ public sealed class NotificationsController : Controller
     private readonly ICurrentUserService _currentUser;
     private readonly IOpenSignupSourceCheck _sourceCheck;
     private readonly ITokenPreferencesService _tokenPreferences;
+    private readonly ILogger<NotificationsController> _logger;
 
     public NotificationsController(
         ISubscriptionService subscriptions,
@@ -41,7 +43,8 @@ public sealed class NotificationsController : Controller
         IPageNodeService pageNodes,
         ICurrentUserService currentUser,
         IOpenSignupSourceCheck sourceCheck,
-        ITokenPreferencesService tokenPreferences)
+        ITokenPreferencesService tokenPreferences,
+        ILogger<NotificationsController> logger)
     {
         _subscriptions = subscriptions;
         _tokens = tokens;
@@ -51,6 +54,7 @@ public sealed class NotificationsController : Controller
         _currentUser = currentUser;
         _sourceCheck = sourceCheck;
         _tokenPreferences = tokenPreferences;
+        _logger = logger;
     }
 
     // ── Preferences ─────────────────────────────────────────────────────────
@@ -155,7 +159,7 @@ public sealed class NotificationsController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RequestFollowPage(
         Guid page, string? email, string? firstName, string? lastName, CancellationToken cancellationToken,
-        bool name = false)
+        bool name = false, string? website = null)
     {
         if (UserSub() is not null) return RedirectToAction(nameof(SignInToFollow), new { page });
 
@@ -163,6 +167,14 @@ public sealed class NotificationsController : Controller
         // only on the page, never on the address, so it tells nobody who follows the page.
         var source = WithNames(await _sourceCheck.GetOpenPageFollowAsync(page, cancellationToken), name);
         if (source is null) return FollowPageView(page, null);
+
+        // The spam trap: a field people cannot see. A bot fills it in and gets the same page a real
+        // request gets, with nothing created or sent.
+        if (!string.IsNullOrEmpty(website))
+        {
+            _logger.LogInformation("Spam trap filled on the follow-a-page form; request ignored");
+            return CheckYourEmailForPage(source);
+        }
 
         var outcome = await _openSignup.RequestPageFollowAsync(
             email ?? string.Empty, source, ClientKey(), new SubscriberNames(firstName, lastName), cancellationToken);
@@ -184,13 +196,16 @@ public sealed class NotificationsController : Controller
 
         // One page for every accepted request, whether the address was new, already pending, or
         // already following the page.
-        return View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
+        return CheckYourEmailForPage(source);
+    }
+
+    private ViewResult CheckYourEmailForPage(OpenPageFollowSource source) =>
+        View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
         {
             ListKey = string.Empty,
             ListName = source.Title,
             ForPage = true
         });
-    }
 
     // The form, or the sign-in-only page when the page does not allow the form. The values a
     // refused request typed come back in it.
@@ -452,7 +467,7 @@ public sealed class NotificationsController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RequestJoinList(
         string listKey, string? email, string? firstName = null, string? lastName = null,
-        CancellationToken cancellationToken = default, Guid? from = null)
+        CancellationToken cancellationToken = default, Guid? from = null, string? website = null)
     {
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
 
@@ -467,6 +482,14 @@ public sealed class NotificationsController : Controller
                 NameCollection = list!.NameCollection,
                 SignInOnly = true
             });
+        }
+
+        // The spam trap: a field people cannot see. A bot fills it in and gets the same page a real
+        // request gets, with nothing created or sent.
+        if (!string.IsNullOrEmpty(website))
+        {
+            _logger.LogInformation("Spam trap filled on the join-a-list form; request ignored");
+            return CheckYourEmailForList(listKey, list, email);
         }
 
         var names = new SubscriberNames(firstName, lastName);
@@ -498,13 +521,16 @@ public sealed class NotificationsController : Controller
         // One page for every accepted request, whether the address was new, already pending, or
         // already confirmed on the list. Anything else turns this form into a way of testing
         // whether a given person is on a government mailing list.
-        return View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
+        return CheckYourEmailForList(listKey, list, email);
+    }
+
+    private ViewResult CheckYourEmailForList(string listKey, MailingListDto? list, string? email) =>
+        View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
         {
             ListKey = listKey,
             ListName = list?.Name,
             Email = email
         });
-    }
 
     /// <summary>
     /// Where the names-only form above posts. Signed-in only — a stranger has no session to carry

@@ -168,6 +168,7 @@
                                autocomplete="email" value="@Model.Email"
                                aria-describedby="@(invalid ? "email-error" : null)" />
                     </div>
+                    <partial name="~/Views/Notifications/_SpamTrap.cshtml" />
                     <div class="govuk-button-group">
                         <button type="submit" class="govuk-button" data-module="govuk-button">
                             Continue

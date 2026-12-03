@@ -147,4 +147,17 @@ public sealed class FollowPageViewRenderTests
         Assert.Contains("This link is no longer valid", html);
         Assert.DoesNotContain("<form", html);
     }
+
+    [Fact]
+    public async Task TheForm_HasAnOffScreenSpamTrap_ThatPeopleAndScreenReadersSkip()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/FollowPage.cshtml", new FollowPageViewModel
+        {
+            PageId = PageId, PageTitle = "KS4 guidance"
+        });
+
+        Assert.Matches("<div class=\"app-spam-trap\" aria-hidden=\"true\">", html);
+        Assert.Contains("Leave this blank", html);
+        Assert.Matches("<input[^>]*name=\"website\"[^>]*tabindex=\"-1\"[^>]*autocomplete=\"off\"|<input[^>]*name=\"website\"[^>]*autocomplete=\"off\"[^>]*tabindex=\"-1\"", html);
+    }
 }

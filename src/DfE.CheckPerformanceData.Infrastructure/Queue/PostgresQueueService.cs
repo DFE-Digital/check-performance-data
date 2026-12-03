@@ -142,6 +142,7 @@ RETURNING id, queue_name, payload, attempts, enqueued_at_utc, visible_after_utc,
     {
         var truncatedReason = TruncateOnRuneBoundary(reason, MaxReasonLength);
         var ownsRetry = _dbContext is DbContext { Database.CurrentTransaction: null };
+        var reachedCommit = false;
 
         return await _dbContext.ExecuteInTransactionAsync(async () =>
         {
@@ -158,7 +159,8 @@ RETURNING id, queue_name, payload, attempts, enqueued_at_utc, visible_after_utc,
 
             if (entity is null)
             {
-                return false;
+                return reachedCommit
+                    && await _dbContext.DeadLetters.AsNoTracking().AnyAsync(d => d.Id == messageId, cancellationToken);
             }
 
             _dbContext.DeadLetters.Add(new DeadLetterEntity
@@ -179,6 +181,7 @@ RETURNING id, queue_name, payload, attempts, enqueued_at_utc, visible_after_utc,
                 .Where(m => m.Id == messageId)
                 .ExecuteDeleteAsync(cancellationToken);
 
+            reachedCommit = true;
             return true;
         }, cancellationToken);
     }

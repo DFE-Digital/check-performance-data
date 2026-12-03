@@ -69,6 +69,19 @@ public sealed class DeadLetterMoveTests(PostgresFixture fixture) : IAsyncLifetim
         Assert.Equal((1, 0), await CountRowsAsync(id));
     }
 
+    [Fact]
+    public async Task A_move_whose_commit_succeeded_but_was_retried_is_reported_as_moved()
+    {
+        var id = await SeedClaimedMessageAsync();
+        var interceptor = new FailFirstCommittedInterceptor();
+        await using var ctx = _fixture.CreateRetryingContext(interceptor);
+
+        Assert.True(await new PostgresQueueService(ctx).DeadLetterAsync(id, "test"));
+
+        Assert.Equal(2, interceptor.Commits);
+        Assert.Equal((1, 0), await CountRowsAsync(id));
+    }
+
     private sealed class ProbeFailureException : Exception;
 
     private sealed class ThrowOnFirstCommandInterceptor(string fragment) : DbCommandInterceptor

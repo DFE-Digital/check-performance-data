@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Logging;
 using DfE.CheckPerformanceData.Application.Observability;
 using DfE.CheckPerformanceData.Application.Queue;
 using Microsoft.Extensions.Options;
@@ -183,9 +184,7 @@ public abstract class ConsumerBase : BackgroundService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex,
-                "Failed to process message {MessageId} on {Queue} (attempt {Attempt})",
-                message.Id, QueueName, message.Attempts);
+            _logger.MessageProcessingFailed(ex, message.Id, QueueName, message.Attempts);
 
             if (message.Attempts >= _options.MaxAttempts)
             {
@@ -195,6 +194,7 @@ public abstract class ConsumerBase : BackgroundService
                 // fixed message; the data-bearing detail stays in the logs above, behind the
                 // worker's access controls.
                 await queueService.DeadLetterAsync(message.Id, SanitiseReason(ex), stoppingToken);
+                _logger.MessageDeadLettered(message.Id, QueueName, message.Attempts, ex.GetType().Name);
                 await RecordMetricSafelyAsync(message, deadLettered: true, stoppingToken);
             }
         }

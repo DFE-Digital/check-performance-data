@@ -1,6 +1,9 @@
+using DfE.CheckPerformanceData.Application.Logging;
 using DfE.CheckPerformanceData.Application.Observability;
 using DfE.CheckPerformanceData.Application.Queue;
+using DfE.CheckPerformanceData.Application.UnitTests.Common;
 using DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -150,12 +153,82 @@ public sealed class ConsumerResilienceTests
         Assert.Contains(nameof(InvalidOperationException), capturedReason);
     }
 
+    private static readonly Guid PoisonMessageId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+
+    [Fact]
+    public async Task ProcessingThrow_LogsTheNamedFailureEvent_WithTheQueue()
+    {
+        var logger = await RunPoisonMessageAsync(attempts: 1);
+
+        var entry = Assert.Single(logger.Entries, e => e.EventId == OperationalLog.ProcessingFailed);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Equal("MessageProcessingFailed", entry.EventId.Name);
+        Assert.Equal(
+            $"Failed to process message {PoisonMessageId} on test-queue (attempt 1)",
+            entry.Message.Replace("\"", string.Empty));
+        Assert.DoesNotContain(logger.Entries, e => e.EventId == OperationalLog.DeadLettered);
+    }
+
+    [Fact]
+    public async Task ProcessingThrow_AtAttemptCap_LogsTheNamedDeadLetterEvent_WithoutTheExceptionText()
+    {
+        var logger = await RunPoisonMessageAsync(attempts: 5, exceptionMessage: "detail-that-must-not-leak");
+
+        var entry = Assert.Single(logger.Entries, e => e.EventId == OperationalLog.DeadLettered);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Equal("MessageDeadLettered", entry.EventId.Name);
+        Assert.Contains(PoisonMessageId.ToString(), entry.Message);
+        Assert.Contains("test-queue", entry.Message);
+        Assert.Contains(nameof(InvalidOperationException), entry.Message);
+        Assert.DoesNotContain("detail-that-must-not-leak", entry.Message);
+    }
+
+    private static async Task<RecordingLogger<ThrowingConsumer>> RunPoisonMessageAsync(
+        int attempts, string exceptionMessage = "boom")
+    {
+        var queueService = Substitute.For<IQueueService>();
+        var poisonMessage = new QueueMessage
+        {
+            Id = PoisonMessageId,
+            QueueName = "test-queue",
+            Payload = "poison",
+            Attempts = attempts,
+        };
+
+        var dequeueCount = 0;
+        queueService.DequeueAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult<QueueMessage?>(
+                Interlocked.Increment(ref dequeueCount) == 1 ? poisonMessage : null));
+
+        var options = Options.Create(new QueueOptions { RetryDelay = TimeSpan.Zero, MaxAttempts = 5 });
+        var logger = new RecordingLogger<ThrowingConsumer>();
+        var consumer = new ThrowingConsumer(queueService, options, exceptionMessage, logger);
+
+        using var cts = new CancellationTokenSource();
+        await consumer.StartAsync(cts.Token);
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (dequeueCount < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        await cts.CancelAsync();
+        await consumer.StopAsync(CancellationToken.None);
+
+        return logger;
+    }
+
     private sealed class ThrowingConsumer : ConsumerBase
     {
         private readonly string _exceptionMessage;
 
-        public ThrowingConsumer(IQueueService queueService, IOptions<QueueOptions> options, string exceptionMessage = "boom")
-            : base(queueService, options, NullLogger<ThrowingConsumer>.Instance)
+        public ThrowingConsumer(
+            IQueueService queueService,
+            IOptions<QueueOptions> options,
+            string exceptionMessage = "boom",
+            ILogger? logger = null)
+            : base(queueService, options, logger ?? NullLogger<ThrowingConsumer>.Instance)
         {
             _exceptionMessage = exceptionMessage;
         }

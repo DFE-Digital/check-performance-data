@@ -37,7 +37,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     public void Approved_ProducesTaskTicket_WithNormalPriority()
     {
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", new[] { "always true" });
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.FromNote("always true"));
 
         var ticket = consumer.BuildTicket(NewMessage("Deceased"), decision).Ticket;
 
@@ -55,7 +55,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     {
         var consumer = NewConsumer();
         var decision = new Decision(DecisionStatus.AutoRejected, "ElectiveHomeEducation", "EHE-KS4",
-            new[] { "keyStage == \"KS4\" → true", "dateOfRemoval > 2025-01-16 → true" });
+            DecisionTrace.FromNote("dateOfRemoval > 2025-01-16 → true"));
 
         var ticket = consumer.BuildTicket(NewMessage("Elective home education"), decision).Ticket;
 
@@ -72,7 +72,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     {
         var consumer = NewConsumer();
         var decision = new Decision(DecisionStatus.Scrutiny, "YearGroupChange", "YGC-DEF",
-            new[] { "otherwise → true" });
+            DecisionTrace.FromNote("otherwise → true"));
 
         var ticket = consumer.BuildTicket(NewMessage("Year group change"), decision).Ticket;
 
@@ -89,7 +89,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     public void Scrutiny_WithNoScrutinyGroup_GoesToTheMainGroup(long? scrutinyGroupId)
     {
         _settings.ScrutinyGroupId = scrutinyGroupId;
-        var decision = new Decision(DecisionStatus.Scrutiny, "YearGroupChange", "YGC-DEF", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "YearGroupChange", "YGC-DEF", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(NewMessage("Year group change"), decision).Ticket;
 
@@ -102,7 +102,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     public void TicketText_IsAnInternalNote()
     {
         var msg = NewMessage("Deceased", Answer("Reason for removal", "Death certificate provided."));
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         Assert.False(NewConsumer().BuildTicket(msg, decision).Ticket.Comment!.Public);
     }
@@ -112,7 +112,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     {
         var consumer = NewConsumer();
         var msg = NewMessage("Deceased", Answer("Reason for removal", "Death certificate provided."));
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(msg, decision).Ticket;
 
@@ -132,7 +132,14 @@ public sealed class ZendeskConsumerTicketCompositionTests
         var consumer = NewConsumer();
         var msg = NewMessage("Deceased", Answer("Reason for removal", "Death certificate provided."));
         var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1",
-            new[] { "dateOfDeath >= 2026-01-01 → true (got 2026-03-14)", "second trace line" });
+            new DecisionTrace(
+            [
+                new BranchTrace("DEC-1", TraceResult.True,
+                [
+                    new ConditionTrace(TraceOperator.Gte, "dateOfDeath", ["2026-01-01"],
+                        new TraceValue(TraceValueKind.Known, "2026-03-14"), TraceResult.True),
+                ]),
+            ], Note: "second trace line"));
 
         var ticket = consumer.BuildTicket(msg, decision).Ticket;
 
@@ -150,7 +157,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     public void CustomFields_OmittedWhenIdsUnset()
     {
         var consumer = NewConsumer(); // engine custom-field IDs all 0
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Deceased"), decision).Ticket;
 
@@ -168,7 +175,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.DateOfBirthCypmdName).Returns(15L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Other", "OTH-DEF", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Other", "OTH-DEF", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Other"), decision).Ticket;
 
@@ -192,7 +199,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CypmdName).Returns(11L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Other", "OTH-DEF", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Other", "OTH-DEF", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Other", "KS4", cypmdId: "CY0045"), decision).Ticket;
 
@@ -205,7 +212,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CypmdName).Returns(11L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Other", "OTH-DEF", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Other", "OTH-DEF", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Other", "KS4", cypmdId: ""), decision).Ticket;
 
@@ -218,7 +225,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.UpnName).Returns(12L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Other", "OTH-DEF", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Other", "OTH-DEF", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Other", "KS4", upn: "upn1"), decision).Ticket;
 
@@ -243,7 +250,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.KeyStageName, "KS2").Returns("ks2");
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
         var msg = NewMessage("Remove - pupil-died", "KS2");
 
         var ticket = consumer.BuildTicket(msg, decision).Ticket;
@@ -266,7 +273,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.CorrectionReason31Name, "year-group-change").Returns("17_31");
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "YearGroupChange", "YGC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "YearGroupChange", "YGC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - year-group-change", "KS4June"), decision).Ticket;
 
@@ -281,7 +288,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.KeyStageName, "KS4June").Returns("ks4");
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died", "KS4June"), decision).Ticket;
 
@@ -299,7 +306,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage(requestTypeCode, "KS4June"), decision).Ticket;
 
@@ -318,7 +325,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.LdsMatchedPupilId2Name).Returns(61L);
 
         var message = WithMatchedPupil(NewMessage("Merge", "KS4June", matchRef: 10001), matchRef: 10002);
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(message, decision).Ticket;
 
@@ -333,7 +340,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CorrectionReason21Name).Returns(60L);
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.LdsMatchedPupilId2Name).Returns(61L);
 
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(NewMessage("Include", "KS4June", matchRef: 10001), decision).Ticket;
 
@@ -355,7 +362,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
             Answer("year-group-higher-moved-to", "12"),
             Answer("year-group-lower-moved-to", "9"),
         ]);
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(message, decision).Ticket;
 
@@ -372,7 +379,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
             Answer("reason", "Pupil died", rawValue: "pupil-died"),
             Answer("year-group-higher-moved-to", "12"),
         ]);
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(message, decision).Ticket;
 
@@ -391,7 +398,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
             TextArea("additional-comments", "  "),
             TextArea("other-comments", "Letter attached."),
         ]);
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(message, decision).Ticket;
 
@@ -405,7 +412,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.AdditionalCommentsCypmdName).Returns(63L);
 
         var message = NewMessage("Remove - pupil-died", "KS4June", answers: [Answer("reason", "Pupil died", rawValue: "pupil-died")]);
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(message, decision).Ticket;
 
@@ -423,7 +430,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         var message = WithMatchedPupil(
             NewMessage("Merge", "KS4June", matchRef: 10001, answers: [TextArea("how-evidence-supports", "Same pupil.")]),
             matchRef: 10002);
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(message, decision).Ticket;
 
@@ -438,7 +445,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Addition", "ADD-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Addition", "ADD-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Add", "KS4June", age: 0), decision).Ticket;
 
@@ -453,7 +460,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.AgeCypmdName).Returns(21L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Addition", "ADD-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Addition", "ADD-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Add", "KS4June", age: 0), decision).Ticket;
 
@@ -469,7 +476,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         // A removal reason with no mapping gets no correction-reason code (FR-014 edge case).
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - unknown-reason"), decision).Ticket;
 
@@ -487,7 +494,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         // A removal reason with no mapping has no correction-reason code -> omitted.
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - unknown-reason"), decision).Ticket;
 
@@ -505,7 +512,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.DfeEstablishmentNumberName).Returns(31L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
         var msg = NewMessage("Remove - pupil-died", "KS4", laestab: "860/4070", matchRef: 10042);
 
         var ticket = consumer.BuildTicket(msg, decision).Ticket;
@@ -523,7 +530,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.DfeEstablishmentNumberName).Returns(31L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died", "KS4", laestab: laestab), decision).Ticket;
 
@@ -536,7 +543,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.DfeEstablishmentNumberName).Returns(31L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died", "KS4", laestab: "/"), decision).Ticket;
 
@@ -550,7 +557,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.DfeEstablishmentNumberName).Returns(31L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died"), decision).Ticket;
 
@@ -566,7 +573,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.AdmissionDateName).Returns(40L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
         var msg = NewMessage("Remove - pupil-died", "KS2", entryDate: "01/09/2024");
 
         var ticket = consumer.BuildTicket(msg, decision).Ticket;
@@ -581,7 +588,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.AdmissionDateName).Returns(40L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Addition", "ADD-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Addition", "ADD-1", DecisionTrace.Empty);
         // An Add request has no pupil record, so no ENTRYDAT. The school's answer is the source.
         var admission = Answer("admission-date", "01/09/2024", rawValue: "2024-09-01");
         var msg = NewMessage("Add", "KS4June", age: 0, answers: new[] { admission });
@@ -597,7 +604,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.AdmissionDateName).Returns(40L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died"), decision).Ticket;
 
@@ -610,7 +617,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.AdmissionDateName).Returns(40L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
         // A supplier ENTRYDAT that matches no accepted format must never be sent raw to
         // Zendesk (it would 422 the whole ticket); the field is omitted instead.
         var msg = NewMessage("Remove - pupil-died", "KS2", entryDate: "01-09-2024");
@@ -643,7 +650,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.KeyStageName, "KS4June").Returns("ks4");
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
         var msg = NewMessage("Remove - pupil-died", "KS4June", laestab: "860/4070", matchRef: 10042, entryDate: "01/09/2024");
 
         var ticket = consumer.BuildTicket(msg, decision).Ticket;
@@ -658,7 +665,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.DecisionReasonApprovedName, "Deceased").Returns("deceased_criteria_met");
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died"), decision).Ticket;
 
@@ -671,7 +678,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.DecisionReasonApprovedName).Returns(50L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - other"), decision).Ticket;
 
@@ -685,7 +692,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.DecisionReasonApprovedName, "NotOnRoll").Returns("not_on_roll_criteria_met");
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-NONPOST16", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-NONPOST16", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - not-on-roll"), decision).Ticket;
 
@@ -699,7 +706,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.DecisionReasonApprovedName, "Deceased").Returns("deceased_criteria_met");
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died"), decision).Ticket;
 
@@ -715,7 +722,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.DecisionReasonRejectedName, "Deceased").Returns("deceased_criteria_not_met");
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoRejected, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoRejected, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died"), decision).Ticket;
 
@@ -733,7 +740,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.PopulateDecisionReasonForAutoRejected.Returns(true);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoRejected, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoRejected, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died"), decision).Ticket;
 
@@ -751,7 +758,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.PopulateDecisionReasonForAutoRejected.Returns(true);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died"), decision).Ticket;
 
@@ -767,7 +774,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         var consumer = NewConsumer();
         // The ticket 90082 shape: a KS4 add-back where the engine fell back to Scrutiny.
         var msg = NewMessage("Remove - completed-ks4-elsewhere", "KS4June", pincl: 403);
-        var decision = new Decision(DecisionStatus.Scrutiny, "CompletedKs4Elsewhere", "CKS4-DEF", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "CompletedKs4Elsewhere", "CKS4-DEF", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(msg, decision).Ticket;
 
@@ -786,7 +793,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     public void Description_ExcludesPinclLine_ForNonAddBackPincl(int pinclCode)
     {
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died", "KS4", pincl: pinclCode), decision).Ticket;
 
@@ -797,7 +804,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     public void Description_ExcludesPinclLine_ForNonRemoveRequests()
     {
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         foreach (var whatToChange in new[] { "Include", "Add - pupil-died", "Results enquiry - Incorrect grade" })
         {
@@ -810,7 +817,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     public void Description_ExcludesPinclLine_ForPost16Window()
     {
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "Deceased", "P16-DEF", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Deceased", "P16-DEF", DecisionTrace.Empty);
 
         // A Post16 pupil cannot hold a KS4 included Pincl: Post16 inclusion is ingest-stamped
         // (Post16PupilRecord.Included) and its seeded codes are 501/502/505/506, so the
@@ -829,7 +836,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     public void Description_IncludesPinclLine_WithoutAddingACustomField()
     {
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.Scrutiny, "CompletedKs4Elsewhere", "CKS4-DEF", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "CompletedKs4Elsewhere", "CKS4-DEF", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - completed-ks4-elsewhere", "KS4June", pincl: 403), decision).Ticket;
 
@@ -847,7 +854,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
 
         var consumer = NewConsumer();
         // pupil-died maps to its own value -> proves Pincl wins over the reason (FR-001).
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died", "KS4June", pincl: 403), decision).Ticket;
 
@@ -867,7 +874,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.ReasonForRemovalName, "pupil-died").Returns("deceased");
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - pupil-died", "KS4June", pincl: pinclCode), decision).Ticket;
 
@@ -883,7 +890,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "YearGroupChange", "YGC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "YearGroupChange", "YGC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage(requestTypeCode, "KS4June", pincl: 403), decision).Ticket;
 
@@ -900,7 +907,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "YearGroupChange", "YGC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "YearGroupChange", "YGC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - year-group-change", "KS4June", pincl: pinclCode), decision).Ticket;
 
@@ -918,7 +925,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - student-died", "Post16", pincl: pinclCode), decision).Ticket;
 
@@ -936,7 +943,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", DecisionTrace.Empty);
         var evidence = Answer("evidence", "", files: AnEvidenceFile());
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - other", windowType, pincl: 0, answers: new[] { evidence }), decision).Ticket;
@@ -952,7 +959,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", DecisionTrace.Empty);
         var evidence = Answer("evidence", "", files: new List<FileRecord>());
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - other", windowType, pincl: 0, answers: new[] { evidence }), decision).Ticket;
@@ -968,7 +975,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Other", "OTH-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - other", windowType, pincl: 0), decision).Ticket;
 
@@ -986,7 +993,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CorrectionReason31Name).Returns(26L);
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.CorrectionReason31Name, "pupil-died").Returns("4_31");
 
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(NewMessage(requestTypeCode, "KS4June", pincl: 403), decision).Ticket;
 
@@ -1001,7 +1008,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.ReasonForRemovalName, "completed-ks4-elsewhere")
             .Returns("add_back_removal");
 
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(NewMessage("Remove - completed-ks4-elsewhere", "KS4June", pincl: 0), decision).Ticket;
 
@@ -1015,7 +1022,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     {
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CorrectionReason31Name).Returns(26L);
 
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
         var evidence = Answer("evidence", "", files: hasFiles ? AnEvidenceFile() : new List<FileRecord>());
 
         var ticket = NewConsumer().BuildTicket(
@@ -1031,7 +1038,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     {
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CycleYearName).Returns(22L);
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CycleMonthName).Returns(23L);
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
         var message = NewMessage("Remove - pupil-died", "KS4June");
         message = new RequestDocument
         {
@@ -1053,7 +1060,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     {
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CycleYearName).Returns(22L);
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CycleMonthName).Returns(23L);
-        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
         var message = NewMessage("Remove - pupil-died", "KS4June");
         message = new RequestDocument
         {
@@ -1080,7 +1087,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     {
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CorrectionReason31Name).Returns(26L);
 
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
         var subAnswer = Answer("not-on-roll-reason", "A label", rawValue: subReason);
         var evidence = Answer("evidence", "", files: hasFiles ? AnEvidenceFile() : new List<FileRecord>());
 
@@ -1096,7 +1103,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CorrectionReason31Name).Returns(26L);
         _ticketFieldService.GetOptionValue(ZendeskTicketFieldConstants.CorrectionReason31Name, "not-on-roll").Returns("6_31");
 
-        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(NewMessage("Remove - not-on-roll", "KS4June", pincl: 0), decision).Ticket;
 
@@ -1114,7 +1121,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", DecisionTrace.Empty);
         var subAnswer = Answer("not-on-roll-reason", "A label", rawValue: subReason);
 
         var ticket = consumer.BuildTicket(
@@ -1133,7 +1140,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", DecisionTrace.Empty);
         var subAnswer = Answer("not-on-roll-reason", "A label", rawValue: subReason);
         // hasEvidence=false -> FileUpload answer present but with no files (vs. no answer at all,
         // which FR-004 defaults to _with_evidence and is covered by its own test below).
@@ -1153,7 +1160,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", DecisionTrace.Empty);
         var subAnswer = Answer("not-on-roll-reason", "A label", rawValue: "other");
 
         var ticket = consumer.BuildTicket(
@@ -1169,7 +1176,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", DecisionTrace.Empty);
 
         var ticket = consumer.BuildTicket(NewMessage("Remove - not-on-roll", "Post16", pincl: 0), decision).Ticket;
 
@@ -1182,7 +1189,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.ReasonForRemovalName).Returns(27L);
 
         var consumer = NewConsumer();
-        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", Array.Empty<string>());
+        var decision = new Decision(DecisionStatus.AutoApproved, "NotOnRoll", "NOR-1", DecisionTrace.Empty);
         var onSchoolRoll = Answer("on-school-roll", "Yes");
 
         var ticket = consumer.BuildTicket(

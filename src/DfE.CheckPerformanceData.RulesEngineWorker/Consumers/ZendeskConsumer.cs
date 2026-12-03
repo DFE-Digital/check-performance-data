@@ -325,7 +325,7 @@ public sealed class ZendeskConsumer : ConsumerBase
             ? message.RequestTypeCode
             : changeRequest.OutcomeKey;
         var matchedRuleId = changeRequest?.MatchedRuleId ?? string.Empty;
-        return new Decision(status, outcomeKey, matchedRuleId, Array.Empty<string>());
+        return new Decision(status, outcomeKey, matchedRuleId, DecisionTrace.Empty);
     }
 
     internal CreateTicketRequestDto BuildTicket(RequestDocument message, Decision decision)

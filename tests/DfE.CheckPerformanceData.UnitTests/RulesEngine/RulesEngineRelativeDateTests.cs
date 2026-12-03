@@ -188,7 +188,7 @@ public sealed class RulesEngineRelativeDateTests
 
         Assert.Equal(DecisionStatus.AutoApproved, d.Status);
         Assert.Equal("R1", d.MatchedRuleId);
-        Assert.Contains(d.Trace, line => line.Contains("window-relative: secondMondayOfMay", StringComparison.Ordinal));
+        Assert.Contains(d.Trace.ToLines(), line => line.Contains("window-relative: secondMondayOfMay", StringComparison.Ordinal));
     }
 
     // A resolved relative literal keeps its note in the matched-branch trace, so an
@@ -209,7 +209,7 @@ public sealed class RulesEngineRelativeDateTests
 
         Assert.Equal(DecisionStatus.AutoApproved, d.Status);
         Assert.Equal("R1", d.MatchedRuleId);
-        Assert.Contains(d.Trace, line =>
+        Assert.Contains(d.Trace.ToLines(), line =>
             line.Contains("2027-05-10", StringComparison.Ordinal)
             && line.Contains("window-relative: secondMondayOfMay", StringComparison.Ordinal));
     }

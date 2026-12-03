@@ -2302,13 +2302,10 @@ dialog.seed-progress-modal {
   border-top: 2px solid #b1b4b6;
 }
 
-/* Decision trace detail row on admin/uncommitted-requests. The trace is pre-rendered
-   engine output, so it is shown verbatim in a <pre>; that scrolls inside its own box
-   because a long free-text leaf line must never scroll the page body sideways. */
-.decision-trace__cell {
-  padding-top: 0;
-}
-
+/* Decision trace and request document on the admin request details pages
+   (admin/windows/{id}/requests/{reference}). Both are pre-rendered text, so they show
+   verbatim in a <pre>. It scrolls inside its own box, because a long line must never
+   scroll the page body sideways. */
 .decision-trace__scroll {
   overflow-x: auto;
 }

@@ -16,6 +16,13 @@ public interface IAdminRequestsRepository
         Guid windowId, CheckingExerciseType? exercise, CancellationToken cancellationToken);
 
     /// <summary>
+    /// One change request, found by its window AND its reference number (#882). A reference from
+    /// another window returns null, so a URL cannot reach a request outside the window it names.
+    /// </summary>
+    Task<AdminRequestDetails?> GetDetailsAsync(
+        Guid windowId, string referenceNumber, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The submitted amendments of ONE checking exercise that the Rules Engine has decided and that
     /// have no ticket: what the close sweep sends to Zendesk (#536). A row the sweep has already
     /// queued is TicketQueued and is not returned, so the sweep can run again safely.

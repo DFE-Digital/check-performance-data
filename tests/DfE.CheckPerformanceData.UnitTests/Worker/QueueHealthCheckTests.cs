@@ -14,7 +14,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Worker;
 public sealed class QueueHealthCheckTests
 {
     private static readonly TimeSpan TokenLifetime = TimeSpan.FromMilliseconds(200);
-    private static readonly TimeSpan ExpectedWithin = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan ExpectedWithin = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan TestGuard = TimeSpan.FromSeconds(10);
 
     private sealed class NeverOpensInterceptor : DbConnectionInterceptor

@@ -195,20 +195,55 @@ await StartIncludeJourneyAsync();
     // selectedPupilId stays empty while selectedPupilLabel carries the typed name (the exact
     // no-results precondition the decision flow keys on). Escape closes the accessible-autocomplete
     // dropdown without selecting the highlighted option — closing it keeps the Continue button from
-    // being obscured by the open suggestion list, which repeatedly re-renders while a query (e.g.
-    // "Johnson") keeps populating suggestions.
+    // being obscured by the open suggestion list.
     private async Task TypePupilWithoutSelectingAsync(string name)
     {
         // accessible-autocomplete keeps the id the config set ("pupil-search") on the text input.
         var input = Page.Locator("#pupil-search").First;
         await Expect(input).ToBeVisibleAsync();
         await input.FillAsync(name);
-        // Let the suggestions render, then dismiss the dropdown WITHOUT selecting anything.
-        await Page.WaitForTimeoutAsync(250);
+        // Wait for the async suggestion fetch to render its outcome (a first option or the
+        // empty-state row) before dismissing: a fixed timeout loses that race on slow CI, and a
+        // menu that populateResults re-renders after the Escape covers the Continue button.
+        await WaitForSuggestionsRenderedAsync();
         await input.PressAsync("Escape");
+        // The menu must be dismissed before the caller clicks Continue.
+        await WaitForMenuClosedAsync();
     }
 
     private async Task ContinueAsync() =>
         await Page.GetByRole(AriaRole.Button, new() { Name = "Continue", Exact = true }).ClickAsync();
+
+    // The async source() fetch resolves at variable latency: wait for either the first real
+    // option or the empty-state row so the dismissal happens after the last render, not before.
+    private async Task WaitForSuggestionsRenderedAsync()
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(10_000);
+        while (DateTime.UtcNow < deadline)
+        {
+            var hasOption = await Page.Locator("li[role='option']").First.IsVisibleAsync();
+            var hasNoResults = await Page.Locator(".autocomplete__option--no-results").CountAsync() > 0;
+            if (hasOption || hasNoResults)
+            {
+                return;
+            }
+
+            await Page.WaitForTimeoutAsync(100);
+        }
+
+        // The query may legitimately still be fetching; the menu-closed wait below still guards
+        // Continue, so continue rather than fail here.
+    }
+
+    private async Task WaitForMenuClosedAsync()
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(10_000);
+        while (await Page.Locator(".autocomplete__menu--visible").CountAsync() > 0 && DateTime.UtcNow < deadline)
+        {
+            await Page.WaitForTimeoutAsync(100);
+        }
+
+        Assert.Equal(0, await Page.Locator(".autocomplete__menu--visible").CountAsync());
+    }
 
     }

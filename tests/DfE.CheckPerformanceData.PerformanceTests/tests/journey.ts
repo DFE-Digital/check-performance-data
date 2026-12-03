@@ -70,6 +70,7 @@ import type {
 import {
     downloadFor,
     runDownload,
+    selectedDownloadKinds,
 } from "../lib/downloads.ts";
 
 import type {
@@ -446,5 +447,15 @@ export function handleSummary(
 ): Record<string, string> {
     const runId = reportRunId(data.setup_data?.runId);
 
-    return summaryOutputs(runId, workload.profile, workload.describe(), data);
+    const downloadKinds = workload.downloadTargets === undefined
+        ? undefined
+        : selectedDownloadKinds(workload.downloadTargets);
+
+    return summaryOutputs(
+        runId,
+        workload.profile,
+        workload.describe(),
+        data,
+        downloadKinds
+    );
 }

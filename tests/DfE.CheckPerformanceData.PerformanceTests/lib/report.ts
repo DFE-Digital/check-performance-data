@@ -28,6 +28,7 @@ export interface ReportContext {
     generatedAt: string;
     settings: string[];
     summary: SummaryData;
+    downloadKinds: ("zip" | "csv")[] | undefined;
 }
 
 export function escapeHtml(value: string): string {
@@ -204,6 +205,7 @@ interface BusinessDuration {
     label: string;
     metric: string;
     runMetric: string;
+    downloadKind?: "zip" | "csv";
 }
 
 const BUSINESS_DURATIONS: BusinessDuration[] = [
@@ -211,8 +213,8 @@ const BUSINESS_DURATIONS: BusinessDuration[] = [
     { label: "Pupil search duration", metric: "pupil_search_duration", runMetric: JOURNEY_RUN_METRIC },
     { label: "Evidence upload duration", metric: "evidence_upload_duration", runMetric: JOURNEY_RUN_METRIC },
     { label: "Submission duration", metric: "submission_duration", runMetric: JOURNEY_RUN_METRIC },
-    { label: "ZIP download duration", metric: "download_zip_duration", runMetric: DOWNLOAD_RUN_METRIC },
-    { label: "Single CSV download duration", metric: "download_csv_duration", runMetric: DOWNLOAD_RUN_METRIC },
+    { label: "ZIP download duration", metric: "download_zip_duration", runMetric: DOWNLOAD_RUN_METRIC, downloadKind: "zip" },
+    { label: "Single CSV download duration", metric: "download_csv_duration", runMetric: DOWNLOAD_RUN_METRIC, downloadKind: "csv" },
 ];
 
 /*
@@ -245,13 +247,20 @@ function journeysCardText(summary: SummaryData): string {
     return `${completed ?? 0} of ${attempted}`;
 }
 
-function durationRowsHtml(summary: SummaryData): string {
+function durationRowsHtml(
+    summary: SummaryData,
+    downloadKinds: ("zip" | "csv")[] | undefined
+): string {
     return BUSINESS_DURATIONS
         .map((row) => {
             const samples = valueOf(summary, row.metric, "count");
             const median = valueOf(summary, row.metric, "med");
             const p95 = valueOf(summary, row.metric, "p(95)");
-            const missing = missingText(summary, row.runMetric);
+            const missing = row.downloadKind !== undefined &&
+                downloadKinds !== undefined &&
+                !downloadKinds.includes(row.downloadKind)
+                    ? "n/a"
+                    : missingText(summary, row.runMetric);
 
             return `<tr><th scope="row">${escapeHtml(row.label)}</th>` +
                 `<td>${countOrDash(samples, missing)}</td>` +
@@ -385,7 +394,7 @@ export function buildHtmlReport(context: ReportContext): string {
 <table>
 <thead><tr><th scope="col">Measure</th><th scope="col">Samples</th><th scope="col">Median</th><th scope="col">95th percentile</th></tr></thead>
 <tbody>
-${durationRowsHtml(summary)}
+${durationRowsHtml(summary, context.downloadKinds)}
 </tbody>
 </table>
 <p class="note">Durations use successful steps only. Journey duration covers the journey from its start to submission. It excludes authentication and cleanup. Download durations cover the file request only. They exclude sign-in and the Check your pupil data page.</p>
@@ -477,7 +486,8 @@ export function summaryOutputs(
     runId: string,
     profile: string,
     settings: string[],
-    data: SummaryData
+    data: SummaryData,
+    downloadKinds?: ("zip" | "csv")[]
 ): Record<string, string> {
     const htmlPath = `reports/${runId}-summary.html`;
     const jsonPath = `reports/${runId}-summary.json`;
@@ -486,6 +496,7 @@ export function summaryOutputs(
         runId,
         generatedAt: new Date().toISOString(),
         settings,
+        downloadKinds,
         summary: {
             metrics: data.metrics,
             root_group: data.root_group,
@@ -496,6 +507,7 @@ export function summaryOutputs(
         {
             runId,
             profile,
+            downloadKinds,
             generatedAt: context.generatedAt,
             settings,
             metrics: data.metrics,

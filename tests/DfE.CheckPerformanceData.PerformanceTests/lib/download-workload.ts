@@ -11,7 +11,10 @@ import {
     describeTargets,
     downloadFor,
     downloadThresholds,
+    minimumDownloadCount,
     resolveDownloadTargets,
+    selectedDownloadKinds,
+    stressDownloadCount,
 } from "./downloads.ts";
 
 import type {
@@ -42,12 +45,19 @@ export type DownloadProfileName =
     (typeof DOWNLOAD_PROFILES)[number];
 
 const PROFILE_VARIABLES: Record<DownloadProfileName, string[]> = {
-    smoke: [],
+    smoke: [
+        "ZIP_P95_THRESHOLD_MS",
+        "CSV_P95_THRESHOLD_MS",
+        "DOWNLOAD_MIN_COMPLETED",
+    ],
     load: [
         "DOWNLOAD_RATE_PER_MINUTE",
         "DOWNLOAD_DURATION",
         "DOWNLOAD_PREALLOCATED_VUS",
         "DOWNLOAD_MAX_VUS",
+        "DOWNLOAD_MIN_COMPLETED",
+        "ZIP_P95_THRESHOLD_MS",
+        "CSV_P95_THRESHOLD_MS",
     ],
     stress: [
         "DOWNLOAD_PEAK_RATE_PER_MINUTE",
@@ -55,6 +65,9 @@ const PROFILE_VARIABLES: Record<DownloadProfileName, string[]> = {
         "DOWNLOAD_HOLD_DURATION",
         "DOWNLOAD_PREALLOCATED_VUS",
         "DOWNLOAD_MAX_VUS",
+        "DOWNLOAD_MIN_COMPLETED",
+        "ZIP_P95_THRESHOLD_MS",
+        "CSV_P95_THRESHOLD_MS",
     ],
 };
 
@@ -78,6 +91,9 @@ export interface DownloadWorkload {
 
     /* Returns the target and file index for an iteration. */
     downloadFor(iteration: number): { target: DownloadTarget; fileIndex: number };
+
+    /* Download kinds included in this run. */
+    downloadKinds: ("zip" | "csv")[];
 
     /* Fails when the command line has replaced the scenarios. */
     assertExecutionModel(): void;
@@ -203,9 +219,20 @@ export function resolveDownloadWorkload(): DownloadWorkload {
 
             thresholds.dropped_iterations = ["count==0"];
 
+            const expectedDownloads =
+                Math.ceil(ratePerMinute * duration.seconds / 60);
+
+            const minimumCompleted =
+                minimumDownloadCount(expectedDownloads);
+
+            thresholds.downloads_completed = [
+                `count>=${minimumCompleted}`,
+            ];
+
             settings = [
                 `Rate: ${ratePerMinute} downloads per minute for ${duration.text}`,
-                `Expected downloads: about ${Math.ceil(ratePerMinute * duration.seconds / 60)}`,
+                `Expected downloads: about ${expectedDownloads}`,
+                `Minimum downloads completed: ${minimumCompleted} (100% of expected)`,
                 `Virtual users: pre-allocated ${pool.preAllocatedVUs}, max ${pool.maxVUs}`,
             ];
 
@@ -234,7 +261,18 @@ export function resolveDownloadWorkload(): DownloadWorkload {
 
             thresholds.dropped_iterations = ["count==0"];
 
+            const expectedDownloads =
+                stressDownloadCount(peak, ramp.seconds, hold.seconds);
+
+            const minimumCompleted = minimumDownloadCount(expectedDownloads);
+
+            thresholds.downloads_completed = [
+                `count>=${minimumCompleted}`,
+            ];
+
             settings = [
+                `Expected downloads: about ${expectedDownloads}`,
+                `Minimum downloads completed: ${minimumCompleted} (100% of expected)`,
                 `Rate: 0 to ${peak} downloads per minute over ${ramp.text}, ` +
                 `hold for ${hold.text}, then down to 0 over ${ramp.text}`,
                 `Virtual users: pre-allocated ${pool.preAllocatedVUs}, max ${pool.maxVUs}`,
@@ -265,6 +303,8 @@ export function resolveDownloadWorkload(): DownloadWorkload {
         downloadFor(iteration) {
             return downloadFor(targets, iteration);
         },
+
+        downloadKinds: selectedDownloadKinds(targets),
 
         assertExecutionModel() {
             assertScenarios(assertable);

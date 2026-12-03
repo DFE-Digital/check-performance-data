@@ -73,5 +73,11 @@ export function handleSummary(
 ): Record<string, string> {
     const runId = reportRunId(data.setup_data?.runId);
 
-    return summaryOutputs(runId, workload.profile, workload.describe(), data);
+    return summaryOutputs(
+        runId,
+        workload.profile,
+        workload.describe(),
+        data,
+        workload.downloadKinds
+    );
 }

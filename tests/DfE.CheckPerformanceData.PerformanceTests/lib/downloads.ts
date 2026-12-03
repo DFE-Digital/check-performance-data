@@ -65,10 +65,37 @@ export const DOWNLOAD_TRANSACTIONS: Record<DownloadKind, string> = {
 };
 
 /*
- * PROVISIONAL response-time threshold, p(95) in ms, for
- * the download transactions. Not an agreed SLO.
+ * Default download thresholds. These remain marked provisional
+ * until the target environment and stakeholders agree limits.
  */
-const PROVISIONAL_DOWNLOAD_P95_MS = 2000;
+const DEFAULT_PROVISIONAL_ZIP_P95_MS = 2000;
+const DEFAULT_PROVISIONAL_CSV_P95_MS = 2000;
+
+function configuredP95Threshold(
+    kind: DownloadKind
+): number {
+    const name = kind === "zip"
+        ? "ZIP_P95_THRESHOLD_MS"
+        : "CSV_P95_THRESHOLD_MS";
+
+    const text = env(name);
+
+    if (text === undefined) {
+        return kind === "zip"
+            ? DEFAULT_PROVISIONAL_ZIP_P95_MS
+            : DEFAULT_PROVISIONAL_CSV_P95_MS;
+    }
+
+    const value = Number(text);
+
+    if (!Number.isInteger(value) || value < 1) {
+        throw new Error(
+            `${name} must be a whole number of at least 1, got "${text}"`
+        );
+    }
+
+    return value;
+}
 
 const ZIP_LOCAL_HEADER_SIGNATURE = 0x04034b50;
 const ZIP_CENTRAL_HEADER_SIGNATURE = 0x02014b50;
@@ -140,16 +167,23 @@ export function downloadFor(
 }
 
 export function downloadThresholds(
-    targets: DownloadTarget[]
+    targets: DownloadTarget[],
+    minimumCompleted?: number
 ): Record<string, string[]> {
     const thresholds: Record<string, string[]> = {
         download_success: ["rate==1"],
     };
 
+    if (minimumCompleted !== undefined) {
+        thresholds.downloads_completed = [
+            `count>=${minimumCompleted}`,
+        ];
+    }
+
     for (const kind of new Set(targets.map((target) => target.kind))) {
         thresholds[
             `http_req_duration{transaction:${DOWNLOAD_TRANSACTIONS[kind]}}`
-        ] = [`p(95)<${PROVISIONAL_DOWNLOAD_P95_MS}`];
+        ] = [`p(95)<${configuredP95Threshold(kind)}`];
     }
 
     return thresholds;
@@ -158,11 +192,56 @@ export function downloadThresholds(
 export function describeTargets(
     targets: DownloadTarget[]
 ): string[] {
+    const kinds = [...new Set(targets.map((target) => target.kind))];
+
     return [
         `Download targets (${targets.length}, run in turn):`,
         ...targets.map((target) => `  ${target.window}: ${target.kind}`),
-        `Download p(95) threshold: ${PROVISIONAL_DOWNLOAD_P95_MS} ms (PROVISIONAL)`,
+        ...kinds.map((kind) => {
+            const limit = configuredP95Threshold(kind);
+            const source = env(kind === "zip"
+                ? "ZIP_P95_THRESHOLD_MS"
+                : "CSV_P95_THRESHOLD_MS") === undefined
+                ? "PROVISIONAL"
+                : "CONFIGURED";
+
+            return `${kind.toUpperCase()} p(95) threshold: ${limit} ms (${source})`;
+        }),
     ];
+}
+
+export function minimumDownloadCount(expected: number): number {
+    const override = env("DOWNLOAD_MIN_COMPLETED");
+
+    if (override === undefined) {
+        return Math.max(1, expected);
+    }
+
+    const value = Number(override);
+
+    if (!Number.isInteger(value) || value < 0 || value > expected) {
+        throw new Error(
+            `DOWNLOAD_MIN_COMPLETED must be a whole number from 0 to ${expected}, got "${override}"`
+        );
+    }
+
+    return value;
+}
+
+export function stressDownloadCount(
+    peakPerMinute: number,
+    rampSeconds: number,
+    holdSeconds: number
+): number {
+    return Math.ceil(
+        peakPerMinute * (rampSeconds + holdSeconds) / 60
+    );
+}
+
+export function selectedDownloadKinds(
+    targets: DownloadTarget[]
+): ("zip" | "csv")[] {
+    return [...new Set(targets.map((target) => target.kind))];
 }
 
 /**
@@ -261,6 +340,23 @@ function isZipLink(href: string): boolean {
     return href.split("?")[0]!.endsWith("/download/all");
 }
 
+function isJsonLink(href: string): boolean {
+    return /\/download\/exercise\/[^/]+\/json(?:\?|$)/.test(
+        href.split("?")[0]!
+    );
+}
+
+function isCsvLink(href: string): boolean {
+    const path = href.split("?")[0]!;
+
+    if (isZipLink(href) || isJsonLink(href)) {
+        return false;
+    }
+
+    return /\/download\/(?:included|non-included|results)$/.test(path) ||
+        /\/download\/exercise\/[^/]+\/[^/]+(?:\/)?$/.test(path);
+}
+
 /* The ZIP link, or the single-file link at fileIndex. */
 function chooseLink(
     links: string[],
@@ -277,7 +373,7 @@ function chooseLink(
         return href;
     }
 
-    const files = links.filter((href) => !isZipLink(href));
+    const files = links.filter(isCsvLink);
 
     if (files.length === 0) {
         fail("The page has no single-file download link");

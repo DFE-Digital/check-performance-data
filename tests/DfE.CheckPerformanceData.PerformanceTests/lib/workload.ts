@@ -33,6 +33,10 @@ import type {
 } from "./downloads.ts";
 
 import {
+    minimumDownloadCount,
+} from "./downloads.ts";
+
+import {
     buildSchedule,
     defaultLoadWeights,
     findJourney,
@@ -94,6 +98,7 @@ const MIXED_DOWNLOAD_VARIABLES = [
     "DOWNLOAD_RATE_PER_MINUTE",
     "DOWNLOAD_PREALLOCATED_VUS",
     "DOWNLOAD_MAX_VUS",
+    "DOWNLOAD_MIN_COMPLETED",
     ...DOWNLOAD_TARGET_VARIABLES,
 ];
 
@@ -103,6 +108,8 @@ const LOAD_ONLY_VARIABLES = [
     "LOAD_DURATION",
     "LOAD_PREALLOCATED_VUS",
     "LOAD_MAX_VUS",
+    "ZIP_P95_THRESHOLD_MS",
+    "CSV_P95_THRESHOLD_MS",
     ...MIXED_DOWNLOAD_VARIABLES,
 ];
 
@@ -818,7 +825,14 @@ function loadWorkload(): Workload {
         thresholds: {
             ...thresholdsFor(undefined),
             dropped_iterations: ["count==0"],
-            ...(downloads ? downloadThresholds(downloads.targets) : {}),
+            ...(downloads
+                ? downloadThresholds(
+                    downloads.targets,
+                    minimumDownloadCount(
+                        Math.ceil(downloads.ratePerMinute * duration.seconds / 60)
+                    )
+                )
+                : {}),
         },
     };
 

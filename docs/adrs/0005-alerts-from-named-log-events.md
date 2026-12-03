@@ -19,7 +19,9 @@ CPU and memory. Nothing told the team when the application failed while the site
 
 - The application logs a **named event** for each condition an alert needs. Operational events
   are in the 5000s (`Application/Logging/OperationalLog`); security events are in the 4000s
-  (`AccessRefusalLog`). An event carries ids, queue names and counts, never personal data.
+  (`AccessRefusalLog`). The message of an event carries ids, queue names and counts. The entry of
+  `MessageProcessingFailed` also carries the exception, as it did before it had a name, and an
+  exception can hold request data. The alert texts never include it.
 - An alert is a **Logit rule** that matches a named event, the web request log or the framework's
   health check log. The rules are kept in `docs/alerts/`, and a person creates them in Logit.
 - The alert text is fixed words and ids. It never includes the whole log entry.
@@ -35,4 +37,5 @@ CPU and memory. Nothing told the team when the application failed while the site
 - If logs do not reach Logit, no application alert is raised. StatusCake and the cluster's alerts
   do not depend on Logit.
 - A change to the name of an event, or to a property that a rule reads, breaks its alert. The
-  tests pin the names.
+  tests pin the event ids, the event names and the property names of the three operational
+  events and of the health check entries. No test pins the properties of the web request log.

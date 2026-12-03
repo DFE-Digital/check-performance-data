@@ -7,10 +7,10 @@ webhook address to this file.
 
 ## Who receives alerts
 
-- Alerts go to the team's alert channel in Microsoft Teams. The cluster's alerts reach it through
-  the platform receiver `TEAMS_WEBHOOK_CYPD`.
-- A failed workflow (deploy, database backup, replication monitor) posts to Teams through the
-  repository secret `TEAMS_WEBHOOK_URL`.
+- The alerts on this page are meant to go to the team's alert channel in Microsoft Teams.
+- The cluster's alerts for the web app go to the platform receiver `TEAMS_WEBHOOK_CYPD`.
+- The deploy, backup and replication monitor workflows pass the repository secret
+  `TEAMS_WEBHOOK_URL` to the platform's shared actions, so that they can post to Teams.
 - StatusCake alerts go to the contact groups in `statuscake_contact_groups`
   (`terraform/application/config/production.tfvars.json`).
 - The dead-letter depth email goes to the addresses in the admin setting `Dlq:AlertRecipients`.
@@ -39,7 +39,7 @@ When you create, change or test an alert, update its state here.
 - **Logit** holds the logs of both deployments. Filter on `kubernetes.deployment.name`:
   `check-performance-data-production` (web) or `check-performance-data-worker-production`
   (worker). The application's fields are under `app`, for example `app.EventId.Name`. The
-  platform's [developer onboarding](https://github.com/DFE-Digital/teacher-services-cloud/blob/main/documentation/developer-onboarding.md)
+  platform's [Logit page](https://github.com/DFE-Digital/teacher-services-cloud/blob/main/documentation/logit-io.md)
   says how to ask for access.
   Nobody has yet checked these field names in Logit. See [Set up and test the alerts](#set-up-and-test-the-alerts).
 - **Admin pages** (sign in as an administrator):
@@ -47,10 +47,12 @@ When you create, change or test an alert, update its state here.
   - `/admin/queues/dlq`: the dead letters.
   - `/admin/observability`: throughput and decisions over time.
   - `/admin/system-administration/logs`: the web app's log entries.
-- **The cluster** (you need access to the production cluster):
+- **The cluster.** You need access to the production cluster. The platform's
+  [developer onboarding](https://github.com/DFE-Digital/teacher-services-cloud/blob/main/documentation/developer-onboarding.md)
+  says how to get it.
 
   ```sh
-  make production get-cluster-credentials
+  make production get-cluster-credentials CONFIRM_PRODUCTION=yes
   kubectl -n schoolstandards-production get pods
   kubectl -n schoolstandards-production logs deployment/check-performance-data-worker-production --tail 150
   ```
@@ -60,12 +62,14 @@ When you create, change or test an alert, update its state here.
 ## Web app errors
 
 **What it means.** The web app answered 10 or more requests with a 5xx status in 5 minutes.
-Those users saw the error page.
+Most of those requests are users who saw the error page. Some can be the health probes of
+Kubernetes and StatusCake. The rule reads the web app's own log: if no web pod runs, the app logs
+nothing and this alert stays silent. StatusCake covers that case.
 
 **Find the cause.**
 
 1. In Logit, search the web deployment for `app.StatusCode:>=500`. `app.RequestPath` shows which
-   pages fail. The entry before each one usually holds the exception.
+   pages fail. Read the entries logged at the same time for the exception.
 2. Check if a deploy finished just before the errors started.
 3. Open `/healthcheck`. If it fails, see [StatusCake alerts](#statuscake-alerts).
 4. If every page that reads the database fails, check the database server in the Azure portal.
@@ -74,9 +78,10 @@ Those users saw the error page.
 
 - If a deploy caused it, revert the pull request on `main`. The deploy of the revert goes to all
   four environments.
-- If the database is down, follow the platform's
+- If the database does not answer, check Azure service health and tell the platform team. Use the
+  platform's
   [disaster recovery](https://github.com/DFE-Digital/teacher-services-cloud/blob/main/documentation/disaster-recovery.md)
-  page and tell the platform team.
+  page only if the server or its data is lost.
 - If users cannot use the service and the fix will take time, [put up the maintenance page](#put-up-the-maintenance-page).
 
 **Who to tell.** Tell the service owner as soon as users are affected. In an open checking window,
@@ -84,20 +89,22 @@ the service owner decides if schools must be told.
 
 ## Worker not ready
 
-**What it means.** The worker's `/healthz/ready` check failed 3 or more times in 2 minutes. The
-check has two parts:
+**What it means.** The worker's `/healthz/ready` check failed 6 or more times in 2 minutes. The
+rule counts the failures of both worker pods together. The check has two parts:
 
-- `queue`: the worker cannot reach the database, or cannot read the queues.
-- `rules-readiness`: the worker has no good copy of the rules.
+- `queue`: that pod cannot reach the database, or cannot read the queues. It cannot take
+  messages. Requests wait on the queue until a pod can take them.
+- `rules-readiness`: that pod has no copy of the rules. It still takes messages, and it sends
+  every request to Scrutiny. Zendesk tickets are still created, but each request needs a manual
+  check.
 
-Kubernetes restarts a worker pod that keeps failing the check. Schools can still submit requests
-while the web app works. The requests wait in the queue; no decision is made and no Zendesk
-ticket is created until the worker is ready.
+Kubernetes restarts a pod after 5 failed checks, 5 seconds apart. Schools can still submit
+requests while the web app works.
 
 **Find the cause.**
 
-1. In Logit, search the worker deployment for `app.EventId.Name:"HealthCheckEnd"`.
-   `app.HealthCheckName` names the part that failed.
+1. In Logit, search the worker deployment for `app.EventId.Name:"HealthCheckEnd"` or
+   `app.EventId.Name:"HealthCheckError"`. `app.HealthCheckName` names the part that failed.
 2. Run `kubectl -n schoolstandards-production get pods` and look at the restart count of the
    worker pods.
 3. For `queue`, check the database server in the Azure portal.
@@ -108,15 +115,17 @@ ticket is created until the worker is ready.
 - If the database is down, see [Web app errors](#web-app-errors).
 - If the pods are stuck, restart them:
   `kubectl -n schoolstandards-production rollout restart deployment/check-performance-data-worker-production`
-- When the worker is ready again, it processes the waiting messages. Check `/admin/queues`.
+- When a pod is ready again, it takes the waiting messages. Check `/admin/queues`.
+- After a `rules-readiness` failure, requests went to Scrutiny without rules. Tell the service
+  owner. `/admin/observability` shows the decisions over time.
 
 **Who to tell.** Tell the service owner if requests have waited for more than an hour in an open
 checking window.
 
 ## Dead letters
 
-**What it means.** A message failed 5 times (`QueueOptions.MaxAttempts`) and the worker moved it
-to the dead-letter store. The request it carries is stuck:
+**What it means.** The worker tried a message 5 times (`QueueOptions.MaxAttempts`), the last try
+failed, and the worker moved the message to the dead-letter store. The request it carries is stuck:
 
 - on the `rules-engine` queue, the request has no decision
 - on the `zendesk` queue, the request has no Zendesk ticket
@@ -139,9 +148,9 @@ request has been handled in another way.
 
 ## Zendesk failures
 
-**What it means.** The worker failed 3 or more times in 10 minutes on the `zendesk` queue. No
-ticket was created for those requests. The worker tries each message 5 times, then moves it to
-the dead-letter store, so one bad request can raise this alert and then a dead-letter alert.
+**What it means.** The worker failed 6 or more times in 10 minutes on the `zendesk` queue. Those
+attempts did not create a ticket. The worker tries each message up to 5 times, then moves it to
+the dead-letter store. So this alert means that more than one message is failing.
 
 **Find the cause.**
 
@@ -164,7 +173,8 @@ an open checking window.
 
 **What it means.** A queue has held more than 50 messages for 15 minutes. The worker is stopped,
 slow, or has more work than it can clear. The numbers are the worker settings
-`QueueBacklog:DepthThreshold` and `QueueBacklog:SustainedFor`.
+`QueueBacklog:DepthThreshold` and `QueueBacklog:SustainedFor`. The worker raises this event
+itself. If no worker pod runs, nothing raises it.
 
 **Find the cause.**
 
@@ -195,11 +205,13 @@ checks that the web app runs and has its rules; it does not check the database.
 4. If the pods are healthy and the site still does not answer, tell the platform team: the cause
    may be the cluster or Azure Front Door.
 
-**Certificate.** StatusCake checks the certificate of
-`https://check-performance-data.education.gov.uk`. The domain is managed in `terraform/domains`.
-Tell the platform team.
+**Who to tell (uptime).** Tell the service owner at once. The site may be down for every user.
 
-**Who to tell.** Tell the service owner at once. The site is down for every user.
+**Certificate.** StatusCake checks the certificate of
+`https://check-performance-data.education.gov.uk`. An alert can be a reminder up to 30 days
+before the certificate expires, while the site still works. The domain is managed in
+`terraform/domains`. Tell the platform team. Tell the service owner if the certificate has
+expired or is broken.
 
 ## Put up the maintenance page
 
@@ -207,15 +219,21 @@ Tell the platform team.
    and mode `enable`.
 2. To take the page down, run it again with mode `disable`.
 
-From a computer with cluster access, `make production enable-maintenance` and
-`make production disable-maintenance` do the same. `enable-maintenance` needs Docker and a
-`GITHUB_TOKEN` with `write:packages`. The platform's
+From a computer with cluster access, these commands do the same:
+
+```sh
+make production enable-maintenance CONFIRM_PRODUCTION=yes GITHUB_TOKEN=<token>
+make production disable-maintenance CONFIRM_PRODUCTION=yes
+```
+
+`enable-maintenance` needs Docker, and a GitHub token with `write:packages`. The platform's
 [maintenance page](https://github.com/DFE-Digital/teacher-services-cloud/blob/main/documentation/maintenance-page.md)
 document says how to stop a deploy from taking the page down.
 
 ## Restore the database
 
-Put up the maintenance page first. Then use one of these workflows. The platform's
+Use one of these workflows. Put up the maintenance page before you restore to the live server or
+recover a deleted server. The platform's
 [disaster recovery](https://github.com/DFE-Digital/teacher-services-cloud/blob/main/documentation/disaster-recovery.md)
 page says which one fits.
 
@@ -253,11 +271,21 @@ them you need access to the production Logit stack.
    [Microsoft Power Automate](https://logit.io/docs/log-management/alerting/destinations/ms-power-automate/).
    Use the one the channel supports. Put the address in the rule in Logit only.
 3. Paste each rule into Logit, run its test, and save it.
-4. Test each alert once: lower its numbers until existing log entries match it, see the message
-   in the channel, then put the numbers back.
+4. Test each rule once.
+   - **Web app errors** and **Worker not ready** read entries that may already exist. Set
+     `num_events` to 1, see the message in the channel, then put the number back.
+   - **Dead letters**, **Zendesk failures** and **Queue backlog** read events that exist only
+     after a failure. Test them in an environment where you can make a failure, such as
+     development. Copy the rule and change the deployment name to that environment's worker.
+   - There, 5 failed tries of one message log `MessageProcessingFailed` 5 times and then
+     `MessageDeadLettered`. For the Zendesk rule, set `num_events` to 5 for the test.
+   - There, set the worker's `QueueBacklog__DepthThreshold` and `QueueBacklog__SustainedFor` low
+     to raise `QueueBacklogSustained`.
+   - The platform has one Logit subscription for each Azure subscription. The logs of that
+     environment may be in another Logit stack than production's.
 5. Ask the platform team to add the worker deployment to `alertable_apps` in the cluster
-   configuration, with the receiver `TEAMS_WEBHOOK_CYPD`, so that a worker that restarts raises
-   an alert as the web app does.
+   configuration, with the receiver `TEAMS_WEBHOOK_CYPD`. Then a worker that restarts raises an
+   alert, as the web app does.
 6. Update the table in [Alerts](#alerts).
 
 The numbers in the rules, and the worker's `QueueBacklog` settings, are starting values. Agree

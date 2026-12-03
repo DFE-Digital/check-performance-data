@@ -1,4 +1,6 @@
+@using DfE.CheckPerformanceData.Application.Common
 @using DfE.CheckPerformanceData.Web.Controllers.Journey
+@inject IHtmlRenderingService Renderer
 @model QuestionPartialModel
 @{
     // Only name ids this view actually emits: a dangling aria-describedby resolves to nothing
@@ -57,7 +59,17 @@
                     @if (option.SubLabel is not null)
                     {
                         <div id="@(optionId+"-item-hint")" class="govuk-hint govuk-radios__hint">
-                            @option.SubLabel
+                            @if (option.SubLabel.Contains('<'))
+                            {
+                                @* A subLabel that carries markup renders only through the sanitised
+                                   renderer (FR-008); a plain subLabel stays auto-encoded and
+                                   renders byte-identical (FR-004). *@
+                                @Html.Raw(Renderer.RenderHtml(option.SubLabel))
+                            }
+                            else
+                            {
+                                @option.SubLabel
+                            }
                         </div>   
                     }
                 </div>

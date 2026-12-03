@@ -358,11 +358,15 @@ var services = new ServiceCollection();
 
         var groundH = question.Options[0];
         Assert.Equal("Not come back after an agreed period of leave", groundH.Label);
-        Assert.Equal("Ground H of the School Attendance Regulations 2024", groundH.SubLabel);
+        Assert.Equal(
+            "<a class=\"govuk-link\" href=\"https://www.legislation.gov.uk/uksi/2024/208/made\">Ground H (regulation 9(1)(h) of the School Attendance Regulations 2024)</a>",
+            groundH.SubLabel);
 
         var groundI = question.Options[1];
         Assert.Equal("Been absent for a long time with no agreed leave and no clear reason", groundI.Label);
-        Assert.Equal("Ground I of the School Attendance Regulations 2024", groundI.SubLabel);
+        Assert.Equal(
+            "<a class=\"govuk-link\" href=\"https://www.legislation.gov.uk/uksi/2024/208/made\">Ground I (regulation 9(1)(i) of the School Attendance Regulations 2024)</a>",
+            groundI.SubLabel);
 
         var other = question.Options[2];
         Assert.Equal("Other", other.Label);

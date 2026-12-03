@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Controllers.Journey;
@@ -126,6 +127,8 @@ public sealed class CheckboxRenderTests
                     services.AddControllersWithViews()
                         .AddApplicationPart(typeof(PageController).Assembly);
                     services.AddGovUkFrontend();
+                    // _Checkbox.cshtml @inject-s the renderer for the sanitised subLabel path.
+                    services.AddScoped<IHtmlRenderingService, HtmlRenderingService>();
                     // The shared analytics filter partial @inject-s ISearchSurfaceFilter.
                     // Registering the all-surfaces default mirrors an unfiltered dashboard,
                     // which is the state these render assertions describe.

@@ -42,6 +42,16 @@ public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture)
             .ToHaveTextAsync("Been absent for a long time with no agreed leave and no clear reason");
         await Expect(Page.Locator("label[for='q_why_removed-other']")).ToHaveTextAsync("Other");
         await Expect(Page.Locator("#q_why_removed-other-item-hint")).ToHaveCountAsync(0); // no sub-label on Other
+
+        // The Ground hints carry the full regulation text as a link to the School Attendance
+        // Regulations 2024; the plain "Other" option stays hint-free.
+        var groundHLink = Page.Locator("#q_why_removed-not-returned-after-agreed-leave-item-hint a");
+        await Expect(groundHLink).ToHaveTextAsync("Ground H (regulation 9(1)(h) of the School Attendance Regulations 2024)");
+        await Expect(groundHLink).ToHaveAttributeAsync("href", "https://www.legislation.gov.uk/uksi/2024/208/made");
+
+        var groundILink = Page.Locator("#q_why_removed-no-agreed-leave-or-reason-item-hint a");
+        await Expect(groundILink).ToHaveTextAsync("Ground I (regulation 9(1)(i) of the School Attendance Regulations 2024)");
+        await Expect(groundILink).ToHaveAttributeAsync("href", "https://www.legislation.gov.uk/uksi/2024/208/made");
     }
 
     [RetryFact]

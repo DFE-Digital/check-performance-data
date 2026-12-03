@@ -305,12 +305,12 @@
             {
               "value": "not-returned-after-agreed-leave",
               "label": "Not come back after an agreed period of leave",
-              "subLabel": "Ground H of the School Attendance Regulations 2024"
+              "subLabel": "<a class=\"govuk-link\" href=\"https://www.legislation.gov.uk/uksi/2024/208/made\">Ground H (regulation 9(1)(h) of the School Attendance Regulations 2024)</a>"
             },
             {
               "value": "no-agreed-leave-or-reason",
               "label": "Been absent for a long time with no agreed leave and no clear reason",
-              "subLabel": "Ground I of the School Attendance Regulations 2024"
+              "subLabel": "<a class=\"govuk-link\" href=\"https://www.legislation.gov.uk/uksi/2024/208/made\">Ground I (regulation 9(1)(i) of the School Attendance Regulations 2024)</a>"
             },
             {
               "value": "other",

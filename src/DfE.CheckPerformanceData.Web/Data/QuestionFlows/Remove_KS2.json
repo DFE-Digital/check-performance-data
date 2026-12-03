@@ -209,12 +209,12 @@
             {
               "value": "not-returned-after-agreed-leave",
               "label": "Not come back after an agreed period of leave",
-              "subLabel": "Ground H of the School Attendance Regulations 2024"
+              "subLabel": "<a class=\"govuk-link\" href=\"https://www.legislation.gov.uk/uksi/2024/208/made\">Ground H (regulation 9(1)(h) of the School Attendance Regulations 2024)</a>"
             },
             {
               "value": "no-agreed-leave-or-reason",
               "label": "Been absent for a long time with no agreed leave and no clear reason",
-              "subLabel": "Ground I of the School Attendance Regulations 2024"
+              "subLabel": "<a class=\"govuk-link\" href=\"https://www.legislation.gov.uk/uksi/2024/208/made\">Ground I (regulation 9(1)(i) of the School Attendance Regulations 2024)</a>"
             },
             {
               "value": "other",
@@ -474,8 +474,18 @@
           "characterLimit": 500,
           "validationFailure": "Explain how the evidence supports removing {pupilName}",
           "optionalWhen": [
-            { "answer": "reason", "in": ["english-not-first-language"] },
-            { "answer": "first-language", "in": ["other", "believed-other", "chose-not-to-say", "not-known"] }
+            {
+              "anyOf": [
+                { "answer": "reason", "in": ["english-not-first-language"] },
+                { "answer": "reason", "in": ["child-missing-education"] }
+              ]
+            },
+            {
+              "anyOf": [
+                { "answer": "reason", "in": ["child-missing-education"] },
+                { "answer": "first-language", "in": ["other", "believed-other", "chose-not-to-say", "not-known"] }
+              ]
+            }
           ]
         }
       ]

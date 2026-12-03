@@ -359,6 +359,99 @@ public sealed class NotificationMailerEmailLogTests
         Assert.Equal(EmailLogOutcome.NotSent, result.Outcome);
     }
 
+    private static readonly Dictionary<string, string?> StoredWelcomeValues = new()
+    {
+        ["PageTitle"] = "Check your data",
+        ["PageUrl"] = "https://cpd.example.gov.uk/guidance/ks4",
+        ["UnsubscribeUrl"] = "https://cpd.example.gov.uk/notifications/unsubscribe/abc"
+    };
+
+    private void PublishedWelcomeTemplate() =>
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.PageFollowWelcomeKey,
+                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "Following", Body = "You follow this page", RejectedLinks = [] });
+
+    [Fact]
+    public async Task PageFollowWelcome_NothingPublished_RecordsANotSentRowWithTheReason()
+    {
+        var sent = await Sut().SendPageFollowWelcomeAsync(
+            "alice@example.org", "Check your data", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.False(sent);
+        var row = Assert.Single(_rows);
+        Assert.Equal("PageFollowWelcome", row.TemplateKey);
+        Assert.Equal("Page follow welcome", row.Subject);
+        Assert.Equal("alice@example.org", row.Recipient);
+        Assert.Equal(EmailLogOutcome.NotSent, row.Outcome);
+        Assert.Contains("No page follow welcome template is published", row.OutcomeDetail);
+        Assert.Equal("Check your data", row.Personalisation["PageTitle"]);
+        Assert.Equal("https://cpd.example.gov.uk/guidance/ks4", row.Personalisation["PageUrl"]);
+        Assert.Equal("https://cpd.example.gov.uk/notifications/unsubscribe/abc", row.Personalisation["UnsubscribeUrl"]);
+    }
+
+    [Fact]
+    public async Task PageFollowWelcome_ALinkThatIsNotAllowed_RecordsANotSentRowNamingTheLink()
+    {
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.PageFollowWelcomeKey,
+                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "s", Body = "b", RejectedLinks = ["https://elsewhere.example/"] });
+
+        var sent = await Sut().SendPageFollowWelcomeAsync(
+            "alice@example.org", "Check your data", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.False(sent);
+        var row = Assert.Single(_rows);
+        Assert.Equal("PageFollowWelcome", row.TemplateKey);
+        Assert.Equal(EmailLogOutcome.NotSent, row.Outcome);
+        Assert.Contains("https://elsewhere.example/", row.OutcomeDetail);
+    }
+
+    [Fact]
+    public async Task ResendPageFollowWelcome_Sent_RendersFromStoredValuesAndRecordsARow()
+    {
+        ClientReturns("message-w1");
+        PublishedWelcomeTemplate();
+
+        var result = await Sut().ResendPageFollowWelcomeAsync("alice@example.org", StoredWelcomeValues);
+
+        Assert.Equal(EmailLogOutcome.Sent, result.Outcome);
+        Assert.Equal("message-w1", result.NotifyMessageId);
+        await _templates.Received(1).RenderPublishedAsync(
+            EmailTemplateCatalogue.PageFollowWelcomeKey,
+            Arg.Is<IReadOnlyDictionary<string, string?>>(v =>
+                v["PageTitle"] == "Check your data"
+                && v["PageUrl"] == "https://cpd.example.gov.uk/guidance/ks4"
+                && v["UnsubscribeUrl"] == "https://cpd.example.gov.uk/notifications/unsubscribe/abc"),
+            Arg.Any<CancellationToken>());
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.Sent, row.Outcome);
+        Assert.Equal("https://cpd.example.gov.uk/notifications/unsubscribe/abc", row.UnsubscribeUrl);
+    }
+
+    [Fact]
+    public async Task ResendPageFollowWelcome_NothingPublished_IsNotSentWithTheReason()
+    {
+        var result = await Sut().ResendPageFollowWelcomeAsync("alice@example.org", StoredWelcomeValues);
+
+        Assert.Equal(EmailLogOutcome.NotSent, result.Outcome);
+        Assert.Contains("No page follow welcome template is published", result.Detail);
+        Assert.Equal(EmailLogOutcome.NotSent, Assert.Single(_rows).Outcome);
+    }
+
+    [Fact]
+    public async Task ResendPageFollowWelcome_ClientThrows_IsFailed()
+    {
+        PublishedWelcomeTemplate();
+        ClientThrows(new InvalidOperationException("boom"));
+
+        var result = await Sut().ResendPageFollowWelcomeAsync("alice@example.org", StoredWelcomeValues);
+
+        Assert.Equal(EmailLogOutcome.Failed, result.Outcome);
+        Assert.Equal(EmailLogOutcome.Failed, Assert.Single(_rows).Outcome);
+    }
+
     [Fact]
     public async Task ResendListConfirmation_Sent_UsesTheConfiguredTemplateAndTheStoredValues()
     {

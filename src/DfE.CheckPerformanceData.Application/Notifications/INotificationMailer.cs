@@ -78,6 +78,15 @@ public interface INotificationMailer
         string email,
         IReadOnlyDictionary<string, string?> personalisation,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends a page follow welcome again, from the page title, page link and unsubscribe link the email
+    /// log stored, through the template published now. Recorded as a new row like any other send.
+    /// </summary>
+    Task<EmailResendResult> ResendPageFollowWelcomeAsync(
+        string email,
+        IReadOnlyDictionary<string, string?> personalisation,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

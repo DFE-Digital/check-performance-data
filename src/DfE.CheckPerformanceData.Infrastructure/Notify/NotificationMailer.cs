@@ -25,6 +25,7 @@ public sealed class NotificationMailer : INotificationMailer
     public const string ListSignupConfirmationSubject = "Mailing list confirmation";
     private const string ListSignupClientReference = "list-signup-confirmation";
     public const string PageFollowConfirmationTemplateKey = "PageFollowConfirmation";
+    public const string PageFollowWelcomeTemplateKey = "PageFollowWelcome";
     private const string PageFollowClientReference = "page-follow-confirmation";
     private const string PageFollowWelcomeClientReference = "page-follow-welcome";
 
@@ -114,29 +115,55 @@ public sealed class NotificationMailer : INotificationMailer
         CancellationToken cancellationToken = default)
     {
         var values = PageChangedEmailValues.ForWelcome(pageTitle, pagePath, unsubscribePath, _settings.LinkBaseUrl);
+        var (succeeded, _) = await SendPageFollowWelcomeCoreAsync(email, values, cancellationToken);
+        return succeeded;
+    }
+
+    public async Task<EmailResendResult> ResendPageFollowWelcomeAsync(
+        string email, IReadOnlyDictionary<string, string?> personalisation,
+        CancellationToken cancellationToken = default)
+    {
+        // The stored values are what the first attempt rendered with, the links already absolute.
+        var values = new Dictionary<string, string?>(personalisation);
+        var (_, result) = await SendPageFollowWelcomeCoreAsync(email, values, cancellationToken);
+        return result;
+    }
+
+    private async Task<(bool Succeeded, EmailResendResult Result)> SendPageFollowWelcomeCoreAsync(
+        string email, Dictionary<string, string?> values, CancellationToken cancellationToken)
+    {
         var rendered = await _templates.RenderPublishedAsync(
             EmailTemplateCatalogue.PageFollowWelcomeKey, values, cancellationToken);
 
         // The template is seeded at start-up, so this is reached only when an administrator has
         // taken it out of use, or it has a link that is not allowed. The follow itself is kept.
-        if (rendered is null)
+        string? notSent = rendered switch
         {
-            _logger.LogWarning("A page follow welcome was not sent: no template is published.");
-            return false;
-        }
+            null => "No page follow welcome template is published.",
+            { IsSendable: false } => "The published page follow welcome template contains a link that is not allowed: "
+                                     + string.Join(", ", rendered.RejectedLinks),
+            _ => null
+        };
 
-        if (!rendered.IsSendable)
+        var unsubscribeUrl = values.GetValueOrDefault("UnsubscribeUrl");
+        if (notSent is not null)
         {
-            _logger.LogWarning(
-                "A page follow welcome was not sent: the published template has a link that is not allowed ({RejectedLinks}).",
-                string.Join(", ", rendered.RejectedLinks));
-            return false;
+            _logger.LogWarning("A page follow welcome was not sent: {Reason}", notSent);
+            await _emailLog.TryRecordAsync(
+                new EmailLogRecord(
+                    EmailLogSource.Module, PageFollowWelcomeTemplateKey, email, "Page follow welcome",
+                    TemplateId: null,
+                    EmailLogRecording.Snapshot(values.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty))),
+                    PageFollowWelcomeClientReference, UnsubscribeUrl: unsubscribeUrl,
+                    EmailLogOutcome.NotSent, notSent, NotifyMessageId: null),
+                _logger);
+            return (false, new EmailResendResult(EmailLogOutcome.NotSent, notSent));
         }
 
         var outcome = await SendGenericTemplateAsync(
-            email, rendered.Subject, rendered.Body, unsubscribePath,
+            email, rendered!.Subject, rendered.Body, unsubscribeUrl,
             clientReference: PageFollowWelcomeClientReference, cancellationToken);
-        return outcome.Succeeded;
+        return (outcome.Succeeded, ResendResultFor(outcome));
     }
 
     public async Task<EmailResendResult> ResendPageFollowConfirmationAsync(
@@ -182,20 +209,27 @@ public sealed class NotificationMailer : INotificationMailer
         var outcome = await SendGenericTemplateAsync(
             email, rendered!.Subject, rendered.Body, unsubscribeUrl: null,
             clientReference: PageFollowClientReference, cancellationToken);
+        return (outcome.Succeeded, ResendResultFor(outcome));
+    }
+
+    // How a send through the generic path is reported back to a resend: a failure keeps its
+    // reason, and a mocked channel counts as not sent, with why.
+    private static EmailResendResult ResendResultFor(NotifySendOutcome outcome)
+    {
         if (!outcome.Succeeded)
         {
-            return (false, new EmailResendResult(
+            return new EmailResendResult(
                 EmailLogOutcome.Failed,
-                outcome.Error is null ? null : EmailLogRecording.DescribeNotifyError(outcome.Error)));
+                outcome.Error is null ? null : EmailLogRecording.DescribeNotifyError(outcome.Error));
         }
 
         return outcome.Mocked
-            ? (true, new EmailResendResult(
+            ? new EmailResendResult(
                 EmailLogOutcome.NotSent,
                 outcome.MockReason is { } reason
                     ? NotifyMockReasonSentence.For(reason)
-                    : "GOV.UK Notify is not set up to send emails."))
-            : (true, new EmailResendResult(EmailLogOutcome.Sent, null, outcome.MessageId));
+                    : "GOV.UK Notify is not set up to send emails.")
+            : new EmailResendResult(EmailLogOutcome.Sent, null, outcome.MessageId);
     }
 
     public async Task<EmailResendResult> ResendListConfirmationAsync(

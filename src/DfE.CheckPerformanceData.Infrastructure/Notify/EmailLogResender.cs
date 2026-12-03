@@ -81,6 +81,9 @@ public sealed class EmailLogResender : IEmailLogResender
             case NotificationMailer.PageFollowConfirmationTemplateKey:
                 return await _mailer.ResendPageFollowConfirmationAsync(entry.Recipient, entry.Personalisation, ct);
 
+            case NotificationMailer.PageFollowWelcomeTemplateKey:
+                return await _mailer.ResendPageFollowWelcomeAsync(entry.Recipient, entry.Personalisation, ct);
+
             default:
                 return null;
         }

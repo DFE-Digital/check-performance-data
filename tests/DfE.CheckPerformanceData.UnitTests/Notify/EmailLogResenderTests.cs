@@ -272,6 +272,26 @@ public sealed class EmailLogResenderTests
         await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task PageFollowWelcome_GoesBackThroughTheMailerWithTheStoredValues()
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["PageTitle"] = "Check your data",
+            ["PageUrl"] = "https://cpd.example.gov.uk/guidance/ks4",
+            ["UnsubscribeUrl"] = "https://cpd.example.gov.uk/notifications/unsubscribe/abc"
+        };
+        var entry = Stored(EmailLogSource.Module, NotificationMailer.PageFollowWelcomeTemplateKey, values,
+            EmailLogOutcome.NotSent);
+        _mailer.ResendPageFollowWelcomeAsync("alice@example.org", values, Arg.Any<CancellationToken>())
+            .Returns(new EmailResendResult(EmailLogOutcome.Sent, null, "message-9"));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+    }
+
     // --- Journey emails ---
 
     [Theory]

@@ -1141,6 +1141,28 @@ public class NotificationsControllerTests
     }
 
     [Fact]
+    public async Task RequestJoinList_WhenTheSpamTrapIsFilled_ForAClosedList_AnswersAsTheNormalFormDoes()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
+        });
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.NoSuchList);
+        AllowOpenSignupFromTheSourcePage();
+
+        var result = await Sut(signedIn: false).RequestJoinList(
+            "ks4", "bot@example.test", cancellationToken: CancellationToken.None, from: SourcePage,
+            website: "http://spam.example");
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.DoesNotContain("CheckYourEmail", view.ViewName);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.True(model.IsClosed);
+        Assert.Null(model.ListName);
+    }
+
+    [Fact]
     public async Task RequestJoinList_WhenTheSpamTrapIsEmpty_TakesTheNormalPath()
     {
         _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto

@@ -485,8 +485,9 @@ public sealed class NotificationsController : Controller
         }
 
         // The spam trap: a field people cannot see. A bot fills it in and gets the same page a real
-        // request gets, with nothing created or sent.
-        if (!string.IsNullOrEmpty(website))
+        // request gets, with nothing created or sent. Only for a list that is open: for a closed or
+        // missing list the normal path answers, so the two cases look the same.
+        if (!string.IsNullOrEmpty(website) && list is { IsActive: true })
         {
             _logger.LogInformation("Spam trap filled on the join-a-list form; request ignored");
             return CheckYourEmailForList(listKey, list, email);

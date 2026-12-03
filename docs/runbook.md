@@ -174,6 +174,32 @@ message can also raise it, if it fails again after a replay.
 - When Zendesk works again, the worker retries the messages that are still on the queue.
 - [Replay](#replay-dead-lettered-messages) the messages that became dead letters.
 
+**If a replay fails with "Could not claim ticket creation".** The worker stopped during a call to
+Zendesk, for example when a pod stopped in a deploy. The request stays in the `TicketCreating`
+state, so each try and each replay fails. In Logit, the `MessageProcessingFailed` entry shows
+`Could not claim ticket creation for Reference=<reference>: ProcessingStatus=TicketCreating, row
+found=True.` To clear it:
+
+1. In Zendesk, search for the reference. The stopped call can have created the ticket.
+2. If there is no ticket, a developer with access to the production database sets the request back
+   to `TicketQueued`. Then replay the message.
+
+   ```sql
+   UPDATE "ChangeRequests" SET "ProcessingStatus" = 'TicketQueued'
+   WHERE "ReferenceNumber" = '<reference>' AND "CrmId" IS NULL
+     AND "ProcessingStatus" = 'TicketCreating';
+   ```
+
+3. If there is a ticket, do not replay the message. A developer records the ticket id on the
+   request, then you purge the dead letter. The call can have stopped before it added the
+   attachments, so check the ticket has them.
+
+   ```sql
+   UPDATE "ChangeRequests" SET "CrmId" = '<ticket id>', "ProcessingStatus" = 'TicketCreated'
+   WHERE "ReferenceNumber" = '<reference>' AND "CrmId" IS NULL
+     AND "ProcessingStatus" = 'TicketCreating';
+   ```
+
 **Who to tell.** Tell the service owner if tickets have not been created for more than an hour in
 an open checking window.
 

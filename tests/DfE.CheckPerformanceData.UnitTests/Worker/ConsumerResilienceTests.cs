@@ -163,6 +163,8 @@ public sealed class ConsumerResilienceTests
         var entry = Assert.Single(logger.Entries, e => e.EventId == OperationalLog.ProcessingFailed);
         Assert.Equal(LogLevel.Error, entry.Level);
         Assert.Equal("MessageProcessingFailed", entry.EventId.Name);
+        Assert.Equal(new[] { "Attempt", "MessageId", "Queue" }, entry.PropertyNames);
+        Assert.IsType<InvalidOperationException>(entry.Exception);
         Assert.Equal(
             $"Failed to process message {PoisonMessageId} on test-queue (attempt 1)",
             entry.Message.Replace("\"", string.Empty));
@@ -177,14 +179,35 @@ public sealed class ConsumerResilienceTests
         var entry = Assert.Single(logger.Entries, e => e.EventId == OperationalLog.DeadLettered);
         Assert.Equal(LogLevel.Error, entry.Level);
         Assert.Equal("MessageDeadLettered", entry.EventId.Name);
+        Assert.Equal(new[] { "Attempts", "FailureType", "MessageId", "Queue" }, entry.PropertyNames);
+        Assert.Null(entry.Exception);
         Assert.Contains(PoisonMessageId.ToString(), entry.Message);
         Assert.Contains("test-queue", entry.Message);
         Assert.Contains(nameof(InvalidOperationException), entry.Message);
         Assert.DoesNotContain("detail-that-must-not-leak", entry.Message);
     }
 
+    [Fact]
+    public async Task A_message_another_worker_already_moved_logs_no_dead_letter_event()
+    {
+        var logger = await RunPoisonMessageAsync(attempts: 5, deadLetter: () => Task.FromResult(false));
+
+        Assert.Contains(logger.Entries, e => e.EventId == OperationalLog.ProcessingFailed);
+        Assert.DoesNotContain(logger.Entries, e => e.EventId == OperationalLog.DeadLettered);
+    }
+
+    [Fact]
+    public async Task A_dead_letter_that_fails_logs_no_dead_letter_event()
+    {
+        var logger = await RunPoisonMessageAsync(
+            attempts: 5,
+            deadLetter: () => Task.FromException<bool>(new InvalidOperationException("store unavailable")));
+
+        Assert.DoesNotContain(logger.Entries, e => e.EventId == OperationalLog.DeadLettered);
+    }
+
     private static async Task<RecordingLogger<ThrowingConsumer>> RunPoisonMessageAsync(
-        int attempts, string exceptionMessage = "boom")
+        int attempts, string exceptionMessage = "boom", Func<Task<bool>>? deadLetter = null)
     {
         var queueService = Substitute.For<IQueueService>();
         var poisonMessage = new QueueMessage
@@ -199,6 +222,8 @@ public sealed class ConsumerResilienceTests
         queueService.DequeueAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult<QueueMessage?>(
                 Interlocked.Increment(ref dequeueCount) == 1 ? poisonMessage : null));
+        queueService.DeadLetterAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => (deadLetter ?? (() => Task.FromResult(true)))());
 
         var options = Options.Create(new QueueOptions { RetryDelay = TimeSpan.Zero, MaxAttempts = 5 });
         var logger = new RecordingLogger<ThrowingConsumer>();

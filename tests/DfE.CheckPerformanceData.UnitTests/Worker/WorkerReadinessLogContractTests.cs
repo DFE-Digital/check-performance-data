@@ -6,8 +6,11 @@ using Microsoft.Extensions.Logging;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Worker;
 
-// docs/alerts/worker-not-ready.yaml matches this entry: EventId.Name "HealthCheckEnd" and
-// HealthStatus "Unhealthy". The framework writes it, so a .NET update could change it.
+/// <summary>
+/// docs/alerts/worker-not-ready.yaml matches these entries: EventId.Name "HealthCheckEnd" with
+/// HealthStatus "Unhealthy", and "HealthCheckError". The framework writes them, so a .NET update
+/// could change them.
+/// </summary>
 public sealed class WorkerReadinessLogContractTests
 {
     private sealed class CapturingProvider : ILoggerProvider
@@ -28,7 +31,7 @@ public sealed class WorkerReadinessLogContractTests
 
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
                 Exception? exception, Func<TState, Exception?, string> formatter) =>
-                entries.Add(new RecordedLog(logLevel, eventId, formatter(state, exception)));
+                entries.Add(RecordedLog.From(logLevel, eventId, state, exception, formatter));
         }
     }
 
@@ -51,5 +54,27 @@ public sealed class WorkerReadinessLogContractTests
         Assert.Equal(LogLevel.Error, entry.Level);
         Assert.Contains("queue", entry.Message);
         Assert.Contains("Unhealthy", entry.Message);
+        Assert.Contains("HealthCheckName", entry.PropertyNames);
+        Assert.Contains("HealthStatus", entry.PropertyNames);
+    }
+
+    [Fact]
+    public async Task A_readiness_check_that_throws_logs_an_error_named_HealthCheckError()
+    {
+        using var provider = new CapturingProvider();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(provider).SetMinimumLevel(LogLevel.Trace));
+        services.AddHealthChecks().AddCheck(
+            "queue",
+            new Func<HealthCheckResult>(() => throw new InvalidOperationException("check failed")),
+            tags: [WorkerHealthExtensions.ReadyTag]);
+        await using var container = services.BuildServiceProvider();
+
+        var report = await container.GetRequiredService<HealthCheckService>().CheckHealthAsync();
+
+        Assert.Equal(HealthStatus.Unhealthy, report.Status);
+        var entry = Assert.Single(provider.Entries, e => e.EventId.Name == "HealthCheckError");
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Contains("HealthCheckName", entry.PropertyNames);
     }
 }

@@ -2,7 +2,23 @@ using Microsoft.Extensions.Logging;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Common;
 
-public sealed record RecordedLog(LogLevel Level, EventId EventId, string Message);
+public sealed record RecordedLog(LogLevel Level, EventId EventId, string Message)
+{
+    public Exception? Exception { get; init; }
+
+    public IReadOnlyList<string> PropertyNames { get; init; } = [];
+
+    public static RecordedLog From<TState>(
+        LogLevel level, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter) =>
+        new(level, eventId, formatter(state, exception))
+        {
+            Exception = exception,
+            PropertyNames = state is IReadOnlyList<KeyValuePair<string, object?>> pairs
+                ? pairs.Select(p => p.Key).Where(k => k != "{OriginalFormat}").Order(StringComparer.Ordinal).ToList()
+                : [],
+        };
+}
 
 // Records level, event id and the rendered message of every log call. Asserting those through an
 // NSubstitute ILogger is awkward (the generic TState), and the access-refusal tests need all
@@ -20,5 +36,5 @@ public sealed class RecordingLogger<T> : ILogger<T>
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
         Exception? exception, Func<TState, Exception?, string> formatter)
-        => _entries.Add(new RecordedLog(logLevel, eventId, formatter(state, exception)));
+        => _entries.Add(RecordedLog.From(logLevel, eventId, state, exception, formatter));
 }

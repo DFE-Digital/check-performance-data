@@ -193,8 +193,10 @@ public abstract class ConsumerBase : BackgroundService
                 // mapping/parse failure) must never reach it. Store the exception type plus a
                 // fixed message; the data-bearing detail stays in the logs above, behind the
                 // worker's access controls.
-                await queueService.DeadLetterAsync(message.Id, SanitiseReason(ex), stoppingToken);
-                _logger.MessageDeadLettered(message.Id, QueueName, message.Attempts, ex.GetType().Name);
+                if (await queueService.DeadLetterAsync(message.Id, SanitiseReason(ex), stoppingToken))
+                {
+                    _logger.MessageDeadLettered(message.Id, QueueName, message.Attempts, ex.GetType().Name);
+                }
                 await RecordMetricSafelyAsync(message, deadLettered: true, stoppingToken);
             }
         }

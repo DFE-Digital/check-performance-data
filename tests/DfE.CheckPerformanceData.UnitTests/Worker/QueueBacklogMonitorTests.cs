@@ -54,5 +54,6 @@ public sealed class QueueBacklogMonitorTests
         Assert.Equal(
             "Queue backlog: zendesk has held more than 50 messages for 15 minutes (depth now 75)",
             entry.Message.Replace("\"", string.Empty));
+        Assert.Equal(new[] { "Depth", "DepthThreshold", "Queue", "SustainedMinutes" }, entry.PropertyNames);
     }
 }

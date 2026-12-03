@@ -137,7 +137,8 @@ RETURNING id, queue_name, payload, attempts, enqueued_at_utc, visible_after_utc,
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task DeadLetterAsync(Guid messageId, string reason, CancellationToken cancellationToken = default)
+    /// <inheritdoc cref="IQueueService.DeadLetterAsync(Guid, string, CancellationToken)" />
+    public async Task<bool> DeadLetterAsync(Guid messageId, string reason, CancellationToken cancellationToken = default)
     {
         // Read the row's current state straight from the database — a prior DequeueAsync claims
         // the row with raw SQL, so a tracked copy in this context could be stale on Attempts.
@@ -147,7 +148,7 @@ RETURNING id, queue_name, payload, attempts, enqueued_at_utc, visible_after_utc,
 
         if (entity is null)
         {
-            return;
+            return false;
         }
 
         var truncatedReason = TruncateOnRuneBoundary(reason, MaxReasonLength);
@@ -171,6 +172,8 @@ RETURNING id, queue_name, payload, attempts, enqueued_at_utc, visible_after_utc,
         await _dbContext.QueueMessages
             .Where(m => m.Id == messageId)
             .ExecuteDeleteAsync(cancellationToken);
+
+        return true;
     }
 
     public async Task<IReadOnlyList<QueueDepth>> GetQueueDepthsAsync(CancellationToken cancellationToken = default)

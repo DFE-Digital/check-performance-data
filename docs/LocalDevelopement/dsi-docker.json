@@ -1,7 +1,7 @@
 {
-  "uuid": "896e90cc-42f1-447d-8ce1-cf5de75fdac9",
+  "uuid": "2a4e27e6-f6bb-4e1a-b12e-bc4f4ec6ab33",
   "lastMigration": 33,
-  "name": "DfE Sign-in Mock",
+  "name": "DfE Sign-in Mock - Docker",
   "endpointPrefix": "",
   "latency": 0,
   "port": 8000,

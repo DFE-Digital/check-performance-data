@@ -55,6 +55,7 @@ public sealed class WorkerMaintenanceJobsTests(PostgresFixture fixture)
         MetricsRetentionJob j => j.RunOnceAsync,
         SearchAnalyticsRetentionJob j => j.RunOnceAsync,
         ContentStagingSessionRetentionJob j => j.RunOnceAsync,
+        QueueBacklogMonitor j => j.RunOnceAsync,
         _ => null,
     };
 

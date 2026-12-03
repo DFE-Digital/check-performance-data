@@ -15,7 +15,7 @@
 *@
 
 @await Component.InvokeAsync("EditableContent", new {
-    key = "privacy",
+    key = "privacy-v2",
     defaultHtml = @"<div class=""govuk-grid-row"">
     <div class=""govuk-grid-column-two-thirds"">
         <h1 class=""govuk-heading-xl"">School Checking Exercise privacy notice</h1>
@@ -41,6 +41,7 @@
         <ul class=""govuk-list govuk-list--bullet"">
             <li>full name</li>
             <li>work email address</li>
+            <li>email address and name, if you sign up for email updates</li>
         </ul>
         <p class=""govuk-body"">When we ask you for personal data, we will:</p>
         <ul class=""govuk-list govuk-list--bullet"">
@@ -70,6 +71,25 @@
             The lawful basis we are relying on for processing your personal data is to perform our
             public task as per article 6(1)(e) UK GDPR - to perform a public task as part of our
             function as a department.
+        </p>
+
+        @* REVIEW BEFORE GO-LIVE: the Email updates section needs DPO sign-off before it is published. *@
+        <h2 class=""govuk-heading-m"">Email updates</h2>
+        <p class=""govuk-body"">
+            You can choose to get an email when a page changes, or join a mailing list.
+        </p>
+        <p class=""govuk-body"">
+            We collect your email address and, if you give it, your name. If you are not signed in, we
+            send you one email asking you to confirm. Nothing starts until you do. The link in that
+            email stops working after 7 days.
+        </p>
+        <p class=""govuk-body"">
+            We send these emails using GOV.UK Notify, a service run by the Government Digital Service.
+            GOV.UK Notify processes your email address on our behalf.
+        </p>
+        <p class=""govuk-body"">
+            You can stop at any time, using the link in every email or your preferences page. We keep
+            your details while you are subscribed.
         </p>
 
         <h2 class=""govuk-heading-m"">Sharing your personal data</h2>

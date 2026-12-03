@@ -59,6 +59,24 @@ public sealed class SubscriberAdminViewRenderTests
     }
 
     [Fact]
+    public async Task Person_ShowsTheNameGivenOnAPageFollow_AndNotGivenWhenThereIsNone()
+    {
+        var person = PersonWith() with
+        {
+            Pages =
+            [
+                new SubscriberPageRow("Named follow page", LivePageId, DateTime.UtcNow, false, "Hepzibah", "Corbett"),
+                new SubscriberPageRow("Unnamed follow page", DeletedPageId, DateTime.UtcNow, false)
+            ]
+        };
+
+        var text = VisibleText(await RenderPersonAsync(person));
+
+        Assert.Contains("Named follow page Hepzibah Corbett", text);
+        Assert.Contains("Unnamed follow page Not given", text);
+    }
+
+    [Fact]
     public async Task Person_ListName_LinksToItsAdminPage_OnlyWithTheListsGrant()
     {
         var with = await RenderPersonAsync(PersonWith(), canSeeLists: true);

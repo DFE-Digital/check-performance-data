@@ -45,7 +45,9 @@ public sealed record SubscriberAccountRow(
 public sealed record SubscriberListRow(
     string ListName, string? FirstName, string? LastName, DateTime JoinedAtUtc, Guid MailingListId, string ListKey);
 
-public sealed record SubscriberPageRow(string PageTitle, Guid PageId, DateTime FollowedSinceUtc, bool PageDeleted);
+public sealed record SubscriberPageRow(
+    string PageTitle, Guid PageId, DateTime FollowedSinceUtc, bool PageDeleted,
+    string? FirstName = null, string? LastName = null);
 
 /// <summary>One row of the email log for the address. <paramref name="Id"/> is the log entry id.</summary>
 public sealed record SubscriberRecentEmailRow(

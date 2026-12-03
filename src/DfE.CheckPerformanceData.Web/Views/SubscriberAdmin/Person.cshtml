@@ -202,6 +202,7 @@ else
         <thead class="govuk-table__head">
             <tr class="govuk-table__row">
                 <th scope="col" class="govuk-table__header">Page</th>
+                <th scope="col" class="govuk-table__header">Name given</th>
                 <th scope="col" class="govuk-table__header">Following since</th>
                 @if (Model.CanManageFollows)
                 {
@@ -226,6 +227,10 @@ else
                         {
                             <a class="govuk-link" href="/admin/pages/@followedPage.PageId#subscribers">@followedPage.PageTitle</a>
                         }
+                    </td>
+                    <td class="govuk-table__cell">
+                        @(string.IsNullOrEmpty($"{followedPage.FirstName} {followedPage.LastName}".Trim())
+                            ? "Not given" : $"{followedPage.FirstName} {followedPage.LastName}".Trim())
                     </td>
                     <td class="govuk-table__cell">@followedPage.FollowedSinceUtc.ToString("d MMMM yyyy")</td>
                     @if (Model.CanManageFollows)

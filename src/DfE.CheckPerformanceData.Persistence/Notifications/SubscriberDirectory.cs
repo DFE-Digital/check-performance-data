@@ -104,7 +104,11 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             .Where(m => allIds.Contains(m.SubscriberId) && (m.FirstName != null || m.LastName != null))
             .Select(m => new { m.SubscriberId, Name = (m.FirstName + " " + m.LastName).Trim() })
             .ToListAsync(cancellationToken);
-        var namesLookup = namesById.ToLookup(n => n.SubscriberId, n => n.Name);
+        var pageNames = await _dbContext.PageSubscriptions
+            .Where(p => allIds.Contains(p.SubscriberId) && (p.FirstName != null || p.LastName != null))
+            .Select(p => new { p.SubscriberId, Name = (p.FirstName + " " + p.LastName).Trim() })
+            .ToListAsync(cancellationToken);
+        var namesLookup = namesById.Concat(pageNames).ToLookup(n => n.SubscriberId, n => n.Name);
 
         var rows = new List<SubscriberSearchRow>(pagedEmails.Count);
         foreach (var email in pagedEmails)
@@ -184,7 +188,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
         // SubscriptionService.GetPreferencesAsync.
         var pageFollows = await _dbContext.PageSubscriptions
             .Where(p => ids.Contains(p.SubscriberId))
-            .Select(p => new { p.PageNodeId, p.CreatedAtUtc })
+            .Select(p => new { p.PageNodeId, p.CreatedAtUtc, p.FirstName, p.LastName })
             .ToListAsync(cancellationToken);
 
         var followedPageIds = pageFollows.Select(f => f.PageNodeId).ToList();
@@ -196,7 +200,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
 
         var pages = pageFollows
             .Join(pageNodes, f => f.PageNodeId, n => n.Id,
-                (f, n) => new SubscriberPageRow(n.Title, n.Id, f.CreatedAtUtc, n.Deleted))
+                (f, n) => new SubscriberPageRow(n.Title, n.Id, f.CreatedAtUtc, n.Deleted, f.FirstName, f.LastName))
             .ToList();
 
         // Every email goes through the email log, so it holds confirmation and test emails that no
@@ -287,6 +291,14 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
             UNION
             SELECT s.email_normalised
             FROM list_subscriptions m
+            JOIN subscribers s ON s.id = m.subscriber_id
+            WHERE (m.first_name IS NOT NULL AND m.first_name ILIKE @term ESCAPE '\')
+               OR (m.last_name IS NOT NULL AND m.last_name ILIKE @term ESCAPE '\')
+               OR (m.first_name IS NOT NULL AND m.last_name IS NOT NULL
+                   AND (m.first_name || ' ' || m.last_name) ILIKE @term ESCAPE '\')
+            UNION
+            SELECT s.email_normalised
+            FROM page_subscriptions m
             JOIN subscribers s ON s.id = m.subscriber_id
             WHERE (m.first_name IS NOT NULL AND m.first_name ILIKE @term ESCAPE '\')
                OR (m.last_name IS NOT NULL AND m.last_name ILIKE @term ESCAPE '\')

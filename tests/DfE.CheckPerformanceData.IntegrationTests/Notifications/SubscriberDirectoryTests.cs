@@ -17,6 +17,7 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
     private readonly List<Guid> _subscriberIds = [];
     private readonly List<Guid> _listIds = [];
     private readonly List<Guid> _logIds = [];
+    private readonly List<Guid> _pageIds = [];
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -25,9 +26,11 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
         await using var ctx = fixture.CreateContext();
         await ctx.EmailLogEntries.Where(e => _logIds.Contains(e.Id)).ExecuteDeleteAsync();
         await ctx.ListSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageIds.Contains(p.Id)).ExecuteDeleteAsync();
     }
 
     private SubscriberDirectory Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
@@ -66,6 +69,26 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
         });
         await ctx.SaveChangesAsync();
         return id;
+    }
+
+    private async Task FollowPageAsync(Guid subscriberId, string? firstName = null, string? lastName = null)
+    {
+        var pageId = Guid.NewGuid();
+        _pageIds.Add(pageId);
+        var slug = pageId.ToString("N")[..12];
+        await using var ctx = fixture.CreateContext();
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = pageId, Segment = slug, Path = $"dir-{slug}", Title = "Directory followed page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        ctx.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = pageId,
+            CreatedAtUtc = DateTime.UtcNow, FirstName = firstName, LastName = lastName
+        });
+        await ctx.SaveChangesAsync();
     }
 
     private async Task JoinListAsync(Guid subscriberId, Guid listId, string? firstName = null, string? lastName = null)
@@ -118,6 +141,50 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
         Assert.Single((await Sut(ctx).SearchAsync("Zebedee", 1, 20)).Rows);
         Assert.Single((await Sut(ctx).SearchAsync("Quennell", 1, 20)).Rows);
         Assert.Single((await Sut(ctx).SearchAsync("Zebedee Quennell", 1, 20)).Rows);
+    }
+
+    [Fact]
+    public async Task NameGivenOnAPageFollow_IsSearchableByFirstLastAndFullName_WithoutAnyList()
+    {
+        var email = $"pagenames-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(email);
+        await FollowPageAsync(subscriberId, "Philomena", "Strangeways");
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Single((await Sut(ctx).SearchAsync("Philomena", 1, 20)).Rows);
+        Assert.Single((await Sut(ctx).SearchAsync("Strangeways", 1, 20)).Rows);
+        var row = Assert.Single((await Sut(ctx).SearchAsync("Philomena Strangeways", 1, 20)).Rows);
+        Assert.Contains("Philomena Strangeways", row.Names);
+        Assert.Equal(1, row.PageCount);
+    }
+
+    [Fact]
+    public async Task PageFollowOnlySubscriber_AppearsInTheNoTermListing()
+    {
+        var email = $"pageonly-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(email);
+        await FollowPageAsync(subscriberId, "Orlando", "Fenwick");
+        await using var ctx = fixture.CreateContext();
+
+        var everyone = await Sut(ctx).SearchAsync(null, 1, 100000);
+
+        var row = Assert.Single(everyone.Rows, r => r.Email == email);
+        Assert.Contains("Orlando Fenwick", row.Names);
+    }
+
+    [Fact]
+    public async Task GetPerson_ShowsTheNameGivenOnAPageFollow()
+    {
+        var email = $"personpage-{Guid.NewGuid():N}@example.test";
+        var subscriberId = await SeedSubscriberAsync(email);
+        await FollowPageAsync(subscriberId, "Hepzibah", "Corbett");
+        await using var ctx = fixture.CreateContext();
+
+        var person = await Sut(ctx).GetPersonAsync(subscriberId);
+
+        var follow = Assert.Single(person!.Pages);
+        Assert.Equal("Hepzibah", follow.FirstName);
+        Assert.Equal("Corbett", follow.LastName);
     }
 
     [Fact]

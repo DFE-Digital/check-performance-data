@@ -281,9 +281,10 @@ them you need access to the production Logit stack.
      development. Copy the rule and change the deployment name to that environment's worker.
    - There, 5 failed tries of one message log `MessageProcessingFailed` 5 times and then
      `MessageDeadLettered`. For the Zendesk rule, set `num_events` to 5 for the test.
-   - There, set the worker's `QueueBacklog__DepthThreshold` and `QueueBacklog__SustainedFor` low.
-     Then keep 2 or more messages on a queue for longer than that time. The worker logs
-     `QueueBacklogSustained`.
+   - There, set the worker's `QueueBacklog__DepthThreshold` to 1 and `QueueBacklog__SustainedFor`
+     low. Then keep 2 or more messages on one queue for that time plus 2 sample intervals. An
+     interval is `QueueBacklog__SampleInterval`, 1 minute by default. In that time the worker
+     logs `QueueBacklogSustained`.
    - The platform has one Logit subscription for each Azure subscription. The logs of that
      environment may be in another Logit stack than production's.
 5. Ask the platform team to add the worker deployment to `alertable_apps` in the cluster

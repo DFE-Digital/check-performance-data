@@ -7,9 +7,15 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// </summary>
 public static class PageChangedEmailValues
 {
+    /// <summary>
+    /// The public page that a preview or test email links to in place of the manage and
+    /// unsubscribe links. It needs no sign-in and carries no token.
+    /// </summary>
+    public const string PreviewLinkPath = "/notifications/preview-link";
+
     /// <param name="unsubscribePath">
     /// Null for the editor-preview / send-me-a-copy case: points ManageUrl and UnsubscribeUrl at the
-    /// preferences page instead of minting a real token, so a preview cannot unsubscribe anyone.
+    /// preview-link page instead of minting a real token, so a preview cannot unsubscribe anyone.
     /// </param>
     /// <param name="managePath">
     /// The preferences link of a follower with no DfE Sign-in account. Null for everybody else, who
@@ -21,8 +27,8 @@ public static class PageChangedEmailValues
     {
         ["PageTitle"] = pageTitle,
         ["PageUrl"] = EmailLinkGuard.Absolute("/" + pagePath.TrimStart('/'), linkBaseUrl),
-        ["ManageUrl"] = EmailLinkGuard.Absolute(managePath ?? "/notifications", linkBaseUrl),
-        ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(unsubscribePath ?? "/notifications", linkBaseUrl)
+        ["ManageUrl"] = EmailLinkGuard.Absolute(managePath ?? (unsubscribePath is null ? PreviewLinkPath : "/notifications"), linkBaseUrl),
+        ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(unsubscribePath ?? PreviewLinkPath, linkBaseUrl)
     };
 
     /// <summary>

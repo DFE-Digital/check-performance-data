@@ -57,6 +57,21 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
     }
 
     [Fact]
+    public async Task ThePreviewLinkPage_OpensSignedOut_AndExplainsTheLinkOnlyWorksInARealEmail()
+    {
+        await using var anonymous = await Browser.NewContextAsync();
+        var visitor = await anonymous.NewPageAsync();
+        visitor.SetDefaultNavigationTimeout(60000);
+
+        var response = await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/preview-link");
+
+        Assert.Equal(200, response!.Status);
+        await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link only works in a real email");
+        await Assertions.Expect(visitor.Locator("main"))
+            .ToContainTextAsync("nobody can be unsubscribed by mistake");
+    }
+
+    [Fact]
     public async Task AWidgetThatAsksForAName_ShowsOptionalNameFields()
     {
         await using var anonymous = await Browser.NewContextAsync();

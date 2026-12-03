@@ -78,11 +78,11 @@ public static class EmailTemplateCatalogue
                     "/guidance/key-stage-4-performance-tables"),
                 new TemplatePlaceholder(
                     "ManageUrl", "A link to the person's email preferences", PlaceholderKind.Url,
-                    "/notifications"),
+                    PageChangedEmailValues.PreviewLinkPath),
                 new TemplatePlaceholder(
                     "UnsubscribeUrl",
                     "A link that stops emails about this page. Optional: when the email does not use it, the service adds a link at the end",
-                    PlaceholderKind.Url, "/notifications/unsubscribe/sample")
+                    PlaceholderKind.Url, PageChangedEmailValues.PreviewLinkPath)
             ]),
         new EmailTriggerDefinition(
             EmailTemplateTriggers.ListSignupConfirmation,
@@ -132,7 +132,7 @@ public static class EmailTemplateCatalogue
                 new TemplatePlaceholder(
                     "UnsubscribeUrl",
                     "A link that stops emails about this page. Optional: when the email does not use it, the service adds a link at the end",
-                    PlaceholderKind.Url, "/notifications/unsubscribe/sample")
+                    PlaceholderKind.Url, PageChangedEmailValues.PreviewLinkPath)
             ])
     ];
 

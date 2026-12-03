@@ -297,6 +297,26 @@ public class NotificationsControllerTests
     }
 
     [Fact]
+    public void ThePreviewLinkPage_IsAnonymous_AndNeedsNoToken()
+    {
+        var method = typeof(NotificationsController).GetMethod(nameof(NotificationsController.PreviewLink));
+        Assert.NotNull(method);
+        Assert.NotNull(method!.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>());
+        Assert.Empty(method.GetParameters());
+    }
+
+    [Fact]
+    public void ThePreviewLinkPage_RendersItsView_AndAsksSearchEnginesToStayAway()
+    {
+        var sut = Sut(signedIn: false);
+
+        var result = sut.PreviewLink();
+
+        Assert.IsType<ViewResult>(result);
+        Assert.Contains("noindex", sut.Response.Headers["X-Robots-Tag"].ToString());
+    }
+
+    [Fact]
     public void TheUnsubscribeConfirmationGet_IsAnonymous()
     {
         var method = typeof(NotificationsController).GetMethod(nameof(NotificationsController.ConfirmUnsubscribe));

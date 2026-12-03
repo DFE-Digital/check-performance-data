@@ -11,6 +11,18 @@ public sealed class FollowPageViewRenderTests
     private static readonly Guid PageId = new("dddddddd-0000-0000-0000-000000000004");
 
     [Fact]
+    public async Task ThePreviewLinkPage_ExplainsThatTheLinkOnlyWorksInARealEmail()
+    {
+        var html = System.Text.RegularExpressions.Regex.Replace(
+            await MessagesInboxTests.RenderViewAsync("/Views/Notifications/PreviewLink.cshtml", new object()),
+            @"\s+", " ");
+
+        Assert.Contains("This link only works in a real email", html);
+        Assert.Contains("Previews and test emails do not carry those links", html);
+        Assert.Contains("nobody can be unsubscribed by mistake", html);
+    }
+
+    [Fact]
     public async Task TheForm_AsksForAnAddress_PostsToThisPage_AndOffersASignIn()
     {
         var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/FollowPage.cshtml", new FollowPageViewModel

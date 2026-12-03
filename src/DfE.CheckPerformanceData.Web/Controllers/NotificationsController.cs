@@ -629,6 +629,16 @@ public sealed class NotificationsController : Controller
         return RedirectToAction(nameof(SignupConfirmed));
     }
 
+    [HttpGet("preview-link")]
+    [AllowAnonymous]
+    public IActionResult PreviewLink()
+    {
+        // Where the manage and unsubscribe links of a preview or test email lead. It has no token
+        // and does nothing, so a preview cannot unsubscribe anyone.
+        Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+        return View("~/Views/Notifications/PreviewLink.cshtml");
+    }
+
     [HttpGet("confirmed")]
     [AllowAnonymous]
     public IActionResult SignupConfirmed()

@@ -208,8 +208,36 @@ public sealed class ConsumerResilienceTests
         Assert.DoesNotContain(logger.Entries, e => e.EventId == OperationalLog.DeadLettered);
     }
 
+    [Fact]
+    public async Task A_message_another_worker_already_moved_records_no_dead_letter_metric()
+    {
+        var metricsSink = Substitute.For<IMetricsSink>();
+
+        var logger = await RunPoisonMessageAsync(
+            attempts: 5, deadLetter: () => Task.FromResult(false), metricsSink: metricsSink);
+
+        Assert.DoesNotContain(logger.Entries, e => e.EventId == OperationalLog.DeadLettered);
+        await metricsSink.DidNotReceive().RecordAsync(Arg.Any<QueueMetricEvent>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_message_this_worker_moved_records_one_dead_letter_metric()
+    {
+        var metricsSink = Substitute.For<IMetricsSink>();
+
+        await RunPoisonMessageAsync(attempts: 5, metricsSink: metricsSink);
+
+        var metric = Assert.Single(metricsSink.ReceivedCalls()).GetArguments()[0] as QueueMetricEvent;
+        Assert.NotNull(metric);
+        Assert.Equal(MetricStages.DeadLettered, metric.Stage);
+        Assert.Equal(PoisonMessageId, metric.MessageId);
+    }
+
     private static async Task<RecordingLogger<ThrowingConsumer>> RunPoisonMessageAsync(
-        int attempts, string exceptionMessage = "boom", Func<Task<bool>>? deadLetter = null)
+        int attempts,
+        string exceptionMessage = "boom",
+        Func<Task<bool>>? deadLetter = null,
+        IMetricsSink? metricsSink = null)
     {
         var queueService = Substitute.For<IQueueService>();
         var poisonMessage = new QueueMessage
@@ -229,7 +257,7 @@ public sealed class ConsumerResilienceTests
 
         var options = Options.Create(new QueueOptions { RetryDelay = TimeSpan.Zero, MaxAttempts = 5 });
         var logger = new RecordingLogger<ThrowingConsumer>();
-        var consumer = new ThrowingConsumer(queueService, options, exceptionMessage, logger);
+        var consumer = new ThrowingConsumer(queueService, options, exceptionMessage, logger, metricsSink);
 
         using var cts = new CancellationTokenSource();
         await consumer.StartAsync(cts.Token);
@@ -254,15 +282,18 @@ public sealed class ConsumerResilienceTests
             IQueueService queueService,
             IOptions<QueueOptions> options,
             string exceptionMessage = "boom",
-            ILogger? logger = null)
+            ILogger? logger = null,
+            IMetricsSink? metricsSink = null)
             : base(queueService, options, logger ?? NullLogger<ThrowingConsumer>.Instance)
         {
             _exceptionMessage = exceptionMessage;
+            UseMetricsSink(metricsSink);
         }
 
         protected override string QueueName => "test-queue";
 
-        protected override MetricDescription? DescribeMetric(string payload, bool deadLettered) => null;
+        protected override MetricDescription? DescribeMetric(string payload, bool deadLettered) =>
+            new MetricDescription(MetricStages.Submitted, "REF-1");
 
         public override Task ProcessMessageBodyAsync(string messageBody, CancellationToken cancellationToken) =>
             throw new InvalidOperationException(_exceptionMessage);

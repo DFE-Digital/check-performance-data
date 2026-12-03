@@ -196,8 +196,8 @@ public abstract class ConsumerBase : BackgroundService
                 if (await queueService.DeadLetterAsync(message.Id, SanitiseReason(ex), stoppingToken))
                 {
                     _logger.MessageDeadLettered(message.Id, QueueName, message.Attempts, ex.GetType().Name);
+                    await RecordMetricSafelyAsync(message, deadLettered: true, stoppingToken);
                 }
-                await RecordMetricSafelyAsync(message, deadLettered: true, stoppingToken);
             }
         }
     }

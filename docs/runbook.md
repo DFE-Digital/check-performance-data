@@ -308,30 +308,33 @@ them you need access to the production Logit stack.
 1. On 4 Dec 2026 the fields and indices were checked, read-only, in the production stack.
    `kubernetes.deployment.name`, `app.EventId.Name`, `app.RequestMethod`, `app.Queue`,
    `app.HealthCheckName` and `app.HealthStatus` are keyword fields, so they work for
-   `query_key`. The status code is in `http.response.status_code`. The fields of the three
-   operational events (`app.MessageId`, `app.Attempts`, `app.Depth`, `app.DepthThreshold`,
-   `app.SustainedMinutes`) are not in Logit until the first of those events is logged. Check
-   them after the first deploy that logs them, and correct the files in a pull request if
-   they differ.
+   `query_key`. The status code is in `http.response.status_code`. On a review app, events 5001
+   and 5002 were checked too: `app.Queue`, `app.MessageId` and `app.FailureType` are keyword
+   fields, and `app.Attempt` and `app.Attempts` are numbers. The fields of event 5003
+   (`app.Depth`, `app.DepthThreshold`, `app.SustainedMinutes`) are not in Logit until it is first
+   logged. Check them then, and correct the files in a pull request if they differ.
 2. Get a webhook address for the alert channel. Logit documents two destinations for Teams:
    [Microsoft Teams](https://logit.io/docs/log-management/alerting/destinations/ms-teams/) and
    [Microsoft Power Automate](https://logit.io/docs/log-management/alerting/destinations/ms-power-automate/).
    Use the one the channel supports. Put the address in the rule in Logit only.
-3. Paste each rule into Logit, run its test, and save it.
+3. In the production stack's alerting page, add a rule for each file. The add page asks only
+   for a file name; the YAML box and the **Test only** button appear once the rule is created.
+   Paste the file into the box, press **Test only**, then save it with **Apply Changes**.
 4. Test each rule once.
    - **Web app errors** and **Worker not ready** read entries that may already exist. Set
      `num_events` to 1, see the message in the channel, then put the number back.
    - **Dead letters**, **Zendesk failures** and **Queue backlog** read events that exist only
      after a failure. Test them in an environment where you can make a failure, such as
      development. Copy the rule and change the deployment name to that environment's worker.
+     Review apps and development log to the Test stack, so create the copy there. A review app
+     is enough for the dead-letter rule: its E2E test of the dead-letter replay makes one
+     message fail 5 times on `rules-engine`.
    - There, 5 failed tries of one message log `MessageProcessingFailed` 5 times and then
      `MessageDeadLettered`. For the Zendesk rule, set `num_events` to 5 for the test.
    - There, set the worker's `QueueBacklog__DepthThreshold` to 1 and `QueueBacklog__SustainedFor`
      low. Once the worker has restarted, keep 2 or more messages on one queue for that time plus
      2 sample intervals. An interval is `QueueBacklog__SampleInterval`, 1 minute by default. In
      that time the worker logs `QueueBacklogSustained`.
-   - The platform has one Logit subscription for each Azure subscription. The logs of that
-     environment may be in another Logit stack than production's.
 5. Ask the platform team to add the worker deployment to `alertable_apps` in the cluster
    configuration, with the receiver `TEAMS_WEBHOOK_CYPD`. Then a worker that restarts raises an
    alert, as the web app does.

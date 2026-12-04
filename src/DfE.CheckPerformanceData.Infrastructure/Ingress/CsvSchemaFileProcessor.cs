@@ -305,6 +305,9 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
 
                 institutionColumn ??= institutionKey;
                 var swap = SampleRows.Replace(records, institutionColumn, sampleSchools, generator, SampleSchemaShape.From(schema));
+                // #1010: the summary shows what ingress imported, so it counts the generated rows.
+                summaryCapture?.ReplaceSampleSchools(currentDatasetSlot,
+                    swap.AddedBySchool.Select(added => (added.School.Laestab, added.School.Urn, added.Rows)));
                 logger.LogInformation(
                     "Ingress gave sample data to {SchoolCount} schools in dataset {DatasetId}: {RowsRemoved} rows removed, {RowsAdded} rows added",
                     sampleSchools.Count, dataset.DatasetId, swap.Removed, swap.Added);

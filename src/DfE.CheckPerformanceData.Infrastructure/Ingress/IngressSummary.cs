@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Dashboard;
 using Newtonsoft.Json;
 
 namespace DfE.CheckPerformanceData.Infrastructure.Ingress;
@@ -104,8 +105,34 @@ public sealed class IngressSummaryCapture
     public void AddRow(int slotIndex, string? laestab, string? urn)
     {
         var file = _files[slotIndex];
-        file.RowsRead++;
         file.File.State = "partially_read";
+        Count(file, laestab, urn, 1);
+    }
+
+    /// <summary>
+    /// #1010: ingress replaces the supplier rows of the sample schools with generated rows after it
+    /// reads the file. Remove the counts of those supplier rows, and count the generated rows.
+    /// </summary>
+    /// <param name="schools">Each sample school, with its URN and the number of generated rows.</param>
+    public void ReplaceSampleSchools(int slotIndex, IEnumerable<(string Laestab, string Urn, int Rows)> schools)
+    {
+        var file = _files[slotIndex];
+        var list = schools.ToList();
+        // A supplier file can write a LAESTAB with its slash or without it.
+        var listed = list.Select(school => LaestabNormaliser.Normalise(school.Laestab)).ToHashSet(StringComparer.Ordinal);
+        foreach (var group in file.Laestabs.Where(group => listed.Contains(LaestabNormaliser.Normalise(group.Value))).ToList())
+        {
+            file.RowsRead -= group.RowsRead;
+            file.Laestabs.Remove(group);
+        }
+
+        foreach (var (laestab, urn, rows) in list.Where(school => school.Rows > 0))
+            Count(file, laestab, urn, rows);
+    }
+
+    private static void Count(FileCapture file, string? laestab, string? urn, int rows)
+    {
+        file.RowsRead += rows;
         var laestabGroup = file.Laestabs.FirstOrDefault(group => string.Equals(group.Value, laestab, StringComparison.Ordinal));
         if (laestabGroup is null)
         {
@@ -113,7 +140,7 @@ public sealed class IngressSummaryCapture
             file.Laestabs.Add(laestabGroup);
         }
 
-        laestabGroup.RowsRead++;
+        laestabGroup.RowsRead += rows;
         if (!file.File.HasUrnColumn)
             return;
 
@@ -124,7 +151,7 @@ public sealed class IngressSummaryCapture
             laestabGroup.Urns.Add(urnGroup);
         }
 
-        urnGroup.RowsRead++;
+        urnGroup.RowsRead += rows;
     }
 
     public void MarkFileRead(int slotIndex)

@@ -79,4 +79,54 @@ public sealed class IngressSummaryCaptureTests
         Assert.Null(laestab.Urns);
         Assert.Null(summary.ReleaseId);
     }
+
+    // #1010: the summary shows the rows that ingress imported. Generated rows replace the supplier
+    // rows of a sample school, also for a school that the file does not have.
+    [Fact]
+    public void ReplaceSampleSchools_SwapsSupplierCountsForGeneratedCounts()
+    {
+        var capture = new IngressSummaryCapture(Guid.NewGuid(), Guid.NewGuid(),
+            [new IngressDataset("pupils", "pupils.csv", "csv-hash", "pupils.json", "schema-hash", null)],
+            StartedAt);
+        capture.SetUrnColumn(0, true);
+        capture.MarkFileStarted(0);
+        capture.AddRow(0, "8604070", "100001");
+        capture.AddRow(0, "933/4290", "100002");
+        capture.AddRow(0, "933/4290", "100002");
+        capture.AddRow(0, "933/4290", "100002");
+        capture.MarkFileRead(0);
+
+        capture.ReplaceSampleSchools(0, [("9334290", "123456", 2), ("9334291", "654321", 1)]);
+
+        var summary = capture.Build("succeeded", Guid.NewGuid(), StartedAt.AddMinutes(1));
+        var file = Assert.Single(summary.Files);
+        Assert.Equal("read", file.State);
+        Assert.True(file.ReadComplete);
+        Assert.Equal(4, file.Totals.RowsImported);
+        Assert.Equal(4, summary.Totals.RowsImported);
+        Assert.Equal(["8604070", "9334290", "9334291"], file.Laestabs.Select(item => item.Laestab));
+        Assert.Equal(2, file.Laestabs[1].Totals.RowsImported);
+        Assert.Equal("123456", Assert.Single(file.Laestabs[1].Urns!).Urn);
+        Assert.Equal(1, file.Laestabs[2].Totals.RowsImported);
+        Assert.Equal("654321", Assert.Single(file.Laestabs[2].Urns!).Urn);
+    }
+
+    [Fact]
+    public void ReplaceSampleSchools_WithoutUrnColumn_RecordsNoUrns()
+    {
+        var capture = new IngressSummaryCapture(Guid.NewGuid(), Guid.NewGuid(),
+            [new IngressDataset("summary", "summary.csv", "csv-hash", "summary.json", "schema-hash", null)],
+            StartedAt);
+        capture.SetUrnColumn(0, false);
+        capture.MarkFileStarted(0);
+        capture.AddRow(0, "8604070", null);
+        capture.MarkFileRead(0);
+
+        capture.ReplaceSampleSchools(0, [("9334291", "654321", 1)]);
+
+        var file = Assert.Single(capture.Build("succeeded", Guid.NewGuid(), StartedAt.AddMinutes(1)).Files);
+        var sample = file.Laestabs.Single(item => item.Laestab == "9334291");
+        Assert.Equal(1, sample.Totals.RowsImported);
+        Assert.Null(sample.Urns);
+    }
 }

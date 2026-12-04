@@ -23,11 +23,16 @@ export interface SummaryData {
     } | undefined;
 }
 
+import type {
+    DownloadKind,
+} from "./downloads.ts";
+
 export interface ReportContext {
     runId: string;
     generatedAt: string;
     settings: string[];
     summary: SummaryData;
+    downloadKinds: DownloadKind[] | undefined;
 }
 
 export function escapeHtml(value: string): string {
@@ -62,6 +67,7 @@ function valueOf(
 }
 
 function formatValue(
+    name: string,
     metric: SummaryMetric,
     key: string,
     value: number
@@ -76,6 +82,10 @@ function formatValue(
 
     if (key === "count") {
         return String(value);
+    }
+
+    if (name.endsWith("_bytes")) {
+        return `${value.toFixed(0)} bytes`;
     }
 
     if (metric.type === "trend") {
@@ -144,25 +154,39 @@ function checkTotals(summary: SummaryData): { passes: number; total: number } {
     return { passes, total };
 }
 
-function percentOrDash(value: number | undefined): string {
-    return value === undefined ? "not recorded" : `${(value * 100).toFixed(2)}%`;
+const NOT_RECORDED = "not recorded";
+
+/* Metrics that every journey or download iteration records, whether it passes or fails. */
+const JOURNEY_RUN_METRIC = "journey_completion";
+const DOWNLOAD_RUN_METRIC = "download_success";
+
+/*
+ * "n/a" when the run has no iterations of this type, for
+ * example journey figures in a download-only run.
+ */
+function missingText(summary: SummaryData, runMetric: string): string {
+    return summary.metrics[runMetric] === undefined ? "n/a" : NOT_RECORDED;
 }
 
-function countOrDash(value: number | undefined): string {
-    return value === undefined ? "not recorded" : String(value);
+function percentOrDash(value: number | undefined, missing: string = NOT_RECORDED): string {
+    return value === undefined ? missing : `${(value * 100).toFixed(2)}%`;
+}
+
+function countOrDash(value: number | undefined, missing: string = NOT_RECORDED): string {
+    return value === undefined ? missing : String(value);
 }
 
 function msOrDash(value: number | undefined): string {
-    return value === undefined ? "not recorded" : `${value.toFixed(2)} ms`;
+    return value === undefined ? NOT_RECORDED : `${value.toFixed(2)} ms`;
 }
 
 /*
  * Shows a duration in the unit that reads best. Values in
  * milliseconds become minutes and seconds from one minute up.
  */
-function durationText(value: number | undefined): string {
+function durationText(value: number | undefined, missing: string = NOT_RECORDED): string {
     if (value === undefined) {
-        return "not recorded";
+        return missing;
     }
 
     if (value < 1000) {
@@ -184,13 +208,17 @@ function durationText(value: number | undefined): string {
 interface BusinessDuration {
     label: string;
     metric: string;
+    runMetric: string;
+    downloadKind?: "zip" | "csv";
 }
 
 const BUSINESS_DURATIONS: BusinessDuration[] = [
-    { label: "Journey duration", metric: "journey_duration" },
-    { label: "Pupil search duration", metric: "pupil_search_duration" },
-    { label: "Evidence upload duration", metric: "evidence_upload_duration" },
-    { label: "Submission duration", metric: "submission_duration" },
+    { label: "Journey duration", metric: "journey_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "Pupil search duration", metric: "pupil_search_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "Evidence upload duration", metric: "evidence_upload_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "Submission duration", metric: "submission_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "ZIP download duration", metric: "download_zip_duration", runMetric: DOWNLOAD_RUN_METRIC, downloadKind: "zip" },
+    { label: "Single CSV download duration", metric: "download_csv_duration", runMetric: DOWNLOAD_RUN_METRIC, downloadKind: "csv" },
 ];
 
 /*
@@ -217,23 +245,31 @@ function journeysCardText(summary: SummaryData): string {
     const { completed, attempted } = journeyTotals(summary);
 
     if (attempted === undefined) {
-        return countOrDash(completed);
+        return countOrDash(completed, missingText(summary, JOURNEY_RUN_METRIC));
     }
 
     return `${completed ?? 0} of ${attempted}`;
 }
 
-function durationRowsHtml(summary: SummaryData): string {
+function durationRowsHtml(
+    summary: SummaryData,
+    downloadKinds: DownloadKind[] | undefined
+): string {
     return BUSINESS_DURATIONS
         .map((row) => {
             const samples = valueOf(summary, row.metric, "count");
             const median = valueOf(summary, row.metric, "med");
             const p95 = valueOf(summary, row.metric, "p(95)");
+            const missing = row.downloadKind !== undefined &&
+                downloadKinds !== undefined &&
+                !downloadKinds.includes(row.downloadKind)
+                    ? "n/a"
+                    : missingText(summary, row.runMetric);
 
             return `<tr><th scope="row">${escapeHtml(row.label)}</th>` +
-                `<td>${countOrDash(samples)}</td>` +
-                `<td>${durationText(median)}</td>` +
-                `<td>${durationText(p95)}</td></tr>`;
+                `<td>${countOrDash(samples, missing)}</td>` +
+                `<td>${durationText(median, missing)}</td>` +
+                `<td>${durationText(p95, missing)}</td></tr>`;
         })
         .join("\n");
 }
@@ -246,7 +282,7 @@ function metricRowsHtml(summary: SummaryData): string {
             const metric = summary.metrics[name];
             const values = Object.keys(metric.values)
                 .map((key) => {
-                    const text = formatValue(metric, key, metric.values[key]);
+                    const text = formatValue(name, metric, key, metric.values[key]);
                     return `${escapeHtml(key)}: ${escapeHtml(text)}`;
                 })
                 .join("<br>");
@@ -325,6 +361,8 @@ export function buildHtmlReport(context: ReportContext): string {
 
     const resultText = passed ? "PASSED" : "FAILED";
     const resultClass = passed ? "result-passed" : "result-failed";
+    const noJourneys = missingText(summary, JOURNEY_RUN_METRIC);
+    const noDownloads = missingText(summary, DOWNLOAD_RUN_METRIC);
 
     const settingsHtml = context.settings
         .map((line) => `<li>${escapeHtml(line)}</li>`)
@@ -351,17 +389,19 @@ export function buildHtmlReport(context: ReportContext): string {
 
 <h2>Business metrics</h2>
 <dl class="cards">
-<div class="card"><dt>Journey success rate</dt><dd>${percentOrDash(valueOf(summary, "journey_completion", "rate"))}</dd></div>
+<div class="card"><dt>Journey success rate</dt><dd>${percentOrDash(valueOf(summary, "journey_completion", "rate"), noJourneys)}</dd></div>
 <div class="card"><dt>Journeys completed</dt><dd>${journeysCardText(summary)}</dd></div>
-<div class="card"><dt>Submissions</dt><dd>${countOrDash(valueOf(summary, "submissions", "count"))}</dd></div>
+<div class="card"><dt>Submissions</dt><dd>${countOrDash(valueOf(summary, "submissions", "count"), noJourneys)}</dd></div>
+<div class="card"><dt>Download success rate</dt><dd>${percentOrDash(valueOf(summary, "download_success", "rate"), noDownloads)}</dd></div>
+<div class="card"><dt>Downloads completed</dt><dd>${countOrDash(valueOf(summary, "downloads_completed", "count"), noDownloads)}</dd></div>
 </dl>
 <table>
 <thead><tr><th scope="col">Measure</th><th scope="col">Samples</th><th scope="col">Median</th><th scope="col">95th percentile</th></tr></thead>
 <tbody>
-${durationRowsHtml(summary)}
+${durationRowsHtml(summary, context.downloadKinds)}
 </tbody>
 </table>
-<p class="note">Durations use successful steps only. Journey duration covers the journey from its start to submission. It excludes authentication and cleanup.</p>
+<p class="note">Durations use successful steps only. Journey duration covers the journey from its start to submission. It excludes authentication and cleanup. Download durations cover the file request only. They exclude sign-in and the Check your pupil data page.</p>
 
 <h2>Run settings</h2>
 <ul>
@@ -419,9 +459,16 @@ export function buildConsoleSummary(
         "",
         `Run ID: ${context.runId}`,
         `Result: ${runPassed(summary) ? "PASSED" : "FAILED"}`,
-        `Journeys completed: ${countOrDash(valueOf(summary, "journeys_completed", "count"))}`,
-        `Checks passed: ${totals.passes} of ${totals.total}`,
+        `Journeys completed: ${countOrDash(valueOf(summary, "journeys_completed", "count"), missingText(summary, JOURNEY_RUN_METRIC))}`,
     ];
+
+    const downloads = valueOf(summary, "downloads_completed", "count");
+
+    if (downloads !== undefined) {
+        lines.push(`Downloads completed: ${downloads}`);
+    }
+
+    lines.push(`Checks passed: ${totals.passes} of ${totals.total}`);
 
     for (const row of failed) {
         lines.push(`Failed threshold: ${row.metric} ${row.expression}`);
@@ -432,4 +479,51 @@ export function buildConsoleSummary(
     lines.push("");
 
     return lines.join("\n");
+}
+
+/**
+ * Returns the handleSummary() outputs: the HTML report, the
+ * JSON summary and the console text. Pass the metrics only:
+ * setup data can hold personal data.
+ */
+export function summaryOutputs(
+    runId: string,
+    profile: string,
+    settings: string[],
+    data: SummaryData,
+    downloadKinds?: DownloadKind[]
+): Record<string, string> {
+    const htmlPath = `reports/${runId}-summary.html`;
+    const jsonPath = `reports/${runId}-summary.json`;
+
+    const context: ReportContext = {
+        runId,
+        generatedAt: new Date().toISOString(),
+        settings,
+        downloadKinds,
+        summary: {
+            metrics: data.metrics,
+            root_group: data.root_group,
+        },
+    };
+
+    const json = JSON.stringify(
+        {
+            runId,
+            profile,
+            downloadKinds,
+            generatedAt: context.generatedAt,
+            settings,
+            metrics: data.metrics,
+            rootGroup: data.root_group,
+        },
+        null,
+        2
+    );
+
+    return {
+        [htmlPath]: buildHtmlReport(context),
+        [jsonPath]: json,
+        stdout: buildConsoleSummary(context, htmlPath, jsonPath),
+    };
 }

@@ -11,14 +11,17 @@ The suite currently contains 36 registered journeys covering:
 
 Journeys are configuration-driven rather than being implemented as individual k6 scripts. Shared behaviour such as authentication, pupil selection, navigation, question handling, evidence upload, submission and cleanup is implemented once and reused by journey configurations.
 
+The suite also tests the file downloads on the Check your pupil data page. See [Download tests](#download-tests).
+
 ---
 
 # Quick start
 
-The k6 entry point is:
+The k6 entry points are:
 
 ```text
-tests/journey.ts
+tests/journey.ts     amendment and Results Enquiry journeys
+tests/downloads.ts   Check your pupil data downloads
 ```
 
 ## Type check
@@ -33,6 +36,14 @@ Runs a single safe amendment journey:
 
 ```bash
 k6 run -e BASE_URL=http://localhost:8080 -e PROFILE=smoke tests/journey.ts
+```
+
+## Download smoke test
+
+Downloads the ZIP file and one single CSV file for each window:
+
+```bash
+k6 run -e BASE_URL=http://localhost:8080 -e PROFILE=smoke tests/downloads.ts
 ```
 
 ## Run a single journey
@@ -83,7 +94,9 @@ k6 can reject these options because they override the scenario configuration def
 
 # Profiles
 
-Six execution profiles are supported.
+## Journey profiles
+
+`tests/journey.ts` supports six execution profiles.
 
 | PROFILE | Journeys | Execution | Purpose |
 | --- | --- | --- | --- |
@@ -92,13 +105,25 @@ Six execution profiles are supported.
 | `regression` | All 36 registered journeys | Sequential, each journey once | Full functional regression of the performance-test journeys |
 | `sequential` | Repeating weighted journey schedule | 1 VU, configured iteration count and pause | Repeated journeys without overlap within this test instance |
 | `concurrent` | Weighted journey schedule | One iteration per VU, started together | Run a fixed number of journeys concurrently |
-| `load` | Weighted journey schedule | Constant arrival rate | Generate a workload at a target arrival rate |
+| `load` | Weighted journey schedule | Constant arrival rate | Generate a workload at a target arrival rate. Can also run downloads beside the journeys: see [Mixed load with downloads](#mixed-load-with-downloads) |
 
 If `PROFILE` is not supplied:
 
 - `JOURNEY=all` selects `regression`
 - any other `JOURNEY` selects `single`
 - specifying neither is an error
+
+## Download profiles
+
+`tests/downloads.ts` supports three execution profiles. Each one is described in [Download tests](#download-tests).
+
+| PROFILE | Execution | Purpose |
+| --- | --- | --- |
+| `smoke` | 1 VU, each target once | Check that the downloads work |
+| `load` | Constant arrival rate | Downloads at a target rate |
+| `stress` | Ramping arrival rate: up to a peak, hold, then down | Find the rate at which the service stops coping |
+
+`PROFILE` is required.
 
 ---
 
@@ -200,6 +225,8 @@ DfE.CheckPerformanceData.PerformanceTests/
 │   └── upload-evidence.ts
 ├── lib/
 │   ├── workload.ts
+│   ├── download-workload.ts
+│   ├── downloads.ts
 │   ├── journey-selection.ts
 │   ├── metrics.ts
 │   ├── run-id.ts
@@ -212,12 +239,13 @@ DfE.CheckPerformanceData.PerformanceTests/
 │   ├── test-data.ts
 │   └── windows.ts
 ├── tests/
+│   ├── downloads.ts
 │   └── journey.ts
 └── types/
     └── ...
 ```
 
-`tests/journey.ts` is the only k6 entry point.
+`tests/journey.ts` runs the journeys. `tests/downloads.ts` runs the downloads only.
 
 ---
 
@@ -634,6 +662,24 @@ submission_duration
 submissions
 ```
 
+Download metrics. One sample for each download:
+
+```text
+download_success         rate of downloads that passed every check
+downloads_completed      count of downloads that passed every check
+download_zip_duration    HTTP time of the ZIP request
+download_csv_duration    HTTP time of the single CSV request
+download_bytes           size of the downloaded file
+```
+
+## `lib/downloads.ts`
+
+Downloads one file and checks it. It also reads `DOWNLOAD_WINDOWS` and `DOWNLOAD_KINDS`, and gives the download thresholds. Both entry points use it.
+
+## `lib/download-workload.ts`
+
+Defines the profiles, scenarios and thresholds of `tests/downloads.ts`.
+
 ---
 
 # Configuration-driven testing
@@ -686,8 +732,20 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `LOAD_PREALLOCATED_VUS` | load | Number of pre-allocated VUs |
 | `LOAD_MAX_VUS` | load | Maximum VUs; must be at least the pre-allocated VU count |
 | `JOURNEY_WEIGHTS` | load/sequential/concurrent | JSON journey-to-weight mapping |
+| `DOWNLOAD_RATE_PER_MINUTE` | load (mixed), downloads load | Downloads started per minute. In `tests/journey.ts` it adds the download scenario |
+| `DOWNLOAD_PREALLOCATED_VUS` | load (mixed), downloads load/stress | Pre-allocated VUs for downloads |
+| `DOWNLOAD_MAX_VUS` | load (mixed), downloads load/stress | Maximum VUs for downloads |
+| `DOWNLOAD_WINDOWS` | load (mixed), all download profiles | Comma-separated windows: `ks2`, `ks4`, `post16`. Default: all |
+| `DOWNLOAD_KINDS` | load (mixed), all download profiles | Comma-separated kinds: `zip`, `csv`. Default: both |
+| `DOWNLOAD_DURATION` | downloads load | Duration using `Ns` or `Nm` format |
+| `DOWNLOAD_PEAK_RATE_PER_MINUTE` | downloads stress | Highest download rate |
+| `DOWNLOAD_RAMP_DURATION` | downloads stress | Time to go up to the peak rate, and down again |
+| `DOWNLOAD_HOLD_DURATION` | downloads stress | Time at the peak rate |
+| `DOWNLOAD_MIN_COMPLETED` | load and stress | Optional minimum count of completed downloads. Load defaults to 100 percent of expected starts. Stress defaults to N-1 of expected starts |
+| `ZIP_P95_THRESHOLD_MS` | all download profiles and mixed load | ZIP p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
+| `CSV_P95_THRESHOLD_MS` | all download profiles and mixed load | CSV p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 
-Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`.
+Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`. Download-only variables are invalid in `tests/journey.ts`. `ZIP_P95_THRESHOLD_MS` and `CSV_P95_THRESHOLD_MS` require `DOWNLOAD_RATE_PER_MINUTE` in a mixed load. Mixed load uses `LOAD_DURATION`, not `DOWNLOAD_DURATION`.
 
 ---
 
@@ -826,6 +884,100 @@ k6 run -e PROFILE=load -e RUN_ID=load-01 -e LOAD_RATE_PER_MINUTE=<rate> -e LOAD_
 
 > NOTE: The load-profile example deliberately contains placeholders. No production traffic rate, concurrency model or journey distribution has yet been agreed.
 
+## Mixed load with downloads
+
+Set `DOWNLOAD_RATE_PER_MINUTE`, `DOWNLOAD_PREALLOCATED_VUS` and `DOWNLOAD_MAX_VUS` to add a `downloads` scenario. It runs beside the journeys for `LOAD_DURATION`, at its own constant arrival rate and with its own VUs. Schools then download files while other schools make requests, as on a deadline day.
+
+```bash
+k6 run -e PROFILE=load -e RUN_ID=mixed-01 -e LOAD_RATE_PER_MINUTE=<rate> -e LOAD_DURATION=<duration> -e LOAD_PREALLOCATED_VUS=<vus> -e LOAD_MAX_VUS=<max> -e DOWNLOAD_RATE_PER_MINUTE=<rate> -e DOWNLOAD_PREALLOCATED_VUS=<vus> -e DOWNLOAD_MAX_VUS=<max> tests/journey.ts
+```
+
+`DOWNLOAD_WINDOWS` and `DOWNLOAD_KINDS` select the files. The download thresholds are added to the run. Each download variable without `DOWNLOAD_RATE_PER_MINUTE` is an error.
+
+---
+
+# Download tests
+
+`tests/downloads.ts` tests the files that a school downloads from Check your pupil data. Downloads only read data, so the run creates nothing and cleans up nothing. `RUN_ID` only names the report.
+
+Each iteration:
+
+1. signs in as the dev editor
+2. opens Check your pupil data for the window, and checks the heading
+3. finds the download links that the page renders
+4. downloads one file from those links, and checks it
+
+There are two kinds of download:
+
+| Kind | Link | Checks |
+| --- | --- | --- |
+| `zip` | Download all CSV files as a ZIP file | 200, `application/zip`, a `.zip` attachment, `no-store`, a ZIP signature, at least one entry, and only `.csv` entries |
+| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, and a body that is not empty |
+
+The `csv` kind takes the links from the page, so it does not need exercise ids. Each pass over the targets moves on to the next link, so a long run reaches every link.
+
+The tests never log a response body or the names of the files in a ZIP. The files hold pupil data.
+
+## Run the download profiles
+
+The profiles are listed in [Download profiles](#download-profiles).
+
+A target is one window and one kind. `DOWNLOAD_WINDOWS` and `DOWNLOAD_KINDS` select the targets. Iterations run the targets in turn.
+
+```bash
+k6 run -e PROFILE=smoke tests/downloads.ts
+k6 run -e PROFILE=smoke -e DOWNLOAD_KINDS=zip -e DOWNLOAD_WINDOWS=ks4 tests/downloads.ts
+k6 run -e PROFILE=load -e DOWNLOAD_RATE_PER_MINUTE=<rate> -e DOWNLOAD_DURATION=<duration> -e DOWNLOAD_PREALLOCATED_VUS=<vus> -e DOWNLOAD_MAX_VUS=<max> tests/downloads.ts
+k6 run -e PROFILE=stress -e DOWNLOAD_PEAK_RATE_PER_MINUTE=<rate> -e DOWNLOAD_RAMP_DURATION=<duration> -e DOWNLOAD_HOLD_DURATION=<duration> -e DOWNLOAD_PREALLOCATED_VUS=<vus> -e DOWNLOAD_MAX_VUS=<max> tests/downloads.ts
+```
+
+To run downloads beside the journeys, see [Mixed load with downloads](#mixed-load-with-downloads).
+
+## Download thresholds
+
+| Threshold | Meaning |
+| --- | --- |
+| `checks rate==1` | Every check must pass |
+| `http_req_failed rate==0` | No unexpected HTTP failures |
+| `download_success rate==1` | Every download must pass its checks |
+| `downloads_completed count==N` | Smoke only. `N` is the number of targets |
+| `downloads_completed count>=N` | Load and stress only. Load defaults to 100 percent of expected starts. Stress defaults to N-1. `DOWNLOAD_MIN_COMPLETED` replaces the default |
+| `dropped_iterations count==0` | Load and stress only. k6 started every download on time |
+| `http_req_duration{transaction:download-all-zip}` | `ZIP_P95_THRESHOLD_MS`, default `2000 ms`, marked PROVISIONAL |
+| `http_req_duration{transaction:download-single-csv}` | `CSV_P95_THRESHOLD_MS`, default `2000 ms`, marked PROVISIONAL |
+
+The test rotates the selected window and kind targets. It does not rotate organisations.
+
+For load, the minimum count is 100 percent of `ceil(rate per minute × duration seconds / 60)`. For stress, the expected count is the whole-download estimate from the stage area:
+
+```text
+floor(peak per minute × (ramp seconds + hold seconds) / 60)
+```
+
+The theoretical area is rounded down because k6 starts whole iterations. The stress minimum defaults to `N-1`, where `N` is this estimate. This allows for the final ramp-down boundary. Set `DOWNLOAD_MIN_COMPLETED` to use an explicit value.
+
+The CSV target follows only rendered CSV links. It excludes ZIP and JSON links. The download page check does not apply the journey suite's 1-second page timing check. It validates the page status and heading only. ZIP and CSV p95 thresholds measure the file request. The ZIP is built in memory on the server. During load and stress runs, also watch the memory, GC and CPU of the web app.
+
+## Log output
+
+Each download writes a line when it starts, and a line when it ends. The lines come from `lib/downloads.ts`, so a mixed load run writes them too. Every line starts with `Download`.
+
+```text
+Download: ks4 zip - all
+Downloaded (zip): 142313-KS4June-2026.zip, 200, 5748 bytes, 48 ms, 2 entries
+Download: post16 csv - exercise/<exercise id>/summary
+Downloaded (csv): KS5_Summary_26-142313-Post16-2027.csv, 200, 5082 bytes, 164 ms
+Download failed (zip): ks4 - (not chosen): Authentication failed: role=editor, status=0, location=
+```
+
+- The start line gives the window, the kind and the link. The link is the part of the URL after `/download/`.
+- The success line gives the file name from the server, the status, the size and the HTTP time. A ZIP line also gives the number of entries.
+- The failure line gives the target, the link and the error. `(not chosen)` means the run failed before it chose a link, for example at sign-in. k6 then prints the same error at `level=error`.
+
+The file names hold the school URN, the window type and the year only.
+
+To keep the log of a long run, add `--console-output=reports/<RUN_ID>.log`. Report files are git-ignored.
+
 ---
 
 # Pass criteria
@@ -845,7 +997,7 @@ Successful completion also produces diagnostic output containing the submitted r
 Completed (submit): reference ...
 ```
 
-These log entries are useful for investigation and cleanup, but are not the sole pass criterion.
+These log entries are useful for investigation and cleanup, but are not the sole pass criterion. The same applies to the download log lines. See [Log output](#log-output).
 
 Current correctness thresholds include:
 
@@ -895,6 +1047,8 @@ window
 ```
 
 This allows metrics to be analysed by individual journey and flow type.
+
+Each download iteration tags metrics with `window` and `download` (`zip` or `csv`).
 
 Authentication and pupil loading performed during `setup()` are not tagged as journey execution.
 
@@ -950,8 +1104,10 @@ The business metrics section shows:
   - pupil search duration: each pupil search, including the second search for journeys that need one
   - evidence upload duration: each evidence file upload
   - submission duration: each submission request
+  - ZIP download duration and single CSV download duration: each file request
+- the download success rate and the number of downloads completed
 
-A measure with no samples shows "not recorded".
+A measure with no samples shows "not recorded". A measure for a kind or type of iteration that the run does not do shows "n/a". A ZIP-only run shows "n/a" for the CSV duration row. For example, a download-only run shows "n/a" for the journey figures.
 
 The console prints the result and the two paths. 
 
@@ -1057,7 +1213,11 @@ The current:
 p(95) < 1000 ms
 ```
 
-limit is provisional and is not an agreed service-level target.
+limit is provisional and is not an agreed service-level target. The download limit of `p(95) < 2000 ms` is provisional too.
+
+## Download data
+
+Dev impersonation always signs in as Kingsmead School (URN 142313). Every download is therefore for the same school, and its file sizes set the result. The tests do not model a large school, or many different schools.
 
 ---
 

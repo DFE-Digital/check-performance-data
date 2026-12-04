@@ -6,3 +6,15 @@ export const BASE_URL =
  * Checking window ids and pupil blobs are defined per
  * window in lib/windows.ts.
  */
+
+/**
+ * Returns an environment variable, or undefined when it
+ * is unset or empty.
+ */
+export function env(name: string): string | undefined {
+    const value: string | undefined = __ENV[name];
+
+    return value === undefined || value === ""
+        ? undefined
+        : value;
+}

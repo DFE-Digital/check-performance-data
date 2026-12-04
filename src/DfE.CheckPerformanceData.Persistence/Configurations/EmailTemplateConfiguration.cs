@@ -24,9 +24,9 @@ internal sealed class EmailTemplateConfiguration : IEntityTypeConfiguration<Emai
         builder.Property(x => x.UpdatedAtUtc)
             .HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.UpdatedBy).HasColumnName("updated_by").HasMaxLength(200);
-        builder.Property(x => x.DeletedAtUtc)
-            .HasColumnName("deleted_at_utc").HasColumnType("timestamp with time zone");
-        builder.Property(x => x.DeletedBy).HasColumnName("deleted_by").HasMaxLength(200);
+        builder.Property(x => x.ArchivedAtUtc)
+            .HasColumnName("archived_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.ArchivedBy).HasColumnName("archived_by").HasMaxLength(200);
 
         // The code asks for a template by key, so two sharing one would make which words get sent
         // depend on row order.

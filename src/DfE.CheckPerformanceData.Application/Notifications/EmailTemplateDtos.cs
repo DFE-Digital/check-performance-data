@@ -23,6 +23,11 @@ public sealed record EmailTemplateSummary
     public int? NextScheduledVersion { get; init; }
     public DateTime? NextScheduledFromUtc { get; init; }
 
+    /// <summary>When the template was archived, and by whom. Null while it is active.</summary>
+    public DateTime? ArchivedAtUtc { get; init; }
+    public string? ArchivedBy { get; init; }
+    public bool IsArchived => ArchivedAtUtc is not null;
+
     /// <summary>True while the newest version has no dates — an unpublished draft exists.</summary>
     public bool HasUnpublishedDraft => DraftVersion is not null;
 }
@@ -100,14 +105,14 @@ public sealed record TemplateVersionDeleteOutcome
     public DateTime? ScheduledFromUtc { get; init; }
 }
 
-/// <summary>Allowed and Refused come from a check; Deleted and Refused from an attempt.</summary>
-public enum TemplateDeleteStatus { Allowed, Deleted, NotFound, Refused }
+/// <summary>Allowed and Refused come from a check; Archived and Refused from an attempt.</summary>
+public enum TemplateArchiveStatus { Allowed, Archived, NotFound, Refused }
 
-/// <summary>What checking, or attempting, the deletion of a whole template produced. Reasons are
+/// <summary>What checking, or attempting, the archiving of a whole template produced. Reasons are
 /// plain English and only filled when the status is Refused.</summary>
-public sealed record TemplateDeleteOutcome
+public sealed record TemplateArchiveOutcome
 {
-    public required TemplateDeleteStatus Status { get; init; }
+    public required TemplateArchiveStatus Status { get; init; }
     public IReadOnlyList<string> Reasons { get; init; } = [];
 }
 

@@ -7,11 +7,11 @@ using Microsoft.EntityFrameworkCore;
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
 /// <summary>
-/// Deleting a whole email template: only when nothing uses it, soft-deleted so the key stays
+/// Archiving a whole email template: only when nothing uses it, soft-archived so the key stays
 /// reserved and past sends keep the template's name.
 /// </summary>
 [Collection(nameof(PostgresCollection))]
-public sealed class EmailTemplateDeletionTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed class EmailTemplateArchivingTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private const string UnsubscribeSuffix = " {{UnsubscribeUrl}}";
 
@@ -22,9 +22,9 @@ public sealed class EmailTemplateDeletionTests(PostgresFixture fixture) : IAsync
 
     public async Task InitializeAsync()
     {
-        _key = $"del-tmpl-{_templateId:N}"[..30];
+        _key = $"arc-tmpl-{_templateId:N}"[..30];
         await using var ctx = fixture.CreateContext();
-        ctx.EmailTemplates.Add(NewTemplate(_templateId, _key, "Delete me"));
+        ctx.EmailTemplates.Add(NewTemplate(_templateId, _key, "Archive me"));
         await ctx.SaveChangesAsync();
     }
 
@@ -72,40 +72,40 @@ public sealed class EmailTemplateDeletionTests(PostgresFixture fixture) : IAsync
     }
 
     [Fact]
-    public async Task CheckDelete_ForACustomTemplateNothingUses_IsAllowed()
+    public async Task CheckArchive_ForACustomTemplateNothingUses_IsAllowed()
     {
         await using var ctx = fixture.CreateContext();
 
-        var check = await Sut(ctx).CheckTemplateDeleteAsync(_templateId);
+        var check = await Sut(ctx).CheckTemplateArchiveAsync(_templateId);
 
-        Assert.Equal(TemplateDeleteStatus.Allowed, check.Status);
+        Assert.Equal(TemplateArchiveStatus.Allowed, check.Status);
         Assert.Empty(check.Reasons);
     }
 
     [Fact]
-    public async Task CheckDelete_ForAnUnknownTemplate_IsNotFound()
+    public async Task CheckArchive_ForAnUnknownTemplate_IsNotFound()
     {
         await using var ctx = fixture.CreateContext();
 
-        var check = await Sut(ctx).CheckTemplateDeleteAsync(Guid.NewGuid());
+        var check = await Sut(ctx).CheckTemplateArchiveAsync(Guid.NewGuid());
 
-        Assert.Equal(TemplateDeleteStatus.NotFound, check.Status);
+        Assert.Equal(TemplateArchiveStatus.NotFound, check.Status);
     }
 
     [Fact]
-    public async Task CheckDelete_WhenARuleUsesTheTemplate_NamesTheRule_EvenIfTheRuleIsSwitchedOff()
+    public async Task CheckArchive_WhenARuleUsesTheTemplate_NamesTheRule_EvenIfTheRuleIsSwitchedOff()
     {
         await AddRuleAsync(_key, "Guidance changes", enabled: false);
         await using var ctx = fixture.CreateContext();
 
-        var check = await Sut(ctx).CheckTemplateDeleteAsync(_templateId);
+        var check = await Sut(ctx).CheckTemplateArchiveAsync(_templateId);
 
-        Assert.Equal(TemplateDeleteStatus.Refused, check.Status);
+        Assert.Equal(TemplateArchiveStatus.Refused, check.Status);
         Assert.Equal(["The email rule 'Guidance changes' uses it"], check.Reasons);
     }
 
     [Fact]
-    public async Task CheckDelete_ForABuiltInTemplate_IsRefused()
+    public async Task CheckArchive_ForABuiltInTemplate_IsRefused()
     {
         await using var seed = fixture.CreateContext();
         var builtInKey = EmailTemplateCatalogue.PageFollowWelcomeKey;
@@ -119,30 +119,30 @@ public sealed class EmailTemplateDeletionTests(PostgresFixture fixture) : IAsync
         }
 
         await using var ctx = fixture.CreateContext();
-        var check = await Sut(ctx).CheckTemplateDeleteAsync(builtIn.Id);
+        var check = await Sut(ctx).CheckTemplateArchiveAsync(builtIn.Id);
 
-        Assert.Equal(TemplateDeleteStatus.Refused, check.Status);
+        Assert.Equal(TemplateArchiveStatus.Refused, check.Status);
         Assert.Contains("It is built in", check.Reasons);
     }
 
     [Fact]
-    public async Task Delete_WhenARuleUsesTheTemplate_IsRefusedAndNothingChanges()
+    public async Task Archive_WhenARuleUsesTheTemplate_IsRefusedAndNothingChanges()
     {
         await AddRuleAsync(_key, "Guidance changes");
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
 
-        var outcome = await sut.DeleteTemplateAsync(_templateId, "admin");
+        var outcome = await sut.ArchiveTemplateAsync(_templateId, "admin");
 
-        Assert.Equal(TemplateDeleteStatus.Refused, outcome.Status);
+        Assert.Equal(TemplateArchiveStatus.Refused, outcome.Status);
         Assert.Single(outcome.Reasons);
         await using var verify = fixture.CreateContext();
-        Assert.Null((await verify.EmailTemplates.SingleAsync(t => t.Id == _templateId)).DeletedAtUtc);
+        Assert.Null((await verify.EmailTemplates.SingleAsync(t => t.Id == _templateId)).ArchivedAtUtc);
         Assert.NotNull(await sut.GetDetailAsync(_templateId));
     }
 
     [Fact]
-    public async Task Delete_SoftDeletes_RecordingWhenAndByWhom_AndKeepsTheRowsAndVersions()
+    public async Task Archive_Archives_RecordingWhenAndByWhom_AndKeepsTheRowsAndVersions()
     {
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
@@ -150,18 +150,18 @@ public sealed class EmailTemplateDeletionTests(PostgresFixture fixture) : IAsync
         await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
-        var outcome = await sut.DeleteTemplateAsync(_templateId, "admin-7");
+        var outcome = await sut.ArchiveTemplateAsync(_templateId, "admin-7");
 
-        Assert.Equal(TemplateDeleteStatus.Deleted, outcome.Status);
+        Assert.Equal(TemplateArchiveStatus.Archived, outcome.Status);
         await using var verify = fixture.CreateContext();
         var row = await verify.EmailTemplates.SingleAsync(t => t.Id == _templateId);
-        Assert.NotNull(row.DeletedAtUtc);
-        Assert.Equal("admin-7", row.DeletedBy);
+        Assert.NotNull(row.ArchivedAtUtc);
+        Assert.Equal("admin-7", row.ArchivedBy);
         Assert.Equal(1, await verify.EmailTemplateVersions.CountAsync(v => v.EmailTemplateId == _templateId));
     }
 
     [Fact]
-    public async Task ADeletedTemplate_VanishesFromEveryLookup()
+    public async Task AnArchivedTemplate_VanishesFromEveryLookup()
     {
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
@@ -169,7 +169,7 @@ public sealed class EmailTemplateDeletionTests(PostgresFixture fixture) : IAsync
         await sut.SaveDraftAsync(_templateId, "S", "B" + UnsubscribeSuffix, "admin");
         await sut.PublishDraftAsync(_templateId, "admin");
 
-        await sut.DeleteTemplateAsync(_templateId, "admin");
+        await sut.ArchiveTemplateAsync(_templateId, "admin");
 
         await using var fresh = fixture.CreateContext();
         var after = Sut(fresh);
@@ -184,27 +184,27 @@ public sealed class EmailTemplateDeletionTests(PostgresFixture fixture) : IAsync
     }
 
     [Fact]
-    public async Task ADeletedTemplate_CannotBeDeletedAgain()
+    public async Task AnArchivedTemplate_CannotBeArchivedAgain()
     {
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
-        await sut.DeleteTemplateAsync(_templateId, "admin");
+        await sut.ArchiveTemplateAsync(_templateId, "admin");
 
-        var again = await sut.DeleteTemplateAsync(_templateId, "admin");
+        var again = await sut.ArchiveTemplateAsync(_templateId, "admin");
 
-        Assert.Equal(TemplateDeleteStatus.NotFound, again.Status);
-        Assert.Equal(TemplateDeleteStatus.NotFound, (await sut.CheckTemplateDeleteAsync(_templateId)).Status);
+        Assert.Equal(TemplateArchiveStatus.NotFound, again.Status);
+        Assert.Equal(TemplateArchiveStatus.NotFound, (await sut.CheckTemplateArchiveAsync(_templateId)).Status);
     }
 
     [Fact]
-    public async Task ADeletedTemplatesKey_StaysReserved_SoANewTemplateNamedTheSameGetsADifferentKey()
+    public async Task AnArchivedTemplatesKey_StaysReserved_SoANewTemplateNamedTheSameGetsADifferentKey()
     {
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         var firstId = await sut.CreateAsync("Reserved key probe", null, EmailTemplateTriggers.PagePublished, "admin");
         _extraTemplateIds.Add(firstId);
         var firstKey = (await ctx.EmailTemplates.SingleAsync(t => t.Id == firstId)).Key;
-        await sut.DeleteTemplateAsync(firstId, "admin");
+        await sut.ArchiveTemplateAsync(firstId, "admin");
 
         var secondId = await sut.CreateAsync("Reserved key probe", null, EmailTemplateTriggers.PagePublished, "admin");
         _extraTemplateIds.Add(secondId);
@@ -214,7 +214,7 @@ public sealed class EmailTemplateDeletionTests(PostgresFixture fixture) : IAsync
     }
 
     [Fact]
-    public async Task APastSend_StillResolvesTheDeletedTemplatesName()
+    public async Task APastSend_StillResolvesTheArchivedTemplatesName()
     {
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
@@ -224,10 +224,10 @@ public sealed class EmailTemplateDeletionTests(PostgresFixture fixture) : IAsync
         var version = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
 
         // A send recorded against the version is what the send history reads the name through.
-        // Deleting the template must not lose that join (so no global filter on templates).
+        // Archiving the template must not lose that join (so no global filter on templates).
         var name = await ctx.EmailTemplateVersions
             .Where(v => v.Id == version.Id).Select(v => v.EmailTemplate.Name).SingleAsync();
-        await sut.DeleteTemplateAsync(_templateId, "admin");
+        await sut.ArchiveTemplateAsync(_templateId, "admin");
 
         await using var fresh = fixture.CreateContext();
         var nameAfter = await fresh.EmailTemplateVersions

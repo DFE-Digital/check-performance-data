@@ -391,7 +391,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         _dbContext.EmailTemplateVersions
             .Include(v => v.EmailTemplate)
             .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null
-                        && v.EmailTemplate.DeletedAtUtc == null)
+                        && v.EmailTemplate.ArchivedAtUtc == null)
             .SingleOrDefaultAsync(cancellationToken);
 
     private async Task<bool> IsLiveAsync(Guid templateId, int versionId, CancellationToken ct)

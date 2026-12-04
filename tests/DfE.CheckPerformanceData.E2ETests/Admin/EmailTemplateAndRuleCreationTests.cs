@@ -153,53 +153,58 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
     }
 
     [Fact]
-    public async Task Admin_DeletesAnUnusedTemplate_ThroughTheConfirmationDialog_AndCancelKeepsIt()
+    public async Task Admin_ArchivesAnUnusedTemplate_ThroughTheConfirmationDialog_AndCancelKeepsIt()
     {
         await SignInAsAdminOnThePageAsync();
-        var name = UniqueName("E2E delete");
+        var name = UniqueName("E2E archive");
         await CreateTemplateAsync(name);
         var editUrl = Page.Url;
 
-        var deleteButton = Page.GetByTestId("delete-template-button");
-        var dialog = Page.GetByTestId("delete-template-modal");
-        await Expect(deleteButton).ToBeVisibleAsync();
+        var archiveButton = Page.GetByTestId("archive-template-button");
+        var dialog = Page.GetByTestId("archive-template-modal");
+        await Expect(archiveButton).ToBeVisibleAsync();
 
         // Cancel closes the dialog, keeps the template and puts focus back on the button.
-        await deleteButton.ClickAsync();
+        await archiveButton.ClickAsync();
         await Expect(dialog).ToBeVisibleAsync();
-        await Expect(dialog.GetByRole(AriaRole.Heading)).ToContainTextAsync($"Delete '{name}'?");
-        await Page.GetByTestId("delete-template-cancel").ClickAsync();
+        await Expect(dialog.GetByRole(AriaRole.Heading)).ToContainTextAsync($"Archive '{name}'?");
+        await Page.GetByTestId("archive-template-cancel").ClickAsync();
         await Expect(dialog).ToBeHiddenAsync();
-        await Expect(deleteButton).ToBeFocusedAsync();
+        await Expect(archiveButton).ToBeFocusedAsync();
         await Page.GotoAsync(editUrl);
         await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = name, Level = 1 })).ToBeVisibleAsync();
 
         // Esc also closes it.
-        await deleteButton.ClickAsync();
+        await archiveButton.ClickAsync();
         await Expect(dialog).ToBeVisibleAsync();
         await Page.Keyboard.PressAsync("Escape");
         await Expect(dialog).ToBeHiddenAsync();
 
-        // Confirming deletes it: the list shows the banner and no longer lists it, and its page is a 404.
-        await deleteButton.ClickAsync();
-        await Page.GetByTestId("delete-template-confirm").ClickAsync();
+        // Confirming archives it: the default list shows the banner and no longer lists it, the archived filter lists it with an Archived tag, and its own page is a 404.
+        await archiveButton.ClickAsync();
+        await Page.GetByTestId("archive-template-confirm").ClickAsync();
         await Page.WaitForURLAsync(new Regex(@"/admin/notifications/templates$"));
-        await Expect(Banner).ToContainTextAsync($"Template '{name}' deleted.");
+        await Expect(Banner).ToContainTextAsync($"Template '{name}' archived.");
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = name })).ToHaveCountAsync(0);
+
+        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates?show=archived");
+        var archivedRow = Page.GetByRole(AriaRole.Row).Filter(new() { HasText = name });
+        await Expect(archivedRow).ToContainTextAsync("Archived");
+        await Expect(archivedRow.GetByRole(AriaRole.Link)).ToHaveCountAsync(0);
 
         var response = await Page.GotoAsync(editUrl);
         Assert.Equal(404, response!.Status);
     }
 
     [Fact]
-    public async Task ABuiltInTemplate_ShowsWhyItCannotBeDeleted_AndHasNoDeleteButton()
+    public async Task ABuiltInTemplate_ShowsWhyItCannotBeArchived_AndHasNoArchiveButton()
     {
         await SignInAsAdminOnThePageAsync();
         await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates");
         await Page.GetByRole(AriaRole.Link, new() { Name = "Mailing list confirmation" }).First.ClickAsync();
 
-        await Expect(Page.GetByTestId("delete-template-reasons")).ToContainTextAsync("You cannot delete this template because:");
-        await Expect(Page.GetByTestId("delete-template-reasons")).ToContainTextAsync("It is built in");
-        await Expect(Page.GetByTestId("delete-template-button")).ToHaveCountAsync(0);
+        await Expect(Page.GetByTestId("archive-template-reasons")).ToContainTextAsync("You cannot archive this template because:");
+        await Expect(Page.GetByTestId("archive-template-reasons")).ToContainTextAsync("It is built in");
+        await Expect(Page.GetByTestId("archive-template-button")).ToHaveCountAsync(0);
     }
 }

@@ -25,10 +25,11 @@ public sealed class EmailTemplatesAdminController(
     private const string ResultBannerKey = "EmailTemplateResult";
 
     [HttpGet("/admin/notifications/templates")]
-    public async Task<IActionResult> Index(CancellationToken cancellationToken)
+    public async Task<IActionResult> Index(string? show, CancellationToken cancellationToken)
     {
-        var all = await templates.GetAllAsync(cancellationToken);
-        return View(new EmailTemplateIndexViewModel { Templates = all });
+        var filter = TemplateListFilters.Parse(show);
+        var all = await templates.GetListAsync(filter, cancellationToken);
+        return View(new EmailTemplateIndexViewModel { Templates = all, Filter = filter });
     }
 
     [HttpGet("/admin/notifications/templates/new")]
@@ -66,7 +67,7 @@ public sealed class EmailTemplatesAdminController(
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
-        var model = await WithDeleteStateAsync(await BuildEditViewModelAsync(detail, cancellationToken), cancellationToken);
+        var model = await WithArchiveStateAsync(await BuildEditViewModelAsync(detail, cancellationToken), cancellationToken);
         return View(model);
     }
 
@@ -394,62 +395,62 @@ public sealed class EmailTemplatesAdminController(
         return Redirect($"/admin/notifications/templates/{id}/versions");
     }
 
-    // Deleting a whole template. The page's button and reasons come from the same check the POST
+    // Archiving a whole template. The page's button and reasons come from the same check the POST
     // re-runs, so what the page offers can never be more than the server will do.
-    [HttpGet("/admin/notifications/templates/{id:guid}/delete")]
+    [HttpGet("/admin/notifications/templates/{id:guid}/archive")]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
-    public async Task<IActionResult> ConfirmDeleteTemplate(Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> ConfirmArchiveTemplate(Guid id, CancellationToken cancellationToken)
     {
-        var check = await templates.CheckTemplateDeleteAsync(id, cancellationToken);
-        if (check.Status == TemplateDeleteStatus.NotFound) return NotFound();
+        var check = await templates.CheckTemplateArchiveAsync(id, cancellationToken);
+        if (check.Status == TemplateArchiveStatus.NotFound) return NotFound();
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
-        return View("ConfirmDeleteTemplate", new EmailTemplateDeleteTemplateViewModel
+        return View("ConfirmArchiveTemplate", new EmailTemplateArchiveTemplateViewModel
         {
             Id = id, Name = detail.Summary.Name, Reasons = check.Reasons
         });
     }
 
-    [HttpPost("/admin/notifications/templates/{id:guid}/delete")]
+    [HttpPost("/admin/notifications/templates/{id:guid}/archive")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
-    public async Task<IActionResult> DeleteTemplate(Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> ArchiveTemplate(Guid id, CancellationToken cancellationToken)
     {
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
-        var outcome = await templates.DeleteTemplateAsync(id, currentUser.UserId, cancellationToken);
-        if (outcome.Status == TemplateDeleteStatus.NotFound) return NotFound();
+        var outcome = await templates.ArchiveTemplateAsync(id, currentUser.UserId, cancellationToken);
+        if (outcome.Status == TemplateArchiveStatus.NotFound) return NotFound();
 
-        if (outcome.Status == TemplateDeleteStatus.Refused)
+        if (outcome.Status == TemplateArchiveStatus.Refused)
         {
             var errors = new List<TemplateValidationError>
             {
-                new("delete-template", "You cannot delete this template because: " + string.Join("; ", outcome.Reasons))
+                new("archive-template", "You cannot archive this template because: " + string.Join("; ", outcome.Reasons))
             };
             var model = await BuildEditViewModelAsync(detail, cancellationToken, errors: errors);
-            return View("Edit", await WithDeleteStateAsync(model, cancellationToken));
+            return View("Edit", await WithArchiveStateAsync(model, cancellationToken));
         }
 
-        TempData[ResultBannerKey] = $"Template '{detail.Summary.Name}' deleted.";
+        TempData[ResultBannerKey] = $"Template '{detail.Summary.Name}' archived.";
         return Redirect("/admin/notifications/templates");
     }
 
     // ── Internals ───────────────────────────────────────────────────────────
 
-    // Adds what the edit page needs to offer (or explain the absence of) the delete button. Only for
-    // someone who may delete: everyone else sees nothing about it.
-    private async Task<EmailTemplateEditViewModel> WithDeleteStateAsync(
+    // Adds what the edit page needs to offer (or explain the absence of) the archive button. Only for
+    // someone who may archive: everyone else sees nothing about it.
+    private async Task<EmailTemplateEditViewModel> WithArchiveStateAsync(
         EmailTemplateEditViewModel model, CancellationToken cancellationToken)
     {
         if (!model.CanPublish) return model;
 
-        var check = await templates.CheckTemplateDeleteAsync(model.Id, cancellationToken);
+        var check = await templates.CheckTemplateArchiveAsync(model.Id, cancellationToken);
         return check.Status switch
         {
-            TemplateDeleteStatus.Allowed => model with { CanDeleteTemplate = true },
-            TemplateDeleteStatus.Refused => model with { CannotDeleteReasons = check.Reasons },
+            TemplateArchiveStatus.Allowed => model with { CanArchiveTemplate = true },
+            TemplateArchiveStatus.Refused => model with { CannotArchiveReasons = check.Reasons },
             _ => model
         };
     }

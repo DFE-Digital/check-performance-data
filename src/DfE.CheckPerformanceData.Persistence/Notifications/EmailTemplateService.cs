@@ -43,19 +43,31 @@ public sealed class EmailTemplateService : IEmailTemplateService
     private static DateTime TruncateToMicroseconds(DateTime value) =>
         new(value.Ticks - (value.Ticks % (TimeSpan.TicksPerMillisecond / 1000)), value.Kind);
 
-    public async Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(
-        CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(
+        CancellationToken cancellationToken = default) =>
+        GetListAsync(TemplateListFilter.Active, cancellationToken);
+
+    public async Task<IReadOnlyList<EmailTemplateSummary>> GetListAsync(
+        TemplateListFilter filter, CancellationToken cancellationToken = default)
     {
-        var templates = await _dbContext.EmailTemplates
-            .Where(t => t.DeletedAtUtc == null)
-            .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger })
+        var query = _dbContext.EmailTemplates.AsQueryable();
+        query = filter switch
+        {
+            TemplateListFilter.Active => query.Where(t => t.ArchivedAtUtc == null),
+            TemplateListFilter.Archived => query.Where(t => t.ArchivedAtUtc != null),
+            _ => query
+        };
+
+        var templates = await query
+            .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger, t.ArchivedAtUtc, t.ArchivedBy })
             .ToListAsync(cancellationToken);
 
         var windows = await EmailTemplateLiveVersions.WindowsAsync(_dbContext, null, cancellationToken);
         var now = Now;
 
         return templates
-            .Select(t => Summarise(t.Id, t.Key, t.Name, t.Description, t.Trigger, windows, now))
+            .Select(t => Summarise(t.Id, t.Key, t.Name, t.Description, t.Trigger, windows, now)
+                with { ArchivedAtUtc = t.ArchivedAtUtc, ArchivedBy = t.ArchivedBy })
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -73,7 +85,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         Guid templateId, CancellationToken cancellationToken = default)
     {
         var template = await _dbContext.EmailTemplates
-            .Where(t => t.Id == templateId && t.DeletedAtUtc == null)
+            .Where(t => t.Id == templateId && t.ArchivedAtUtc == null)
             .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger })
             .SingleOrDefaultAsync(cancellationToken);
         if (template is null) return null;
@@ -107,7 +119,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         Guid templateId, CancellationToken cancellationToken = default)
     {
         var rows = await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null && v.EmailTemplate.DeletedAtUtc == null)
+            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null && v.EmailTemplate.ArchivedAtUtc == null)
             .OrderByDescending(v => v.VersionId)
             .ToListAsync(cancellationToken);
         if (rows.Count == 0) return [];
@@ -139,7 +151,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         var version = await _dbContext.EmailTemplateVersions
             .SingleOrDefaultAsync(
                 v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null
-                    && v.EmailTemplate.DeletedAtUtc == null,
+                    && v.EmailTemplate.ArchivedAtUtc == null,
                 cancellationToken);
         if (version is null) return null;
 
@@ -157,7 +169,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
     internal async Task<EmailTemplateVersionDto?> GetOrCreateDraftAsync(
         Guid templateId, string? userId, CancellationToken cancellationToken, Func<Task>? beforeSave)
     {
-        if (!await _dbContext.EmailTemplates.AnyAsync(t => t.Id == templateId && t.DeletedAtUtc == null, cancellationToken))
+        if (!await _dbContext.EmailTemplates.AnyAsync(t => t.Id == templateId && t.ArchivedAtUtc == null, cancellationToken))
             return null;
 
         var draft = await CurrentDraftAsync(templateId, cancellationToken);
@@ -447,7 +459,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         CancellationToken cancellationToken = default)
     {
         var template = await _dbContext.EmailTemplates
-            .SingleOrDefaultAsync(t => t.Id == templateId && t.DeletedAtUtc == null, cancellationToken);
+            .SingleOrDefaultAsync(t => t.Id == templateId && t.ArchivedAtUtc == null, cancellationToken);
         if (template is null) return false;
 
         // Key and trigger are immutable: code refers to the key, and changing the trigger would
@@ -461,14 +473,14 @@ public sealed class EmailTemplateService : IEmailTemplateService
         return true;
     }
 
-    public async Task<TemplateDeleteOutcome> CheckTemplateDeleteAsync(
+    public async Task<TemplateArchiveOutcome> CheckTemplateArchiveAsync(
         Guid templateId, CancellationToken cancellationToken = default)
     {
         var template = await _dbContext.EmailTemplates
-            .Where(t => t.Id == templateId && t.DeletedAtUtc == null)
+            .Where(t => t.Id == templateId && t.ArchivedAtUtc == null)
             .Select(t => new { t.Key })
             .SingleOrDefaultAsync(cancellationToken);
-        if (template is null) return new TemplateDeleteOutcome { Status = TemplateDeleteStatus.NotFound };
+        if (template is null) return new TemplateArchiveOutcome { Status = TemplateArchiveStatus.NotFound };
 
         var ruleNames = await _dbContext.NotificationRules
             .Where(r => r.EmailTemplateKey == template.Key)
@@ -476,28 +488,28 @@ public sealed class EmailTemplateService : IEmailTemplateService
             .Select(r => r.Name)
             .ToListAsync(cancellationToken);
 
-        var reasons = EmailTemplateDeleteRules.Reasons(template.Key, ruleNames);
-        return new TemplateDeleteOutcome
+        var reasons = EmailTemplateArchiveRules.Reasons(template.Key, ruleNames);
+        return new TemplateArchiveOutcome
         {
-            Status = reasons.Count == 0 ? TemplateDeleteStatus.Allowed : TemplateDeleteStatus.Refused,
+            Status = reasons.Count == 0 ? TemplateArchiveStatus.Allowed : TemplateArchiveStatus.Refused,
             Reasons = reasons
         };
     }
 
-    public async Task<TemplateDeleteOutcome> DeleteTemplateAsync(
+    public async Task<TemplateArchiveOutcome> ArchiveTemplateAsync(
         Guid templateId, string? userId, CancellationToken cancellationToken = default) =>
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
             // The server decides, never the page: the rules are re-run here, inside the transaction.
-            var check = await CheckTemplateDeleteAsync(templateId, cancellationToken);
-            if (check.Status != TemplateDeleteStatus.Allowed) return check;
+            var check = await CheckTemplateArchiveAsync(templateId, cancellationToken);
+            if (check.Status != TemplateArchiveStatus.Allowed) return check;
 
             var template = await _dbContext.EmailTemplates.SingleAsync(t => t.Id == templateId, cancellationToken);
-            template.DeletedAtUtc = Now;
-            template.DeletedBy = userId;
+            template.ArchivedAtUtc = Now;
+            template.ArchivedBy = userId;
             await _dbContext.SaveChangesAsync(cancellationToken);
 
-            return new TemplateDeleteOutcome { Status = TemplateDeleteStatus.Deleted };
+            return new TemplateArchiveOutcome { Status = TemplateArchiveStatus.Archived };
         }, cancellationToken);
 
     public Task<int> GetDeletedVersionCountAsync(Guid templateId, CancellationToken cancellationToken = default) =>
@@ -587,7 +599,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         var normalised = key.Trim().ToLowerInvariant();
 
         var template = await _dbContext.EmailTemplates
-            .Where(t => t.Key == normalised && t.DeletedAtUtc == null)
+            .Where(t => t.Key == normalised && t.ArchivedAtUtc == null)
             .Select(t => new { t.Id, t.Trigger })
             .SingleOrDefaultAsync(cancellationToken);
         if (template is null) return null;
@@ -611,7 +623,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         CancellationToken cancellationToken = default)
     {
         var version = await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null && v.EmailTemplate.DeletedAtUtc == null)
+            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null && v.EmailTemplate.ArchivedAtUtc == null)
             .Select(v => new { v.Subject, v.Body, v.EmailTemplate.Trigger })
             .SingleOrDefaultAsync(cancellationToken);
 

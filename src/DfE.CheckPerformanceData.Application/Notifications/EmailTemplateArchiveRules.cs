@@ -1,14 +1,14 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
-/// The one place that decides whether a whole email template may be deleted. A template is "in use"
+/// The one place that decides whether a whole email template may be archived. A template is "in use"
 /// while anything can still pick it to send: the code asks for the built-in templates by key, and a
 /// notification rule names its template by key. (The general template in Email settings is a GOV.UK
 /// Notify template id, not one of these, so it cannot point at a template here.)
 /// </summary>
-public static class EmailTemplateDeleteRules
+public static class EmailTemplateArchiveRules
 {
-    /// <summary>Plain-English reasons the template cannot be deleted; empty when it can.</summary>
+    /// <summary>Plain-English reasons the template cannot be archived; empty when it can.</summary>
     public static IReadOnlyList<string> Reasons(string templateKey, IEnumerable<string> ruleNamesUsingIt)
     {
         var reasons = new List<string>();

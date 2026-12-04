@@ -134,52 +134,52 @@ public sealed class EmailTemplateEditViewRenderTests
         Assert.Contains("by Automatically, when the service started", html);
     }
 
-    // ── Delete a whole template ──────────────────────────────────────────────
+    // ── Archive a whole template ──────────────────────────────────────────────
 
     [Fact]
-    public async Task WhenTheTemplateCanBeDeleted_ShowsADeleteButtonAndAConfirmationDialog()
+    public async Task WhenTheTemplateCanBeArchived_ShowsAnArchiveButtonAndAConfirmationDialog()
     {
-        var model = Model() with { CanDeleteTemplate = true };
+        var model = Model() with { CanArchiveTemplate = true };
 
         var html = await RenderAsync(model);
 
-        Assert.Contains("data-testid=\"delete-template-button\"", html);
-        Assert.Contains($"/admin/notifications/templates/{model.Id}/delete\"", html);
-        Assert.DoesNotContain("You cannot delete this template", html);
+        Assert.Contains("data-testid=\"archive-template-button\"", html);
+        Assert.Contains($"/admin/notifications/templates/{model.Id}/archive\"", html);
+        Assert.DoesNotContain("You cannot archive this template", html);
 
         // The modal: a native dialog, labelled, with the wording agreed for the confirmation.
-        Assert.Contains("<dialog id=\"delete-template-modal\"", html);
-        Assert.Contains("aria-labelledby=\"delete-template-modal-title\"", html);
-        Assert.Contains("Delete 'Page published'?", html);
-        Assert.Contains("This cannot be undone. Past emails in the email log keep the template name.", html);
-        Assert.Contains("data-testid=\"delete-template-confirm\"", html);
-        Assert.Contains("Yes, delete template", html);
-        Assert.Contains("data-testid=\"delete-template-cancel\"", html);
+        Assert.Contains("<dialog id=\"archive-template-modal\"", html);
+        Assert.Contains("aria-labelledby=\"archive-template-modal-title\"", html);
+        Assert.Contains("Archive 'Page published'?", html);
+        Assert.Contains("People will no longer get emails from it, and it will be hidden from the template list and email rules. Past emails in the email log keep the template name.", html);
+        Assert.Contains("data-testid=\"archive-template-confirm\"", html);
+        Assert.Contains("Yes, archive template", html);
+        Assert.Contains("data-testid=\"archive-template-cancel\"", html);
         Assert.Contains("data-modal-close", html);
-        Assert.Contains($"action=\"/admin/notifications/templates/{model.Id}/delete\"", html);
+        Assert.Contains($"action=\"/admin/notifications/templates/{model.Id}/archive\"", html);
         Assert.Contains("__RequestVerificationToken", html);
     }
 
     [Fact]
     public async Task WhenTheTemplateIsInUse_ShowsTheReasonsAndNoButtonOrDialog()
     {
-        var model = Model() with { CannotDeleteReasons = ["It is built in", "The email rule 'Site-wide' uses it"] };
+        var model = Model() with { CannotArchiveReasons = ["It is built in", "The email rule 'Site-wide' uses it"] };
 
         var html = await RenderAsync(model);
 
-        Assert.Contains("You cannot delete this template because:", html);
+        Assert.Contains("You cannot archive this template because:", html);
         Assert.Contains("It is built in", html);
         Assert.Contains("The email rule &#x27;Site-wide&#x27; uses it", html);
-        Assert.DoesNotContain("delete-template-button", html);
-        Assert.DoesNotContain("delete-template-modal", html);
+        Assert.DoesNotContain("archive-template-button", html);
+        Assert.DoesNotContain("archive-template-modal", html);
     }
 
     [Fact]
-    public async Task ForSomeoneWhoCannotPublish_ShowsNothingAboutDeleting()
+    public async Task ForSomeoneWhoCannotPublish_ShowsNothingAboutArchiving()
     {
         var html = await RenderAsync(Model() with { CanPublish = false });
 
-        Assert.DoesNotContain("delete-template", html);
-        Assert.DoesNotContain("You cannot delete this template", html);
+        Assert.DoesNotContain("archive-template", html);
+        Assert.DoesNotContain("You cannot archive this template", html);
     }
 }

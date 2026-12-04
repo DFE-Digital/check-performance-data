@@ -6,6 +6,32 @@ public sealed record EmailTemplateIndexViewModel
 {
     public required IReadOnlyList<EmailTemplateSummary> Templates { get; init; }
 
+    /// <summary>Which templates the list shows. Active unless the visitor chose otherwise.</summary>
+    public TemplateListFilter Filter { get; init; } = TemplateListFilter.Active;
+
+    /// <summary>"Showing 12 active templates", "Showing 1 archived template", "Showing 3 templates".</summary>
+    public string CountText
+    {
+        get
+        {
+            var noun = Templates.Count == 1 ? "template" : "templates";
+            var qualifier = Filter switch
+            {
+                TemplateListFilter.Active => "active ",
+                TemplateListFilter.Archived => "archived ",
+                _ => ""
+            };
+            return $"Showing {Templates.Count} {qualifier}{noun}";
+        }
+    }
+
+    public string EmptyText => Filter switch
+    {
+        TemplateListFilter.Active => "There are no active templates.",
+        TemplateListFilter.Archived => "There are no archived templates.",
+        _ => "There are no email templates yet."
+    };
+
     public static string TriggerLabel(string trigger) =>
         EmailTemplateCatalogue.ForTrigger(trigger)?.Label ?? trigger;
 }
@@ -47,12 +73,12 @@ public sealed record EmailTemplateEditViewModel
     public string? DraftSavedBy { get; init; }
     public required bool CanPublish { get; init; }
 
-    /// <summary>True when the signed-in person may delete the template and nothing uses it.</summary>
-    public bool CanDeleteTemplate { get; init; }
+    /// <summary>True when the signed-in person may archive the template and nothing uses it.</summary>
+    public bool CanArchiveTemplate { get; init; }
 
-    /// <summary>Why the template cannot be deleted. Empty when it can, or when the person has no
-    /// right to delete templates.</summary>
-    public IReadOnlyList<string> CannotDeleteReasons { get; init; } = [];
+    /// <summary>Why the template cannot be archived. Empty when it can, or when the person has no
+    /// right to archive templates.</summary>
+    public IReadOnlyList<string> CannotArchiveReasons { get; init; } = [];
 
     public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
     public IReadOnlyList<string> MarkdownWarnings { get; init; } = [];
@@ -147,14 +173,14 @@ public sealed record EmailTemplateDeleteViewModel
     public bool Posted { get; init; }
 }
 
-public sealed record EmailTemplateDeleteTemplateViewModel
+public sealed record EmailTemplateArchiveTemplateViewModel
 {
     public required Guid Id { get; init; }
     public required string Name { get; init; }
 
-    /// <summary>Why the template cannot be deleted; empty when it can be.</summary>
+    /// <summary>Why the template cannot be archived; empty when it can be.</summary>
     public IReadOnlyList<string> Reasons { get; init; } = [];
 
-    /// <summary>True when this page is the answer to a refused delete rather than a first visit.</summary>
+    /// <summary>True when this page is the answer to a refused archive rather than a first visit.</summary>
     public bool Posted { get; init; }
 }

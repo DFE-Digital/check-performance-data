@@ -1,8 +1,8 @@
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
-@model EmailTemplateDeleteTemplateViewModel
+@model EmailTemplateArchiveTemplateViewModel
 @{
     var allowed = Model.Reasons.Count == 0;
-    ViewData["Title"] = $"Delete '{Model.Name}'?";
+    ViewData["Title"] = $"Archive '{Model.Name}'?";
     ViewData["HasError"] = !allowed && Model.Posted;
 }
 
@@ -11,7 +11,7 @@
 }
 
 <span class="govuk-caption-l">Email template</span>
-<h1 class="govuk-heading-l">Delete '@Model.Name'?</h1>
+<h1 class="govuk-heading-l">Archive '@Model.Name'?</h1>
 
 @if (allowed)
 {
@@ -19,15 +19,15 @@
         <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
         <strong class="govuk-warning-text__text">
             <span class="govuk-visually-hidden">Warning</span>
-            This cannot be undone. Past emails in the email log keep the template name.
+            People will no longer get emails from it, and it will be hidden from the template list and email rules. Past emails in the email log keep the template name.
         </strong>
     </div>
 
-    <form method="post" action="/admin/notifications/templates/@Model.Id/delete">
+    <form method="post" action="/admin/notifications/templates/@Model.Id/archive">
         @Html.AntiForgeryToken()
         <div class="govuk-button-group">
             <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
-                    data-prevent-double-click="true">Yes, delete template</button>
+                    data-prevent-double-click="true">Yes, archive template</button>
             <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">Cancel</a>
         </div>
     </form>
@@ -35,7 +35,7 @@
 else
 {
     <div class="govuk-inset-text">
-        You cannot delete this template because:
+        You cannot archive this template because:
         <ul class="govuk-list govuk-list--bullet">
             @foreach (var reason in Model.Reasons)
             {

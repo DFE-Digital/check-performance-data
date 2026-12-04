@@ -30,8 +30,8 @@ public sealed class EmailTemplatesAdminControllerTests
     public EmailTemplatesAdminControllerTests()
     {
         _currentUser.UserId.Returns("admin-1");
-        _templates.CheckTemplateDeleteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
-            .Returns(new TemplateDeleteOutcome { Status = TemplateDeleteStatus.Allowed });
+        _templates.CheckTemplateArchiveAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplateArchiveOutcome { Status = TemplateArchiveStatus.Allowed });
     }
 
     private EmailTemplatesAdminController Sut(bool canPublish = true)
@@ -95,8 +95,8 @@ public sealed class EmailTemplatesAdminControllerTests
                 nameof(EmailTemplatesAdminController.CancelSchedule),
                 nameof(EmailTemplatesAdminController.ConfirmDelete),
                 nameof(EmailTemplatesAdminController.Delete),
-                nameof(EmailTemplatesAdminController.ConfirmDeleteTemplate),
-                nameof(EmailTemplatesAdminController.DeleteTemplate)
+                nameof(EmailTemplatesAdminController.ConfirmArchiveTemplate),
+                nameof(EmailTemplatesAdminController.ArchiveTemplate)
             },
             gatedNames);
 
@@ -171,9 +171,9 @@ public sealed class EmailTemplatesAdminControllerTests
         Assert.IsType<NotFoundResult>(
             await RunActionGateAsync(nameof(EmailTemplatesAdminController.Delete)));
         Assert.IsType<NotFoundResult>(
-            await RunActionGateAsync(nameof(EmailTemplatesAdminController.ConfirmDeleteTemplate)));
+            await RunActionGateAsync(nameof(EmailTemplatesAdminController.ConfirmArchiveTemplate)));
         Assert.IsType<NotFoundResult>(
-            await RunActionGateAsync(nameof(EmailTemplatesAdminController.DeleteTemplate)));
+            await RunActionGateAsync(nameof(EmailTemplatesAdminController.ArchiveTemplate)));
     }
 
     [Fact]
@@ -193,16 +193,44 @@ public sealed class EmailTemplatesAdminControllerTests
     // ── Index ────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Index_ListsTemplates()
+    public async Task Index_ListsActiveTemplatesByDefault()
     {
         var id = Guid.NewGuid();
-        _templates.GetAllAsync(Arg.Any<CancellationToken>()).Returns([Summary(id)]);
+        _templates.GetListAsync(TemplateListFilter.Active, Arg.Any<CancellationToken>()).Returns([Summary(id)]);
 
-        var result = await Sut().Index(CancellationToken.None);
+        var result = await Sut().Index(null, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<EmailTemplateIndexViewModel>(view.Model);
         Assert.Single(model.Templates);
+        Assert.Equal(TemplateListFilter.Active, model.Filter);
+    }
+
+    [Theory]
+    [InlineData("all", TemplateListFilter.All)]
+    [InlineData("archived", TemplateListFilter.Archived)]
+    [InlineData("active", TemplateListFilter.Active)]
+    public async Task Index_AsksForTheChosenFilter(string show, TemplateListFilter expected)
+    {
+        _templates.GetListAsync(expected, Arg.Any<CancellationToken>()).Returns([Summary(Guid.NewGuid())]);
+
+        var result = await Sut().Index(show, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(expected, model.Filter);
+        await _templates.Received(1).GetListAsync(expected, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Index_WithAnInvalidFilter_FallsBackToActive()
+    {
+        _templates.GetListAsync(TemplateListFilter.Active, Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await Sut().Index("nonsense", CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(TemplateListFilter.Active, model.Filter);
+        await _templates.Received(1).GetListAsync(TemplateListFilter.Active, Arg.Any<CancellationToken>());
     }
 
     // ── Create ───────────────────────────────────────────────────────────────
@@ -1002,7 +1030,7 @@ public sealed class EmailTemplatesAdminControllerTests
         }
     }
 
-    // ── Delete a whole template ──────────────────────────────────────────────
+    // ── Archive a whole template ──────────────────────────────────────────────
 
     private void GivenTemplate(Guid id, string name = "Test template")
     {
@@ -1010,23 +1038,23 @@ public sealed class EmailTemplatesAdminControllerTests
             .Returns(new EmailTemplateDetail { Summary = Summary(id) with { Name = name }, Draft = Draft() });
     }
 
-    private static TemplateDeleteOutcome Allowed() => new() { Status = TemplateDeleteStatus.Allowed };
+    private static TemplateArchiveOutcome Allowed() => new() { Status = TemplateArchiveStatus.Allowed };
 
-    private static TemplateDeleteOutcome Refused(params string[] reasons) =>
-        new() { Status = TemplateDeleteStatus.Refused, Reasons = reasons };
+    private static TemplateArchiveOutcome Refused(params string[] reasons) =>
+        new() { Status = TemplateArchiveStatus.Refused, Reasons = reasons };
 
     [Fact]
-    public async Task Edit_WhenTheTemplateCanBeDeleted_OffersTheDeleteButton()
+    public async Task Edit_WhenTheTemplateCanBeArchived_OffersTheArchiveButton()
     {
         var id = Guid.NewGuid();
         GivenTemplate(id);
-        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>()).Returns(Allowed());
+        _templates.CheckTemplateArchiveAsync(id, Arg.Any<CancellationToken>()).Returns(Allowed());
 
         var result = await Sut().Edit(id, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.True(model.CanDeleteTemplate);
-        Assert.Empty(model.CannotDeleteReasons);
+        Assert.True(model.CanArchiveTemplate);
+        Assert.Empty(model.CannotArchiveReasons);
     }
 
     [Fact]
@@ -1034,108 +1062,108 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         GivenTemplate(id);
-        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>())
+        _templates.CheckTemplateArchiveAsync(id, Arg.Any<CancellationToken>())
             .Returns(Refused("It is built in", "The email rule 'Site-wide' uses it"));
 
         var result = await Sut().Edit(id, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.False(model.CanDeleteTemplate);
-        Assert.Equal(["It is built in", "The email rule 'Site-wide' uses it"], model.CannotDeleteReasons);
+        Assert.False(model.CanArchiveTemplate);
+        Assert.Equal(["It is built in", "The email rule 'Site-wide' uses it"], model.CannotArchiveReasons);
     }
 
     [Fact]
-    public async Task Edit_WithoutThePublishGrant_ShowsNothingAboutDeleting()
+    public async Task Edit_WithoutThePublishGrant_ShowsNothingAboutArchiving()
     {
         var id = Guid.NewGuid();
         GivenTemplate(id);
-        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>()).Returns(Allowed());
+        _templates.CheckTemplateArchiveAsync(id, Arg.Any<CancellationToken>()).Returns(Allowed());
 
         var result = await Sut(canPublish: false).Edit(id, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.False(model.CanDeleteTemplate);
-        Assert.Empty(model.CannotDeleteReasons);
+        Assert.False(model.CanArchiveTemplate);
+        Assert.Empty(model.CannotArchiveReasons);
     }
 
     [Fact]
-    public async Task ConfirmDeleteTemplate_UnknownTemplate_Is404()
+    public async Task ConfirmArchiveTemplate_UnknownTemplate_Is404()
     {
-        _templates.CheckTemplateDeleteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
-            .Returns(new TemplateDeleteOutcome { Status = TemplateDeleteStatus.NotFound });
+        _templates.CheckTemplateArchiveAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplateArchiveOutcome { Status = TemplateArchiveStatus.NotFound });
 
-        var result = await Sut().ConfirmDeleteTemplate(Guid.NewGuid(), CancellationToken.None);
+        var result = await Sut().ConfirmArchiveTemplate(Guid.NewGuid(), CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
 
     [Fact]
-    public async Task ConfirmDeleteTemplate_ShowsTheNameAndTheReasonsWhenRefused()
+    public async Task ConfirmArchiveTemplate_ShowsTheNameAndTheReasonsWhenRefused()
     {
         var id = Guid.NewGuid();
         GivenTemplate(id, "Weekly digest");
-        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>()).Returns(Refused("It is built in"));
+        _templates.CheckTemplateArchiveAsync(id, Arg.Any<CancellationToken>()).Returns(Refused("It is built in"));
 
-        var result = await Sut().ConfirmDeleteTemplate(id, CancellationToken.None);
+        var result = await Sut().ConfirmArchiveTemplate(id, CancellationToken.None);
 
-        var model = Assert.IsType<EmailTemplateDeleteTemplateViewModel>(Assert.IsType<ViewResult>(result).Model);
+        var model = Assert.IsType<EmailTemplateArchiveTemplateViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal("Weekly digest", model.Name);
         Assert.Equal(["It is built in"], model.Reasons);
         Assert.False(model.Posted);
     }
 
     [Fact]
-    public async Task DeleteTemplate_WhenDeleted_GoesBackToTheListWithABanner_AsTheCurrentUser()
+    public async Task ArchiveTemplate_WhenArchived_GoesBackToTheListWithABanner_AsTheCurrentUser()
     {
         var id = Guid.NewGuid();
         GivenTemplate(id, "Weekly digest");
-        _templates.DeleteTemplateAsync(id, "admin-1", Arg.Any<CancellationToken>())
-            .Returns(new TemplateDeleteOutcome { Status = TemplateDeleteStatus.Deleted });
+        _templates.ArchiveTemplateAsync(id, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateArchiveOutcome { Status = TemplateArchiveStatus.Archived });
         var sut = Sut();
 
-        var result = await sut.DeleteTemplate(id, CancellationToken.None);
+        var result = await sut.ArchiveTemplate(id, CancellationToken.None);
 
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal("/admin/notifications/templates", redirect.Url);
-        Assert.Equal("Template 'Weekly digest' deleted.", sut.TempData["EmailTemplateResult"]);
+        Assert.Equal("Template 'Weekly digest' archived.", sut.TempData["EmailTemplateResult"]);
     }
 
     [Fact]
-    public async Task DeleteTemplate_WhenItBecameInUse_ReturnsToTheEditPageWithTheReasonsAsErrors()
+    public async Task ArchiveTemplate_WhenItBecameInUse_ReturnsToTheEditPageWithTheReasonsAsErrors()
     {
         var id = Guid.NewGuid();
         GivenTemplate(id);
-        _templates.DeleteTemplateAsync(id, "admin-1", Arg.Any<CancellationToken>())
+        _templates.ArchiveTemplateAsync(id, "admin-1", Arg.Any<CancellationToken>())
             .Returns(Refused("The email rule 'Site-wide' uses it"));
-        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>())
+        _templates.CheckTemplateArchiveAsync(id, Arg.Any<CancellationToken>())
             .Returns(Refused("The email rule 'Site-wide' uses it"));
 
-        var result = await Sut().DeleteTemplate(id, CancellationToken.None);
+        var result = await Sut().ArchiveTemplate(id, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.Equal("Edit", view.ViewName);
         var model = Assert.IsType<EmailTemplateEditViewModel>(view.Model);
         var error = Assert.Single(model.Errors);
-        Assert.Contains("You cannot delete this template because: ", error.Message);
+        Assert.Contains("You cannot archive this template because: ", error.Message);
         Assert.Contains("The email rule 'Site-wide' uses it", error.Message);
-        Assert.False(model.CanDeleteTemplate);
+        Assert.False(model.CanArchiveTemplate);
     }
 
     [Fact]
-    public async Task DeleteTemplate_UnknownTemplate_Is404()
+    public async Task ArchiveTemplate_UnknownTemplate_Is404()
     {
-        _templates.DeleteTemplateAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-            .Returns(new TemplateDeleteOutcome { Status = TemplateDeleteStatus.NotFound });
+        _templates.ArchiveTemplateAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplateArchiveOutcome { Status = TemplateArchiveStatus.NotFound });
 
-        var result = await Sut().DeleteTemplate(Guid.NewGuid(), CancellationToken.None);
+        var result = await Sut().ArchiveTemplate(Guid.NewGuid(), CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
 
     [Fact]
-    public void DeleteTemplate_RequiresAnAntiForgeryToken()
+    public void ArchiveTemplate_RequiresAnAntiForgeryToken()
     {
-        var method = typeof(EmailTemplatesAdminController).GetMethod(nameof(EmailTemplatesAdminController.DeleteTemplate))!;
+        var method = typeof(EmailTemplatesAdminController).GetMethod(nameof(EmailTemplatesAdminController.ArchiveTemplate))!;
 
         Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
         Assert.NotNull(method.GetCustomAttribute<HttpPostAttribute>());

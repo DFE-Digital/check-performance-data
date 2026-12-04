@@ -6,19 +6,19 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace DfE.CheckPerformanceData.Persistence.Migrations
 {
     /// <inheritdoc />
-    public partial class AddEmailTemplateSoftDelete : Migration
+    public partial class AddEmailTemplateArchiving : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.AddColumn<DateTime>(
-                name: "deleted_at_utc",
+                name: "archived_at_utc",
                 table: "email_templates",
                 type: "timestamp with time zone",
                 nullable: true);
 
             migrationBuilder.AddColumn<string>(
-                name: "deleted_by",
+                name: "archived_by",
                 table: "email_templates",
                 type: "character varying(200)",
                 maxLength: 200,
@@ -29,11 +29,11 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropColumn(
-                name: "deleted_at_utc",
+                name: "archived_at_utc",
                 table: "email_templates");
 
             migrationBuilder.DropColumn(
-                name: "deleted_by",
+                name: "archived_by",
                 table: "email_templates");
         }
     }

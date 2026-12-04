@@ -254,48 +254,48 @@
 <h2 class="govuk-heading-m">Recent test sends</h2>
 <vc:recent-template-test-sends template-id="Model.Id" />
 
-@if (Model.CanDeleteTemplate)
+@if (Model.CanArchiveTemplate)
 {
-    <h2 class="govuk-heading-m">Delete this template</h2>
-    <p class="govuk-body">Nothing uses this template, so you can delete it.</p>
+    <h2 class="govuk-heading-m">Archive this template</h2>
+    <p class="govuk-body">Nothing uses this template, so you can archive it.</p>
     @* Without JavaScript this link opens a confirmation page. With it, the script opens the dialog below. *@
-    <a href="/admin/notifications/templates/@Model.Id/delete" id="delete-template-button" role="button" draggable="false"
+    <a href="/admin/notifications/templates/@Model.Id/archive" id="archive-template-button" role="button" draggable="false"
        class="govuk-button govuk-button--warning" data-module="govuk-button"
-       data-testid="delete-template-button">Delete template<span class="govuk-visually-hidden"> @Model.Name</span></a>
+       data-testid="archive-template-button">Archive template<span class="govuk-visually-hidden"> @Model.Name</span></a>
 
-    <dialog id="delete-template-modal"
+    <dialog id="archive-template-modal"
             class="govuk-modal-dialogue__box seed-progress-modal"
-            aria-labelledby="delete-template-modal-title"
-            aria-describedby="delete-template-modal-body"
+            aria-labelledby="archive-template-modal-title"
+            aria-describedby="archive-template-modal-body"
             aria-modal="true"
             tabindex="-1"
-            data-testid="delete-template-modal">
+            data-testid="archive-template-modal">
         <div class="govuk-modal-dialogue__header">
             <button type="button" class="govuk-modal-dialogue__close" aria-label="Close"
                     data-element="govuk-modal-dialogue-close" data-modal-close>&times;</button>
         </div>
         <div class="govuk-modal-dialogue__content">
-            <h2 class="govuk-modal-dialogue__heading govuk-heading-l" id="delete-template-modal-title">Delete '@Model.Name'?</h2>
-            <p class="govuk-body" id="delete-template-modal-body">This cannot be undone. Past emails in the email log keep the template name.</p>
-            <form method="post" action="/admin/notifications/templates/@Model.Id/delete">
+            <h2 class="govuk-modal-dialogue__heading govuk-heading-l" id="archive-template-modal-title">Archive '@Model.Name'?</h2>
+            <p class="govuk-body" id="archive-template-modal-body">People will no longer get emails from it, and it will be hidden from the template list and email rules. Past emails in the email log keep the template name.</p>
+            <form method="post" action="/admin/notifications/templates/@Model.Id/archive">
                 @Html.AntiForgeryToken()
                 <div class="govuk-button-group">
                     <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
-                            data-prevent-double-click="true" data-testid="delete-template-confirm">Yes, delete template</button>
+                            data-prevent-double-click="true" data-testid="archive-template-confirm">Yes, archive template</button>
                     <button type="button" class="govuk-button govuk-button--secondary" data-module="govuk-button"
-                            data-testid="delete-template-cancel" data-modal-close>Cancel</button>
+                            data-testid="archive-template-cancel" data-modal-close>Cancel</button>
                 </div>
             </form>
         </div>
     </dialog>
 }
-else if (Model.CannotDeleteReasons.Count > 0)
+else if (Model.CannotArchiveReasons.Count > 0)
 {
-    <h2 class="govuk-heading-m">Delete this template</h2>
-    <div class="govuk-inset-text" id="delete-template" data-testid="delete-template-reasons">
-        You cannot delete this template because:
+    <h2 class="govuk-heading-m">Archive this template</h2>
+    <div class="govuk-inset-text" id="archive-template" data-testid="archive-template-reasons">
+        You cannot archive this template because:
         <ul class="govuk-list govuk-list--bullet">
-            @foreach (var reason in Model.CannotDeleteReasons)
+            @foreach (var reason in Model.CannotArchiveReasons)
             {
                 <li>@reason</li>
             }
@@ -304,8 +304,8 @@ else if (Model.CannotDeleteReasons.Count > 0)
 }
 
 @section Scripts {
-    @if (Model.CanDeleteTemplate)
+    @if (Model.CanArchiveTemplate)
     {
-        <script src="~/js/email-template-delete.js" asp-append-version="true" defer></script>
+        <script src="~/js/email-template-archive.js" asp-append-version="true" defer></script>
     }
 }

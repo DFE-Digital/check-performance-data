@@ -2,12 +2,12 @@ using DfE.CheckPerformanceData.Application.Notifications;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
-public sealed class EmailTemplateDeleteRulesTests
+public sealed class EmailTemplateArchiveRulesTests
 {
     [Fact]
     public void ACustomTemplateNothingUses_HasNoReasons()
     {
-        var reasons = EmailTemplateDeleteRules.Reasons("my-custom-email", []);
+        var reasons = EmailTemplateArchiveRules.Reasons("my-custom-email", []);
 
         Assert.Empty(reasons);
     }
@@ -19,7 +19,7 @@ public sealed class EmailTemplateDeleteRulesTests
     [InlineData(EmailTemplateCatalogue.PageFollowWelcomeKey)]
     public void ABuiltInTemplate_IsRefused(string key)
     {
-        var reasons = EmailTemplateDeleteRules.Reasons(key, []);
+        var reasons = EmailTemplateArchiveRules.Reasons(key, []);
 
         Assert.Equal(["It is built in"], reasons);
     }
@@ -29,14 +29,14 @@ public sealed class EmailTemplateDeleteRulesTests
     {
         foreach (var system in EmailTemplateCatalogue.SystemTemplates)
         {
-            Assert.Contains("It is built in", EmailTemplateDeleteRules.Reasons(system.Key.ToUpperInvariant(), []));
+            Assert.Contains("It is built in", EmailTemplateArchiveRules.Reasons(system.Key.ToUpperInvariant(), []));
         }
     }
 
     [Fact]
     public void EachRuleUsingTheTemplate_GivesItsOwnReason()
     {
-        var reasons = EmailTemplateDeleteRules.Reasons("my-custom-email", ["Guidance changes", "Results updates"]);
+        var reasons = EmailTemplateArchiveRules.Reasons("my-custom-email", ["Guidance changes", "Results updates"]);
 
         Assert.Equal(
             ["The email rule 'Guidance changes' uses it", "The email rule 'Results updates' uses it"],
@@ -46,7 +46,7 @@ public sealed class EmailTemplateDeleteRulesTests
     [Fact]
     public void ABuiltInTemplateUsedByARule_GivesBothReasons()
     {
-        var reasons = EmailTemplateDeleteRules.Reasons(IPagePublishNotifier.PageChangedTemplateKey, ["Site-wide"]);
+        var reasons = EmailTemplateArchiveRules.Reasons(IPagePublishNotifier.PageChangedTemplateKey, ["Site-wide"]);
 
         Assert.Equal(["It is built in", "The email rule 'Site-wide' uses it"], reasons);
     }

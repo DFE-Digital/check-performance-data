@@ -12,6 +12,11 @@ public interface IEmailTemplateService
 {
     Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>The admin list: active templates, archived ones, or both. <see cref="GetAllAsync"/>
+    /// stays active-only so pickers and lookups never offer an archived template.</summary>
+    Task<IReadOnlyList<EmailTemplateSummary>> GetListAsync(
+        TemplateListFilter filter, CancellationToken cancellationToken = default);
+
     Task<EmailTemplateSummary?> GetByKeyAsync(string key, CancellationToken cancellationToken = default);
 
     /// <summary>Read-only: the draft (if any) and the published version, without creating a draft.</summary>
@@ -66,14 +71,14 @@ public interface IEmailTemplateService
     Task<TemplateVersionDeleteOutcome> DeleteVersionAsync(
         Guid templateId, int versionId, string? userId, CancellationToken cancellationToken = default);
 
-    /// <summary>Reports whether a whole template could be deleted, and if not why, without changing
+    /// <summary>Reports whether a whole template could be archived, and if not why, without changing
     /// anything. Allowed only when nothing can still pick the template to send.</summary>
-    Task<TemplateDeleteOutcome> CheckTemplateDeleteAsync(
+    Task<TemplateArchiveOutcome> CheckTemplateArchiveAsync(
         Guid templateId, CancellationToken cancellationToken = default);
 
-    /// <summary>Soft-deletes a whole template after re-running the same check. The key stays
+    /// <summary>Archives a whole template after re-running the same check. The key stays
     /// reserved and the versions are kept, so past sends still name it.</summary>
-    Task<TemplateDeleteOutcome> DeleteTemplateAsync(
+    Task<TemplateArchiveOutcome> ArchiveTemplateAsync(
         Guid templateId, string? userId, CancellationToken cancellationToken = default);
 
     /// <summary>How many versions of this template are deleted and so hidden from the history —

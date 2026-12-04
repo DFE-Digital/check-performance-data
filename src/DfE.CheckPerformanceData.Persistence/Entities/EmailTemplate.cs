@@ -29,10 +29,10 @@ public sealed class EmailTemplate
     public DateTime UpdatedAtUtc { get; set; }
     public string? UpdatedBy { get; set; }
 
-    // Soft delete: a deleted template drops out of the list, the pickers and the admin URLs, but the
+    // Soft archive: an archived template drops out of the list, the pickers and the admin URLs, but the
     // row stays so its key is never reused and past sends can still name it.
-    public DateTime? DeletedAtUtc { get; set; }
-    public string? DeletedBy { get; set; }
+    public DateTime? ArchivedAtUtc { get; set; }
+    public string? ArchivedBy { get; set; }
 
     public ICollection<EmailTemplateVersion> Versions { get; set; } = [];
 }

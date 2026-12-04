@@ -13,9 +13,11 @@ using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Observability;
 using DfE.CheckPerformanceData.Persistence.Repositories;
 using DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
+using DfE.CheckPerformanceData.RulesEngineWorker.Health;
 using DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 using DfE.CheckPerformanceData.RulesEngineWorker.Zendesk;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.RulesEngineWorker;
 
@@ -101,6 +103,21 @@ public static class WorkerServiceExtensions
             new ContentStagingSessionRetentionJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<ILogger<ContentStagingSessionRetentionJob>>()));
+
+        services.AddOptions<QueueBacklogOptions>()
+            .Bind(configuration.GetSection(QueueBacklogOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddOptions<WorkerHealthOptions>()
+            .Bind(configuration.GetSection(WorkerHealthOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddHostedService(sp =>
+            new QueueBacklogMonitor(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<IOptions<QueueBacklogOptions>>(),
+                sp.GetService<TimeProvider>() ?? TimeProvider.System,
+                sp.GetRequiredService<ILogger<QueueBacklogMonitor>>()));
 
         return services;
     }

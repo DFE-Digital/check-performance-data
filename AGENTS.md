@@ -93,6 +93,9 @@ and the [OWASP Top 10 (2025)](https://owasp.org/Top10/). Each rule below applies
 - Record admin actions that change data in the audit log (`docs/audit-log.md`).
 - Log security events with enough to investigate (who, what, where), but no personal data and
   no secrets or tokens.
+- An event that an alert matches has a name and an id in `Application/Logging/OperationalLog`
+  (operational, 5000s) or `AccessRefusalLog` (security, 4000s). `docs/runbook.md` says how to
+  respond to each alert.
 
 ### Secure by Design in each change
 
@@ -290,6 +293,7 @@ Update documentation in the **same pull request** as the change that makes it tr
 | Question flow format | `docs/question-flows.md`, and `docs/journey-rules.md` for a change to conditions or facts |
 | Dev seed data | `docs/LocalDevelopement/dev-seed-data.md` |
 | A view's accessibility | `docs/accessibility.md` |
+| An alert, a named log event, or an operational workflow | `docs/runbook.md` and `docs/alerts/` |
 
 A significant architecture decision gets an ADR in `docs/adrs/`, with the next number.
 

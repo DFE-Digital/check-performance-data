@@ -1,7 +1,7 @@
-# Not yet created or tested in Logit. See docs/runbook.md, "Set up and test the alerts".
+# Not yet created in Logit. Fields checked against production logs on 4 Dec 2026. See docs/runbook.md, "Set up and test the alerts".
 name: "CPD production - Zendesk ticket failures"
 type: frequency
-index: "*-*"
+index: "filebeat-*"
 num_events: 6
 timeframe:
   minutes: 10

@@ -26,6 +26,7 @@ public sealed partial class AlertRuleFilesTests
     private const string PropertyPrefix = "app.";
     private const string HealthCheckEndEvent = "HealthCheckEnd";
     private const string HealthCheckErrorEvent = "HealthCheckError";
+    private const string FilebeatIndexLine = "index: \"filebeat-*\"";
 
     public static TheoryData<string, string[]> ExpectedEventNames => new()
     {
@@ -63,6 +64,12 @@ public sealed partial class AlertRuleFilesTests
         var lines = File.ReadAllLines(RulePath(fileName));
 
         Assert.Contains(QueryKeyPrefix + property, lines);
+    }
+
+    [Fact]
+    public void Every_rule_reads_only_the_filebeat_indices()
+    {
+        Assert.All(RuleFiles(), path => Assert.Contains(FilebeatIndexLine, File.ReadAllLines(path)));
     }
 
     [Fact]
@@ -115,7 +122,8 @@ public sealed partial class AlertRuleFilesTests
         var diagnosticContext = new RequestLogEnrichmentTests.RecordingDiagnosticContext();
         RequestLogEnrichment.Enrich(diagnosticContext, new DefaultHttpContext());
 
-        Assert.Contains("app.StatusCode:>=500", query);
+        // Logit's pipeline moves app.StatusCode to http.response.status_code.
+        Assert.Contains("http.response.status_code:>=500", query);
         Assert.Contains("_exists_:app.RequestMethod", query);
         Assert.Contains("StatusCode", diagnosticContext.Properties.Keys);
         Assert.Contains("RequestMethod", diagnosticContext.Properties.Keys);

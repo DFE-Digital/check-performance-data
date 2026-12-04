@@ -39,5 +39,6 @@ CPU and memory. Nothing told the team when the application failed while the site
 - A change to the name of an event, or to a property that a rule reads, breaks its alert. The
   tests pin the ids, the names and the property names of the three operational events. They pin
   the names and the property names of the health check entries. For the web request log, they pin
-  `StatusCode` and `RequestMethod`, which the 5xx rule reads. No test pins `RequestPath`, which the
-  runbook uses in a search.
+  `StatusCode` and `RequestMethod`, which the 5xx rule reads (Logit's pipeline moves `StatusCode` to
+  `http.response.status_code`). No test pins `RequestPath` (`url.path` in Logit), which the runbook
+  uses in a search.

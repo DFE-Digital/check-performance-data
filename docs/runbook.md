@@ -23,7 +23,7 @@ webhook address to this file.
 
 | Alert | What it reads | Rule | State |
 | --- | --- | --- | --- |
-| [Web app errors](#web-app-errors) | The web request log, `StatusCode` 500 or more | `docs/alerts/web-5xx.yaml` | Not yet created in Logit |
+| [Web app errors](#web-app-errors) | The web request log, status code 500 or more | `docs/alerts/web-5xx.yaml` | Not yet created in Logit |
 | [Worker not ready](#worker-not-ready) | The health check log of `/healthz/ready` | `docs/alerts/worker-not-ready.yaml` | Not yet created in Logit |
 | [Dead letters](#dead-letters) | Event `MessageDeadLettered` (5002) | `docs/alerts/dead-letter.yaml` | Not yet created in Logit |
 | [Zendesk failures](#zendesk-failures) | Event `MessageProcessingFailed` (5001) on the `zendesk` queue | `docs/alerts/zendesk-failures.yaml` | Not yet created in Logit |
@@ -41,7 +41,8 @@ When you create, change or test an alert, update its state here.
   (worker). The application's fields are under `app`, for example `app.EventId.Name`. The
   platform's [Logit page](https://github.com/DFE-Digital/teacher-services-cloud/blob/main/documentation/logit-io.md)
   says how to ask for access.
-  Nobody has yet checked these field names in Logit. See [Set up and test the alerts](#set-up-and-test-the-alerts).
+  The logs are in the `filebeat-*` indices. Logit's pipeline moves two fields of the web
+  request log: `StatusCode` to `http.response.status_code` and `RequestPath` to `url.path`.
 - **Admin pages** (sign in as an administrator):
   - `/admin/queues`: how many messages each queue holds, and the oldest.
   - `/admin/queues/dlq`: the dead letters.
@@ -63,15 +64,15 @@ When you create, change or test an alert, update its state here.
 
 **What it means.** The web app answered 10 or more requests with a 5xx status in 5 minutes.
 They can be users who saw the error page, or the health probes of Kubernetes and StatusCake.
-Probes have `app.RequestPath` `/healthcheck`. The rule reads the web app's own log. If no web pod
+Probes have `url.path` `/healthcheck`. The rule reads the web app's own log. If no web pod
 runs, the app logs nothing and this alert stays silent. StatusCake covers that case.
 
 **Find the cause.**
 
-1. In Logit, search the web deployment for `_exists_:app.RequestMethod AND app.StatusCode:>=500`.
-   The request log is the only web entry with `app.RequestMethod`. DfE Sign-in lookups also log
-   `app.StatusCode`, for the response of DfE Sign-in. `app.RequestPath` shows which pages fail.
-   Read the entries logged at the same time for the exception.
+1. In Logit, search the web deployment for `_exists_:app.RequestMethod AND http.response.status_code:>=500`.
+   The request log is the only web entry with `app.RequestMethod`. DfE Sign-in lookups also
+   log a `StatusCode`, for the response of DfE Sign-in, and Logit moves it to the same field.
+   `url.path` shows which pages fail. Read the entries logged at the same time for the exception.
 2. Check if a deploy finished just before the errors started.
 3. Open `/healthcheck`. If it fails, see [StatusCake alerts](#statuscake-alerts).
 4. If every page that reads the database fails, check the database server in the Azure portal.
@@ -105,9 +106,14 @@ Kubernetes restarts a pod after 5 failed checks, 5 seconds apart. Each part of t
 it takes more than `WorkerHealth:CheckTimeout` (2 seconds by default). So a database that does not
 answer also makes the check fail. Schools can still submit requests while the web app works.
 
+Each readiness check also logs `HealthCheckEnd` for a part that is `Degraded`. For
+`rules-readiness`, `Degraded` means the pod runs on its last good copy of the rules because a
+refresh is failing. The rule does not count `Degraded`.
+
 **Find the cause.**
 
-1. In Logit, search the worker deployment for `app.EventId.Name:"HealthCheckEnd"` or
+1. In Logit, search the worker deployment for
+   `app.EventId.Name:"HealthCheckEnd" AND app.HealthStatus:"Unhealthy"` or
    `app.EventId.Name:"HealthCheckError"`. `app.HealthCheckName` names the part that failed.
 2. Run `kubectl -n schoolstandards-production get pods` and look at the restart count of the
    worker pods.
@@ -296,14 +302,17 @@ The audit log records each redrive and each purge.
 
 ## Set up and test the alerts
 
-The five rule files in `docs/alerts/` are ElastAlert rules. Nobody has run them yet. To create
+The five rule files in `docs/alerts/` are ElastAlert rules. Nobody has created them in Logit yet. To create
 them you need access to the production Logit stack.
 
-1. In Logit Discover, check the field names that the rules use (`kubernetes.deployment.name`,
-   `app.EventId.Name`, `app.StatusCode`, `app.RequestMethod`, `app.Queue`, `app.HealthCheckName`,
-   `app.HealthStatus`) and the index pattern. Correct the files in a pull request if they differ.
-   Three rules group their alerts (`query_key`): two by `app.Queue` and one by
-   `app.HealthCheckName`. Check that Logit accepts these fields for it.
+1. On 4 Dec 2026 the fields and indices were checked, read-only, in the production stack.
+   `kubernetes.deployment.name`, `app.EventId.Name`, `app.RequestMethod`, `app.Queue`,
+   `app.HealthCheckName` and `app.HealthStatus` are keyword fields, so they work for
+   `query_key`. The status code is in `http.response.status_code`. The fields of the three
+   operational events (`app.MessageId`, `app.Attempts`, `app.Depth`, `app.DepthThreshold`,
+   `app.SustainedMinutes`) are not in Logit until the first of those events is logged. Check
+   them after the first deploy that logs them, and correct the files in a pull request if
+   they differ.
 2. Get a webhook address for the alert channel. Logit documents two destinations for Teams:
    [Microsoft Teams](https://logit.io/docs/log-management/alerting/destinations/ms-teams/) and
    [Microsoft Power Automate](https://logit.io/docs/log-management/alerting/destinations/ms-power-automate/).

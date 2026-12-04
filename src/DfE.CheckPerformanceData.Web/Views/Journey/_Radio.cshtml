@@ -57,7 +57,7 @@
                     @if (option.SubLabel is not null)
                     {
                         <div id="@(optionId+"-item-hint")" class="govuk-hint govuk-radios__hint">
-                            @option.SubLabel
+                            @await Html.PartialAsync("_OptionSubLabel", option.SubLabel)
                         </div>   
                     }
                 </div>

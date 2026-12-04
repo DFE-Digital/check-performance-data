@@ -30,6 +30,8 @@ public sealed class EmailTemplatesAdminControllerTests
     public EmailTemplatesAdminControllerTests()
     {
         _currentUser.UserId.Returns("admin-1");
+        _templates.CheckTemplateDeleteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplateDeleteOutcome { Status = TemplateDeleteStatus.Allowed });
     }
 
     private EmailTemplatesAdminController Sut(bool canPublish = true)
@@ -92,7 +94,9 @@ public sealed class EmailTemplatesAdminControllerTests
                 nameof(EmailTemplatesAdminController.SaveSchedule),
                 nameof(EmailTemplatesAdminController.CancelSchedule),
                 nameof(EmailTemplatesAdminController.ConfirmDelete),
-                nameof(EmailTemplatesAdminController.Delete)
+                nameof(EmailTemplatesAdminController.Delete),
+                nameof(EmailTemplatesAdminController.ConfirmDeleteTemplate),
+                nameof(EmailTemplatesAdminController.DeleteTemplate)
             },
             gatedNames);
 
@@ -166,6 +170,10 @@ public sealed class EmailTemplatesAdminControllerTests
             await RunActionGateAsync(nameof(EmailTemplatesAdminController.ConfirmDelete)));
         Assert.IsType<NotFoundResult>(
             await RunActionGateAsync(nameof(EmailTemplatesAdminController.Delete)));
+        Assert.IsType<NotFoundResult>(
+            await RunActionGateAsync(nameof(EmailTemplatesAdminController.ConfirmDeleteTemplate)));
+        Assert.IsType<NotFoundResult>(
+            await RunActionGateAsync(nameof(EmailTemplatesAdminController.DeleteTemplate)));
     }
 
     [Fact]
@@ -992,5 +1000,144 @@ public sealed class EmailTemplatesAdminControllerTests
                 action.GetCustomAttribute<Microsoft.AspNetCore.Mvc.ValidateAntiForgeryTokenAttribute>() is not null,
                 $"{action.Name} has no [ValidateAntiForgeryToken].");
         }
+    }
+
+    // ── Delete a whole template ──────────────────────────────────────────────
+
+    private void GivenTemplate(Guid id, string name = "Test template")
+    {
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail { Summary = Summary(id) with { Name = name }, Draft = Draft() });
+    }
+
+    private static TemplateDeleteOutcome Allowed() => new() { Status = TemplateDeleteStatus.Allowed };
+
+    private static TemplateDeleteOutcome Refused(params string[] reasons) =>
+        new() { Status = TemplateDeleteStatus.Refused, Reasons = reasons };
+
+    [Fact]
+    public async Task Edit_WhenTheTemplateCanBeDeleted_OffersTheDeleteButton()
+    {
+        var id = Guid.NewGuid();
+        GivenTemplate(id);
+        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>()).Returns(Allowed());
+
+        var result = await Sut().Edit(id, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.CanDeleteTemplate);
+        Assert.Empty(model.CannotDeleteReasons);
+    }
+
+    [Fact]
+    public async Task Edit_WhenTheTemplateIsInUse_GivesTheReasonsAndNoButton()
+    {
+        var id = Guid.NewGuid();
+        GivenTemplate(id);
+        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>())
+            .Returns(Refused("It is built in", "The email rule 'Site-wide' uses it"));
+
+        var result = await Sut().Edit(id, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.CanDeleteTemplate);
+        Assert.Equal(["It is built in", "The email rule 'Site-wide' uses it"], model.CannotDeleteReasons);
+    }
+
+    [Fact]
+    public async Task Edit_WithoutThePublishGrant_ShowsNothingAboutDeleting()
+    {
+        var id = Guid.NewGuid();
+        GivenTemplate(id);
+        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>()).Returns(Allowed());
+
+        var result = await Sut(canPublish: false).Edit(id, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.CanDeleteTemplate);
+        Assert.Empty(model.CannotDeleteReasons);
+    }
+
+    [Fact]
+    public async Task ConfirmDeleteTemplate_UnknownTemplate_Is404()
+    {
+        _templates.CheckTemplateDeleteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplateDeleteOutcome { Status = TemplateDeleteStatus.NotFound });
+
+        var result = await Sut().ConfirmDeleteTemplate(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task ConfirmDeleteTemplate_ShowsTheNameAndTheReasonsWhenRefused()
+    {
+        var id = Guid.NewGuid();
+        GivenTemplate(id, "Weekly digest");
+        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>()).Returns(Refused("It is built in"));
+
+        var result = await Sut().ConfirmDeleteTemplate(id, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateDeleteTemplateViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("Weekly digest", model.Name);
+        Assert.Equal(["It is built in"], model.Reasons);
+        Assert.False(model.Posted);
+    }
+
+    [Fact]
+    public async Task DeleteTemplate_WhenDeleted_GoesBackToTheListWithABanner_AsTheCurrentUser()
+    {
+        var id = Guid.NewGuid();
+        GivenTemplate(id, "Weekly digest");
+        _templates.DeleteTemplateAsync(id, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateDeleteOutcome { Status = TemplateDeleteStatus.Deleted });
+        var sut = Sut();
+
+        var result = await sut.DeleteTemplate(id, CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("/admin/notifications/templates", redirect.Url);
+        Assert.Equal("Template 'Weekly digest' deleted.", sut.TempData["EmailTemplateResult"]);
+    }
+
+    [Fact]
+    public async Task DeleteTemplate_WhenItBecameInUse_ReturnsToTheEditPageWithTheReasonsAsErrors()
+    {
+        var id = Guid.NewGuid();
+        GivenTemplate(id);
+        _templates.DeleteTemplateAsync(id, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(Refused("The email rule 'Site-wide' uses it"));
+        _templates.CheckTemplateDeleteAsync(id, Arg.Any<CancellationToken>())
+            .Returns(Refused("The email rule 'Site-wide' uses it"));
+
+        var result = await Sut().DeleteTemplate(id, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("Edit", view.ViewName);
+        var model = Assert.IsType<EmailTemplateEditViewModel>(view.Model);
+        var error = Assert.Single(model.Errors);
+        Assert.Contains("You cannot delete this template because: ", error.Message);
+        Assert.Contains("The email rule 'Site-wide' uses it", error.Message);
+        Assert.False(model.CanDeleteTemplate);
+    }
+
+    [Fact]
+    public async Task DeleteTemplate_UnknownTemplate_Is404()
+    {
+        _templates.DeleteTemplateAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplateDeleteOutcome { Status = TemplateDeleteStatus.NotFound });
+
+        var result = await Sut().DeleteTemplate(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public void DeleteTemplate_RequiresAnAntiForgeryToken()
+    {
+        var method = typeof(EmailTemplatesAdminController).GetMethod(nameof(EmailTemplatesAdminController.DeleteTemplate))!;
+
+        Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+        Assert.NotNull(method.GetCustomAttribute<HttpPostAttribute>());
     }
 }

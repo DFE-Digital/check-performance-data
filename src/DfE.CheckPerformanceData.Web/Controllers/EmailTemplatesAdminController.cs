@@ -66,7 +66,8 @@ public sealed class EmailTemplatesAdminController(
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
-        return View(await BuildEditViewModelAsync(detail, cancellationToken));
+        var model = await WithDeleteStateAsync(await BuildEditViewModelAsync(detail, cancellationToken), cancellationToken);
+        return View(model);
     }
 
     [HttpPost("/admin/notifications/templates/{id:guid}/save")]
@@ -393,7 +394,65 @@ public sealed class EmailTemplatesAdminController(
         return Redirect($"/admin/notifications/templates/{id}/versions");
     }
 
+    // Deleting a whole template. The page's button and reasons come from the same check the POST
+    // re-runs, so what the page offers can never be more than the server will do.
+    [HttpGet("/admin/notifications/templates/{id:guid}/delete")]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> ConfirmDeleteTemplate(Guid id, CancellationToken cancellationToken)
+    {
+        var check = await templates.CheckTemplateDeleteAsync(id, cancellationToken);
+        if (check.Status == TemplateDeleteStatus.NotFound) return NotFound();
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+        if (detail is null) return NotFound();
+
+        return View("ConfirmDeleteTemplate", new EmailTemplateDeleteTemplateViewModel
+        {
+            Id = id, Name = detail.Summary.Name, Reasons = check.Reasons
+        });
+    }
+
+    [HttpPost("/admin/notifications/templates/{id:guid}/delete")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> DeleteTemplate(Guid id, CancellationToken cancellationToken)
+    {
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+        if (detail is null) return NotFound();
+
+        var outcome = await templates.DeleteTemplateAsync(id, currentUser.UserId, cancellationToken);
+        if (outcome.Status == TemplateDeleteStatus.NotFound) return NotFound();
+
+        if (outcome.Status == TemplateDeleteStatus.Refused)
+        {
+            var errors = new List<TemplateValidationError>
+            {
+                new("delete-template", "You cannot delete this template because: " + string.Join("; ", outcome.Reasons))
+            };
+            var model = await BuildEditViewModelAsync(detail, cancellationToken, errors: errors);
+            return View("Edit", await WithDeleteStateAsync(model, cancellationToken));
+        }
+
+        TempData[ResultBannerKey] = $"Template '{detail.Summary.Name}' deleted.";
+        return Redirect("/admin/notifications/templates");
+    }
+
     // ── Internals ───────────────────────────────────────────────────────────
+
+    // Adds what the edit page needs to offer (or explain the absence of) the delete button. Only for
+    // someone who may delete: everyone else sees nothing about it.
+    private async Task<EmailTemplateEditViewModel> WithDeleteStateAsync(
+        EmailTemplateEditViewModel model, CancellationToken cancellationToken)
+    {
+        if (!model.CanPublish) return model;
+
+        var check = await templates.CheckTemplateDeleteAsync(model.Id, cancellationToken);
+        return check.Status switch
+        {
+            TemplateDeleteStatus.Allowed => model with { CanDeleteTemplate = true },
+            TemplateDeleteStatus.Refused => model with { CannotDeleteReasons = check.Reasons },
+            _ => model
+        };
+    }
 
     private async Task<IActionResult> SaveInternalAsync(
         Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken, Func<Task<IActionResult>>? andThen)

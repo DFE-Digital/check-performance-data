@@ -66,6 +66,16 @@ public interface IEmailTemplateService
     Task<TemplateVersionDeleteOutcome> DeleteVersionAsync(
         Guid templateId, int versionId, string? userId, CancellationToken cancellationToken = default);
 
+    /// <summary>Reports whether a whole template could be deleted, and if not why, without changing
+    /// anything. Allowed only when nothing can still pick the template to send.</summary>
+    Task<TemplateDeleteOutcome> CheckTemplateDeleteAsync(
+        Guid templateId, CancellationToken cancellationToken = default);
+
+    /// <summary>Soft-deletes a whole template after re-running the same check. The key stays
+    /// reserved and the versions are kept, so past sends still name it.</summary>
+    Task<TemplateDeleteOutcome> DeleteTemplateAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken = default);
+
     /// <summary>How many versions of this template are deleted and so hidden from the history —
     /// shown as a line under the table so the gap in the numbering is explained.</summary>
     Task<int> GetDeletedVersionCountAsync(Guid templateId, CancellationToken cancellationToken = default);

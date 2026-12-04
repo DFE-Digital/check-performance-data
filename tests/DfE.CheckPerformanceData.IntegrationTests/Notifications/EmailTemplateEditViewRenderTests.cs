@@ -133,4 +133,53 @@ public sealed class EmailTemplateEditViewRenderTests
 
         Assert.Contains("by Automatically, when the service started", html);
     }
+
+    // ── Delete a whole template ──────────────────────────────────────────────
+
+    [Fact]
+    public async Task WhenTheTemplateCanBeDeleted_ShowsADeleteButtonAndAConfirmationDialog()
+    {
+        var model = Model() with { CanDeleteTemplate = true };
+
+        var html = await RenderAsync(model);
+
+        Assert.Contains("data-testid=\"delete-template-button\"", html);
+        Assert.Contains($"/admin/notifications/templates/{model.Id}/delete\"", html);
+        Assert.DoesNotContain("You cannot delete this template", html);
+
+        // The modal: a native dialog, labelled, with the wording agreed for the confirmation.
+        Assert.Contains("<dialog id=\"delete-template-modal\"", html);
+        Assert.Contains("aria-labelledby=\"delete-template-modal-title\"", html);
+        Assert.Contains("Delete 'Page published'?", html);
+        Assert.Contains("This cannot be undone. Past emails in the email log keep the template name.", html);
+        Assert.Contains("data-testid=\"delete-template-confirm\"", html);
+        Assert.Contains("Yes, delete template", html);
+        Assert.Contains("data-testid=\"delete-template-cancel\"", html);
+        Assert.Contains("data-modal-close", html);
+        Assert.Contains($"action=\"/admin/notifications/templates/{model.Id}/delete\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
+    }
+
+    [Fact]
+    public async Task WhenTheTemplateIsInUse_ShowsTheReasonsAndNoButtonOrDialog()
+    {
+        var model = Model() with { CannotDeleteReasons = ["It is built in", "The email rule 'Site-wide' uses it"] };
+
+        var html = await RenderAsync(model);
+
+        Assert.Contains("You cannot delete this template because:", html);
+        Assert.Contains("It is built in", html);
+        Assert.Contains("The email rule &#x27;Site-wide&#x27; uses it", html);
+        Assert.DoesNotContain("delete-template-button", html);
+        Assert.DoesNotContain("delete-template-modal", html);
+    }
+
+    [Fact]
+    public async Task ForSomeoneWhoCannotPublish_ShowsNothingAboutDeleting()
+    {
+        var html = await RenderAsync(Model() with { CanPublish = false });
+
+        Assert.DoesNotContain("delete-template", html);
+        Assert.DoesNotContain("You cannot delete this template", html);
+    }
 }

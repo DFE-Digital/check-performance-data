@@ -41,6 +41,7 @@ public sealed class NotificationHealthService : INotificationHealthService
         var widgets = await FindMisconfiguredWidgetsAsync(ct);
         var windows = await EmailTemplateLiveVersions.WindowsAsync(_dbContext, null, ct);
         var templates = await _dbContext.EmailTemplates
+            .Where(t => t.DeletedAtUtc == null)
             .Select(t => new TemplateRow(t.Id, t.Key, t.Name))
             .ToListAsync(ct);
         var enabledRuleKeys = await _dbContext.NotificationRules

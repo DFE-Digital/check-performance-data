@@ -46,6 +46,14 @@ public sealed record EmailTemplateEditViewModel
     public DateTime? DraftSavedAtUtc { get; init; }
     public string? DraftSavedBy { get; init; }
     public required bool CanPublish { get; init; }
+
+    /// <summary>True when the signed-in person may delete the template and nothing uses it.</summary>
+    public bool CanDeleteTemplate { get; init; }
+
+    /// <summary>Why the template cannot be deleted. Empty when it can, or when the person has no
+    /// right to delete templates.</summary>
+    public IReadOnlyList<string> CannotDeleteReasons { get; init; } = [];
+
     public IReadOnlyList<TemplateValidationError> Errors { get; init; } = [];
     public IReadOnlyList<string> MarkdownWarnings { get; init; } = [];
 
@@ -136,5 +144,17 @@ public sealed record EmailTemplateDeleteViewModel
     /// <summary>Whether this render followed a POST that was refused, rather than the initial GET.
     /// A refused GET shows the refusal as an inset only; a refused POST shows it as an error
     /// summary, matching how every other form on this page reports a problem.</summary>
+    public bool Posted { get; init; }
+}
+
+public sealed record EmailTemplateDeleteTemplateViewModel
+{
+    public required Guid Id { get; init; }
+    public required string Name { get; init; }
+
+    /// <summary>Why the template cannot be deleted; empty when it can be.</summary>
+    public IReadOnlyList<string> Reasons { get; init; } = [];
+
+    /// <summary>True when this page is the answer to a refused delete rather than a first visit.</summary>
     public bool Posted { get; init; }
 }

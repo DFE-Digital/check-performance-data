@@ -390,7 +390,8 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
     private Task<EmailTemplateVersion?> LoadAsync(Guid templateId, int versionId, CancellationToken cancellationToken) =>
         _dbContext.EmailTemplateVersions
             .Include(v => v.EmailTemplate)
-            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null)
+            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null
+                        && v.EmailTemplate.DeletedAtUtc == null)
             .SingleOrDefaultAsync(cancellationToken);
 
     private async Task<bool> IsLiveAsync(Guid templateId, int versionId, CancellationToken ct)

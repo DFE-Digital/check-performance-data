@@ -1,0 +1,47 @@
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplateDeleteTemplateViewModel
+@{
+    var allowed = Model.Reasons.Count == 0;
+    ViewData["Title"] = $"Delete '{Model.Name}'?";
+    ViewData["HasError"] = !allowed && Model.Posted;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+}
+
+<span class="govuk-caption-l">Email template</span>
+<h1 class="govuk-heading-l">Delete '@Model.Name'?</h1>
+
+@if (allowed)
+{
+    <div class="govuk-warning-text">
+        <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+        <strong class="govuk-warning-text__text">
+            <span class="govuk-visually-hidden">Warning</span>
+            This cannot be undone. Past emails in the email log keep the template name.
+        </strong>
+    </div>
+
+    <form method="post" action="/admin/notifications/templates/@Model.Id/delete">
+        @Html.AntiForgeryToken()
+        <div class="govuk-button-group">
+            <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
+                    data-prevent-double-click="true">Yes, delete template</button>
+            <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">Cancel</a>
+        </div>
+    </form>
+}
+else
+{
+    <div class="govuk-inset-text">
+        You cannot delete this template because:
+        <ul class="govuk-list govuk-list--bullet">
+            @foreach (var reason in Model.Reasons)
+            {
+                <li>@reason</li>
+            }
+        </ul>
+    </div>
+    <p class="govuk-body"><a class="govuk-link" href="/admin/notifications/templates/@Model.Id">Back to the template</a></p>
+}

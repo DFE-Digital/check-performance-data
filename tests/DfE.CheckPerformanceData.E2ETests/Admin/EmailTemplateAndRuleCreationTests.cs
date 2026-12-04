@@ -9,8 +9,8 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 // Creating an email template, being refused when publishing one that leaves out the required
 // unsubscribe link, and the email rules lifecycle (create, turn off, turn on, delete). Every test
 // makes its own GUID-named template, so nothing here touches the two system templates or a
-// template the real sending flow uses. A template cannot be deleted from the admin area, so each
-// test leaves its uniquely named template behind (never selected by any rule once the test ends).
+// template the real sending flow uses. Tests that do not delete their
+// template leave it behind, uniquely named and never selected by any rule once the test ends.
 // Rules are scoped to a path no page has and are deleted in a finally block.
 [Collection("E2E")]
 public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture) : PageTest
@@ -150,5 +150,56 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
         await RuleRow(ruleName).GetByRole(AriaRole.Button, new() { Name = "Delete" }).ClickAsync();
         await Page.GetByRole(AriaRole.Button, new() { Name = "Yes, delete rule" }).ClickAsync();
         await Page.WaitForURLAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+    }
+
+    [Fact]
+    public async Task Admin_DeletesAnUnusedTemplate_ThroughTheConfirmationDialog_AndCancelKeepsIt()
+    {
+        await SignInAsAdminOnThePageAsync();
+        var name = UniqueName("E2E delete");
+        await CreateTemplateAsync(name);
+        var editUrl = Page.Url;
+
+        var deleteButton = Page.GetByTestId("delete-template-button");
+        var dialog = Page.GetByTestId("delete-template-modal");
+        await Expect(deleteButton).ToBeVisibleAsync();
+
+        // Cancel closes the dialog, keeps the template and puts focus back on the button.
+        await deleteButton.ClickAsync();
+        await Expect(dialog).ToBeVisibleAsync();
+        await Expect(dialog.GetByRole(AriaRole.Heading)).ToContainTextAsync($"Delete '{name}'?");
+        await Page.GetByTestId("delete-template-cancel").ClickAsync();
+        await Expect(dialog).ToBeHiddenAsync();
+        await Expect(deleteButton).ToBeFocusedAsync();
+        await Page.GotoAsync(editUrl);
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = name, Level = 1 })).ToBeVisibleAsync();
+
+        // Esc also closes it.
+        await deleteButton.ClickAsync();
+        await Expect(dialog).ToBeVisibleAsync();
+        await Page.Keyboard.PressAsync("Escape");
+        await Expect(dialog).ToBeHiddenAsync();
+
+        // Confirming deletes it: the list shows the banner and no longer lists it, and its page is a 404.
+        await deleteButton.ClickAsync();
+        await Page.GetByTestId("delete-template-confirm").ClickAsync();
+        await Page.WaitForURLAsync(new Regex(@"/admin/notifications/templates$"));
+        await Expect(Banner).ToContainTextAsync($"Template '{name}' deleted.");
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = name })).ToHaveCountAsync(0);
+
+        var response = await Page.GotoAsync(editUrl);
+        Assert.Equal(404, response!.Status);
+    }
+
+    [Fact]
+    public async Task ABuiltInTemplate_ShowsWhyItCannotBeDeleted_AndHasNoDeleteButton()
+    {
+        await SignInAsAdminOnThePageAsync();
+        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates");
+        await Page.GetByRole(AriaRole.Link, new() { Name = "Mailing list confirmation" }).First.ClickAsync();
+
+        await Expect(Page.GetByTestId("delete-template-reasons")).ToContainTextAsync("You cannot delete this template because:");
+        await Expect(Page.GetByTestId("delete-template-reasons")).ToContainTextAsync("It is built in");
+        await Expect(Page.GetByTestId("delete-template-button")).ToHaveCountAsync(0);
     }
 }

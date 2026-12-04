@@ -100,6 +100,17 @@ public sealed record TemplateVersionDeleteOutcome
     public DateTime? ScheduledFromUtc { get; init; }
 }
 
+/// <summary>Allowed and Refused come from a check; Deleted and Refused from an attempt.</summary>
+public enum TemplateDeleteStatus { Allowed, Deleted, NotFound, Refused }
+
+/// <summary>What checking, or attempting, the deletion of a whole template produced. Reasons are
+/// plain English and only filled when the status is Refused.</summary>
+public sealed record TemplateDeleteOutcome
+{
+    public required TemplateDeleteStatus Status { get; init; }
+    public IReadOnlyList<string> Reasons { get; init; } = [];
+}
+
 /// <summary>
 /// A template rendered for one recipient: subject and body with placeholders filled. A URL
 /// placeholder that failed the link guard is dropped from <see cref="RejectedLinks"/> rather than

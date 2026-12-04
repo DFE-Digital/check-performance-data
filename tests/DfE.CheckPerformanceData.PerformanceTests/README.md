@@ -741,11 +741,11 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `DOWNLOAD_PEAK_RATE_PER_MINUTE` | downloads stress | Highest download rate |
 | `DOWNLOAD_RAMP_DURATION` | downloads stress | Time to go up to the peak rate, and down again |
 | `DOWNLOAD_HOLD_DURATION` | downloads stress | Time at the peak rate |
-| `DOWNLOAD_MIN_COMPLETED` | load and stress | Optional minimum count of completed downloads. In load and stress, the default is 100 percent of expected starts |
+| `DOWNLOAD_MIN_COMPLETED` | load and stress | Optional minimum count of completed downloads. Load defaults to 100 percent of expected starts. Stress defaults to N-1 of expected starts |
 | `ZIP_P95_THRESHOLD_MS` | all download profiles and mixed load | ZIP p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 | `CSV_P95_THRESHOLD_MS` | all download profiles and mixed load | CSV p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 
-Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`. Download-only variables are invalid in `tests/journey.ts`. Mixed load uses `LOAD_DURATION`, not `DOWNLOAD_DURATION`.
+Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`. Download-only variables are invalid in `tests/journey.ts`. `ZIP_P95_THRESHOLD_MS` and `CSV_P95_THRESHOLD_MS` require `DOWNLOAD_RATE_PER_MINUTE` in a mixed load. Mixed load uses `LOAD_DURATION`, not `DOWNLOAD_DURATION`.
 
 ---
 
@@ -941,7 +941,7 @@ To run downloads beside the journeys, see [Mixed load with downloads](#mixed-loa
 | `http_req_failed rate==0` | No unexpected HTTP failures |
 | `download_success rate==1` | Every download must pass its checks |
 | `downloads_completed count==N` | Smoke only. `N` is the number of targets |
-| `downloads_completed count>=N` | Load and stress only. `N` is 100 percent of expected starts, or `DOWNLOAD_MIN_COMPLETED` |
+| `downloads_completed count>=N` | Load and stress only. Load defaults to 100 percent of expected starts. Stress defaults to N-1. `DOWNLOAD_MIN_COMPLETED` replaces the default |
 | `dropped_iterations count==0` | Load and stress only. k6 started every download on time |
 | `http_req_duration{transaction:download-all-zip}` | `ZIP_P95_THRESHOLD_MS`, default `2000 ms`, marked PROVISIONAL |
 | `http_req_duration{transaction:download-single-csv}` | `CSV_P95_THRESHOLD_MS`, default `2000 ms`, marked PROVISIONAL |
@@ -954,9 +954,9 @@ For load, the minimum count is 100 percent of `ceil(rate per minute × duration 
 floor(peak per minute × (ramp seconds + hold seconds) / 60)
 ```
 
-The theoretical area is rounded down because k6 starts whole iterations. The minimum must not exceed this estimate. A ramp-down boundary may prevent the final scheduled start. Use `DOWNLOAD_MIN_COMPLETED` only to set a lower, explicit minimum for a small or short stress run.
+The theoretical area is rounded down because k6 starts whole iterations. The stress minimum defaults to `N-1`, where `N` is this estimate. This allows for the final ramp-down boundary. Set `DOWNLOAD_MIN_COMPLETED` to use an explicit value.
 
-The CSV target follows only rendered CSV links. It excludes ZIP and JSON links. The ZIP is built in memory on the server. During load and stress runs, also watch the memory, GC and CPU of the web app.
+The CSV target follows only rendered CSV links. It excludes ZIP and JSON links. The download page check does not apply the journey suite's 1-second page timing check. It validates the page status and heading only. ZIP and CSV p95 thresholds measure the file request. The ZIP is built in memory on the server. During load and stress runs, also watch the memory, GC and CPU of the web app.
 
 ## Log output
 

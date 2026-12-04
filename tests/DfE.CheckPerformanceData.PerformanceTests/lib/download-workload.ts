@@ -12,6 +12,7 @@ import {
     downloadFor,
     downloadThresholds,
     minimumDownloadCount,
+    minimumDownloadLabel,
     resolveDownloadTargets,
     selectedDownloadKinds,
     stressDownloadCount,
@@ -226,13 +227,13 @@ export function resolveDownloadWorkload(): DownloadWorkload {
                 minimumDownloadCount(expectedDownloads);
 
             thresholds.downloads_completed = [
-                `count>=${minimumCompleted}`,
+                `count>=${minimumCompleted.value}`,
             ];
 
             settings = [
                 `Rate: ${ratePerMinute} downloads per minute for ${duration.text}`,
                 `Expected downloads: about ${expectedDownloads}`,
-                `Minimum downloads completed: ${minimumCompleted} (100% of expected)`,
+                `Minimum downloads completed: ${minimumDownloadLabel(minimumCompleted)}`,
                 `Virtual users: pre-allocated ${pool.preAllocatedVUs}, max ${pool.maxVUs}`,
             ];
 
@@ -270,15 +271,15 @@ export function resolveDownloadWorkload(): DownloadWorkload {
                 );
             }
 
-            const minimumCompleted = minimumDownloadCount(expectedDownloads);
+            const minimumCompleted = minimumDownloadCount(expectedDownloads, true);
 
             thresholds.downloads_completed = [
-                `count>=${minimumCompleted}`,
+                `count>=${minimumCompleted.value}`,
             ];
 
             settings = [
                 `Expected downloads: about ${expectedDownloads}`,
-                `Minimum downloads completed: ${minimumCompleted} (100% of expected)`,
+                `Minimum downloads completed: ${minimumDownloadLabel(minimumCompleted)}`,
                 `Rate: 0 to ${peak} downloads per minute over ${ramp.text}, ` +
                 `hold for ${hold.text}, then down to 0 over ${ramp.text}`,
                 `Virtual users: pre-allocated ${pool.preAllocatedVUs}, max ${pool.maxVUs}`,

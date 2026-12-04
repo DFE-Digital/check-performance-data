@@ -26,6 +26,7 @@ import {
     describeTargets,
     downloadThresholds,
     minimumDownloadCount,
+    minimumDownloadLabel,
     resolveDownloadTargets,
 } from "./downloads.ts";
 
@@ -96,6 +97,8 @@ const MIXED_DOWNLOAD_VARIABLES = [
     "DOWNLOAD_PREALLOCATED_VUS",
     "DOWNLOAD_MAX_VUS",
     "DOWNLOAD_MIN_COMPLETED",
+    "ZIP_P95_THRESHOLD_MS",
+    "CSV_P95_THRESHOLD_MS",
     ...DOWNLOAD_TARGET_VARIABLES,
 ];
 
@@ -113,8 +116,6 @@ const LOAD_ONLY_VARIABLES = [
     "LOAD_DURATION",
     "LOAD_PREALLOCATED_VUS",
     "LOAD_MAX_VUS",
-    "ZIP_P95_THRESHOLD_MS",
-    "CSV_P95_THRESHOLD_MS",
     ...MIXED_DOWNLOAD_VARIABLES,
 ];
 
@@ -851,7 +852,7 @@ function loadWorkload(): Workload {
                     downloads.targets,
                     minimumDownloadCount(
                         Math.ceil(downloads.ratePerMinute * duration.seconds / 60)
-                    )
+                    ).value
                 )
                 : {}),
         },
@@ -897,6 +898,11 @@ function loadWorkload(): Workload {
             const downloadLines = downloads
                 ? [
                     `Downloads: ${downloads.ratePerMinute} per minute beside the journeys`,
+                    `Minimum downloads completed: ${minimumDownloadLabel(
+                        minimumDownloadCount(
+                            Math.ceil(downloads.ratePerMinute * duration.seconds / 60)
+                        )
+                    )}`,
                     ...describeTargets(downloads.targets),
                 ]
                 : ["Downloads: none (set DOWNLOAD_RATE_PER_MINUTE to add them)"];

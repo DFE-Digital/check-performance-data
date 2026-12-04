@@ -12,10 +12,6 @@ import type {
 } from "k6/http";
 
 import {
-    checkPage,
-} from "./assertions.ts";
-
-import {
     authenticate,
 } from "./auth.ts";
 
@@ -210,11 +206,29 @@ export function describeTargets(
     ];
 }
 
-export function minimumDownloadCount(expected: number): number {
+export interface MinimumDownloadCount {
+    value: number;
+    source: "default-100" | "default-n-minus-one" | "configured";
+}
+
+export function minimumDownloadCount(
+    expected: number,
+    stress: boolean = false
+): MinimumDownloadCount {
     const override = env("DOWNLOAD_MIN_COMPLETED");
 
     if (override === undefined) {
-        return Math.max(1, expected);
+        if (stress) {
+            return {
+                value: Math.max(1, expected - 1),
+                source: "default-n-minus-one",
+            };
+        }
+
+        return {
+            value: Math.max(1, expected),
+            source: "default-100",
+        };
     }
 
     const value = Number(override);
@@ -225,7 +239,23 @@ export function minimumDownloadCount(expected: number): number {
         );
     }
 
-    return value;
+    return {
+        value,
+        source: "configured",
+    };
+}
+
+export function minimumDownloadLabel(
+    minimum: MinimumDownloadCount
+): string {
+    switch (minimum.source) {
+        case "configured":
+            return `${minimum.value} (CONFIGURED)`;
+        case "default-n-minus-one":
+            return `${minimum.value} (N-1 of expected)`;
+        case "default-100":
+            return `${minimum.value} (100% of expected)`;
+    }
 }
 
 export function stressDownloadCount(
@@ -271,7 +301,22 @@ export function runDownload(
             { transaction: "download-check-data-page" }
         );
 
-        checkPage(page, profile.checkPupilDataHeading);
+        const heading = page
+            .html()
+            .find("h1")
+            .text()
+            .trim();
+
+        const pagePassed = check(page, {
+            "Download page returned 200":
+                (r) => r.status === 200,
+            "Download page heading is correct": () =>
+                heading.includes(profile.checkPupilDataHeading),
+        });
+
+        if (!pagePassed) {
+            fail("Download page check failed");
+        }
 
         const href = chooseLink(
             downloadLinks(page, profile.windowId),

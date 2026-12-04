@@ -58,6 +58,7 @@ public interface IPortalDbContext
     DbSet<NotificationRateLimit> NotificationRateLimits { get; }
     DbSet<EmailTemplate> EmailTemplates { get; }
     DbSet<EmailTemplateVersion> EmailTemplateVersions { get; }
+    DbSet<EmailTemplateEvent> EmailTemplateEvents { get; }
     DbSet<NotificationSend> NotificationSends { get; }
     DbSet<NotificationSendRecipient> NotificationSendRecipients { get; }
     DbSet<NotificationRule> NotificationRules { get; }

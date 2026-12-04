@@ -182,4 +182,86 @@ public sealed class EmailTemplateEditViewRenderTests
         Assert.DoesNotContain("archive-template", html);
         Assert.DoesNotContain("You cannot archive this template", html);
     }
+
+    // ── Archived templates are read-only and can be restored ──────────────────
+
+    private static EmailTemplateEditViewModel Archived(bool canPublish = true) => Model(published: 1, draft: 2) with
+    {
+        ArchivedAtUtc = new DateTime(2026, 12, 3, 14, 0, 0, DateTimeKind.Utc),
+        ArchivedBy = "someone",
+        CanPublish = canPublish
+    };
+
+    [Fact]
+    public async Task ArchivedTemplate_ShowsTheNoticeNearTheTop_AndTheArchivedTagInsteadOfInUse()
+    {
+        var html = await RenderAsync(Archived());
+
+        Assert.Contains("This template was archived on 3 Dec 2026 by An administrator. Restore it to make changes.", html);
+        Assert.Contains("govuk-tag--grey\">Archived", html);
+        Assert.DoesNotContain("govuk-tag--green", html);
+    }
+
+    [Fact]
+    public async Task ArchivedTemplate_DisablesEveryField_AndOffersNoWayToChangeIt()
+    {
+        var model = Archived();
+
+        var html = await RenderAsync(model);
+
+        Assert.Matches("<fieldset[^>]*disabled", html);
+        Assert.Matches("<input[^>]*id=\"Subject\"[^>]*disabled", html);
+        Assert.Matches("<textarea[^>]*id=\"Body\"[^>]*disabled", html);
+        Assert.DoesNotContain("Save draft", html);
+        Assert.DoesNotContain("Save and preview", html);
+        Assert.DoesNotContain("Publish now", html);
+        Assert.DoesNotContain(">Schedule</button>", html);
+        Assert.DoesNotContain("Change name and description", html);
+        Assert.DoesNotContain("Send a test email", html);
+        Assert.DoesNotContain($"/admin/notifications/templates/{model.Id}/save", html);
+        Assert.DoesNotContain($"/admin/notifications/templates/{model.Id}/publish", html);
+        Assert.Contains($"/admin/notifications/templates/{model.Id}/versions\"", html);
+    }
+
+    [Fact]
+    public async Task ArchivedTemplate_ReplacesArchiveWithARestoreButtonAndDialog()
+    {
+        var model = Archived();
+
+        var html = await RenderAsync(model);
+
+        Assert.DoesNotContain("Archive this template", html);
+        Assert.DoesNotContain("archive-template", html);
+        Assert.Contains("Restore this template", html);
+        Assert.Contains("data-testid=\"restore-template-button\"", html);
+        Assert.Contains($"/admin/notifications/templates/{model.Id}/restore\"", html);
+        Assert.Contains("<dialog id=\"restore-template-modal\"", html);
+        Assert.Contains("aria-labelledby=\"restore-template-modal-title\"", html);
+        Assert.Contains("Restore 'Page published'?", html);
+        Assert.Contains("It will be back in the template list and can be used in email rules again.", html);
+        Assert.Contains("data-testid=\"restore-template-confirm\"", html);
+        Assert.Contains("Yes, restore template", html);
+        Assert.Contains("data-testid=\"restore-template-cancel\"", html);
+        Assert.Contains($"action=\"/admin/notifications/templates/{model.Id}/restore\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
+    }
+
+    [Fact]
+    public async Task ArchivedTemplate_ForSomeoneWhoCannotPublish_ShowsNoRestoreButton()
+    {
+        var html = await RenderAsync(Archived(canPublish: false));
+
+        Assert.Contains("This template was archived on", html);
+        Assert.DoesNotContain("restore-template", html);
+    }
+
+    [Fact]
+    public async Task ActiveTemplate_ShowsNoArchivedNoticeAndNoRestore()
+    {
+        var html = await RenderAsync(Model(published: 1));
+
+        Assert.DoesNotContain("This template was archived", html);
+        Assert.DoesNotContain("restore-template", html);
+        Assert.DoesNotMatch("<fieldset[^>]*disabled", html);
+    }
 }

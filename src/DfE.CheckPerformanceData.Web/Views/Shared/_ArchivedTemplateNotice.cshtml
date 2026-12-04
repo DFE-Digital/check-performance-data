@@ -1,0 +1,11 @@
+@using DfE.CheckPerformanceData.Web.Extensions
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model ArchivedNoticeModel
+@* Shown at the top of every page of an archived template, which are all read-only. *@
+<div class="govuk-warning-text" data-testid="archived-template-notice">
+    <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+    <strong class="govuk-warning-text__text">
+        <span class="govuk-visually-hidden">Warning</span>
+        This template was archived on @Model.ArchivedAtUtc.ToLondonString("d MMM yyyy") by @EmailTemplateVersionsViewModel.DisplayUser(Model.ArchivedBy). Restore it to make changes.
+    </strong>
+</div>

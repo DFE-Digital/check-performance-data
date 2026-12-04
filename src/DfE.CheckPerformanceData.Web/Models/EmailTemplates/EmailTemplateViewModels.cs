@@ -73,6 +73,12 @@ public sealed record EmailTemplateEditViewModel
     public string? DraftSavedBy { get; init; }
     public required bool CanPublish { get; init; }
 
+    /// <summary>When the template was archived, and by whom. Null while it is active. An archived
+    /// template's pages are read-only.</summary>
+    public DateTime? ArchivedAtUtc { get; init; }
+    public string? ArchivedBy { get; init; }
+    public bool IsArchived => ArchivedAtUtc is not null;
+
     /// <summary>True when the signed-in person may archive the template and nothing uses it.</summary>
     public bool CanArchiveTemplate { get; init; }
 
@@ -110,6 +116,14 @@ public sealed record EmailTemplateVersionsViewModel
     /// links and the deleted-versions count line.</summary>
     public bool CanManageDates { get; init; }
 
+    /// <summary>Set when the template is archived: the page is read-only and offers no changes.</summary>
+    public DateTime? ArchivedAtUtc { get; init; }
+    public string? ArchivedBy { get; init; }
+    public bool IsArchived => ArchivedAtUtc is not null;
+
+    /// <summary>What happened to the template as a whole, newest first.</summary>
+    public IReadOnlyList<EmailTemplateHistoryEntry> History { get; init; } = [];
+
     // The draft is the HIGHEST version, and only when that version has no dates — the same rule
     // EmailTemplateService uses to decide what SaveDraftAsync updates. Scheduling version 2 leaves
     // version 1 undated-but-superseded too, so "highest undated" alone would wrongly point Edit at it
@@ -133,6 +147,9 @@ public sealed record EmailTemplateVersionsViewModel
 
 public sealed record EmailTemplatePreviewViewModel
 {
+    public DateTime? ArchivedAtUtc { get; init; }
+    public string? ArchivedBy { get; init; }
+    public bool IsArchived => ArchivedAtUtc is not null;
     public required Guid Id { get; init; }
     public required string Name { get; init; }
     public required int VersionId { get; init; }
@@ -184,3 +201,12 @@ public sealed record EmailTemplateArchiveTemplateViewModel
     /// <summary>True when this page is the answer to a refused archive rather than a first visit.</summary>
     public bool Posted { get; init; }
 }
+
+public sealed record EmailTemplateRestoreViewModel
+{
+    public required Guid Id { get; init; }
+    public required string Name { get; init; }
+}
+
+/// <summary>What the shared notice at the top of an archived template's pages needs.</summary>
+public sealed record ArchivedNoticeModel(DateTime? ArchivedAtUtc, string? ArchivedBy);

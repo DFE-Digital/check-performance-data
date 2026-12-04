@@ -78,14 +78,14 @@ public sealed class EmailTemplateIndexViewRenderTests
     }
 
     [Fact]
-    public async Task ArchivedRows_AreNotLinks_ShowAGreyTag_AndWhenAndByWhom()
+    public async Task ArchivedRows_AreLinks_ShowAGreyTag_AndWhenAndByWhom()
     {
         var archived = Template("Put away", archivedAt: new DateTime(2026, 11, 30, 9, 15, 0, DateTimeKind.Utc),
             archivedBy: "admin-3");
 
         var html = await RenderAsync(TemplateListFilter.Archived, archived);
 
-        Assert.DoesNotContain($"/admin/notifications/templates/{archived.Id}", html);
+        Assert.Contains($"href=\"/admin/notifications/templates/{archived.Id}\"", html);
         Assert.Contains("Put away", html);
         Assert.Contains("<strong class=\"govuk-tag govuk-tag--grey\">Archived</strong>", html);
         Assert.Contains("Archived 30 Nov 2026 by ", html);
@@ -93,7 +93,7 @@ public sealed class EmailTemplateIndexViewRenderTests
     }
 
     [Fact]
-    public async Task All_MixesLinkedActiveRowsAndUnlinkedArchivedRows()
+    public async Task All_LinksBothActiveAndArchivedRows()
     {
         var active = Template("Digest");
         var archived = Template("Put away", archivedAt: DateTime.UtcNow, archivedBy: "admin-3");
@@ -101,7 +101,7 @@ public sealed class EmailTemplateIndexViewRenderTests
         var html = await RenderAsync(TemplateListFilter.All, active, archived);
 
         Assert.Contains($"href=\"/admin/notifications/templates/{active.Id}\"", html);
-        Assert.DoesNotContain($"/admin/notifications/templates/{archived.Id}", html);
+        Assert.Contains($"href=\"/admin/notifications/templates/{archived.Id}\"", html);
         Assert.Contains("Showing 2 templates", html);
     }
 

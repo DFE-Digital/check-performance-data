@@ -161,7 +161,7 @@ public sealed class EmailTemplateArchivingTests(PostgresFixture fixture) : IAsyn
     }
 
     [Fact]
-    public async Task AnArchivedTemplate_VanishesFromEveryLookup()
+    public async Task AnArchivedTemplate_VanishesFromEveryLookupThatPicksOrSends()
     {
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
@@ -175,12 +175,10 @@ public sealed class EmailTemplateArchivingTests(PostgresFixture fixture) : IAsyn
         var after = Sut(fresh);
         Assert.DoesNotContain(await after.GetAllAsync(), t => t.Id == _templateId);
         Assert.Null(await after.GetByKeyAsync(_key));
-        Assert.Null(await after.GetDetailAsync(_templateId));
         Assert.Null(await after.RenderPublishedAsync(_key, new Dictionary<string, string?>()));
         Assert.Null(await after.GetOrCreateDraftAsync(_templateId, "admin"));
         Assert.False(await after.UpdateDetailsAsync(_templateId, "New name", null, "admin"));
-        Assert.Empty(await after.GetVersionsAsync(_templateId));
-        Assert.Null(await after.GetVersionAsync(_templateId, 1));
+        Assert.True((await after.GetDetailAsync(_templateId))!.Summary.IsArchived);
     }
 
     [Fact]

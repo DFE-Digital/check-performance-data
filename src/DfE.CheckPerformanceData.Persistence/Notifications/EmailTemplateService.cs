@@ -1,3 +1,4 @@
+using System.Globalization;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
@@ -85,8 +86,8 @@ public sealed class EmailTemplateService : IEmailTemplateService
         Guid templateId, CancellationToken cancellationToken = default)
     {
         var template = await _dbContext.EmailTemplates
-            .Where(t => t.Id == templateId && t.ArchivedAtUtc == null)
-            .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger })
+            .Where(t => t.Id == templateId)
+            .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger, t.ArchivedAtUtc, t.ArchivedBy })
             .SingleOrDefaultAsync(cancellationToken);
         if (template is null) return null;
 
@@ -109,7 +110,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         {
             Summary = Summarise(
                 template.Id, template.Key, template.Name, template.Description, template.Trigger,
-                windowsByTemplate, now),
+                windowsByTemplate, now) with { ArchivedAtUtc = template.ArchivedAtUtc, ArchivedBy = template.ArchivedBy },
             Draft = draft is null ? null : Map(draft, isLive: false),
             Published = published is null ? null : Map(published, isLive: true)
         };
@@ -119,7 +120,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         Guid templateId, CancellationToken cancellationToken = default)
     {
         var rows = await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null && v.EmailTemplate.ArchivedAtUtc == null)
+            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null)
             .OrderByDescending(v => v.VersionId)
             .ToListAsync(cancellationToken);
         if (rows.Count == 0) return [];
@@ -150,8 +151,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
     {
         var version = await _dbContext.EmailTemplateVersions
             .SingleOrDefaultAsync(
-                v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null
-                    && v.EmailTemplate.ArchivedAtUtc == null,
+                v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null,
                 cancellationToken);
         if (version is null) return null;
 
@@ -351,6 +351,10 @@ public sealed class EmailTemplateService : IEmailTemplateService
             version.PublishedAtUtc = now;
             version.PublishedBy = userId;
             version.MinorVersion = 0;
+            AddEvent(
+                templateId,
+                startIsNow && !isLive ? EmailTemplateEventActions.VersionPublished : EmailTemplateEventActions.VersionScheduled,
+                versionId.ToString(CultureInfo.InvariantCulture), userId);
             await _dbContext.SaveChangesAsync(cancellationToken);
 
             return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled };
@@ -378,6 +382,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
             version.PublishFromUtc = null;
             version.PublishToUtc = null;
+            AddEvent(templateId, EmailTemplateEventActions.VersionUnscheduled, versionId.ToString(CultureInfo.InvariantCulture), userId);
             await _dbContext.SaveChangesAsync(cancellationToken);
 
             return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled };
@@ -419,6 +424,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
             version.DeletedAtUtc = Now;
             version.DeletedBy = userId;
+            AddEvent(templateId, EmailTemplateEventActions.VersionDeleted, versionId.ToString(CultureInfo.InvariantCulture), userId);
             await _dbContext.SaveChangesAsync(cancellationToken);
 
             return outcome;
@@ -450,6 +456,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         };
 
         _dbContext.EmailTemplates.Add(template);
+        AddEvent(template.Id, EmailTemplateEventActions.Created, null, userId, now);
         await _dbContext.SaveChangesAsync(cancellationToken);
         return template.Id;
     }
@@ -464,10 +471,22 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
         // Key and trigger are immutable: code refers to the key, and changing the trigger would
         // invalidate placeholders already typed into the words.
+        var oldName = template.Name;
+        var descriptionChanged = (template.Description ?? string.Empty) != (description ?? string.Empty);
         template.Name = name;
         template.Description = description;
         template.UpdatedAtUtc = Now;
         template.UpdatedBy = userId;
+
+        if (oldName != name)
+        {
+            AddEvent(templateId, EmailTemplateEventActions.NameChanged, $"from '{oldName}' to '{name}'", userId);
+        }
+
+        if (descriptionChanged)
+        {
+            AddEvent(templateId, EmailTemplateEventActions.DescriptionChanged, null, userId);
+        }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
         return true;
@@ -507,10 +526,53 @@ public sealed class EmailTemplateService : IEmailTemplateService
             var template = await _dbContext.EmailTemplates.SingleAsync(t => t.Id == templateId, cancellationToken);
             template.ArchivedAtUtc = Now;
             template.ArchivedBy = userId;
+            AddEvent(templateId, EmailTemplateEventActions.Archived, null, userId);
             await _dbContext.SaveChangesAsync(cancellationToken);
 
             return new TemplateArchiveOutcome { Status = TemplateArchiveStatus.Archived };
         }, cancellationToken);
+
+
+    public async Task<TemplateRestoreOutcome> RestoreTemplateAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken = default) =>
+        await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            var template = await _dbContext.EmailTemplates
+                .SingleOrDefaultAsync(t => t.Id == templateId, cancellationToken);
+            if (template is null) return new TemplateRestoreOutcome { Status = TemplateRestoreStatus.NotFound };
+            if (template.ArchivedAtUtc is null)
+            {
+                return new TemplateRestoreOutcome { Status = TemplateRestoreStatus.AlreadyActive };
+            }
+
+            template.ArchivedAtUtc = null;
+            template.ArchivedBy = null;
+            AddEvent(templateId, EmailTemplateEventActions.Restored, null, userId);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            return new TemplateRestoreOutcome { Status = TemplateRestoreStatus.Restored };
+        }, cancellationToken);
+
+    public async Task<IReadOnlyList<EmailTemplateHistoryEntry>> GetHistoryAsync(
+        Guid templateId, CancellationToken cancellationToken = default) =>
+        await _dbContext.EmailTemplateEvents
+            .AsNoTracking()
+            .Where(e => e.EmailTemplateId == templateId)
+            .OrderByDescending(e => e.OccurredAtUtc)
+            .Select(e => new EmailTemplateHistoryEntry
+            {
+                OccurredAtUtc = e.OccurredAtUtc, Actor = e.Actor, Action = e.Action, Detail = e.Detail
+            })
+            .ToListAsync(cancellationToken);
+
+    // Written in the same SaveChanges as the change it describes, so a history line can never exist
+    // without its change, and a change can never go unrecorded.
+    private void AddEvent(Guid templateId, string action, string? detail, string? actor, DateTime? at = null) =>
+        _dbContext.EmailTemplateEvents.Add(new EmailTemplateEvent
+        {
+            Id = Guid.NewGuid(), EmailTemplateId = templateId, OccurredAtUtc = at ?? Now,
+            Actor = actor, Action = action, Detail = detail
+        });
 
     public Task<int> GetDeletedVersionCountAsync(Guid templateId, CancellationToken cancellationToken = default) =>
         _dbContext.EmailTemplateVersions
@@ -552,6 +614,8 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 UpdatedAtUtc = now,
                 UpdatedBy = "system"
             });
+
+            AddEvent(templateId, EmailTemplateEventActions.Created, null, "system", now);
 
             _dbContext.EmailTemplateVersions.Add(new EmailTemplateVersion
             {
@@ -623,7 +687,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
         CancellationToken cancellationToken = default)
     {
         var version = await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null && v.EmailTemplate.ArchivedAtUtc == null)
+            .Where(v => v.EmailTemplateId == templateId && v.VersionId == versionId && v.DeletedAtUtc == null)
             .Select(v => new { v.Subject, v.Body, v.EmailTemplate.Trigger })
             .SingleOrDefaultAsync(cancellationToken);
 
@@ -767,6 +831,14 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 """)
             .SingleOrDefaultAsync(cancellationToken);
         if (found == 0) return null;
+
+        // An archived template is read-only: every change to one of its versions goes through this
+        // lock, so refusing here stops a schedule, cancel or delete reaching it.
+        if (await _dbContext.EmailTemplates.AnyAsync(
+                t => t.Id == templateId && t.ArchivedAtUtc != null, cancellationToken))
+        {
+            return null;
+        }
 
         var version = await _dbContext.EmailTemplateVersions
             .SingleOrDefaultAsync(v => v.EmailTemplateId == templateId && v.VersionId == versionId, cancellationToken);

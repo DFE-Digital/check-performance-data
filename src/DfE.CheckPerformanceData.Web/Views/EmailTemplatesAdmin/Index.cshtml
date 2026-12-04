@@ -86,15 +86,7 @@ else
             {
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">
-                        @if (template.IsArchived)
-                        {
-                            @* An archived template has no page of its own: its URLs are 404, so no link. *@
-                            <span>@template.Name</span>
-                        }
-                        else
-                        {
-                            <a class="govuk-link" href="/admin/notifications/templates/@template.Id">@template.Name</a>
-                        }
+                        <a class="govuk-link" href="/admin/notifications/templates/@template.Id">@template.Name</a>
                         <div class="govuk-hint">@template.Key</div>
                     </td>
                     <td class="govuk-table__cell">@EmailTemplateIndexViewModel.TriggerLabel(template.Trigger)</td>

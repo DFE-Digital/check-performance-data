@@ -1851,6 +1851,44 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.ToTable("email_templates", (string)null);
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplateEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("action");
+
+                    b.Property<string>("Actor")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("actor");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("detail");
+
+                    b.Property<Guid>("EmailTemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("email_template_id");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at_utc");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmailTemplateId", "OccurredAtUtc")
+                        .HasDatabaseName("ix_email_template_events_template_time");
+
+                    b.ToTable("email_template_events", (string)null);
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplateVersion", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3577,6 +3615,18 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ResendOfId")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplateEvent", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplate", "EmailTemplate")
+                        .WithMany()
+                        .HasForeignKey("EmailTemplateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_email_template_events_email_templates");
+
+                    b.Navigation("EmailTemplate");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplateVersion", b =>

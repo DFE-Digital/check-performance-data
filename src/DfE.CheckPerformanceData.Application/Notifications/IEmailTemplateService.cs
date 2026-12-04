@@ -81,6 +81,15 @@ public interface IEmailTemplateService
     Task<TemplateArchiveOutcome> ArchiveTemplateAsync(
         Guid templateId, string? userId, CancellationToken cancellationToken = default);
 
+    /// <summary>Makes an archived template active again. The versions are left as they were. A
+    /// template that is already active is a no-op.</summary>
+    Task<TemplateRestoreOutcome> RestoreTemplateAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken = default);
+
+    /// <summary>What happened to the template as a whole, newest first. Works for archived templates.</summary>
+    Task<IReadOnlyList<EmailTemplateHistoryEntry>> GetHistoryAsync(
+        Guid templateId, CancellationToken cancellationToken = default);
+
     /// <summary>How many versions of this template are deleted and so hidden from the history —
     /// shown as a line under the table so the gap in the numbering is explained.</summary>
     Task<int> GetDeletedVersionCountAsync(Guid templateId, CancellationToken cancellationToken = default);

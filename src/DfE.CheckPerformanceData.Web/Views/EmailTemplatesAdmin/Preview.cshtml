@@ -11,6 +11,11 @@
 <span class="govuk-caption-l">@Model.Name</span>
 <h1 class="govuk-heading-l">Preview version @Model.VersionId@(Model.IsDraft ? " (draft)" : "")</h1>
 
+@if (Model.IsArchived)
+{
+    <partial name="_ArchivedTemplateNotice" model="new ArchivedNoticeModel(Model.ArchivedAtUtc, Model.ArchivedBy)" />
+}
+
 <div class="govuk-inset-text">
     This preview uses sample details, for example a page called 'Key stage 4 performance tables: what has changed'.
 </div>
@@ -71,7 +76,10 @@ else
 <h2 class="govuk-heading-m">What is sent to GOV.UK Notify</h2>
 <pre class="govuk-body" style="white-space: pre-wrap;">@Model.Preview.Composed.Body</pre>
 
-<p class="govuk-body">
-    <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
-       href="/admin/notifications/templates/@Model.Id/versions/@Model.VersionId/test">Send a test email</a>
-</p>
+@if (!Model.IsArchived)
+{
+    <p class="govuk-body">
+        <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
+           href="/admin/notifications/templates/@Model.Id/versions/@Model.VersionId/test">Send a test email</a>
+    </p>
+}

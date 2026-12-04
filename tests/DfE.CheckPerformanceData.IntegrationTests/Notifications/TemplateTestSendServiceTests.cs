@@ -176,6 +176,27 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Send_FromAnArchivedTemplate_ReturnsNoSuchVersion_AndSendsNothing()
+    {
+        await using (var archive = _fixture.CreateContext())
+        {
+            await archive.EmailTemplates.Where(t => t.Id == _templateId)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.ArchivedAtUtc, DateTime.UtcNow));
+        }
+
+        await using var ctx = _fixture.CreateContext();
+        var sut = Sut(ctx);
+        var self = await sut.SendToSelfAsync(_templateId, 1, Sender());
+        var batch = await sut.SendToAddressesAsync(_templateId, 1, Sender(), "someone@example.com");
+
+        Assert.Equal(TemplateTestSendStatus.NoSuchVersion, self.Status);
+        Assert.Equal(TemplateTestSendStatus.NoSuchVersion, batch.Status);
+        Assert.Null(await sut.GetContextAsync(_templateId, 1));
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default, default);
+    }
+
+    [Fact]
     public async Task Send_UnknownVersion_ReturnsNoSuchVersion_AndSendsNothing()
     {
         await using var ctx = _fixture.CreateContext();

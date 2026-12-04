@@ -29,6 +29,11 @@
 <span class="govuk-caption-l">@Model.Name</span>
 <h1 class="govuk-heading-l">Version history</h1>
 
+@if (Model.IsArchived)
+{
+    <partial name="_ArchivedTemplateNotice" model="new ArchivedNoticeModel(Model.ArchivedAtUtc, Model.ArchivedBy)" />
+}
+
 <table class="govuk-table">
     <caption class="govuk-table__caption govuk-visually-hidden">Version history</caption>
     <thead class="govuk-table__head">
@@ -81,7 +86,7 @@
                                 Preview<span class="govuk-visually-hidden"> version @version.VersionId</span>
                             </a>
                         </li>
-                        @if (isDraft)
+                        @if (isDraft && !Model.IsArchived)
                         {
                             <li>
                                 <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">
@@ -89,7 +94,7 @@
                                 </a>
                             </li>
                         }
-                        @if (Model.CanManageDates)
+                        @if (Model.CanManageDates && !Model.IsArchived)
                         {
                             <li>
                                 <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions/@version.VersionId/schedule">
@@ -126,4 +131,33 @@
 @if (Model.DeletedCount > 0)
 {
     <p class="govuk-body">@Model.DeletedCount deleted version@(Model.DeletedCount == 1 ? "" : "s") not shown.</p>
+}
+
+<h2 class="govuk-heading-m">Template history</h2>
+@if (Model.History.Count == 0)
+{
+    <p class="govuk-body">No history recorded.</p>
+}
+else
+{
+    <table class="govuk-table" data-testid="template-history">
+        <caption class="govuk-table__caption govuk-visually-hidden">Template history</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Date</th>
+                <th scope="col" class="govuk-table__header">What happened</th>
+                <th scope="col" class="govuk-table__header">By</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var entry in Model.History)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">@entry.OccurredAtUtc.ToLondonString(LondonTime.Friendly)</td>
+                    <td class="govuk-table__cell">@entry.Description</td>
+                    <td class="govuk-table__cell">@EmailTemplateVersionsViewModel.DisplayUser(entry.Actor)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
 }

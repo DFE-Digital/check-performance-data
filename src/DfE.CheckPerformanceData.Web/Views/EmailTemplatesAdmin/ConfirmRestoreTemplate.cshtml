@@ -1,0 +1,23 @@
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplateRestoreViewModel
+@{
+    ViewData["Title"] = $"Restore '{Model.Name}'?";
+}
+
+@section BackLink {
+    <a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+}
+
+<span class="govuk-caption-l">Email template</span>
+<h1 class="govuk-heading-l">Restore '@Model.Name'?</h1>
+
+<p class="govuk-body">It will be back in the template list and can be used in email rules again.</p>
+
+<form method="post" action="/admin/notifications/templates/@Model.Id/restore">
+    @Html.AntiForgeryToken()
+    <div class="govuk-button-group">
+        <button type="submit" class="govuk-button" data-module="govuk-button"
+                data-prevent-double-click="true">Yes, restore template</button>
+        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id">Cancel</a>
+    </div>
+</form>

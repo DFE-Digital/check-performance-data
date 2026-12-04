@@ -60,6 +60,7 @@ public sealed class PortalDbContext(
     public DbSet<NotificationRateLimit> NotificationRateLimits => Set<NotificationRateLimit>();
     public DbSet<EmailTemplate> EmailTemplates => Set<EmailTemplate>();
     public DbSet<EmailTemplateVersion> EmailTemplateVersions => Set<EmailTemplateVersion>();
+    public DbSet<EmailTemplateEvent> EmailTemplateEvents => Set<EmailTemplateEvent>();
     public DbSet<NotificationSend> NotificationSends => Set<NotificationSend>();
     public DbSet<NotificationSendRecipient> NotificationSendRecipients => Set<NotificationSendRecipient>();
     public DbSet<NotificationRule> NotificationRules => Set<NotificationRule>();
@@ -118,6 +119,7 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new NotificationRateLimitConfiguration());
         modelBuilder.ApplyConfiguration(new EmailTemplateConfiguration());
         modelBuilder.ApplyConfiguration(new EmailTemplateVersionConfiguration());
+        modelBuilder.ApplyConfiguration(new EmailTemplateEventConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationSendConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationSendRecipientConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationRuleConfiguration());

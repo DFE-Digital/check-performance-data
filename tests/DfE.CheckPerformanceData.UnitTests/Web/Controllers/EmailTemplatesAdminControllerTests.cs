@@ -96,7 +96,9 @@ public sealed class EmailTemplatesAdminControllerTests
                 nameof(EmailTemplatesAdminController.ConfirmDelete),
                 nameof(EmailTemplatesAdminController.Delete),
                 nameof(EmailTemplatesAdminController.ConfirmArchiveTemplate),
-                nameof(EmailTemplatesAdminController.ArchiveTemplate)
+                nameof(EmailTemplatesAdminController.ArchiveTemplate),
+                nameof(EmailTemplatesAdminController.ConfirmRestoreTemplate),
+                nameof(EmailTemplatesAdminController.RestoreTemplate)
             },
             gatedNames);
 
@@ -1167,5 +1169,282 @@ public sealed class EmailTemplatesAdminControllerTests
 
         Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
         Assert.NotNull(method.GetCustomAttribute<HttpPostAttribute>());
+    }
+
+    // ── Archived templates: read-only, restorable, with a history ─────────────
+
+    private static readonly DateTime ArchivedAt = new(2026, 12, 3, 14, 0, 0, DateTimeKind.Utc);
+
+    private void GivenArchivedTemplate(Guid id, string name = "Test template")
+    {
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail
+            {
+                Summary = Summary(id) with { Name = name, ArchivedAtUtc = ArchivedAt, ArchivedBy = "someone" },
+                Draft = Draft()
+            });
+        _templates.GetVersionAsync(id, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Draft());
+    }
+
+    private async Task AssertRefusedBackToTheReadOnlyPage(Guid id, EmailTemplatesAdminController sut, IActionResult result)
+    {
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal($"/admin/notifications/templates/{id}", redirect.Url);
+        Assert.False(sut.TempData.ContainsKey("EmailTemplateResult"));
+        await _templates.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default!, default!, default, default);
+        await _templates.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default, default);
+        await _templates.DidNotReceiveWithAnyArgs().UpdateDetailsAsync(default, default!, default, default, default);
+        await _templates.DidNotReceiveWithAnyArgs().ScheduleVersionAsync(default, default, default, default, default, default);
+        await _templates.DidNotReceiveWithAnyArgs().CancelScheduleAsync(default, default, default, default);
+        await _templates.DidNotReceiveWithAnyArgs().DeleteVersionAsync(default, default, default, default);
+        await _templates.DidNotReceiveWithAnyArgs().ArchiveTemplateAsync(default, default, default);
+    }
+
+    [Fact]
+    public async Task Edit_ForAnArchivedTemplate_IsReadOnlyAndOffersNoArchiveButton()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+
+        var result = await Sut().Edit(id, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.IsArchived);
+        Assert.Equal(ArchivedAt, model.ArchivedAtUtc);
+        Assert.Equal("someone", model.ArchivedBy);
+        Assert.False(model.CanArchiveTemplate);
+        Assert.Empty(model.CannotArchiveReasons);
+        await _templates.DidNotReceiveWithAnyArgs().CheckTemplateArchiveAsync(default, default);
+    }
+
+    [Fact]
+    public async Task EditPost_ForAnArchivedTemplate_SaveAndSaveAndPreview_AreRefused()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+        var form = new EmailTemplateEditForm { Subject = "S", Body = "B" };
+        var sut = Sut();
+
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.Save(id, form, CancellationToken.None));
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.SaveAndPreview(id, form, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PublishAndSaveAndSchedule_ForAnArchivedTemplate_AreRefused()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+        var form = new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" };
+        var sut = Sut();
+
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.Publish(id, form, CancellationToken.None));
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.SaveAndSchedule(id, form, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SaveDetails_ForAnArchivedTemplate_IsRefused()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+        var sut = Sut();
+
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.SaveDetails(id, "New name", null, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ScheduleAndCancelSchedule_ForAnArchivedTemplate_AreRefused()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+        var sut = Sut();
+
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.SaveSchedule(
+            id, 1, new EmailTemplateScheduleForm { StartOption = "now" }, CancellationToken.None));
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.CancelSchedule(id, 1, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task VersionDelete_ForAnArchivedTemplate_IsRefused()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+        var sut = Sut();
+
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.Delete(id, 1, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ArchiveTemplate_ForAnAlreadyArchivedTemplate_IsRefused()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+        var sut = Sut();
+
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.ArchiveTemplate(id, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task TheChangePagesForAnArchivedTemplate_SendYouBackToTheReadOnlyPage()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+        var sut = Sut();
+
+        foreach (var result in new[]
+                 {
+                     await sut.Details(id, CancellationToken.None),
+                     await sut.Schedule(id, 1, CancellationToken.None),
+                     await sut.ConfirmDelete(id, 1, CancellationToken.None),
+                     await sut.ConfirmArchiveTemplate(id, CancellationToken.None)
+                 })
+        {
+            Assert.Equal($"/admin/notifications/templates/{id}", Assert.IsType<RedirectResult>(result).Url);
+        }
+    }
+
+    [Fact]
+    public async Task Versions_ForAnArchivedTemplate_CarriesTheArchiveStateAndTheHistory()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+        _templates.GetVersionsAsync(id, Arg.Any<CancellationToken>()).Returns([Draft()]);
+        IReadOnlyList<EmailTemplateHistoryEntry> history =
+        [
+            new() { OccurredAtUtc = ArchivedAt, Action = EmailTemplateEventActions.Archived, Actor = "someone" }
+        ];
+        _templates.GetHistoryAsync(id, Arg.Any<CancellationToken>()).Returns(history);
+
+        var result = await Sut().Versions(id, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateVersionsViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.IsArchived);
+        Assert.Equal("someone", model.ArchivedBy);
+        Assert.Equal(history, model.History);
+    }
+
+    [Fact]
+    public async Task Preview_ForAnArchivedTemplate_StillOpens()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id);
+        _templates.RenderVersionAsync(id, 1, Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "S", Body = "B" });
+        _previews.PreviewAsync(Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<RenderedTemplate>(), Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplatePreview { Composed = new RenderedTemplate { Subject = "S", Body = "B" } });
+
+        var result = await Sut().Preview(id, 1, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplatePreviewViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.IsArchived);
+        Assert.Equal("someone", model.ArchivedBy);
+    }
+
+    // ── Restore ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ConfirmRestoreTemplate_ForAnArchivedTemplate_ShowsTheNameToConfirm()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id, "Weekly digest");
+
+        var result = await Sut().ConfirmRestoreTemplate(id, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateRestoreViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("Weekly digest", model.Name);
+        Assert.Equal(id, model.Id);
+    }
+
+    [Fact]
+    public async Task ConfirmRestoreTemplate_ForAnActiveTemplate_GoesToTheEditPage()
+    {
+        var id = Guid.NewGuid();
+        GivenTemplate(id);
+
+        var result = await Sut().ConfirmRestoreTemplate(id, CancellationToken.None);
+
+        Assert.Equal($"/admin/notifications/templates/{id}", Assert.IsType<RedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task ConfirmRestoreTemplate_UnknownTemplate_Is404()
+    {
+        var result = await Sut().ConfirmRestoreTemplate(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task RestoreTemplate_WhenRestored_GoesToTheEditPageWithABanner_AsTheCurrentUser()
+    {
+        var id = Guid.NewGuid();
+        GivenArchivedTemplate(id, "Weekly digest");
+        _templates.RestoreTemplateAsync(id, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateRestoreOutcome { Status = TemplateRestoreStatus.Restored });
+        var sut = Sut();
+
+        var result = await sut.RestoreTemplate(id, CancellationToken.None);
+
+        Assert.Equal($"/admin/notifications/templates/{id}", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("Template 'Weekly digest' restored.", sut.TempData["EmailTemplateResult"]);
+    }
+
+    [Fact]
+    public async Task RestoreTemplate_ForAnActiveTemplate_RedirectsWithoutABanner()
+    {
+        var id = Guid.NewGuid();
+        GivenTemplate(id);
+        _templates.RestoreTemplateAsync(id, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateRestoreOutcome { Status = TemplateRestoreStatus.AlreadyActive });
+        var sut = Sut();
+
+        var result = await sut.RestoreTemplate(id, CancellationToken.None);
+
+        Assert.Equal($"/admin/notifications/templates/{id}", Assert.IsType<RedirectResult>(result).Url);
+        Assert.False(sut.TempData.ContainsKey("EmailTemplateResult"));
+    }
+
+    [Fact]
+    public async Task RestoreTemplate_UnknownTemplate_Is404()
+    {
+        _templates.RestoreTemplateAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplateRestoreOutcome { Status = TemplateRestoreStatus.NotFound });
+
+        var result = await Sut().RestoreTemplate(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public void RestoreTemplate_IsAPostWithAntiForgery_AndBothRestoreActionsNeedThePublishKey()
+    {
+        var post = typeof(EmailTemplatesAdminController).GetMethod(nameof(EmailTemplatesAdminController.RestoreTemplate))!;
+        var get = typeof(EmailTemplatesAdminController).GetMethod(nameof(EmailTemplatesAdminController.ConfirmRestoreTemplate))!;
+
+        Assert.NotNull(post.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+        Assert.NotNull(post.GetCustomAttribute<HttpPostAttribute>());
+        Assert.NotNull(get.GetCustomAttribute<HttpGetAttribute>());
+        Assert.Equal(AdminNavKeys.NotificationTemplatePublish, post.GetCustomAttribute<RequireAdminSectionAttribute>()!.SectionKey);
+        Assert.Equal(AdminNavKeys.NotificationTemplatePublish, get.GetCustomAttribute<RequireAdminSectionAttribute>()!.SectionKey);
+    }
+
+    [Fact]
+    public async Task WithoutThePublishGrant_RestoreIs404()
+    {
+        var policy = Substitute.For<IAdminAccessPolicy>();
+        policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplates).Returns(true);
+        policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplatePublish).Returns(false);
+
+        foreach (var name in new[]
+                 {
+                     nameof(EmailTemplatesAdminController.ConfirmRestoreTemplate),
+                     nameof(EmailTemplatesAdminController.RestoreTemplate)
+                 })
+        {
+            var gate = typeof(EmailTemplatesAdminController).GetMethod(name)!
+                .GetCustomAttribute<RequireAdminSectionAttribute>()!;
+            var context = BuildAuthContext(policy);
+            await gate.OnAuthorizationAsync(context);
+            Assert.IsType<NotFoundResult>(context.Result);
+        }
     }
 }

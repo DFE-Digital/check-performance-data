@@ -130,3 +130,51 @@ public sealed record RenderedTemplate
     /// <summary>False when at least one URL placeholder was rejected and must not be sent as-is.</summary>
     public bool IsSendable => RejectedLinks.Count == 0;
 }
+
+/// <summary>Restored: the template is active again. AlreadyActive: it was never archived, so
+/// nothing changed.</summary>
+public enum TemplateRestoreStatus { Restored, AlreadyActive, NotFound }
+
+public sealed record TemplateRestoreOutcome
+{
+    public required TemplateRestoreStatus Status { get; init; }
+}
+
+/// <summary>The codes stored for each kind of template history entry.</summary>
+public static class EmailTemplateEventActions
+{
+    public const string Created = "Created";
+    public const string NameChanged = "NameChanged";
+    public const string DescriptionChanged = "DescriptionChanged";
+    public const string VersionPublished = "VersionPublished";
+    public const string VersionScheduled = "VersionScheduled";
+    public const string VersionUnscheduled = "VersionUnscheduled";
+    public const string VersionDeleted = "VersionDeleted";
+    public const string Archived = "Archived";
+    public const string Restored = "Restored";
+
+    /// <summary>The sentence shown in the history table for one stored entry.</summary>
+    public static string Describe(string action, string? detail) => action switch
+    {
+        Created => "Created",
+        NameChanged => $"Name changed {detail}".TrimEnd(),
+        DescriptionChanged => "Description changed",
+        VersionPublished => $"Version {detail} published",
+        VersionScheduled => $"Version {detail} scheduled",
+        VersionUnscheduled => $"Version {detail} unscheduled",
+        VersionDeleted => $"Version {detail} deleted",
+        Archived => "Archived",
+        Restored => "Restored",
+        _ => action
+    };
+}
+
+/// <summary>One line of a template's history. Draft saves are not recorded.</summary>
+public sealed record EmailTemplateHistoryEntry
+{
+    public required DateTime OccurredAtUtc { get; init; }
+    public string? Actor { get; init; }
+    public required string Action { get; init; }
+    public string? Detail { get; init; }
+    public string Description => EmailTemplateEventActions.Describe(Action, Detail);
+}

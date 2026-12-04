@@ -87,3 +87,30 @@ internal sealed class EmailTemplateVersionConfiguration : IEntityTypeConfigurati
             "publish_to_utc IS NULL OR (publish_from_utc IS NOT NULL AND publish_to_utc >= publish_from_utc)"));
     }
 }
+
+internal sealed class EmailTemplateEventConfiguration : IEntityTypeConfiguration<EmailTemplateEvent>
+{
+    public void Configure(EntityTypeBuilder<EmailTemplateEvent> builder)
+    {
+        builder.ToTable("email_template_events");
+
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+        builder.Property(x => x.EmailTemplateId).HasColumnName("email_template_id");
+        builder.Property(x => x.OccurredAtUtc)
+            .HasColumnName("occurred_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.Actor).HasColumnName("actor").HasMaxLength(200);
+        builder.Property(x => x.Action).HasColumnName("action").IsRequired().HasMaxLength(40);
+        builder.Property(x => x.Detail).HasColumnName("detail").HasMaxLength(1000);
+
+        // The history page reads one template's events newest first.
+        builder.HasIndex(x => new { x.EmailTemplateId, x.OccurredAtUtc })
+            .HasDatabaseName("ix_email_template_events_template_time");
+
+        builder.HasOne(x => x.EmailTemplate)
+            .WithMany()
+            .HasForeignKey(x => x.EmailTemplateId)
+            .HasConstraintName("fk_email_template_events_email_templates")
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}

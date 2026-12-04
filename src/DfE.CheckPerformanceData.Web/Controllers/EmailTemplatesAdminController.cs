@@ -93,6 +93,7 @@ public sealed class EmailTemplatesAdminController(
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> Publish(Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
@@ -134,6 +135,7 @@ public sealed class EmailTemplatesAdminController(
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> SaveAndSchedule(Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
@@ -162,6 +164,7 @@ public sealed class EmailTemplatesAdminController(
     [HttpGet("/admin/notifications/templates/{id:guid}/details")]
     public async Task<IActionResult> Details(Guid id, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
@@ -176,6 +179,7 @@ public sealed class EmailTemplatesAdminController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> SaveDetails(Guid id, string? name, string? description, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var errors = ValidateNameAndDescription(name, description);
         if (errors.Count > 0)
         {
@@ -209,7 +213,9 @@ public sealed class EmailTemplatesAdminController(
         return View(new EmailTemplateVersionsViewModel
         {
             Id = id, Name = detail.Summary.Name, Versions = versions,
-            DeletedCount = deletedCount, CanManageDates = canManageDates
+            DeletedCount = deletedCount, CanManageDates = canManageDates,
+            ArchivedAtUtc = detail.Summary.ArchivedAtUtc, ArchivedBy = detail.Summary.ArchivedBy,
+            History = await templates.GetHistoryAsync(id, cancellationToken)
         });
     }
 
@@ -236,6 +242,8 @@ public sealed class EmailTemplatesAdminController(
             VersionId = version,
             IsLive = versionDto.IsLive,
             IsDraft = versionDto.PublishFromUtc is null,
+            ArchivedAtUtc = detail.Summary.ArchivedAtUtc,
+            ArchivedBy = detail.Summary.ArchivedBy,
             TriggerLabel = EmailTemplateIndexViewModel.TriggerLabel(trigger),
             Preview = preview,
             SampleValues = sampleValues.Select(kv => (kv.Key, kv.Value ?? string.Empty)).ToList(),
@@ -247,6 +255,7 @@ public sealed class EmailTemplatesAdminController(
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> Schedule(Guid id, int version, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
         var versionDto = await templates.GetVersionAsync(id, version, cancellationToken);
@@ -261,6 +270,7 @@ public sealed class EmailTemplatesAdminController(
     public async Task<IActionResult> SaveSchedule(
         Guid id, int version, EmailTemplateScheduleForm form, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
         var versionDto = await templates.GetVersionAsync(id, version, cancellationToken);
@@ -336,6 +346,7 @@ public sealed class EmailTemplatesAdminController(
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> CancelSchedule(Guid id, int version, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var outcome = await templates.CancelScheduleAsync(id, version, currentUser.UserId, cancellationToken);
         if (outcome.Status != TemplateScheduleStatus.Scheduled)
         {
@@ -355,6 +366,7 @@ public sealed class EmailTemplatesAdminController(
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> ConfirmDelete(Guid id, int version, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
         var versionDto = await templates.GetVersionAsync(id, version, cancellationToken);
@@ -374,6 +386,7 @@ public sealed class EmailTemplatesAdminController(
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> Delete(Guid id, int version, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var outcome = await templates.DeleteVersionAsync(id, version, currentUser.UserId, cancellationToken);
 
         if (outcome.Status == TemplateVersionDeleteStatus.NotFound) return NotFound();
@@ -401,6 +414,7 @@ public sealed class EmailTemplatesAdminController(
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> ConfirmArchiveTemplate(Guid id, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var check = await templates.CheckTemplateArchiveAsync(id, cancellationToken);
         if (check.Status == TemplateArchiveStatus.NotFound) return NotFound();
         var detail = await templates.GetDetailAsync(id, cancellationToken);
@@ -417,6 +431,7 @@ public sealed class EmailTemplatesAdminController(
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> ArchiveTemplate(Guid id, CancellationToken cancellationToken)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
@@ -437,14 +452,56 @@ public sealed class EmailTemplatesAdminController(
         return Redirect("/admin/notifications/templates");
     }
 
+    // Restoring an archived template. It is never blocked, so there is no check to show: the page only
+    // asks for confirmation. A template that is already active has nothing to confirm.
+    [HttpGet("/admin/notifications/templates/{id:guid}/restore")]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> ConfirmRestoreTemplate(Guid id, CancellationToken cancellationToken)
+    {
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+        if (detail is null) return NotFound();
+        if (!detail.Summary.IsArchived) return Redirect($"/admin/notifications/templates/{id}");
+
+        return View("ConfirmRestoreTemplate", new EmailTemplateRestoreViewModel { Id = id, Name = detail.Summary.Name });
+    }
+
+    [HttpPost("/admin/notifications/templates/{id:guid}/restore")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    public async Task<IActionResult> RestoreTemplate(Guid id, CancellationToken cancellationToken)
+    {
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+
+        var outcome = await templates.RestoreTemplateAsync(id, currentUser.UserId, cancellationToken);
+        switch (outcome.Status)
+        {
+            case TemplateRestoreStatus.NotFound:
+                return NotFound();
+            case TemplateRestoreStatus.Restored:
+                TempData[ResultBannerKey] = $"Template '{detail?.Summary.Name}' restored.";
+                break;
+        }
+
+        return Redirect($"/admin/notifications/templates/{id}");
+    }
+
     // ── Internals ───────────────────────────────────────────────────────────
+    // An archived template is read-only. Every change to one comes through here first, so the answer
+    // does not depend on the page having hidden the button: the person goes back to the read-only page,
+    // which says why. An unknown template falls through to the action's own 404.
+    private async Task<IActionResult?> RefuseIfArchivedAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+        return detail is { Summary.IsArchived: true } ? Redirect($"/admin/notifications/templates/{id}") : null;
+    }
+
 
     // Adds what the edit page needs to offer (or explain the absence of) the archive button. Only for
     // someone who may archive: everyone else sees nothing about it.
     private async Task<EmailTemplateEditViewModel> WithArchiveStateAsync(
         EmailTemplateEditViewModel model, CancellationToken cancellationToken)
     {
-        if (!model.CanPublish) return model;
+        if (model.IsArchived || !model.CanPublish) return model;
 
         var check = await templates.CheckTemplateArchiveAsync(model.Id, cancellationToken);
         return check.Status switch
@@ -458,6 +515,7 @@ public sealed class EmailTemplatesAdminController(
     private async Task<IActionResult> SaveInternalAsync(
         Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken, Func<Task<IActionResult>>? andThen)
     {
+        if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
@@ -510,6 +568,8 @@ public sealed class EmailTemplatesAdminController(
             DraftSavedAtUtc = draft?.UpdatedAtUtc ?? draft?.CreatedAtUtc,
             DraftSavedBy = draft?.UpdatedBy ?? draft?.CreatedBy,
             CanPublish = canPublish,
+            ArchivedAtUtc = detail.Summary.ArchivedAtUtc,
+            ArchivedBy = detail.Summary.ArchivedBy,
             Errors = errors ?? [],
             MarkdownWarnings = NotifyMarkdownConformance.FindUnsupported(body)
         };

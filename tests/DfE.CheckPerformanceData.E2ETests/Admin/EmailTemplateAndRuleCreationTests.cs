@@ -153,7 +153,7 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
     }
 
     [Fact]
-    public async Task Admin_ArchivesAnUnusedTemplate_ThroughTheConfirmationDialog_AndCancelKeepsIt()
+    public async Task Admin_ArchivesAnUnusedTemplate_ViewsItReadOnly_AndRestoresIt()
     {
         await SignInAsAdminOnThePageAsync();
         var name = UniqueName("E2E archive");
@@ -180,7 +180,7 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
         await Page.Keyboard.PressAsync("Escape");
         await Expect(dialog).ToBeHiddenAsync();
 
-        // Confirming archives it: the default list shows the banner and no longer lists it, the archived filter lists it with an Archived tag, and its own page is a 404.
+        // Confirming archives it: the default list shows the banner and no longer lists it, the archived filter lists it with an Archived tag and a link.
         await archiveButton.ClickAsync();
         await Page.GetByTestId("archive-template-confirm").ClickAsync();
         await Page.WaitForURLAsync(new Regex(@"/admin/notifications/templates$"));
@@ -190,10 +190,40 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
         await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates?show=archived");
         var archivedRow = Page.GetByRole(AriaRole.Row).Filter(new() { HasText = name });
         await Expect(archivedRow).ToContainTextAsync("Archived");
-        await Expect(archivedRow.GetByRole(AriaRole.Link)).ToHaveCountAsync(0);
 
-        var response = await Page.GotoAsync(editUrl);
-        Assert.Equal(404, response!.Status);
+        // Opening it from the archived list shows a read-only page with the notice, disabled fields and Restore.
+        await archivedRow.GetByRole(AriaRole.Link, new() { Name = name }).ClickAsync();
+        await Expect(Page.GetByTestId("archived-template-notice")).ToContainTextAsync("This template was archived on");
+        await Expect(Page.GetByTestId("archived-template-notice")).ToContainTextAsync("Restore it to make changes.");
+        await Expect(Page.Locator("#Subject")).ToBeDisabledAsync();
+        await Expect(Page.Locator("#Body")).ToBeDisabledAsync();
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Save draft" })).ToHaveCountAsync(0);
+        await Expect(Page.GetByTestId("archive-template-button")).ToHaveCountAsync(0);
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Restore this template" })).ToBeVisibleAsync();
+
+        // Restore with the dialog: Cancel keeps it archived, confirming brings it back to the edit page with a banner.
+        var restoreButton = Page.GetByTestId("restore-template-button");
+        var restoreDialog = Page.GetByTestId("restore-template-modal");
+        await restoreButton.ClickAsync();
+        await Expect(restoreDialog).ToBeVisibleAsync();
+        await Expect(restoreDialog.GetByRole(AriaRole.Heading)).ToContainTextAsync($"Restore '{name}'?");
+        await Page.GetByTestId("restore-template-cancel").ClickAsync();
+        await Expect(restoreDialog).ToBeHiddenAsync();
+        await Expect(restoreButton).ToBeFocusedAsync();
+        await restoreButton.ClickAsync();
+        await Page.GetByTestId("restore-template-confirm").ClickAsync();
+        await Page.WaitForURLAsync(new Regex(@"/admin/notifications/templates/[0-9a-f-]{36}$"));
+        await Expect(Banner).ToContainTextAsync($"Template '{name}' restored.");
+        await Expect(Page.Locator("#Subject")).ToBeEnabledAsync();
+
+        // It is back under Active, and the Version history lists Archived and Restored.
+        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates");
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = name })).ToHaveCountAsync(1);
+        await Page.GotoAsync($"{editUrl}/versions");
+        var history = Page.GetByTestId("template-history");
+        await Expect(history.GetByRole(AriaRole.Row).Filter(new() { HasText = "Archived" })).ToHaveCountAsync(1);
+        await Expect(history.GetByRole(AriaRole.Row).Filter(new() { HasText = "Restored" })).ToHaveCountAsync(1);
+        await Expect(history.GetByRole(AriaRole.Row).Filter(new() { HasText = "Created" })).ToHaveCountAsync(1);
     }
 
     [Fact]

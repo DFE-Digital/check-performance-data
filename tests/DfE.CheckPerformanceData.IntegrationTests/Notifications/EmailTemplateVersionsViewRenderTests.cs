@@ -114,4 +114,93 @@ public sealed class EmailTemplateVersionsViewRenderTests
         Assert.DoesNotContain("cannot be deleted", html);
         Assert.DoesNotContain("/schedule", html);
     }
+
+    // ── Archived templates and the template history ───────────────────────────
+
+    private static Task<string> RenderModelAsync(EmailTemplateVersionsViewModel model) =>
+        RazorPartialRenderer.RenderAsync(ViewPath, model);
+
+    private static EmailTemplateVersionsViewModel ArchivedModel(params EmailTemplateVersionDto[] versions) => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = "Page published",
+        Versions = versions,
+        CanManageDates = true,
+        ArchivedAtUtc = new DateTime(2026, 12, 3, 14, 0, 0, DateTimeKind.Utc),
+        ArchivedBy = "someone"
+    };
+
+    [Fact]
+    public async Task ArchivedTemplate_ShowsTheNotice_AndOnlyPreviewLinks()
+    {
+        var html = await RenderModelAsync(ArchivedModel(
+            Version(2, from: null), Version(1, isLive: true, from: new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc), canDelete: true)));
+
+        Assert.Contains("This template was archived on 3 Dec 2026 by An administrator. Restore it to make changes.", html);
+        Assert.Contains("/versions/1/preview", html);
+        Assert.Contains("/versions/2/preview", html);
+        Assert.DoesNotContain("/schedule", html);
+        Assert.DoesNotContain("/delete", html);
+        Assert.DoesNotContain(">Edit<", html);
+        Assert.DoesNotContain("Change dates", html);
+    }
+
+    [Fact]
+    public async Task ActiveTemplate_ShowsNoArchivedNotice()
+    {
+        var html = await RenderAsync(true, Version(1, isLive: true, from: new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc)));
+
+        Assert.DoesNotContain("This template was archived", html);
+    }
+
+    [Fact]
+    public async Task TemplateHistory_IsATableOfDateWhatHappenedAndBy_InTheOrderGiven()
+    {
+        var model = new EmailTemplateVersionsViewModel
+        {
+            Id = Guid.NewGuid(),
+            Name = "Page published",
+            Versions = [Version(1)],
+            CanManageDates = true,
+            History =
+            [
+                new EmailTemplateHistoryEntry
+                {
+                    OccurredAtUtc = new DateTime(2026, 12, 4, 10, 0, 0, DateTimeKind.Utc), Actor = "x",
+                    Action = EmailTemplateEventActions.Restored
+                },
+                new EmailTemplateHistoryEntry
+                {
+                    OccurredAtUtc = new DateTime(2026, 12, 3, 9, 0, 0, DateTimeKind.Utc), Actor = "system",
+                    Action = EmailTemplateEventActions.NameChanged, Detail = "from 'A' to 'B'"
+                },
+                new EmailTemplateHistoryEntry
+                {
+                    OccurredAtUtc = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc), Actor = null,
+                    Action = EmailTemplateEventActions.Created
+                }
+            ]
+        };
+
+        var html = await RenderModelAsync(model);
+
+        Assert.Contains("<h2 class=\"govuk-heading-m\">Template history</h2>", html);
+        Assert.Contains(">Date</th>", html);
+        Assert.Contains(">What happened</th>", html);
+        Assert.Contains(">By</th>", html);
+        Assert.Contains("Name changed from &#x27;A&#x27; to &#x27;B&#x27;", html);
+        var restored = html.IndexOf("Restored", StringComparison.Ordinal);
+        var renamed = html.IndexOf("Name changed", StringComparison.Ordinal);
+        var created = html.LastIndexOf(">Created<", StringComparison.Ordinal);
+        Assert.True(restored > 0 && restored < renamed && renamed < created);
+    }
+
+    [Fact]
+    public async Task TemplateHistory_WithNoEntries_SaysSo()
+    {
+        var html = await RenderAsync(true, Version(1));
+
+        Assert.Contains("Template history", html);
+        Assert.Contains("No history recorded.", html);
+    }
 }

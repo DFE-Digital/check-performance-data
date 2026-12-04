@@ -745,7 +745,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `ZIP_P95_THRESHOLD_MS` | all download profiles and mixed load | ZIP p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 | `CSV_P95_THRESHOLD_MS` | all download profiles and mixed load | CSV p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 
-Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`.
+Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`. Download-only variables are invalid in `tests/journey.ts`. Mixed load uses `LOAD_DURATION`, not `DOWNLOAD_DURATION`.
 
 ---
 
@@ -948,11 +948,13 @@ To run downloads beside the journeys, see [Mixed load with downloads](#mixed-loa
 
 The test rotates the selected window and kind targets. It does not rotate organisations.
 
-For load, the minimum count is 100 percent of `ceil(rate per minute × duration seconds / 60)`. For stress, the expected count is the area under the stage rate:
+For load, the minimum count is 100 percent of `ceil(rate per minute × duration seconds / 60)`. For stress, the expected count is the whole-download estimate from the stage area:
 
 ```text
-peak per minute × (ramp seconds + hold seconds) / 60
+floor(peak per minute × (ramp seconds + hold seconds) / 60)
 ```
+
+The theoretical area is rounded down because k6 starts whole iterations. The minimum must not exceed this estimate. A ramp-down boundary may prevent the final scheduled start. Use `DOWNLOAD_MIN_COMPLETED` only to set a lower, explicit minimum for a small or short stress run.
 
 The CSV target follows only rendered CSV links. It excludes ZIP and JSON links. The ZIP is built in memory on the server. During load and stress runs, also watch the memory, GC and CPU of the web app.
 

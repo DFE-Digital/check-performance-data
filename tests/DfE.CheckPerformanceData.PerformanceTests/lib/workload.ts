@@ -25,15 +25,12 @@ import {
     DOWNLOAD_TARGET_VARIABLES,
     describeTargets,
     downloadThresholds,
+    minimumDownloadCount,
     resolveDownloadTargets,
 } from "./downloads.ts";
 
 import type {
     DownloadTarget,
-} from "./downloads.ts";
-
-import {
-    minimumDownloadCount,
 } from "./downloads.ts";
 
 import {
@@ -100,6 +97,14 @@ const MIXED_DOWNLOAD_VARIABLES = [
     "DOWNLOAD_MAX_VUS",
     "DOWNLOAD_MIN_COMPLETED",
     ...DOWNLOAD_TARGET_VARIABLES,
+];
+
+/* Download variables belong to tests/downloads.ts or its mixed-load scenario. */
+const DOWNLOAD_ONLY_VARIABLES = [
+    "DOWNLOAD_DURATION",
+    "DOWNLOAD_PEAK_RATE_PER_MINUTE",
+    "DOWNLOAD_RAMP_DURATION",
+    "DOWNLOAD_HOLD_DURATION",
 ];
 
 /* Variables that only PROFILE=load reads. */
@@ -268,7 +273,23 @@ function rejectProfileVariables(
     }
 
     if (profile === "load") {
+        for (const name of DOWNLOAD_ONLY_VARIABLES) {
+            if (env(name) !== undefined) {
+                throw new Error(
+                    `${name} is only used by tests/downloads.ts, not PROFILE=load in tests/journey.ts`
+                );
+            }
+        }
+
         return;
+    }
+
+    for (const name of DOWNLOAD_ONLY_VARIABLES) {
+        if (env(name) !== undefined) {
+            throw new Error(
+                `${name} is only used by a download profile in tests/downloads.ts`
+            );
+        }
     }
 
     for (const name of LOAD_ONLY_VARIABLES) {

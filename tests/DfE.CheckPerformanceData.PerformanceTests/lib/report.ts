@@ -23,12 +23,16 @@ export interface SummaryData {
     } | undefined;
 }
 
+import type {
+    DownloadKind,
+} from "./downloads.ts";
+
 export interface ReportContext {
     runId: string;
     generatedAt: string;
     settings: string[];
     summary: SummaryData;
-    downloadKinds: ("zip" | "csv")[] | undefined;
+    downloadKinds: DownloadKind[] | undefined;
 }
 
 export function escapeHtml(value: string): string {
@@ -249,7 +253,7 @@ function journeysCardText(summary: SummaryData): string {
 
 function durationRowsHtml(
     summary: SummaryData,
-    downloadKinds: ("zip" | "csv")[] | undefined
+    downloadKinds: DownloadKind[] | undefined
 ): string {
     return BUSINESS_DURATIONS
         .map((row) => {
@@ -487,7 +491,7 @@ export function summaryOutputs(
     profile: string,
     settings: string[],
     data: SummaryData,
-    downloadKinds?: ("zip" | "csv")[]
+    downloadKinds?: DownloadKind[]
 ): Record<string, string> {
     const htmlPath = `reports/${runId}-summary.html`;
     const jsonPath = `reports/${runId}-summary.json`;

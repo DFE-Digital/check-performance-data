@@ -18,6 +18,7 @@ import {
 } from "./downloads.ts";
 
 import type {
+    DownloadKind,
     DownloadTarget,
 } from "./downloads.ts";
 
@@ -48,7 +49,6 @@ const PROFILE_VARIABLES: Record<DownloadProfileName, string[]> = {
     smoke: [
         "ZIP_P95_THRESHOLD_MS",
         "CSV_P95_THRESHOLD_MS",
-        "DOWNLOAD_MIN_COMPLETED",
     ],
     load: [
         "DOWNLOAD_RATE_PER_MINUTE",
@@ -93,7 +93,7 @@ export interface DownloadWorkload {
     downloadFor(iteration: number): { target: DownloadTarget; fileIndex: number };
 
     /* Download kinds included in this run. */
-    downloadKinds: ("zip" | "csv")[];
+    downloadKinds: DownloadKind[];
 
     /* Fails when the command line has replaced the scenarios. */
     assertExecutionModel(): void;
@@ -263,6 +263,12 @@ export function resolveDownloadWorkload(): DownloadWorkload {
 
             const expectedDownloads =
                 stressDownloadCount(peak, ramp.seconds, hold.seconds);
+
+            if (expectedDownloads < 1) {
+                throw new Error(
+                    "The stress profile is expected to start at least one download"
+                );
+            }
 
             const minimumCompleted = minimumDownloadCount(expectedDownloads);
 

@@ -233,14 +233,14 @@ export function stressDownloadCount(
     rampSeconds: number,
     holdSeconds: number
 ): number {
-    return Math.ceil(
+    return Math.floor(
         peakPerMinute * (rampSeconds + holdSeconds) / 60
     );
 }
 
 export function selectedDownloadKinds(
     targets: DownloadTarget[]
-): ("zip" | "csv")[] {
+): DownloadKind[] {
     return [...new Set(targets.map((target) => target.kind))];
 }
 

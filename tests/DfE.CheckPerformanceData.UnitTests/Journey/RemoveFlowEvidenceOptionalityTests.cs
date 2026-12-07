@@ -8,8 +8,9 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Journey;
 
 /// <summary>
 /// Fast tests for the evidence page's conditional optionality, run against the real shipped
-/// Remove_KS2.json and Remove_KS4June.json flows. The child-missing-education explanation is
-/// optional in both flows; the file upload stays mandatory unless the English-not-first-language
+/// Remove_KS2.json and Remove_KS4June.json flows. The explanation is optional for the
+/// child-missing-education and English-not-first-language paths in both flows, and for five
+/// further KS2 reasons; the file upload stays mandatory unless the English-not-first-language
 /// path also holds.
 /// </summary>
 public class RemoveFlowEvidenceOptionalityTests
@@ -88,13 +89,13 @@ public class RemoveFlowEvidenceOptionalityTests
         Assert.DoesNotContain(uploadId, optional);
     }
 
-    [Fact(DisplayName = "KS2: an unrelated reason keeps the explanation required")]
-    public void Ks2UnrelatedReasonKeepsExplanationRequired()
+    [Fact(DisplayName = "KS2: a waived reason makes the explanation optional, the file upload stays required")]
+    public void Ks2WaivedReasonMakesExplanationOptional()
     {
         var (page, explanationId, uploadId) = LoadEvidencePage("Remove_KS2.json");
         var optional = OptionalFor(page, "elective-home-education");
 
-        Assert.DoesNotContain(explanationId, optional);
+        Assert.Contains(explanationId, optional);
         Assert.DoesNotContain(uploadId, optional);
     }
 

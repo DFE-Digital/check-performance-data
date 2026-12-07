@@ -4,20 +4,20 @@
     "net10.0": {
       "Azure.Storage.Blobs": {
         "type": "Direct",
-        "requested": "[12.30.1, )",
-        "resolved": "12.30.1",
-        "contentHash": "ywPqtDHLH5MY0Cp/wfLQgqhHOuJmD+bYVJawjXudtaQr9aJB+9orhk8oE6hHPy5s8H5bzq2q/mDkESf8w1rzBg==",
+        "requested": "[12.30.2, )",
+        "resolved": "12.30.2",
+        "contentHash": "7c0H70SRY3Axty6YunsEFqw0k9KYzEgpmi4iRROAM325S2Ou5tyF1VvPw7imyjmopzhSqFx5LvwuE4/CLBDhng==",
         "dependencies": {
           "Apache.Arrow": "22.1.0",
           "Azure.Core": "1.60.0",
-          "Azure.Storage.Common": "12.29.0"
+          "Azure.Storage.Common": "12.29.1"
         }
       },
       "Azure.Storage.Common": {
         "type": "Direct",
-        "requested": "[12.29.0, )",
-        "resolved": "12.29.0",
-        "contentHash": "0VqPcAinzXFJDAELqC+VPFUL6AaU1mmIpDAHarr7DVw3zcJrlo4k3Xc3TCTVBkDgY6YUOjJ00Fd9ZB9En5H2Jg==",
+        "requested": "[12.29.1, )",
+        "resolved": "12.29.1",
+        "contentHash": "T0CHonZVqUhIze/357Sbbg2ite4YM41rIvf+cEJMas/uRp5YiPGq3MV1E8/nvdWClJrzmmorXv4bg3qu1FuXIg==",
         "dependencies": {
           "Azure.Core": "1.60.0",
           "System.IO.Hashing": "10.0.9"
@@ -46,11 +46,11 @@
       },
       "Serilog.Expressions": {
         "type": "Direct",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "QhZjXtUcA2QfQRA60m+DfyIfidKsQV7HBstbYEDqzJKMbJH/KnKthkkjciRuYrmFE+scWv1JibC5LlXrdtOUmw==",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "axPczsb3Updv6rG3Tyf9m7r97DzmaibMSa+eTE3z21dmvi/e9UUpWrhf8mTFaBZghPULkdHTSdY0uyaPVK/3Vw==",
         "dependencies": {
-          "Serilog": "4.0.0"
+          "Serilog": "4.4.1"
         }
       },
       "Serilog.Formatting.Compact": {
@@ -73,10 +73,10 @@
       },
       "AngleSharp.Css": {
         "type": "Transitive",
-        "resolved": "1.4.0",
-        "contentHash": "AAy28SOmB5EOdXqJC9dVBCKKeoQHyU2EKVMGpy/PT0jJpFvLd4bd5TyufwN09/piQmh0DBtkEn0X/F0SYuF9xQ==",
+        "resolved": "1.6.0",
+        "contentHash": "/pRwfOYGTSsKrRvoKWvATYQeEwW7gvREqzXQe/wYM2wm3Il4t2U2H9KNAyOIgxNlDbUKpAJUStlMcCDnpmGoZw==",
         "dependencies": {
-          "AngleSharp": "[1.10.0, 2.0.0)"
+          "AngleSharp": "[1.11.0, 2.0.0)"
         }
       },
       "Apache.Arrow": {
@@ -255,11 +255,6 @@
           "Microsoft.IdentityModel.Logging": "8.23.0"
         }
       },
-      "Npgsql": {
-        "type": "Transitive",
-        "resolved": "10.0.3",
-        "contentHash": "7nb5YzXuvWWJxB0J8DiyL3we+X4FOctZrt0fIBnucOIaIevFEEwGQVZKtiu9olXdlNAK1eNgqSral6r/jlhI4w=="
-      },
       "Polly.Core": {
         "type": "Transitive",
         "resolved": "8.9.1",
@@ -307,8 +302,8 @@
       },
       "Serilog": {
         "type": "Transitive",
-        "resolved": "4.3.0",
-        "contentHash": "+cDryFR0GRhsGOnZSKwaDzRRl4MupvJ42FhCE4zhQRVanX0Jpg6WuCBk59OVhVDPmab1bB+nRykAnykYELA9qQ=="
+        "resolved": "4.4.1",
+        "contentHash": "tHAtWZZYxlkbgil6fptT4ehPwtIFB1C7gNGqweY/G6xYyNZ1+stsHGi7QpMwFpPx2p2VJzUJ0hIKwRKYVt0S0w=="
       },
       "Serilog.Extensions.Hosting": {
         "type": "Transitive",
@@ -354,13 +349,13 @@
       },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "Transitive",
-        "resolved": "4.157.0",
-        "contentHash": "s44YB0BMAEudDf/AdcJLCcN6AXxhpKto0ZnJjats1TwNC+SD4mI2FhotDft58M593Ocea1ra6ad5slfJBhxfvg=="
+        "resolved": "4.158.0",
+        "contentHash": "KldVRYCbwIQtAfUyGGKnkPeGYZohvRikZI0sHe9f4QxN0LtKqn70j4GB4diEVcfpO5/Tt3+H/aIqUCZ1wRgTdg=="
       },
       "SkiaSharp.NativeAssets.Win32": {
         "type": "Transitive",
-        "resolved": "4.157.0",
-        "contentHash": "tP54cTnPqGrzf2pBcyupMZWdIUjV34ELdKuh3/c329kRQF4UCVLZvilQZrDMqPJ9P/+AUJC8kDRMBgT/jBvYug=="
+        "resolved": "4.158.0",
+        "contentHash": "7+7mqPOFD8oINjuVHS358PpOX2yERNnBZbQDFhPeHxEYLpOmMEaO+k7XzKdhPEUiPRZtLvf3RmG1xJRaAaEUZw=="
       },
       "System.ClientModel": {
         "type": "Transitive",
@@ -406,9 +401,9 @@
       "dfe.checkperformancedata.application": {
         "type": "Project",
         "dependencies": {
-          "AngleSharp": "[1.10.4, )",
+          "AngleSharp": "[1.11.0, )",
           "DfE.CheckPerformanceData.Domain": "[1.0.0, )",
-          "HtmlSanitizer": "[11.0.26, )",
+          "HtmlSanitizer": "[11.0.74, )",
           "Markdig": "[1.6.0, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )"
         }
@@ -419,12 +414,12 @@
       "dfe.checkperformancedata.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Azure.Storage.Blobs": "[12.30.1, )",
+          "Azure.Storage.Blobs": "[12.30.2, )",
           "CsvHelper": "[33.1.0, )",
           "DfE.CheckPerformanceData.Application": "[1.0.0, )",
           "DfE.CheckPerformanceData.Domain": "[1.0.0, )",
           "DfE.CheckPerformanceData.Persistence": "[1.0.0, )",
-          "DfeAnalytics.Core": "[0.7.0, )",
+          "DfeAnalytics.Core": "[0.7.1, )",
           "GovukNotify": "[8.2.0, )",
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
@@ -435,8 +430,8 @@
           "Refit.HttpClientFactory.Reflection": "[17.0.0, )",
           "Refit.Newtonsoft.Json": "[17.0.0, )",
           "Riok.Mapperly": "[4.3.1, )",
-          "SkiaSharp": "[4.157.0, )",
-          "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.157.0, )",
+          "SkiaSharp": "[4.158.0, )",
+          "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.158.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
       },
@@ -445,20 +440,21 @@
         "dependencies": {
           "DfE.CheckPerformanceData.Application": "[1.0.0, )",
           "DfE.CheckPerformanceData.Domain": "[1.0.0, )",
-          "DfeAnalytics.Core": "[0.7.0, )",
-          "DfeAnalytics.EFCore": "[0.7.0, )",
+          "DfeAnalytics.Core": "[0.7.1, )",
+          "DfeAnalytics.EFCore": "[0.7.1, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
           "Newtonsoft.Json": "[13.0.4, )",
-          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.3, )",
+          "Npgsql": "[10.0.4, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Riok.Mapperly": "[4.3.1, )"
         }
       },
       "AngleSharp": {
         "type": "CentralTransitive",
-        "requested": "[1.10.4, )",
-        "resolved": "1.10.4",
-        "contentHash": "pv8cLA19oRc8UwczC1ogMeq5mTBWn8V1N12CVMfrAjykf8imNDHt82yzompriVN/Z7ededDP0Fg5ZWAtG5DB+Q=="
+        "requested": "[1.11.0, )",
+        "resolved": "1.11.0",
+        "contentHash": "1wEWfvt74q9RNAgWYLC9lfS1rT/CNfFw2rvjLJTaZEKRJ3qf35iTbwjH15VTQDwv48CjekHQIcVbxuD/GSiWcQ=="
       },
       "CsvHelper": {
         "type": "CentralTransitive",
@@ -468,9 +464,9 @@
       },
       "DfeAnalytics.Core": {
         "type": "CentralTransitive",
-        "requested": "[0.7.0, )",
-        "resolved": "0.7.0",
-        "contentHash": "rO3RUfKcGRoE/KDfey6MsvOX8vERqxGPANuFtvJOidP+Ypwz+TVgQNFdkRgpofR290uci/KNNfHWc94BwFa6/A==",
+        "requested": "[0.7.1, )",
+        "resolved": "0.7.1",
+        "contentHash": "XKgowI+eI5Xqq5e0aY/tVcW0G1oi8TqPKzllKDslXMnNT2NKV+z0uChSNz0ZNPI1tGOJaBCurA5MrUm4bDf/eA==",
         "dependencies": {
           "Google.Apis.Auth": "1.71.0",
           "Google.Cloud.BigQuery.V2": "[3.0.0, 4.0.0)"
@@ -478,11 +474,11 @@
       },
       "DfeAnalytics.EFCore": {
         "type": "CentralTransitive",
-        "requested": "[0.7.0, )",
-        "resolved": "0.7.0",
-        "contentHash": "fiFdkXBCsG0AieeYmPigWg3Qf0Wdwy7bt4VWkfX+ew1h6qmB+wETH1FNjWBFRnEC12gnMj1ldU0dmOT0+yP9MA==",
+        "requested": "[0.7.1, )",
+        "resolved": "0.7.1",
+        "contentHash": "NbH8zzhCvzDUMlL2IrjTmXi5Cu9e4YzTBSrYEpOQN79muD94pXYlPjTGsbAlIXOhjUeN/7ljsjZNkniQQGVWQw==",
         "dependencies": {
-          "DfeAnalytics.Core": "0.7.0",
+          "DfeAnalytics.Core": "0.7.1",
           "Microsoft.EntityFrameworkCore.Relational": "8.0.0",
           "System.CommandLine": "2.0.0"
         }
@@ -499,12 +495,12 @@
       },
       "HtmlSanitizer": {
         "type": "CentralTransitive",
-        "requested": "[11.0.26, )",
-        "resolved": "11.0.26",
-        "contentHash": "ZGjvcmVumFkxxT1JSvENjoTscgJPgpEMMxSdgdfEzWo7HgbYdxohxWtLB0v9+vXb9kTi++ZQok/AvJo6W1otXw==",
+        "requested": "[11.0.74, )",
+        "resolved": "11.0.74",
+        "contentHash": "kmyW567ls2wXllK4Q/e7ltgqsbhVpGq9lAzEyrWWdvvSDft52rPMhns60VDde2QzHnjo32Zsz/JAtIr+rD1sIg==",
         "dependencies": {
-          "AngleSharp": "1.10.0",
-          "AngleSharp.Css": "1.4.0"
+          "AngleSharp": "1.11.0",
+          "AngleSharp.Css": "1.6.0"
         }
       },
       "Markdig": {
@@ -556,15 +552,21 @@
           "Newtonsoft.Json": "13.0.4"
         }
       },
+      "Npgsql": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.4, )",
+        "resolved": "10.0.4",
+        "contentHash": "m2VCpcU9MKD8lLxTn+YaNIRWd+Gz3y/9wIaM+2ifDF24xZ2Kvvjx4CDB2BIgobr1Gj6a/gsdmfz1sQ+kmd7liw=="
+      },
       "Npgsql.EntityFrameworkCore.PostgreSQL": {
         "type": "CentralTransitive",
-        "requested": "[10.0.3, )",
-        "resolved": "10.0.3",
-        "contentHash": "IPGrrZnRkuW7OlHDhUESZz4G5DLkW7Nej/O3Cx+0iTsgyU5XJxBgpsvTHLloo3WWuAKKbDHXBvWPVkX1deRh1Q==",
+        "requested": "[10.0.4, )",
+        "resolved": "10.0.4",
+        "contentHash": "KRFbmHOn260bgSSQTKZsKtvEFW1k1AaZUtb/IPmW31M47qMkzAOglP7FHQgMeqpZeMJ2rjRwczfEUP5lyWUAdA==",
         "dependencies": {
-          "Microsoft.EntityFrameworkCore": "[10.0.4, 11.0.0)",
-          "Microsoft.EntityFrameworkCore.Relational": "[10.0.4, 11.0.0)",
-          "Npgsql": "10.0.3"
+          "Microsoft.EntityFrameworkCore": "[10.0.15, 11.0.0)",
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, 11.0.0)",
+          "Npgsql": "10.0.4"
         }
       },
       "Polly": {
@@ -616,19 +618,19 @@
       },
       "SkiaSharp": {
         "type": "CentralTransitive",
-        "requested": "[4.157.0, )",
-        "resolved": "4.157.0",
-        "contentHash": "C0PYSs8z0OGihExuIPaCEJnoEmDwiVRTFmDI2TZ44rWr2u7UiQX4rZyEwfVSHEiV5Zn/FYh1WbcO9uMPRxAsbw==",
+        "requested": "[4.158.0, )",
+        "resolved": "4.158.0",
+        "contentHash": "EcQW2hYO9N23HaU3JbuqLJOsowxt9uJBBTUvQK9hNvs+sJOz17IBE6gpd5L8R6RcbvalbuRtI4WslZSfS/edVQ==",
         "dependencies": {
-          "SkiaSharp.NativeAssets.Win32": "4.157.0",
-          "SkiaSharp.NativeAssets.macOS": "4.157.0"
+          "SkiaSharp.NativeAssets.Win32": "4.158.0",
+          "SkiaSharp.NativeAssets.macOS": "4.158.0"
         }
       },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "CentralTransitive",
-        "requested": "[4.157.0, )",
-        "resolved": "4.157.0",
-        "contentHash": "7skQaAxilNr4giLQPr1HMTFrwhUAJKI2Qlr7Djybi/e24Td/F4j7lIRf7DKJeHfH9mdxvD000o/NciDd8lSg5A=="
+        "requested": "[4.158.0, )",
+        "resolved": "4.158.0",
+        "contentHash": "LKlvs3hQ5i3YlrWnXZEbDaC45BmglLDCH5CQJ3CeAzRiYmrAzw9+86yykh2yrLiKtRhVhdEgcmb+E8b8yRHksQ=="
       },
       "System.IdentityModel.Tokens.Jwt": {
         "type": "CentralTransitive",

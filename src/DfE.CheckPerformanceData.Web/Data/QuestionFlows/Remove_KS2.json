@@ -448,7 +448,7 @@
         {
           "id": "additional-comments",
           "type": "TextArea",
-          "title": "Additional comments",
+          "title": "Explain how the evidence supports removing this pupil",
           "summaryTitle": "Additional comments",
           "characterLimit": 500,
           "validationFailure": "Enter additional comments about the removal of {pupilName}",

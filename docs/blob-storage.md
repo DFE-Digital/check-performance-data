@@ -71,7 +71,9 @@ school, so results belong to the pupils. A schema that names no generator, or an
 the run by name, so real rows of a listed school never pass. During a run, the validation page shows a
 "Sample data" step for each dataset, with the listed LAESTABs. The final table tags each school that
 uses sample data (`SchoolRecordCount.UsesSampleData`). The generated rows then go through the normal steps and schema
-validation. See `docs/adrs/0004-sample-data-for-chosen-schools-at-ingress.md`.
+validation. The ingress summary (`exercises/{exerciseId}/logs/ingress_summary.json`) counts the
+generated rows of a listed school, not its removed CSV rows (#1010). Impersonation reads this
+summary to find the exercises that have data for a school. See `docs/adrs/0004-sample-data-for-chosen-schools-at-ingress.md`.
 
 **A slot may be optional (#324).** Only the files a results enquiry starts with are required (`ResultsSource.IsRequired`:
 16-19 included, non-included and late results 1; KS4 main); the others

@@ -451,7 +451,7 @@
           "title": "Explain how the evidence supports removing this pupil",
           "summaryTitle": "Additional comments",
           "characterLimit": 500,
-          "validationFailure": "Enter additional comments about the removal of {pupilName}",
+          "validationFailure": "Explain how the evidence supports removing this pupil",
           "optionalWhen": [
             { "answer": "reason", "in": ["assessments-deferred", "added-after-summer-term"] }
           ]

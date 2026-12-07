@@ -7,11 +7,12 @@ using System.Text.Json.Serialization;
 namespace DfE.CheckPerformanceData.Application.UnitTests.Journey;
 
 /// <summary>
-/// Fast tests for the evidence page's conditional optionality, run against the real shipped
+/// Fast tests for the evidence pages' conditional optionality, run against the real shipped
 /// Remove_KS2.json and Remove_KS4June.json flows. The explanation is optional for the
 /// child-missing-education and English-not-first-language paths in both flows, and for five
 /// further KS2 reasons; the file upload stays mandatory unless the English-not-first-language
-/// path also holds.
+/// path also holds. The evidence-with-comments page waives its comments box for the two
+/// deferred reasons.
 /// </summary>
 public class RemoveFlowEvidenceOptionalityTests
 {
@@ -89,13 +90,50 @@ public class RemoveFlowEvidenceOptionalityTests
         Assert.DoesNotContain(uploadId, optional);
     }
 
-    [Fact(DisplayName = "KS2: a waived reason makes the explanation optional, the file upload stays required")]
-    public void Ks2WaivedReasonMakesExplanationOptional()
+    [Theory(DisplayName = "KS2: the waived reason {0} makes the explanation optional, the file upload stays required")]
+    [InlineData("elective-home-education")]
+    [InlineData("permanently-excluded")]
+    [InlineData("permanently-left-england")]
+    [InlineData("social-care-involvement")]
+    [InlineData("life-limiting-illness")]
+    public void Ks2WaivedReasonMakesExplanationOptional(string reason)
     {
         var (page, explanationId, uploadId) = LoadEvidencePage("Remove_KS2.json");
-        var optional = OptionalFor(page, "elective-home-education");
+        var optional = OptionalFor(page, reason);
 
         Assert.Contains(explanationId, optional);
+        Assert.DoesNotContain(uploadId, optional);
+    }
+
+    [Fact(DisplayName = "KS2: permanent exclusion is not waived, both questions stay required")]
+    public void Ks2PermanentExclusionKeepsExplanationRequired()
+    {
+        var (page, explanationId, uploadId) = LoadEvidencePage("Remove_KS2.json");
+        var optional = OptionalFor(page, "permanent-exclusion");
+
+        Assert.DoesNotContain(explanationId, optional);
+        Assert.DoesNotContain(uploadId, optional);
+    }
+
+    [Theory(DisplayName = "KS2 evidence with comments: the reason {0} makes the comments optional, the file upload stays required")]
+    [InlineData("assessments-deferred")]
+    [InlineData("added-after-summer-term")]
+    public void Ks2DeferredReasonMakesCommentsOptional(string reason)
+    {
+        var (page, explanationId, uploadId) = LoadEvidencePage("Remove_KS2.json", "evidence-with-comments");
+        var optional = OptionalFor(page, reason);
+
+        Assert.Contains(explanationId, optional);
+        Assert.DoesNotContain(uploadId, optional);
+    }
+
+    [Fact(DisplayName = "KS2 evidence with comments: a non-waived reason keeps the comments required")]
+    public void Ks2DeferredPageOtherReasonKeepsCommentsRequired()
+    {
+        var (page, explanationId, uploadId) = LoadEvidencePage("Remove_KS2.json", "evidence-with-comments");
+        var optional = OptionalFor(page, "child-missing-education");
+
+        Assert.DoesNotContain(explanationId, optional);
         Assert.DoesNotContain(uploadId, optional);
     }
 
@@ -119,13 +157,13 @@ public class RemoveFlowEvidenceOptionalityTests
         Assert.Contains(uploadId, optional);
     }
 
-    private static (JourneyPage, string, string) LoadEvidencePage(string flowFile)
+    private static (JourneyPage, string, string) LoadEvidencePage(string flowFile, string pageId = "evidence")
     {
         var json = File.ReadAllText(Path.Combine(LocateFlowsDirectory(), flowFile));
         var flow = JsonSerializer.Deserialize<QuestionFlowConfig>(json, JsonOptions)
             ?? throw new InvalidOperationException($"{flowFile} failed to deserialize");
 
-        var page = flow.Pages.Single(p => p.Id == "evidence");
+        var page = flow.Pages.Single(p => p.Id == pageId);
         var explanationId = page.Questions.First(q => q.Type == QuestionType.TextArea).Id;
         var uploadId = page.Questions.First(q => q.Type == QuestionType.FileUpload).Id;
         return (page, explanationId, uploadId);

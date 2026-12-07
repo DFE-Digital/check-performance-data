@@ -217,6 +217,16 @@ Session readiness for the journey requires only `SelectedWhatToChange` and `Chec
   `ShippedSchemaGroupTests` checks the shipped schemas. The KS2 summary schemas and the KS4
   Autumn summary schema declare one-level groups. The four 16-19 summary schemas declare groups
   with sub-groups, in the heading and sub-heading order of the 1618 Summary Data specification.
+- **A school sees only the fields of its own supplier report.** A property of the KS4 autumn
+  summary schema may list the reports its field is in with `x-reports` (a list of report keys).
+  A field with no key is in every report, so the schema names the subset reports only. The four
+  reports are `state` (every field, the superset), `independent`, `fe-college` and
+  `non-maintained-special`. `SummaryReport.For` picks the school's report from the sign-in
+  `organisation_type_id` claim: GIAS 10 and 11 give `independent`, 18 gives `fe-college`, 8
+  gives `non-maintained-special`. Any other, missing or non-numeric id gives `state`, so a new
+  GIAS type cannot hide data. `ExerciseDisplayService.BuildVertical` filters the fields and the
+  download once, so the tab and the CSV always agree. A group whose fields all leave the report
+  is left out, as for a field missing from the file.
 - `ExerciseDisplayService.DatasetFor` resolves which dataset a row belongs to by `DATASET`, then
   then `INCLUDED`, then best field match — and **refuses to guess on a tie**. Picking
   the first would show a school another dataset's records; a test pins the refusal. It names no

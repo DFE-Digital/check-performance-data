@@ -63,7 +63,7 @@ public sealed class CheckYourPupilDataControllerTabsTests
     [Fact]
     public async Task ShowsTheExerciseTabsWhenTheWindowHasThem()
     {
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
+        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns([ATab()]);
 
@@ -76,7 +76,7 @@ public sealed class CheckYourPupilDataControllerTabsTests
     public async Task FallsBackToTheInclusionTabsWhenNoExerciseDrawsOne()
     {
         // Every KS2 and KS4 window today. The page must look exactly as it did.
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
+        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns([]);
 
@@ -89,7 +89,7 @@ public sealed class CheckYourPupilDataControllerTabsTests
     [Fact]
     public async Task DownloadsOneDatasetAsCsv()
     {
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
+        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns([ATab()]);
 
@@ -106,7 +106,7 @@ public sealed class CheckYourPupilDataControllerTabsTests
     public async Task DownloadOfADatasetThatIsNotOnThisWindow_IsNotFound()
     {
         // The tabs are rebuilt for this school, so an id from another window reaches nothing.
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
+        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns([ATab()]);
 
@@ -120,7 +120,7 @@ public sealed class CheckYourPupilDataControllerTabsTests
     {
         // The JSON is what the supplier's file became. An admin chasing a data fault needs it
         // exactly as ingress wrote it, not reshaped by a schema.
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
+        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns([ATab()]);
         _tabBuilder.ReadRawAsync(Arg.Any<ExerciseTab>(), "933/4290", Arg.Any<CancellationToken>())
@@ -139,7 +139,7 @@ public sealed class CheckYourPupilDataControllerTabsTests
         _currentUser.OrganisationLaestab.Returns("");
         var viewContext = Substitute.For<IEstablishmentViewContext>();
         viewContext.OrganisationLaestab.Returns("933/4290");
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(),
+        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns([ATab()]);
         _tabBuilder.ReadRawAsync(Arg.Any<ExerciseTab>(), "933/4290", Arg.Any<CancellationToken>())
@@ -155,7 +155,7 @@ public sealed class CheckYourPupilDataControllerTabsTests
     [Fact]
     public async Task DownloadOfJsonForAnExerciseThisWindowDoesNotRun_IsNotFound()
     {
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
+        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns([ATab()]);
 
@@ -187,7 +187,7 @@ public sealed class CheckYourPupilDataControllerTabsTests
     [Fact]
     public async Task DownloadAll_WhenTheWindowDrawsExerciseTabs_ZipsOneCsvPerDatasetAndNeverCaches()
     {
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
+        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns([ATab()]);
 

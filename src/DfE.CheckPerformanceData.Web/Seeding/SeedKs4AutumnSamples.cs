@@ -385,9 +385,11 @@ public static class SeedKs4AutumnSamples
 
     // The fields of the independent schools report. The other reports are the state schools one
     // (every field) and two subsets that the seeded schools do not need.
-    private static readonly HashSet<string> IndependentFields =
+    // Internal so ShippedSchemaReportTests checks this agrees with the summary schema's
+    // x-reports declaration.
+    internal static readonly HashSet<string> IndependentFields =
     [
-        "TPUP", "ATT8SCR", "PTL2BASICS_95", "PTL2BASICS_94", "PTmultiLan_E", "PTtripleSci_E",
+        "TPUP", "ATT8SCR", "PTL2BASICS_95", "PTL2BASICS_97", "PTL2BASICS_94", "PTmultiLan_E", "PTtripleSci_E",
         "ATT8SCRENG", "ATT8SCRMAT", "ATT8SCREBAC", "ATT8SCROPEN", "ATT8SCROPENG", "ATT8SCROPENNG"
     ];
 

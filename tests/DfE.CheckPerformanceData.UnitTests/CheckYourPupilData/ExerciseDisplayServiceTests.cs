@@ -507,6 +507,94 @@ public class ExerciseDisplayServiceTests
         Assert.Equal(["PUPILS", "SCORE"], view.Fields.Select(f => f.Label));
     }
 
+    [Theory]
+    [InlineData(null, "DfE number", "Mobility", "Pupils", "Score", "Prior attainment", "Independent only")]
+    [InlineData("state", "DfE number", "Mobility", "Pupils", "Score", "Prior attainment")]
+    [InlineData("independent", "DfE number", "Pupils", "Score", "Prior attainment", "Independent only")]
+    [InlineData("fe-college", "DfE number", "Pupils", "Prior attainment")]
+    [InlineData("non-maintained-special", "DfE number", "Pupils", "Prior attainment")]
+    public void Vertical_view_keeps_the_fields_the_report_declares(string? report, params string[] expected)
+    {
+        // No key is no filter. A field the report does not declare is left out even when the
+        // record carries a value for it: TNMOB is populated but the row is an independent school.
+        var view = Service().BuildVertical(ReportRows(), ReportDefinition(), report);
+
+        Assert.Equal(expected, view.Fields.Select(f => f.Label));
+    }
+
+    [Theory]
+    [InlineData("state", null, "Cohort", "Progress")]
+    [InlineData("independent", null, "Cohort", "Progress", "Independent only")]
+    public void Vertical_view_drops_a_group_heading_the_report_keeps_no_field_in(string? report, params string?[] expectedTitles)
+    {
+        var view = Service().BuildVertical(ReportRows(), ReportDefinition(), report);
+
+        Assert.Equal(expectedTitles, view.Sections.Select(s => s.Title));
+    }
+
+    [Fact]
+    public void Vertical_view_dropped_report_fields_leave_their_group_fields_in_order()
+    {
+        var view = Service().BuildVertical(ReportRows(), ReportDefinition(), "independent");
+
+        // DfE number leads with no title; the cohort group keeps only Pupils, and Mobility's
+        // place in the order is gone.
+        Assert.Equal(["DfE number"], view.Sections[0].Fields.Select(f => f.Label));
+        Assert.Equal(["Pupils"], view.Sections[1].Fields.Select(f => f.Label));
+        Assert.Equal([("Score", "1.10"), ("Prior attainment", "")],
+            view.Sections[2].Fields.Select(f => (f.Label, f.Value)));
+    }
+
+    [Fact]
+    public void Vertical_view_shows_a_report_field_with_a_blank_NA_or_suppressed_value()
+    {
+        var rows = new List<Dictionary<string, string>>
+        {
+            new() { ["LAESTAB"] = "8412009", ["TNMOB"] = "+", ["PUPILS"] = "30", ["SCORE"] = "NA", ["BLANK"] = "" }
+        };
+
+        var view = Service().BuildVertical(rows, ReportDefinition(), "state");
+
+        Assert.Equal([("Mobility", "+"), ("Pupils", "30"), ("Score", "NA"), ("Prior attainment", "")],
+            view.Fields.Skip(1).Select(f => (f.Label, f.Value)));
+    }
+
+    [Fact]
+    public void Vertical_view_without_reports_is_unchanged_for_every_report_key()
+    {
+        var definition = SummaryDefinition("vertical");
+        var rows = new List<Dictionary<string, string>>
+        {
+            new() { ["LAESTAB"] = "8412009", ["TALLPUP_1618"] = "48", ["TALEVPUP_1618"] = "" }
+        };
+        var baseline = Service().BuildVertical(rows, definition);
+
+        foreach (var report in new[] { "state", "independent", "fe-college", "non-maintained-special" })
+        {
+            var view = Service().BuildVertical(rows, definition, report);
+
+            Assert.Equal(baseline.Fields.Select(f => (f.Label, f.Value)),
+                view.Fields.Select(f => (f.Label, f.Value)));
+            Assert.Equal(baseline.Dataset.CsvColumns.Select(c => c.Field),
+                view.Dataset.CsvColumns.Select(c => c.Field));
+        }
+    }
+
+    [Theory]
+    [InlineData("state", "LAESTAB", "TNMOB", "PUPILS", "SCORE", "BLANK")]
+    [InlineData("independent", "LAESTAB", "PUPILS", "SCORE", "BLANK", "ONLYIND")]
+    public void Vertical_view_csv_columns_are_the_fields_the_report_declares(string? report, params string[] expectedFields)
+    {
+        // The DfE number exports for every report even though the page hides it: it declares no
+        // reports. Mobility stays out of the independent download, as it stays off the page.
+        var view = Service().BuildVertical(ReportRows(), ReportDefinition(), report);
+
+        Assert.Equal(expectedFields, view.Dataset.CsvColumns.Select(c => c.Field));
+        var csv = System.Text.Encoding.UTF8.GetString(Service().Csv(view.Dataset));
+        var header = csv.Split(Environment.NewLine)[0];
+        Assert.Equal(string.Join(',', view.Dataset.CsvColumns.Select(c => c.Heading)), header);
+    }
+
     // Each field's label is its name. The fields are in display order.
     private static ExerciseDataset GroupedDefinition(params (string Field, string? Group)[] fields)
     {
@@ -709,6 +797,48 @@ public class ExerciseDisplayServiceTests
         using var json = JsonDocument.Parse(schema);
         return Service().ParseDefinition("summary", null, json.RootElement);
     }
+
+    // A summary schema that declares x-reports per field. LAESTAB, PUPILS and BLANK name no
+    // reports, so they sit in every report; TNMOB sits in the state report only, SCORE in the
+    // state and independent ones, and ONLYIND in the independent report only.
+    private static ExerciseDataset ReportDefinition()
+    {
+        var schema = """
+            {
+              "x-ingress": { "collection": "summary" },
+              "x-display": { "section": "Summary", "groups": [
+                { "key": "cohort", "title": "Cohort" },
+                { "key": "progress", "title": "Progress" },
+                { "key": "indonly", "title": "Independent only" } ] },
+              "x-download": { "fileName": "summary.csv" },
+              "properties": {
+                "LAESTAB": { "x-display": { "label": "DfE number" },
+                             "x-csv": { "columns": { "default": "A" }, "heading": "DfE number" } },
+                "TNMOB": { "x-display": { "label": "Mobility", "order": 1, "group": "cohort" },
+                           "x-reports": ["state"],
+                           "x-csv": { "columns": { "default": "B" }, "heading": "Mobility" } },
+                "PUPILS": { "x-display": { "label": "Pupils", "order": 2, "group": "cohort" },
+                            "x-csv": { "columns": { "default": "C" }, "heading": "Pupils" } },
+                "SCORE": { "x-display": { "label": "Score", "order": 3, "group": "progress" },
+                           "x-reports": ["state", "independent"],
+                           "x-csv": { "columns": { "default": "D" }, "heading": "Score" } },
+                "BLANK": { "x-display": { "label": "Prior attainment", "order": 4, "group": "progress" },
+                           "x-csv": { "columns": { "default": "E" }, "heading": "Prior attainment" } },
+                "ONLYIND": { "x-display": { "label": "Independent only", "order": 5, "group": "indonly" },
+                             "x-reports": ["independent"],
+                             "x-csv": { "columns": { "default": "F" }, "heading": "Independent only" } }
+              }
+            }
+            """;
+        using var json = JsonDocument.Parse(schema);
+        return Service().ParseDefinition("summary", null, json.RootElement);
+    }
+
+    private static List<Dictionary<string, string>> ReportRows() => new()
+    {
+        new() { ["LAESTAB"] = "8412009", ["TNMOB"] = "1", ["PUPILS"] = "30",
+                ["SCORE"] = "1.10", ["BLANK"] = "", ["ONLYIND"] = "7" }
+    };
 
     private static ExerciseDataset Definition(string key, bool included, string surnameLabel, bool showLaestab)
     {

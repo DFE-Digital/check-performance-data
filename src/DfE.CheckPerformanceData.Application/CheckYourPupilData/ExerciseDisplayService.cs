@@ -67,23 +67,44 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
     /// group, in the schema's group order. The fields with no group come first, with no title. A
     /// group that declares sub-groups is split into one sub-section per sub-group, in the schema's
     /// sub-group order. A group or sub-group with no field is left out.</remarks>
+    /// <remarks>When <paramref name="report"/> names a report, only the fields the report
+    /// declares, and the fields that declare no reports, are shown and exported. A null report
+    /// keeps every field.</remarks>
     public VerticalExerciseView BuildVertical(IReadOnlyList<Dictionary<string, string>> rows,
-        ExerciseDataset definition)
+        ExerciseDataset definition, string? report = null)
     {
+        // A report key keeps the fields the report declares, and the fields that declare no
+        // reports. No key is no filter, so a schema without x-reports shows every field for
+        // every key, and the CSV loses exactly the fields the page loses.
+        var columns = report is null
+            ? definition.Columns.ToList()
+            : definition.Columns.Where(c => c.Reports is null || c.Reports.Contains(report)).ToList();
+        // The download keeps a field when the report declares it, or the schema declares nothing.
+        var csvColumns = report is null
+            ? definition.CsvColumns
+            : definition.CsvColumns.Where(c =>
+                !definition.FieldReports.TryGetValue(c.Field, out var declared) ||
+                declared.Contains(report)).ToList();
+        var dataset = definition with
+        {
+            Rows = rows,
+            Columns = columns,
+            CsvColumns = csvColumns
+        };
         var record = rows.Count > 0 ? rows[0] : null;
-        var fields = record is null ? [] : definition.Columns
+        var fields = record is null ? [] : columns
             .Select(c => new VerticalField(c.Label, Value(record, c.Field))).ToList();
-        var view = new VerticalExerciseView(definition with { Rows = rows }, fields);
-        if (record is null || definition.Groups.Count == 0) return view;
+        var view = new VerticalExerciseView(dataset, fields);
+        if (record is null || dataset.Groups.Count == 0) return view;
 
         // The first entry is the fields with no group. They show with no title.
         var sections = new List<VerticalSection>
         {
-            new(null, SectionFields(record, definition.Columns.Where(c => c.Group is null).ToList()))
+            new(null, SectionFields(record, dataset.Columns.Where(c => c.Group is null).ToList()))
         };
-        foreach (var group in definition.Groups)
+        foreach (var group in dataset.Groups)
         {
-            var groupColumns = definition.Columns.Where(c => c.Group == group.Key).ToList();
+            var groupColumns = dataset.Columns.Where(c => c.Group == group.Key).ToList();
             if (group.Subgroups.Count == 0)
             {
                 sections.Add(new VerticalSection(group.Title, SectionFields(record, groupColumns)));
@@ -200,7 +221,7 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
                 display.TryGetProperty("searchable", out var search) && search.GetBoolean();
             return new DisplayColumn(property.Name,
                 Text(display, "label") ?? property.Name, order, searchable, Text(display, "group"),
-                Text(display, "subgroup"));
+                Text(display, "subgroup"), Reports(property.Value));
         }).Where(c => c is not null).Select(c => c!).OrderBy(c => c.Order).ToList();
         // A sheet with more than one column set (the 16-18 pupil sheet: provisional/revised and
         // retention) has one schema, and the schema says which set its file uses. A field with no
@@ -227,10 +248,15 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
                     ExcelOrder(variant.GetString()!)) : null;
         }).Where(c => c is not null).Select(c => c!).OrderBy(c => c.Order).ToList();
         // x-display.layout in a schema is ignored: the exercise sets the layout (see ExerciseLayout).
+        var fieldReports = new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in properties)
+            if (Reports(property.Value) is { } reports)
+                fieldReports[property.Name] = reports;
         return new ExerciseDataset(key, label, fileName, columns, csvColumns, [], included,
             new HashSet<string>(properties.Select(p => p.Name), StringComparer.OrdinalIgnoreCase), selectorOrder)
         {
-            Groups = Groups(root, columns)
+            Groups = Groups(root, columns),
+            FieldReports = fieldReports
         };
     }
 
@@ -281,6 +307,20 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
         var group = groups.First(g => g.Key == column.Group);
         return group.Subgroups.Count == 0 ? column.SubGroup is null
             : column.SubGroup is not null && group.Subgroups.Any(s => s.Key == column.SubGroup);
+    }
+
+    // x-reports lists the keys of the reports the field is in. A field with no x-reports is in
+    // every report. A key that is not a string, and a list that names no key, give the field to
+    // every report: a typo cannot hide a field.
+    private static IReadOnlySet<string>? Reports(JsonElement property)
+    {
+        if (!property.TryGetProperty("x-reports", out var list) || list.ValueKind != JsonValueKind.Array)
+            return null;
+        var reports = list.EnumerateArray()
+            .Where(v => v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 })
+            .Select(v => v.GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return reports.Count > 0 ? reports : null;
     }
 
     private static string? Text(JsonElement element, params string[] path)

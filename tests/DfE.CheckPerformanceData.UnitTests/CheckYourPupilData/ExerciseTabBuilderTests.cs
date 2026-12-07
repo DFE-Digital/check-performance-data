@@ -45,7 +45,7 @@ public sealed class ExerciseTabBuilderTests
     [Fact]
     public async Task AWindowWithNoVisibleExercise_BuildsNoTabs()
     {
-        var tabs = await Builder().BuildAsync(Window(Exercise(enabled: false)), "933/4290", null, null, null, 0, 10, default);
+        var tabs = await Builder().BuildAsync(Window(Exercise(enabled: false)), "933/4290", null, null, null, null, 0, 10, default);
 
         Assert.Empty(tabs);
     }
@@ -58,7 +58,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
             .Returns((byte[]?)null);
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(Exercise()), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(Exercise()), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.False(tab.HasData);
         Assert.Empty(tab.Rows);
@@ -72,7 +72,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1","SURNAME":"Smith"}]"""));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.Null(tab.Table);
         Assert.Null(tab.Vertical);
@@ -88,7 +88,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns((byte[]?)null);
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.True(tab.SchemaUnavailable);
     }
@@ -110,11 +110,59 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), "s.json", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""{"properties":{"ULN":{"x-display":{"label":"ULN"}}}}"""));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.NotNull(tab.Vertical);
         Assert.Null(tab.Table);
         Assert.Equal("ULN", Assert.Single(tab.Vertical!.Fields).Label);
+    }
+
+    [Fact]
+    public async Task TheReportKey_ReachesTheVerticalTab()
+    {
+        var exercise = Exercise(layout: ExerciseLayout.Vertical);
+        exercise.Datasets =
+        [
+            new CheckingWindowDatasetDto
+            {
+                Name = "summary", IngressFile = "s.csv", IngressFileChecksum = "1",
+                SchemaFile = "s.json", SchemaFileChecksum = "2"
+            }
+        ];
+        _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1","SCORE":"2"}]"""));
+        _reader.ReadSchemaAsync(Arg.Any<Guid>(), "s.json", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""
+                {"properties":{"ULN":{"x-display":{"label":"DfE number"}},
+                                "SCORE":{"x-display":{"label":"Score","order":1},"x-reports":["state"]}}}
+                """));
+
+        var state = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", "state", null, null, null, 0, 10, default));
+        Assert.Equal(["DfE number", "Score"], state.Vertical!.Fields.Select(f => f.Label));
+
+        var independent = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", "independent", null, null, null, 0, 10, default));
+        Assert.Equal(["DfE number"], independent.Vertical!.Fields.Select(f => f.Label));
+    }
+
+    [Fact]
+    public async Task TheReportKey_StaysOutOfATableTab()
+    {
+        // A report shapes a school's summary, not a list of pupils, so the table shows the
+        // state-only field too.
+        var exercise = Exercise();
+        _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1","SCORE":"2"}]"""));
+        _reader.ReadSchemaAsync(Arg.Any<Guid>(), "d.json", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""
+                {"properties":{"ULN":{"x-display":{"label":"DfE number","order":0}},
+                                "SCORE":{"x-display":{"label":"Score","order":1},"x-reports":["state"]}}}
+                """));
+
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", "independent", null, null, null, 0, 10, default));
+
+        Assert.NotNull(tab.Table);
+        Assert.Null(tab.Vertical);
+        Assert.Equal(["ULN", "SCORE"], tab.Table!.Selected.Columns.Select(c => c.Field));
     }
 
     [Fact]
@@ -137,7 +185,7 @@ public sealed class ExerciseTabBuilderTests
                 {"x-display":{"layout":"vertical"},"properties":{"ULN":{"x-display":{"label":"ULN"}}}}
                 """));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.NotNull(tab.Table);
         Assert.Null(tab.Vertical);
@@ -173,7 +221,7 @@ public sealed class ExerciseTabBuilderTests
                 {"properties":{"SURNAME":{"x-display":{"label":"Surname"}}}}
                 """));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.NotNull(tab.Table);
         Assert.Null(tab.Vertical);
@@ -200,7 +248,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
             .Returns((byte[]?)null);
 
-        var tabs = await Builder().BuildAsync(window, "933/4290", null, null, null, 0, 10, default);
+        var tabs = await Builder().BuildAsync(window, "933/4290", null, null, null, null, 0, 10, default);
 
         Assert.Equal(["First", "Second"], tabs.Select(t => t.Exercise.Name));
     }
@@ -237,7 +285,7 @@ public sealed class ExerciseTabBuilderTests
     {
         var exercise = AnInclusionTabsExercise();
 
-        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default);
+        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default);
 
         Assert.Equal("Pupils included", tabs[0].Label);
         Assert.Equal("Pupils not included", tabs[1].Label);
@@ -252,7 +300,7 @@ public sealed class ExerciseTabBuilderTests
     public async Task AnInclusionTab_DownloadsOnlyItsOwnPupils_UnderItsOwnFileName()
     {
         // The download-all zip holds every tab's CSV, so the two must not share a file name.
-        var tabs = await Builder().BuildAsync(Window(AnInclusionTabsExercise()), "933/4290", null, null, null, 0, 10, default);
+        var tabs = await Builder().BuildAsync(Window(AnInclusionTabsExercise()), "933/4290", null, null, null, null, 0, 10, default);
 
         var included = Assert.Single(tabs[0].Table!.Datasets);
         var nonIncluded = Assert.Single(tabs[1].Table!.Datasets);
@@ -276,7 +324,7 @@ public sealed class ExerciseTabBuilderTests
                  {"SURNAME":"Smith","FORENAME":"Amy","INCLUDED":true}]
                 """));
 
-        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default);
+        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default);
 
         Assert.Equal("pupil-include.csv", tabs[0].Table!.Datasets[0].FileName);
         Assert.Equal("pupil-non-include.csv", tabs[1].Table!.Datasets[0].FileName);
@@ -292,7 +340,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""[{"SURNAME":"Adams","P_INCL":"401","INCLUDED":false},{"SURNAME":"Brown","P_INCL":"401"}]"""));
 
-        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default);
+        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default);
 
         Assert.Empty(tabs[0].Table!.Rows);
         Assert.Equal(2, tabs[1].Table!.Rows.Count);
@@ -303,7 +351,7 @@ public sealed class ExerciseTabBuilderTests
     {
         var exercise = AnInclusionTabsExercise();
 
-        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290",
+        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290", null,
             $"exercise-{exercise.Id}-nonincluded", null, "Clark", 0, 10, default);
 
         Assert.Equal(["Adams", "Davis"], tabs[0].Table!.Rows.Select(r => r["SURNAME"]));
@@ -318,7 +366,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
             .Returns((byte[]?)null);
 
-        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default);
+        var tabs = await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default);
 
         Assert.Equal("Pupils included", tabs[0].Label);
         Assert.Equal("Pupils not included", tabs[1].Label);
@@ -335,8 +383,8 @@ public sealed class ExerciseTabBuilderTests
         var window = Window(AnInclusionTabsExercise());
         window.CheckingWindowType = type;
 
-        var tabs = await Builder().BuildAsync(window, "933/4290", null, null, null, 0, 10, default);
-        var noLaestab = await Builder().BuildAsync(window, null, null, null, null, 0, 10, default);
+        var tabs = await Builder().BuildAsync(window, "933/4290", null, null, null, null, 0, 10, default);
+        var noLaestab = await Builder().BuildAsync(window, null, null, null, null, null, 0, 10, default);
 
         Assert.All(tabs.Concat(noLaestab), t => Assert.Equal(noun, t.LearnerNoun.Singular));
     }
@@ -348,7 +396,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
             .Returns((byte[]?)null);
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.Equal("Students", tab.Label);
         Assert.Equal($"exercise-{exercise.Id}", tab.Key);
@@ -399,7 +447,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), "new.json", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""{"properties":{"ULN":{"x-display":{"label":"New label"}}}}"""));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(withRelease), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(withRelease), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.True(tab.HasData);
         Assert.Equal("Old label", Assert.Single(tab.Vertical!.Fields).Label);
@@ -427,7 +475,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), "b.json", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""{"x-ingress":{"collection":"share-b"},"properties":{"ULN":{},"NAME":{}}}"""));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, "share-b", null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, "share-b", null, 0, 10, default));
 
         var datasets = tab.Table!.Datasets.ToDictionary(d => d.Key);
         Assert.Equal(["1"], datasets["share-a"].Rows.Select(r => r["ULN"]));
@@ -448,7 +496,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), "d.json", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""{"properties":{"ULN":{}}}"""));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.True(tab.HasData);
         await _reader.DidNotReceiveWithAnyArgs().ReadDatasetAsync(default!, default, default!, default);
@@ -472,7 +520,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), "p.json", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""{"x-ingress":{"collection":"pupils"},"properties":{"ULN":{}}}"""));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
         Assert.Equal(["1", "2"], Assert.Single(tab.Table!.Datasets).Rows.Select(r => r["ULN"]));
         await _reader.DidNotReceiveWithAnyArgs().ReadDatasetAsync(default!, default, default!, default);
@@ -489,7 +537,7 @@ public sealed class ExerciseTabBuilderTests
             .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1"}]"""));
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), "a.json", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""{"properties":{"ULN":{}}}"""));
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
         var raw = await Builder().ReadRawAsync(tab, "933/4290", default);
 

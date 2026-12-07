@@ -72,6 +72,12 @@
         },
         "heading": "DfE Establishment number"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "DfE Establishment number",
         "visible": true,
@@ -90,6 +96,12 @@
         },
         "heading": "Number of pupils at the end of Key Stage 4"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Number of pupils at the end of Key Stage 4",
         "visible": true,
@@ -109,6 +121,9 @@
         },
         "heading": "Number of key stage 4 pupils who are non-mobile"
       },
+      "x-reports": [
+        "state"
+      ],
       "x-display": {
         "label": "Number of key stage 4 pupils who are non-mobile",
         "visible": true,
@@ -128,6 +143,9 @@
         },
         "heading": "% of key stage 4 pupils who are non-mobile"
       },
+      "x-reports": [
+        "state"
+      ],
       "x-display": {
         "label": "% of key stage 4 pupils who are non-mobile",
         "visible": true,
@@ -147,6 +165,10 @@
         },
         "heading": "Number of disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of disadvantaged pupils",
         "visible": true,
@@ -166,6 +188,10 @@
         },
         "heading": "% of disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of disadvantaged pupils",
         "visible": true,
@@ -185,6 +211,10 @@
         },
         "heading": "Low prior attainment band: number of pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Low prior attainment band: number of pupils",
         "visible": true,
@@ -204,6 +234,10 @@
         },
         "heading": "Low prior attainment band: % of pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Low prior attainment band: % of pupils",
         "visible": true,
@@ -223,6 +257,10 @@
         },
         "heading": "Middle prior attainment band: number of pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Middle prior attainment band: number of pupils",
         "visible": true,
@@ -242,6 +280,10 @@
         },
         "heading": "Middle prior attainment band: % of pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Middle prior attainment band: % of pupils",
         "visible": true,
@@ -261,6 +303,10 @@
         },
         "heading": "High prior attainment band: number of pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "High prior attainment band: number of pupils",
         "visible": true,
@@ -280,6 +326,10 @@
         },
         "heading": "High prior attainment band: % of pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "High prior attainment band: % of pupils",
         "visible": true,
@@ -299,6 +349,9 @@
         },
         "heading": "Number of pupils with English as an additional language"
       },
+      "x-reports": [
+        "state"
+      ],
       "x-display": {
         "label": "Number of pupils with English as an additional language",
         "visible": true,
@@ -318,6 +371,9 @@
         },
         "heading": "% of pupils with English as an additional language"
       },
+      "x-reports": [
+        "state"
+      ],
       "x-display": {
         "label": "% of pupils with English as an additional language",
         "visible": true,
@@ -337,6 +393,10 @@
         },
         "heading": "Number of KS4 pupils who have SEN with an EHC plan"
       },
+      "x-reports": [
+        "state",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Number of KS4 pupils who have SEN with an EHC plan",
         "visible": true,
@@ -356,6 +416,10 @@
         },
         "heading": "% of KS4 pupils who have SEN with an EHC plan"
       },
+      "x-reports": [
+        "state",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% of KS4 pupils who have SEN with an EHC plan",
         "visible": true,
@@ -375,6 +439,10 @@
         },
         "heading": "Number of KS4 pupils who have SEN without an EHC plan"
       },
+      "x-reports": [
+        "state",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Number of KS4 pupils who have SEN without an EHC plan",
         "visible": true,
@@ -394,6 +462,10 @@
         },
         "heading": "% of KS4 pupils who have SEN without an EHC plan"
       },
+      "x-reports": [
+        "state",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% of KS4 pupils who have SEN without an EHC plan",
         "visible": true,
@@ -413,6 +485,10 @@
         },
         "heading": "Progress 8 score after adjustment for extreme pupil scores"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score after adjustment for extreme pupil scores",
         "visible": true,
@@ -432,6 +508,10 @@
         },
         "heading": "Progress 8 lower confidence interval for adjusted score"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower confidence interval for adjusted score",
         "visible": true,
@@ -451,6 +531,10 @@
         },
         "heading": "Progress 8 upper confidence interval for adjusted score"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper confidence interval for adjusted score",
         "visible": true,
@@ -470,6 +554,12 @@
         },
         "heading": "Average attainment 8 score per pupil"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Average attainment 8 score per pupil",
         "visible": true,
@@ -489,6 +579,12 @@
         },
         "heading": "% achieving grade 5 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% achieving grade 5 or above in English and maths",
         "visible": true,
@@ -501,13 +597,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Additional measures.",
+      "description": "Website heading: Additional measures. Also in the report for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "X"
         },
         "heading": "% achieving grade 7 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% achieving grade 7 or above in English and maths",
         "visible": true,
@@ -527,6 +629,12 @@
         },
         "heading": "% achieving grade 4 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% achieving grade 4 or above in English and maths",
         "visible": true,
@@ -546,6 +654,12 @@
         },
         "heading": "% entering more than one language"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% entering more than one language",
         "visible": true,
@@ -565,6 +679,12 @@
         },
         "heading": "% entering three single sciences"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% entering three single sciences",
         "visible": true,
@@ -584,6 +704,10 @@
         },
         "heading": "Number of pupils included in the Progress 8 score"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils included in the Progress 8 score",
         "visible": true,
@@ -603,6 +727,10 @@
         },
         "heading": "% of pupils included in the Progress 8 score"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils included in the Progress 8 score",
         "visible": true,
@@ -622,6 +750,10 @@
         },
         "heading": "Number of pupils who have had P8 score adjusted in measure"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils who have had P8 score adjusted in measure",
         "visible": true,
@@ -641,6 +773,10 @@
         },
         "heading": "Unadjusted Progress 8 score"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score",
         "visible": true,
@@ -660,6 +796,10 @@
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval",
         "visible": true,
@@ -679,6 +819,10 @@
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval",
         "visible": true,
@@ -698,6 +842,10 @@
         },
         "heading": "Progress 8 score for English element (all Progress 8 elements are unadjusted)"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for English element (all Progress 8 elements are unadjusted)",
         "visible": true,
@@ -717,6 +865,10 @@
         },
         "heading": "Progress 8 score for maths element (all Progress 8 elements are unadjusted)"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for maths element (all Progress 8 elements are unadjusted)",
         "visible": true,
@@ -736,6 +888,10 @@
         },
         "heading": "Progress 8 score for English Baccalaureate element (all Progress 8 elements are unadjusted)"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for English Baccalaureate element (all Progress 8 elements are unadjusted)",
         "visible": true,
@@ -755,6 +911,10 @@
         },
         "heading": "Progress 8 score for Open element (all Progress 8 elements are unadjusted)"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for Open element (all Progress 8 elements are unadjusted)",
         "visible": true,
@@ -774,6 +934,12 @@
         },
         "heading": "Attainment 8 score for English element"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Attainment 8 score for English element",
         "visible": true,
@@ -793,6 +959,12 @@
         },
         "heading": "Attainment 8 score for maths element"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Attainment 8 score for maths element",
         "visible": true,
@@ -812,6 +984,12 @@
         },
         "heading": "Attainment 8 score for English Baccalaureate element"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Attainment 8 score for English Baccalaureate element",
         "visible": true,
@@ -831,6 +1009,12 @@
         },
         "heading": "Attainment 8 score for Open element"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Attainment 8 score for Open element",
         "visible": true,
@@ -850,6 +1034,12 @@
         },
         "heading": "Open element - GCSE only"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Open element - GCSE only",
         "visible": true,
@@ -869,6 +1059,12 @@
         },
         "heading": "Open element – Non-GCSE only"
       },
+      "x-reports": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Open element – Non-GCSE only",
         "visible": true,
@@ -888,6 +1084,10 @@
         },
         "heading": "Number of pupils with low prior attainment in the Progress 8 score"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils with low prior attainment in the Progress 8 score",
         "visible": true,
@@ -907,6 +1107,10 @@
         },
         "heading": "Progress 8 score for pupils with low prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for pupils with low prior attainment",
         "visible": true,
@@ -926,6 +1130,10 @@
         },
         "heading": "Progress 8 lower 95% confidence interval for pupils with low prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower 95% confidence interval for pupils with low prior attainment",
         "visible": true,
@@ -945,6 +1153,10 @@
         },
         "heading": "Progress 8 upper 95% confidence interval for pupils with low prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper 95% confidence interval for pupils with low prior attainment",
         "visible": true,
@@ -964,6 +1176,10 @@
         },
         "heading": "Unadjusted Progress 8 score for pupils with low prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score for pupils with low prior attainment",
         "visible": true,
@@ -983,6 +1199,10 @@
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval for pupils with low prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval for pupils with low prior attainment",
         "visible": true,
@@ -1002,6 +1222,10 @@
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval for pupils with low prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval for pupils with low prior attainment",
         "visible": true,
@@ -1021,6 +1245,10 @@
         },
         "heading": "Average Attainment 8 score per pupils with low prior attainment pupil"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Average Attainment 8 score per pupils with low prior attainment pupil",
         "visible": true,
@@ -1033,13 +1261,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid).",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AZ"
         },
         "heading": "% of pupils with low prior attainment achieving grade 7 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with low prior attainment achieving grade 7 or above in English and maths",
         "visible": true,
@@ -1059,6 +1291,10 @@
         },
         "heading": "% of pupils with low prior attainment achieving grade 5 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with low prior attainment achieving grade 5 or above in English and maths",
         "visible": true,
@@ -1078,6 +1314,10 @@
         },
         "heading": "Number of pupils with middle prior attainment in the Progress 8 score"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils with middle prior attainment in the Progress 8 score",
         "visible": true,
@@ -1097,6 +1337,10 @@
         },
         "heading": "Progress 8 score for pupils with middle prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for pupils with middle prior attainment",
         "visible": true,
@@ -1116,6 +1360,10 @@
         },
         "heading": "Progress 8 lower 95% confidence interval for pupils with middle prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower 95% confidence interval for pupils with middle prior attainment",
         "visible": true,
@@ -1135,6 +1383,10 @@
         },
         "heading": "Progress 8 upper 95% confidence interval for pupils with middle prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper 95% confidence interval for pupils with middle prior attainment",
         "visible": true,
@@ -1154,6 +1406,10 @@
         },
         "heading": "Unadjusted Progress 8 score for pupils with middle prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score for pupils with middle prior attainment",
         "visible": true,
@@ -1173,6 +1429,10 @@
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval for pupils with middle prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval for pupils with middle prior attainment",
         "visible": true,
@@ -1192,6 +1452,10 @@
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval for pupils with middle prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval for pupils with middle prior attainment",
         "visible": true,
@@ -1211,6 +1475,10 @@
         },
         "heading": "Average Attainment 8 score per pupils with middle prior attainment pupil"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Average Attainment 8 score per pupils with middle prior attainment pupil",
         "visible": true,
@@ -1223,13 +1491,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid).",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BJ"
         },
         "heading": "% of pupils with middle prior attainment achieving grade 7 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with middle prior attainment achieving grade 7 or above in English and maths",
         "visible": true,
@@ -1249,6 +1521,10 @@
         },
         "heading": "% of pupils with middle prior attainment achieving grade 5 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with middle prior attainment achieving grade 5 or above in English and maths",
         "visible": true,
@@ -1268,6 +1544,10 @@
         },
         "heading": "Number of pupils with high prior attainment in the Progress 8 score"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils with high prior attainment in the Progress 8 score",
         "visible": true,
@@ -1287,6 +1567,10 @@
         },
         "heading": "Progress 8 score for pupils with high prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for pupils with high prior attainment",
         "visible": true,
@@ -1306,6 +1590,10 @@
         },
         "heading": "Progress 8 lower 95% confidence interval for pupils with high prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower 95% confidence interval for pupils with high prior attainment",
         "visible": true,
@@ -1325,6 +1613,10 @@
         },
         "heading": "Progress 8 upper 95% confidence interval for pupils with high prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper 95% confidence interval for pupils with high prior attainment",
         "visible": true,
@@ -1344,6 +1636,10 @@
         },
         "heading": "Unadjusted Progress 8 score for pupils with high prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score for pupils with high prior attainment",
         "visible": true,
@@ -1363,6 +1659,10 @@
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval for pupils with high prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval for pupils with high prior attainment",
         "visible": true,
@@ -1382,6 +1682,10 @@
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval for pupils with high prior attainment"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval for pupils with high prior attainment",
         "visible": true,
@@ -1401,6 +1705,10 @@
         },
         "heading": "Average Attainment 8 score per pupils with high prior attainment pupil"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Average Attainment 8 score per pupils with high prior attainment pupil",
         "visible": true,
@@ -1413,13 +1721,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Also in the report for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BT"
         },
         "heading": "% of pupils with high prior attainment achieving grade 7 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with high prior attainment achieving grade 7 or above in English and maths",
         "visible": true,
@@ -1439,6 +1751,10 @@
         },
         "heading": "% of pupils with high prior attainment achieving grade 5 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with high prior attainment achieving grade 5 or above in English and maths",
         "visible": true,
@@ -1458,6 +1774,10 @@
         },
         "heading": "Number of disadvantaged pupils in the Progress 8 score"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of disadvantaged pupils in the Progress 8 score",
         "visible": true,
@@ -1477,6 +1797,10 @@
         },
         "heading": "Progress 8 score for disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged pupils",
         "visible": true,
@@ -1496,6 +1820,10 @@
         },
         "heading": "Progress 8 lower 95% confidence interval for disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower 95% confidence interval for disadvantaged pupils",
         "visible": true,
@@ -1515,6 +1843,10 @@
         },
         "heading": "Progress 8 upper 95% confidence interval for disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper 95% confidence interval for disadvantaged pupils",
         "visible": true,
@@ -1534,6 +1866,10 @@
         },
         "heading": "Unadjusted Progress 8 score for disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score for disadvantaged pupils",
         "visible": true,
@@ -1553,6 +1889,10 @@
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval for disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval for disadvantaged pupils",
         "visible": true,
@@ -1572,6 +1912,10 @@
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval for disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval for disadvantaged pupils",
         "visible": true,
@@ -1591,6 +1935,10 @@
         },
         "heading": "Progress 8 score for disadvantaged - English element"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged - English element",
         "visible": true,
@@ -1610,6 +1958,10 @@
         },
         "heading": "Progress 8 score for disadvantaged - maths element"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged - maths element",
         "visible": true,
@@ -1629,6 +1981,10 @@
         },
         "heading": "Progress 8 score for disadvantaged - Ebacc element"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged - Ebacc element",
         "visible": true,
@@ -1648,6 +2004,10 @@
         },
         "heading": "Progress 8 score for disadvantaged - open element"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged - open element",
         "visible": true,
@@ -1667,6 +2027,10 @@
         },
         "heading": "Average Attainment 8 score per disadvantaged pupil"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Average Attainment 8 score per disadvantaged pupil",
         "visible": true,
@@ -1686,6 +2050,10 @@
         },
         "heading": "Attainment 8 score for disadvantaged - English element"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Attainment 8 score for disadvantaged - English element",
         "visible": true,
@@ -1705,6 +2073,10 @@
         },
         "heading": "Attainment 8 score for disadvantaged - mathematics element"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Attainment 8 score for disadvantaged - mathematics element",
         "visible": true,
@@ -1724,6 +2096,10 @@
         },
         "heading": "Attainment 8 score for disadvantaged - EBacc element"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Attainment 8 score for disadvantaged - EBacc element",
         "visible": true,
@@ -1743,6 +2119,10 @@
         },
         "heading": "Attainment 8 score for disadvantaged - Open element"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Attainment 8 score for disadvantaged - Open element",
         "visible": true,
@@ -1762,6 +2142,10 @@
         },
         "heading": "Open element - GCSE only - disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Open element - GCSE only - disadvantaged pupils",
         "visible": true,
@@ -1781,6 +2165,10 @@
         },
         "heading": "Open element - non-GCSE only - disadvantaged pupils"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Open element - non-GCSE only - disadvantaged pupils",
         "visible": true,
@@ -1800,6 +2188,9 @@
         },
         "heading": "% of disadvantaged pupils achieving grade 7 or above in English and maths"
       },
+      "x-reports": [
+        "state"
+      ],
       "x-display": {
         "label": "% of disadvantaged pupils achieving grade 7 or above in English and maths",
         "visible": true,
@@ -1819,6 +2210,10 @@
         },
         "heading": "% of disadvantaged pupils achieving grade 5 or above in English and maths"
       },
+      "x-reports": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of disadvantaged pupils achieving grade 5 or above in English and maths",
         "visible": true,

@@ -657,6 +657,12 @@ function loadWorkload(): Workload {
 
     const downloads = mixedDownloads(duration.text);
 
+    const mixedMinimum = downloads === undefined
+        ? undefined
+        : minimumDownloadCount(
+            expectedArrivalCount(downloads.ratePerMinute, duration.seconds)
+        );
+
     const expectedScenarios: Record<string, ScenarioFields> = {
         load: {
             executor: "constant-arrival-rate",
@@ -679,9 +685,7 @@ function loadWorkload(): Workload {
             ...(downloads
                 ? downloadThresholds(
                     downloads.targets,
-                    minimumDownloadCount(
-                        expectedArrivalCount(downloads.ratePerMinute, duration.seconds)
-                    ).value
+                    mixedMinimum?.value
                 )
                 : {}),
         },
@@ -727,11 +731,9 @@ function loadWorkload(): Workload {
             const downloadLines = downloads
                 ? [
                     `Downloads: ${downloads.ratePerMinute} per minute beside the journeys`,
-                    `Minimum downloads completed: ${minimumDownloadLabel(
-                        minimumDownloadCount(
-                            expectedArrivalCount(downloads.ratePerMinute, duration.seconds)
-                        )
-                    )}`,
+                    `Minimum downloads completed: ${mixedMinimum === undefined
+                        ? "not configured"
+                        : minimumDownloadLabel(mixedMinimum)}`,
                     ...describeTargets(downloads.targets),
                 ]
                 : ["Downloads: none (set DOWNLOAD_RATE_PER_MINUTE to add them)"];

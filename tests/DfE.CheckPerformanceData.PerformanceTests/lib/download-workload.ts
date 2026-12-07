@@ -93,7 +93,7 @@ export interface DownloadWorkload {
     options: Options;
 
     /* Returns the target and file index for an iteration. */
-    downloadFor(iteration: number): { target: DownloadTarget; fileIndex: number };
+    targetFor(iteration: number): { target: DownloadTarget; fileIndex: number };
 
     /* Download kinds included in this run. */
     downloadKinds: DownloadKind[];
@@ -308,7 +308,7 @@ export function resolveDownloadWorkload(): DownloadWorkload {
             thresholds,
         },
 
-        downloadFor(iteration) {
+        targetFor(iteration) {
             return downloadFor(targets, iteration);
         },
 

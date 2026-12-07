@@ -61,7 +61,7 @@ export function setup(): TestData {
 
 export default function (): void {
     const { target, fileIndex } =
-        workload.downloadFor(exec.scenario.iterationInTest);
+        workload.targetFor(exec.scenario.iterationInTest);
 
     runDownload(target, fileIndex);
 }

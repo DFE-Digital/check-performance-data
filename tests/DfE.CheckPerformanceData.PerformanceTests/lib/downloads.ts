@@ -210,7 +210,11 @@ export function describeTargets(
 
 export interface MinimumDownloadCount {
     value: number;
-    source: "default-100" | "default-n-minus-one" | "configured";
+    source:
+        | "default-100"
+        | "default-n-minus-one"
+        | "default-n-minus-one-clamped"
+        | "configured";
 }
 
 export function minimumDownloadCount(
@@ -221,8 +225,17 @@ export function minimumDownloadCount(
 
     if (override === undefined) {
         if (stress) {
+            const value = expected - 1;
+
+            if (value < 1) {
+                return {
+                    value: 1,
+                    source: "default-n-minus-one-clamped",
+                };
+            }
+
             return {
-                value: Math.max(1, expected - 1),
+                value,
                 source: "default-n-minus-one",
             };
         }
@@ -255,6 +268,8 @@ export function minimumDownloadLabel(
             return `${minimum.value} (CONFIGURED)`;
         case "default-n-minus-one":
             return `${minimum.value} (N-1 of expected)`;
+        case "default-n-minus-one-clamped":
+            return `${minimum.value} (N-1 clamped to 1)`;
         case "default-100":
             return `${minimum.value} (100% of expected)`;
     }

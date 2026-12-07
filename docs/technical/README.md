@@ -109,8 +109,9 @@ The Lucidchart sources of the diagrams are `architecture/HLD.json` and `architec
 | Document | What it covers |
 |---|---|
 | [dev-seed-data.md](local-development/dev-seed-data.md) | What the dev seeders create, and in what order |
-| [mockoon.md](local-development/mockoon.md) | A mock DfE Sign-in for `dotnet run` |
-| [dsi.json](local-development/dsi.json) | The Mockoon environment file |
+| [mockoon.md](local-development/mockoon.md) | A mock DfE Sign-in for `dotnet run` and Docker |
+| [dsi.json](local-development/dsi.json) | The Mockoon environment file for `dotnet run` |
+| [dsi-docker.json](local-development/dsi-docker.json) | The Mockoon environment file for Docker |
 | [zendesk.md](local-development/zendesk.md) | The fake and the real Zendesk client on your machine |
 
 ## samples/

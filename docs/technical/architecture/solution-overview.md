@@ -211,7 +211,7 @@ Dev-only tooling (`Dev*Controller`s incl. impersonation used by E2E): `[AllowAno
 
 ## 9. Authentication & authorization summary
 
-- OIDC to DfE Sign-In (`Infrastructure/DependencyManager.cs`, `AddDfeSignInAuthentication`): cookie sign-in scheme (30-min sliding), `CallbackPath /auth/callback`, scopes `openid profile email organisationid`, claims from userinfo, `SaveTokens`. `OnRemoteFailure` → `/Account/NoAccess` (never a raw 500). Local dev uses a Mockoon fake IdP (`docs/technical/local-development/mockoon.md`); docker localhost:8080 is typically pointed at the **real test** DfE Sign-In via `.env`.
+- OIDC to DfE Sign-In (`Infrastructure/DependencyManager.cs`, `AddDfeSignInAuthentication`): cookie sign-in scheme (30-min sliding), `CallbackPath /auth/callback`, scopes `openid profile email organisationid`, claims from userinfo, `SaveTokens`. `OnRemoteFailure` → `/Account/NoAccess` (never a raw 500). Local dev uses a Mockoon fake IdP (`docs/technical/local-development/mockoon.md`); docker localhost:8080 uses the `DFESIGNIN_*` values in `.env`: Mockoon (`dsi-docker.json`) or the **real test** DfE Sign-In.
 - The app is single-organisation-per-session; org selection happens inside DfE Sign-In. LA-Estab is composed as `{localAuthority.code}/{establishmentNumber}`, with a hardcoded `DSI/TEST` override for the DSI sandbox org (URN 990082).
 - **DataProtection** key ring persisted to blob (`data-protection-keys/keys.xml`) so OIDC state cookies survive multi-replica load balancing.
 - Antiforgery header name `X-XSRF-TOKEN` — all `fetch()` POSTs send it (`wwwroot/js/site.js` `getToken()` pattern).

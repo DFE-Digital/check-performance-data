@@ -7,11 +7,15 @@ the web app without a real DfE Sign-in account.
 
 | How you run the web app | Which DfE Sign-in it uses |
 |---|---|
-| `dotnet run --project src/DfE.CheckPerformanceData.Web` (or the IDE) | **Mockoon.** `appsettings.json` points `DfeSignIn` at `http://localhost:8000/`. |
-| `docker compose up` | **The real DfE Sign-in test environment**, unless you set other values. `docker-compose.yaml` reads the `DFESIGNIN_*` variables from `.env`. |
+| `dotnet run --project src/DfE.CheckPerformanceData.Web` (or the IDE) | **Mockoon with `dsi.json`.** `appsettings.json` points `DfeSignIn` at `http://localhost:8000/`. |
+| `docker compose up` | **The `DFESIGNIN_*` values in `.env`.** Use Mockoon with `dsi-docker.json`, or the real DfE Sign-in test environment. |
 
-The Compose setup does not use Mockoon. A container cannot reach `localhost:8000` on your
-machine, and `docker-compose.yaml` has no host mapping for it.
+A container cannot reach `localhost:8000` on your machine. `dsi-docker.json` uses
+`host.docker.internal:8000` instead. See [Run the web app in Docker](#run-the-web-app-in-docker).
+
+A host-run web app does not load the repository `.env` file. If your development settings
+override the mock host, use user secrets or environment variables. Set both the DfE Sign-in
+metadata address and the base URL to `http://localhost:8000/`.
 
 Without Mockoon or a real DfE Sign-in, the real sign-in flow does not work. Dev impersonation
 (`/dev/impersonate/*`) sets a dev cookie that changes the roles or the school of the user. It is
@@ -25,6 +29,31 @@ See [E2E-Playwright.md](../testing/E2E-Playwright.md#auth-state-in-tests).
    `docs/technical/local-development/dsi.json`.
 3. Click **Start server**. The mock listens on port 8000.
 4. Run the web app with `dotnet run`, and sign in.
+
+## Run the web app in Docker
+
+1. In Mockoon, open `docs/technical/local-development/dsi-docker.json`.
+2. Click **Start server**. The mock listens on port 8000.
+3. Set these values in your local `.env` file:
+
+   ```text
+   DFESIGNIN_METADATAADDRESS=http://host.docker.internal:8000/.well-known/openid-configuration
+   DFESIGNIN_BASEURL=http://host.docker.internal:8000/
+   DFESIGNIN_CLIENTID=CheckPerformanceData
+   DFESIGNIN_CLIENTSECRET=eye-am-mockoon-authentication-which-needs-to-be-long
+   DFESIGNIN_APICLIENTSECRET=mockoon-api-secret-which-needs-to-be-long
+   DFESIGNIN_AUDIENCE=signin.education.gov.uk
+   DFESIGNIN_SERVICEID=mockoon-service-id
+   ```
+
+4. Start the app with `docker compose up --build -d`, and sign in.
+
+Docker Desktop on Windows and macOS gives `host.docker.internal` to the container and the
+browser. On Linux Docker Engine, Compose adds `host.docker.internal` to the web container. The
+browser on your machine may also need a hosts-file entry for `host.docker.internal`.
+
+`dsi.json` and `dsi-docker.json` have the same routes and data items. Only the host names are
+different. If you change one file, change the other.
 
 ## What the mock gives you
 
@@ -59,4 +88,4 @@ the server.
 | `RolesAdmin` | the roles route | `cypmd_admin` only |
 | `RolesContent` | the roles route | `cypmd_content_access_user` only: a content editor |
 
-All the data in `dsi.json` is made up. Do not add real people, schools or secrets to it.
+All the data in `dsi.json` and `dsi-docker.json` is made up. Do not add real people, schools or secrets to it.

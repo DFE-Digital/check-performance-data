@@ -44,7 +44,7 @@ docker compose  -- rules_engine web up
 
 ## Licence
 
-Unless stated otherwise, the code in this repository is released under the [MIT License](LICENCE).
+Unless stated otherwise, the code in this repository uses the [MIT License](LICENCE).
 
 The documentation is &copy; Crown copyright. It is available under the terms of the
 [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
@@ -55,6 +55,9 @@ These licences do not cover third-party code and assets. Each of these keeps its
   TinyMCE uses the GNU General Public License, version 2 or later.
 - The minified GOV.UK, DfE and Ministry of Justice files in `src/DfE.CheckPerformanceData.Web/wwwroot/css/`,
   `src/DfE.CheckPerformanceData.Web/wwwroot/js/` and `maintenance_page/html/stylesheets/`.
+- The GOV.UK and Ministry of Justice images, icons and web manifest in
+  `src/DfE.CheckPerformanceData.Web/wwwroot/assets/images/`, `maintenance_page/html/assets/images/` and
+  `maintenance_page/html/assets/rebrand/`.
 - The Material Symbols icons. See
   `src/DfE.CheckPerformanceData.Web/wwwroot/images/icons/LICENSE-material-symbols.txt`.
 - The GDS Transport font files in `maintenance_page/html/assets/fonts/`. The font is for use on GOV.UK only.

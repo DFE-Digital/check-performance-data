@@ -52,7 +52,7 @@ public sealed class IncludeDecisionViewSourceTests
     {
         var source = ReadViewSource(view);
 
-        // docs/accessibility.md: ViewData["Title"] carries the same words as the one <h1>. The
+        // docs/technical/frontend/accessibility.md: ViewData["Title"] carries the same words as the one <h1>. The
         // title is a C# interpolated string and the heading is Razor, so the noun appears as
         // {Model.LearnerNoun.X} in one and @Model.LearnerNoun.X in the other.
         var title = System.Text.RegularExpressions.Regex.Match(source, @"ViewBag\.Title\s*=\s*(\$?"".*?"");").Groups[1].Value

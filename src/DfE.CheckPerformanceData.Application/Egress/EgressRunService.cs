@@ -11,7 +11,7 @@ namespace DfE.CheckPerformanceData.Application.Egress;
 /// and output types is returned with the decision Zendesk holds for it — nothing is filtered here,
 /// so the ops user can see the pull worked before anything is discarded. The ticket's values are
 /// the truth: preprocessing reads each LDS column that has a Zendesk field from the ticket, and
-/// reads CYPMD's data only for the columns that have no field (docs/data-egress.md).
+/// reads CYPMD's data only for the columns that have no field (docs/technical/admin/data-egress.md).
 /// </summary>
 public sealed class EgressRunService(
     IEgressRunRepository repository,

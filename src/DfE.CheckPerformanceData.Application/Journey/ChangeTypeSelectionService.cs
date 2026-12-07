@@ -32,7 +32,7 @@ public sealed class ChangeTypeSelectionService(
         journey.SelectedWhatToChange = change;
         journey.CheckingWindow = window;
 
-        // An unknown flow leaves the previous request alone. See docs/request-journey.md, Stage 2.
+        // An unknown flow leaves the previous request alone. See docs/technical/journeys/request-journey.md, Stage 2.
         if (config is not null)
             ClearPreviousRequest(journey);
 
@@ -45,7 +45,7 @@ public sealed class ChangeTypeSelectionService(
         return new JourneyStart(true, config?.FirstPageId);
     }
 
-    // A new RequestState field needs a decision here. See docs/request-journey.md, Stage 2.
+    // A new RequestState field needs a decision here. See docs/technical/journeys/request-journey.md, Stage 2.
     private static void ClearPreviousRequest(RequestState journey)
     {
         journey.ReferenceNumber = null;

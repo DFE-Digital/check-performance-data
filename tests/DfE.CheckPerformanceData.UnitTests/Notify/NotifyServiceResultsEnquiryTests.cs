@@ -72,7 +72,7 @@ public sealed class NotifyServiceResultsEnquiryTests
     {
         // GOV.UK Notify ignores extra personalisation keys but fails the whole send with
         // "Missing personalisation" when the template declares a placeholder we don't supply.
-        // The exact two-key contract is what lets the ops runbook (docs/results-enquiry.md,
+        // The exact two-key contract is what lets the ops runbook (docs/technical/journeys/results-enquiry.md,
         // "Confirmation email") be the whole truth: a template built from it can never hit a
         // missing key, and no template can come to depend on a key the code might stop sending.
         // The url and reference list are supplied here precisely so the optional-key branches

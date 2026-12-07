@@ -248,7 +248,7 @@ jobs:
     # not what the code says it sends. The plan in .github/zap/plan.yaml keeps the spider
     # anonymous (everything under /dev/ is out of scope) and stops it submitting forms, because a
     # review app creates real Zendesk tickets. Findings are triaged into the plan's rules;
-    # docs/zap-baseline.md says how. Runs beside the smoke tests, not after them: the two do not
+    # docs/technical/security/zap-baseline.md says how. Runs beside the smoke tests, not after them: the two do not
     # disturb each other.
     needs: [deploy-review-app]
     if: needs.deploy-review-app.result == 'success'
@@ -323,7 +323,7 @@ jobs:
             exit 1
           fi
           if [[ "$ZAP_GATE" == "true" && ( "$warn" != "0" || "$fail" != "0" ) ]]; then
-            echo "::error::ZAP found $warn warning(s) and $fail failure(s) that .github/zap/plan.yaml does not accept. docs/zap-baseline.md says how to triage them."
+            echo "::error::ZAP found $warn warning(s) and $fail failure(s) that .github/zap/plan.yaml does not accept. docs/technical/security/zap-baseline.md says how to triage them."
             exit 1
           fi
 

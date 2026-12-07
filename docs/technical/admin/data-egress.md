@@ -1,0 +1,340 @@
+# Data egress to LDS
+
+A back-office admin section where a CYPMD ops user pulls the scrutiny decisions for one checking
+window's Add and Remove amendment requests, preprocesses the approved ones into LDS-spec CSV
+files, persists the processed records in the database, and transfers the files to the LDS storage
+account. Everything lives inside the web app — no separate worker or scheduled job.
+
+## 1. What it does
+
+Six screens under `/admin/egress`. The five journey screens are gated by
+`[RequireAdminSection(AdminNavKeys.Egress)]`; the runs history has its own gate (below):
+
+- **Pull** (`GET`/`POST /admin/egress`) — choose a checking window and one or more output types
+  (New learners, Remove learners), then pull. Also lists saved (in-progress) and completed runs.
+- **Results** (`GET /admin/egress/runs/{id}/results`) — every pulled request, one tab per output
+  type, with its raw Zendesk decision and CYPMD values, before any filtering happens.
+- **Preprocessing** (`GET /admin/egress/runs/{id}/preprocessing`, plus
+  `GET .../preprocessing/stream` for the SSE progress feed and `POST .../preprocessing` for the
+  no-JS run-to-completion fallback) — runs the eight-step pipeline and shows live progress.
+- **Failed** (`GET /admin/egress/runs/{id}/failed`) — reached only when preprocessing found a
+  problem; lists every failure.
+- **Summary** (`GET /admin/egress/runs/{id}/summary`, `POST .../transfer`) — confirms the target
+  container and file list, with a preview (`GET .../preview/{outputType}`) and download
+  (`GET .../download/{outputType}`) per file, then transfers.
+- **Complete** (`GET /admin/egress/runs/{id}/complete`) — the transfer summary: files, record
+  counts, hashes, who did it and when.
+- **Runs history** (`GET /admin/egress/runs`; sidebar tile "Egress runs";
+  `EgressRunsController`, gated by `[RequireAdminSection(AdminNavKeys.EgressRuns)]`) — read-only:
+  every run newest first with one of four statuses (`EgressRunOutcomes`: Success = Transferred;
+  Failed = PreprocessingFailed or TransferFailed; Draft = Pulled, Preprocessing, Preprocessed or
+  Transferring; Abandoned), the output types it covered, the records transferred (the saved row
+  count for a Success, zero for everything else — it answers what LDS received), who started it
+  and when. Filters by checking window and status are cumulative (`?windowId=&status=`), 20 rows a
+  page (`?page=`, clamped), and a filter that matches nothing says so instead of rendering an
+  empty table. A Draft's Resume link and a finished run's View link both go to Resume (below).
+  Plain GET form, no script.
+- **Audit log** (`GET /admin/audit-log`; root tile "Audit log"; gated by
+  `[RequireAdminSection(AdminNavKeys.AuditLog)]`) — not an egress screen but where every transfer's
+  audit row is seen: filter by activity "Data egress", checking window and Success/Failed, and
+  export the filtered set as CSV. See `docs/technical/admin/audit-log.md`.
+
+`GET /admin/egress/runs/{id}` (Resume) sends the browser to whichever of these a run's status
+implies, so a saved run reopens without re-pulling. `POST /admin/egress/runs/{id}/abandon` ends a
+run at any non-terminal point.
+
+## 2. Where the data comes from
+
+**The Zendesk ticket is the truth.** An agent can change a value on a scrutiny ticket, so egress
+reads the values from the ticket and does not work them out again. The pull reads each ticket by
+the id on `ChangeRequests.CrmId`, through `GET /api/v2/tickets/show_many.json` (100 ids per call).
+It keeps the "Decision status" field and each field in `EgressTicketFields.All`.
+
+| LDS column | Zendesk field |
+|---|---|
+| Correction_ID | The ticket id |
+| Correction_Type | Correction type (`31_` → `31`, `10_` → `10`) |
+| Correction_Reason | Correction reason (31) (`8_31` → `8`) |
+| Key_Stage | Key stage (`ks2` → `KS2`, `ks4` → `KS4`, `16-18` → `16-19`) |
+| Local_Authority, Establishment_Number | DfE Establishment Number, split 3+4 |
+| Surname, Forename | Surname (CYPMD), Forename (CYPMD) |
+| Sex | Sex (`m`/`f` → `M`/`F`) |
+| Date_of_Birth | Date of birth (CYPMD) |
+| Admission_Date | Admission date |
+| Cycle_Year, Cycle_Month | Cycle year, Cycle month |
+| URN | School URN |
+| UPN | UPN |
+| Learner_ID | LDS matched pupil ID |
+| Year_Group (Remove learners, KS4) | Pupil year group (CYPMD) |
+
+These columns have no Zendesk field, so they come from CYPMD's data: ULN (16-19), Year_Group on
+New learners (the journey's `year-group` answer), Removal_Year_0..2 (16-19) and Post_Code (always
+blank). The Zendesk "Sex" field has only `m` and `f`. When the ticket has no sex and CYPMD holds
+`U`, egress writes `U`.
+
+A required ticket value that is missing fails the record. Egress never works the value out from
+CYPMD's data instead. A field whose id is not configured (null or 0) stops the pull, and the
+message names each field. Production sets each `ZendeskTicketFields__*Id` to 0 until the ids are
+known, so egress cannot pull in production until they are set.
+
+`ChangeRequests.OrganisationLaestab` is a new column, written at submit time from the DfE Sign-In
+`organisation_laestab` claim (`RequestService.OrganisationLaestabOrNull`). It exists because a new
+learner's pupil record is synthetic and carries no LAESTAB of its own — the school's LAESTAB from
+the request row is the only source for that case.
+
+The pull's output, `EgressSourceRecord`, is the "as pulled" shape shown on Results and persisted as
+the run's raw JSON (so a resume never re-pulls): identifiers (`ChangeRequestId`, `ReferenceNumber`,
+`TicketId`), the `Decision` (a Zendesk value, or `EgressDecisions.NoTicket` / `NotFound`), the
+ticket's field values (`TicketFields`, by field name), the output type and window type, submission
+metadata, the school's URN/LAESTAB, every pupil field CYPMD holds, and the journey's answers
+flattened by question id (`EgressAnswers.Flatten`).
+
+## 3. Run lifecycle
+
+```
+Pulled → Preprocessing → (PreprocessingFailed | Preprocessed) → Transferring → (TransferFailed | Transferred)
+```
+
+`Abandoned` is reachable from any non-terminal status, including `Preprocessing` and
+`Transferring` — the lock has no expiry, so a run stuck there after a pod restart or a crashed
+tab must always be releasable, and every screen from Preprocessing onwards carries an Abandon
+form. Abandoning a `Transferring` run also sweeps any blob it actually wrote (matched by the
+`egressRunId` metadata stamped on upload) before releasing the pair, so LDS does not pick up a
+file from a run that was abandoned; the confirmation banner names what was removed, if anything, or
+says nothing was transferred. A run is persisted the moment the pull succeeds
+(`EgressRunService.StartAsync` → `IEgressRunRepository.CreateRunAsync`), so "Save and exit" on any
+screen is just leaving the page — there is no separate save action. Resume
+(`EgressController.Resume`) maps status to screen: `Pulled` → Results, `Preprocessing` →
+Preprocessing, `PreprocessingFailed` → Failed, `Preprocessed`/`TransferFailed`/`Transferring` →
+Summary, `Transferred` → Complete; `Abandoned` (or an unknown run) sends the user home with a
+banner. A failed **transfer** can be re-run from the same screen; a `PreprocessingFailed` run
+cannot — it releases its pair (its outputs go inactive) and the Failed screen's own copy directs
+starting a new run instead, so two runs (the retried one and a colleague's fresh one) can never
+both hold the same pair.
+
+## 4. Concurrency
+
+One active run per checking window **and** output type, enforced by a database constraint, not
+just a service check: a partial unique index on `egress_run_outputs ("WindowId", "OutputType")
+WHERE "IsActive"`. `IsActive` is true from `Pulled` all the way through `Transferred` — a
+successful transfer leaves it active forever, so the same window and output type can never be sent
+twice — and false for `PreprocessingFailed`, `TransferFailed` and `Abandoned`, so a failed or
+abandoned run never blocks a new one.
+
+`EgressRunService.StartAsync` checks for a blocker first (a friendly refusal naming who holds it
+and since when) and `EgressRunRepository.CreateRunAsync`/`TryReactivateAsync` also catch the
+database's unique-violation as a race guard, in case two admins start at the same instant. The two
+refusal sentences (`EgressController.Describe`, FLAGGED copy):
+
+- *"{Output type} for this checking window is already being processed by {name}, started {date} at
+  {time} UTC. Wait for that run to finish or be abandoned."*
+- *"{Output type} for this checking window has already been transferred to LDS by {name} on {date}
+  at {time} UTC. It cannot be sent again."*
+
+## 5. Preprocessing
+
+Eight steps, reported one at a time over the same `IAsyncEnumerable<EgressProgress>`
+(`EgressPreprocessor.RunAsync`) whether driven by the SSE stream or the no-JS POST:
+
+1. **Filter records** — keep `approved` and `auto_approved`; everything else is discarded here,
+   not shown as a failure.
+2. **Read correction codes** — Correction_Type from the ticket's "Correction type", and for Remove
+   Correction_Reason from its "Correction reason (31)". Each is the LDS code before the `_`.
+3. **Split DfE establishment number** — the ticket's "DfE Establishment Number"; 7 digits only,
+   split 3+4.
+4. **Standardise dates** — the ticket's date of birth (and, for New learners, admission date) to
+   `yyyy-MM-dd`.
+5. **Build LDS records** — the typed `NewLearnerRow`/`RemoveLearnerRow`, with the other ticket
+   values (key stage, cycle year and month, names, sex, URN, UPN, Learner_ID, Year_Group). Each
+   missing required value is listed.
+6. **Trim values**.
+7. **Validate against LDS spec** — required fields, permitted values, digit widths, date shapes; Surname and Forename (the only free-text cells, typed by the school) must not begin with `=`, `+`, `-` or `@`, which a spreadsheet would evaluate as a formula (OWASP CSV injection) — refused here with a named reason rather than rewritten with an apostrophe the LDS spec never asked for
+   (`LdsSpecValidator`).
+8. **Save to database** — all or nothing: if **any** record failed at any step, nothing is written,
+   the run becomes `PreprocessingFailed`, and every failure (step, ticket id, reference, field,
+   reason) is listed on the Failed screen; otherwise rows go to `new_learners`/`remove_learners`,
+   file names are fixed for the run, and the run becomes `Preprocessed`. Every independent step
+   (2–4) runs regardless of an earlier one's outcome, so a record with two unrelated problems (say
+   a missing correction reason and an invalid LAESTAB) lists both in one pass rather than the
+   second only surfacing on a later re-run.
+
+Leaving the page mid-run (closing the SSE connection, or the no-JS POST being interrupted) puts the
+run back to its status before preprocessing started — nothing durable happens until step 8 commits.
+If the run was abandoned by someone else while this pipeline was still running, step 8's write is
+guarded by the run's expected status and does nothing; the stream reports "this run was abandoned
+while preprocessing" rather than claiming `Preprocessed` or `PreprocessingFailed` for a run that is
+actually `Abandoned`.
+
+## 6. Files
+
+Both LDS files use the same writer (`EgressCsvWriter`): RFC 4180 quoting, `\r\n` between lines, no
+line terminator after the final data row, every value trimmed, UTF-8 without a byte-order mark.
+
+Both files follow `LDS_CYPMD_Data specification_v2.4.xlsx` (sheets "New Learner" and "Remove
+Learner", read top to bottom, keeping the rows marked X for the window's key stage). The column set
+is therefore the *window's*: `EgressColumnSets.RemoveLearnersFor(windowType)` /
+`NewLearnersFor(windowType)`.
+
+**Remove learners** — every key stage:
+
+```
+Correction_ID, Correction_Type, Correction_Reason, Key_Stage, Establishment_Number, Surname,
+Forename, Sex, Date_of_Birth, Cycle_Year, Cycle_Month, Local_Authority, Learner_ID
+```
+
+then, KS4 only: `Year_Group` (the ticket's "Pupil year group (CYPMD)", which the worker sets for
+year-group-change removals only; blank otherwise); 16-19 only: `Removal_Year_0`,
+`Removal_Year_1`, `Removal_Year_2` (`TRUE`/`FALSE` from the `years-to-remove` checkbox — Year_0 is
+the academic year ending in Cycle_Year; blank when the journey route did not ask).
+
+**New learners** — every key stage (the spec's `Middle_Name` is struck through in v2.4, "CYPMD will
+not be sending this field from June 2026", so it is not emitted; there is no SEN attribute):
+
+```
+Correction_ID, Correction_Type, Key_Stage, Establishment_Number, Surname, Forename, Sex,
+Date_of_Birth, Admission_Date, Post_Code, Cycle_Year, Cycle_Month, Local_Authority, URN, ULN, UPN,
+Learner_ID, Year_Group
+```
+
+then, 16-19 only: `Attendance_Year_0`, `Attendance_Year_1`, `Attendance_Year_2`, `KS4_Year` — all
+blank today because no Post16 Add journey exists.
+
+Values: `Key_Stage` is `KS2` / `KS4` / `16-19` (`EgressOutputTypes.KeyStageValue`; the *file name*
+still uses the spec's `KS5` token). `Cycle_Year` / `Cycle_Month` come from the ticket. The worker
+writes the checking window's start year and month (the spec's "month in which the cycle takes
+place"), not each record's submission date. `Sex` is `F` / `M` / `U` on both files. The
+`Correction_Reason` codes are the ticket's. For 16-19, the worker writes the spec's codes: 4
+deceased, 325 not at end of study, 326/328/331 not on roll (international / external /
+apprentice), 329 other with evidence, 330 other with no evidence (see `docs/technical/journeys/rules-engine.md`).
+
+File names are fixed when preprocessing completes: `CYPMD_LDS_{stage}_{type}_{yyyy_MM_dd}.csv`,
+where `{stage}` is `KS2`/`KS4`/`KS5` (`EgressOutputTypes.StageToken`) and the date is the **London**
+calendar date at the moment preprocessing finishes (`EgressOutputTypes.FileName`).
+
+## 7. Transfer and audit
+
+`EgressTransferService.TransferAsync` refuses before touching anything if every output's saved row
+count is zero (every record was rejected, undecided, or lost to a misconfigured ticket source) —
+Summary shows a plain message instead of Confirm in that case, so LDS is never sent a header-only
+file for a pair that then locks forever. Otherwise it builds each file's bytes from the
+**persisted rows**, never from the pulled payload, and uploads them. An upload **replaces** a
+same-named file: a second transfer of the same key stage on the same day, or a retry after a
+failed attempt, writes over the file that is there and stamps it with its own `egressRunId`.
+
+Once the run's status has flipped to `Transferring`, the upload loop, the commit
+(`MarkTransferredAsync`) and all compensation run with `CancellationToken.None`, not the request's
+own token — a browser tab closing mid-upload must not abandon a run with files already in LDS. If
+any file fails to upload, every file already written by that attempt is deleted
+(`IEgressBlobClient.DeleteIfOwnedByRunAsync`, so a file another run has since replaced is left
+alone), and the specific file that was mid-upload when the
+failure happened is *also* checked and removed if it turns out to have landed server-side despite
+the client seeing a failure (matched by the `egressRunId` metadata stamped on upload, so a blob
+belonging to a different run is never touched); the run becomes `TransferFailed` with the reason
+recorded. A post-upload failure in the commit itself (every file uploaded, but marking the run
+`Transferred` throws, or loses a race because the run was abandoned in between) is caught the same
+way and compensated identically — no partial state survives silently. A retry re-activates the
+run's outputs first and is refused if another run has since claimed the pair.
+
+Every terminal write (`MarkPreprocessingFailedAsync`, `SavePreprocessedAsync`,
+`MarkTransferredAsync`, `MarkTransferFailedAsync`) is guarded by the status the caller expects the
+run to currently hold, and reports rows affected; a caller that gets zero back knows it lost a race
+(most often to a concurrent Abandon) and never overwrites what actually happened with a stale
+outcome. Success and failure each write an `AuditEntry` in the same transaction as the guarded
+state change: `EntityType` `"EgressRun"`, `Action` `"Transfer"` or `"TransferFailed"`, `NewValues` a
+camelCase JSON object. Both carry the outcome, window id, output types and the person who ran the
+transfer (`transferredBy`); success adds file names, record counts, SHA-256 hashes, target container
+and time; failure adds the reason (the failure payload is self-describing so the audit
+log needs no join). No audit row is ever written for a write that lost its race, and no
+audit row ever claims success for a failed transfer.
+
+## 8. Configuration
+
+| Setting | Purpose |
+|---|---|
+| `ConnectionStrings:IngressStorage` | The LDS storage account. LDS uploads ingress files to this account and downloads egress files from it, so the egress uses the ingress blob client (`EgressBlobClient.ClientKey` is `"ingress"`). There is no separate egress connection string. Absent → the Pull page and the Summary show a warning up front (`egress-storage-not-configured`), the app refuses to transfer with a clear "not configured" message rather than failing at startup, and the dev cleanup skips its blob sweep. Pull, preprocess, preview and download still work without it. Every deployed environment gets it from Terraform (`module.storage_private`, the `lds` account). Local runs use the `ingressaccount` Azurite account from `appsettings.json` or `docker-compose.yaml`. |
+| `EgressStorage:Container` (default `cypmd`) / `EgressStorage:Prefix` (default `extracts_input/`) | Where in the account files land. Bindable only so a test can point at a scratch container — never user-editable. |
+| `Zendesk:UseFake` (default **`false`** in the deployed config, **`true`** in the worker's code default) | Selects the worker's ticket-*write* service: `false` → real Zendesk (`ZendeskService`), `true` → dev outbox (`DevOutboxZendeskService`) so tickets land in `DevZendeskTickets`. Deliberately decoupled from the web's egress *read* choice — see `Egress:UseDevOutbox` below. Local/E2E compose stacks default it to `true` because they have no Zendesk credentials. |
+| `Egress:UseDevOutbox` (default **`false`**) | Selects the web's egress ticket-*read* source: `false` → the real Zendesk client (`ZendeskEgressTicketSource`, via the same `AddZendeskApiClient` the worker uses), `true` → the dev outbox (`DevOutboxEgressTicketSource`, no Zendesk settings needed). Decoupled from `Zendesk:UseFake` so a review app can write real esfa-preprod tickets while still reading egress decisions from the outbox. Local/E2E stacks opt in explicitly (`Egress__UseDevOutbox=true` in `docker-compose.yaml`, `docker-compose.sandbox.yaml`, `terraform/application/config/review.yml`) because the E2E egress facts seed their decisions into the outbox via `/dev/egress/seed` — against real esfa-preprod every seeded id reads back as "Ticket not found". `AddCpdEgress` refuses `true` in Production regardless of configuration, so the dev outbox can never be reached there. |
+| `ZendeskTicketFields:DecisionStatusId` | The real ticket source's required field id; `0` in production today, so it refuses to pull until configured. |
+| Admin grant `egress` | `DefaultAdminAccessSeeder.AllSections` — without it a fresh database 404s on `/admin/egress` even for an admin. |
+| Admin grant `egress-runs` | `DefaultAdminAccessSeeder.AllSections` — the runs history's own gate and its sidebar tile's key; the seeder tops the admin role up on every start, so existing databases gain it on deploy. |
+| Admin grant `audit-log` | `DefaultAdminAccessSeeder.AllSections` — the Audit log root tile's own gate; topped up on every start. |
+
+## 9. Local development and E2E
+
+Locally the egress writes to the ingress Azurite account (`ingressaccount`, from
+`ConnectionStrings__IngressStorage`), container `cypmd`, folder `extracts_input/`, and opts in to the
+dev outbox explicitly with `Egress__UseDevOutbox=true` (outbox covered by the worker writing
+through `Zendesk__UseFake=true`) — the code/config default is the real Zendesk client, which the
+local web has no read credentials for.
+
+`DevEgressController` (dev-only, 404 unless `Dev:ToolsEnabled` and not Production, same rule as
+`DevPipelineController`) stages fixture data with no worker and no real Zendesk:
+
+```bash
+# Seed 3 approved Remove-learner requests for the KS4 June window
+curl -X POST "http://localhost:8080/dev/egress/seed?windowId=F34D285B-8660-4D12-9C30-787328DEAA0A&outputType=RemoveLearners&decision=auto_approved&count=3&laestab=860/4070&urn=142313&reason=pupil-died"
+
+# Remove everything the harness created for that window (runs, requests, blobs)
+curl -X POST "http://localhost:8080/dev/egress/cleanup?windowId=F34D285B-8660-4D12-9C30-787328DEAA0A"
+```
+
+`tests/DfE.CheckPerformanceData.E2ETests/Admin/DataEgressTests.cs` walks the whole journey over
+plain HTTP (pull → results → preprocessing → summary → download → transfer → complete → refused),
+a failing-record path, and — Linux-only — a real-browser fact for the streamed progress. Run just
+this class: `docker compose --profile e2e run --rm e2e-tests sh -c 'dotnet test
+/work/tests/DfE.CheckPerformanceData.E2ETests/ --filter "FullyQualifiedName~DataEgressTests"'`.
+
+To inspect what actually landed in the local LDS account, the Storage browser under Danger zone
+covers the **app** account only — the ingress account needs a separate client (e.g. Azure Storage
+Explorer, or the Azure CLI, pointed at the `IngressStorage` connection string from
+`docker-compose.yaml` or `appsettings.json`), container `cypmd`, prefix `extracts_input/`.
+
+Two rules keep a dev or review environment recoverable after a failed run:
+
+- `POST /dev/egress/cleanup` always deletes its database rows. The blob sweep is best effort — a
+  blob that could not be deleted is counted in the response's `blobErrors`, never thrown — because
+  a cleanup that answered 500 and left the runs behind is what broke the next deploy (below).
+- The dev seeder (`SeedCheckingWindows`, run at start-up wherever `SeedDevelopmentData` is on)
+  deletes `egress_runs` before it wipes `CheckingWindows`. The foreign key from a run to its window
+  is RESTRICT on purpose — an egress is an audit record — so a leftover run would make the wipe
+  throw before the host listened. On a review app that looks like a stalled rollout: the new pod
+  never becomes Ready and the old one keeps serving.
+
+## 10. Known gaps and follow-ups
+
+- **Merged learners** (and the KS4 June code `20`→`21` correction-code rule) are not an egress
+  output. They need their own column set and rule.
+- **LDS spec v2.4 questions still open with LDS/BA**: the struck
+  `Middle_Name` heading is omitted entirely; `Key_Stage` says `16-19` (v2.4 changed the Remove
+  sheet from 16-18, the New Learner sheet was not updated); year-group-change removals go out as
+  Correction_Type 31 / reason 17 (confirmed by the business) although the spec's hidden Addback
+  sheet has them as type 30; `Removal_Year_0..2` are blank unless the 16-19 journey took the
+  "other" route;
+  Correction_Type 11 (Include learner) is in the spec but Include is not an egress output yet.
+- **16-19 gaps**: no Add journey exists, so the New learners file for a 16-19 window can only ever
+  be header-only (and Transfer refuses a run whose outputs are all empty); 16-19 pupil records have
+  no MATCHREF, so `Learner_ID` fails validation for them until the 16-19 pupil file supplies one.
+- **Trailing newline**: files end after the last data row with no trailing line terminator, to
+  honour "no additional rows below the final data row" — confirm this reading with LDS.
+- **The egress uses each environment's ingress account** (`ConnectionStrings__IngressStorage`,
+  the `lds` account in Terraform). Confirm with LDS that they read `cypmd/extracts_input` in the
+  account they upload ingress files to.
+- **Production's `ZendeskTicketFields__DecisionStatusId` is `0`** — the real ticket source refuses
+  to pull until an environment configures it.
+- The page text of this feature still needs content sign-off.
+- **Same-stage same-day file name**: two different checking windows of the same stage (KS4 June
+  and KS4 Autumn both map to the `KS4` file token) transferred on the same day produce the same
+  file name. The second transfer replaces the first file. If LDS has not picked the first file up
+  yet, it never sees it. A stable fix means a different naming scheme, which is LDS's to agree.
+  Question for LDS: is one-window-per-stage-per-day a real constraint?
+- **`PreprocessingStream` is a state-mutating GET** (the accepted `ValidateWindowController`
+  pattern) — the JS closes the `EventSource` on a terminal/error event, so the browser's automatic
+  reconnect never restarts the server-side pipeline. Left as-is; noted for the next contributor.
+- **Abandon crash-window orphan**: `AbandonAsync` writes `Abandoned` before
+  sweeping the run's blobs (this closes a data-loss race), which leaves a crash
+  window: if the process dies after the write commits but before the
+  sweep loop finishes, the run ends up `Abandoned` with one or more files still in LDS storage.
+  The next transfer with the same file name replaces it. LDS may pick the orphan up before
+  that, and an orphan whose name no later transfer reuses stays there until LDS or an operator
+  removes it.

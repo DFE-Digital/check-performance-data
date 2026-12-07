@@ -16,7 +16,7 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
 /// <summary>
 /// Builds the Zendesk ticket for a results enquiry (#859). The ticket sends only the fields that
 /// the Results Enquiry DCI form needs, so that it lands in the correct Zendesk view. It does not
-/// send the pupil-amendment fields (decision, cycle, correction). See docs/results-enquiry.md.
+/// send the pupil-amendment fields (decision, cycle, correction). See docs/technical/journeys/results-enquiry.md.
 /// </summary>
 /// <remarks>
 /// The values come from <see cref="RequestDocument.Enquiry"/> and from the answers, by

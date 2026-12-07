@@ -78,7 +78,7 @@ stay in your local database afterwards.
 
 `cms-guide.json` is listed in `src/DfE.CheckPerformanceData.Web/Data/Import/manifest.json`,
 and the application imports the files in that manifest at start-up. See
-[Content shipped with the service](../guidance-and-content-staging.md#content-shipped-with-the-service).
+[Content shipped with the service](../technical/content/guidance-and-content-staging.md#content-shipped-with-the-service).
 
 The guide is listed for every environment, with `"existing": "replaceOlder"`. For each
 page of the guide:

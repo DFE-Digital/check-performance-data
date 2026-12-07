@@ -13,7 +13,7 @@ public sealed class PupilSuggestionsController(ICheckYourPupilDataService servic
     // signed-in school's own file does not already contain.
     //
     // The parameter names below are the query-string contract: PupilSearch.cshtml sends these keys
-    // and docs/request-journey.md line 132 documents them. Renaming one silently drops the
+    // and docs/technical/journeys/request-journey.md line 132 documents them. Renaming one silently drops the
     // restriction, because model binding ignores an unrecognised key and the default then applies —
     // AB#304118's CYPMD-ID-only page searched by name again with no error. PupilSearchViewSourceTests
     // reflects this signature against the keys the view emits, so the two cannot drift apart again.

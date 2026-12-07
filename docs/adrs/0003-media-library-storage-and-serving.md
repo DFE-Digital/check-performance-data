@@ -40,4 +40,4 @@ hold script.
 - Images moved between environments travel inside the content-staging bundle, so they count
   against its size limit.
 
-See [media-library.md](../media-library.md).
+See [media-library.md](../technical/content/media-library.md).

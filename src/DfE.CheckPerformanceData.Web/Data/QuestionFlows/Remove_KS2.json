@@ -451,7 +451,10 @@
           "title": "Additional comments",
           "summaryTitle": "Additional comments",
           "characterLimit": 500,
-          "validationFailure": "Enter additional comments about the removal of {pupilName}"
+          "validationFailure": "Enter additional comments about the removal of {pupilName}",
+          "optionalWhen": [
+            { "answer": "reason", "in": ["assessments-deferred", "added-after-summer-term"] }
+          ]
         }
       ]
     },
@@ -479,11 +482,12 @@
           "characterLimit": 500,
           "validationFailure": "Explain how the evidence supports removing {pupilName}",
           "optionalWhen": [
-            { "answer": "reason", "in": ["english-not-first-language", "child-missing-education"] },
+            { "answer": "reason", "in": ["english-not-first-language", "child-missing-education", "elective-home-education", "permanently-excluded", "permanently-left-england", "social-care-involvement", "life-limiting-illness"] },
             {
               "anyOf": [
                 { "answer": "reason", "in": ["child-missing-education"] },
-                { "answer": "first-language", "in": ["other", "believed-other", "chose-not-to-say", "not-known"] }
+                { "answer": "first-language", "in": ["other", "believed-other", "chose-not-to-say", "not-known"] },
+                { "answer": "reason", "in": ["elective-home-education", "permanently-excluded", "permanently-left-england", "social-care-involvement", "life-limiting-illness"] }
               ]
             }
           ]

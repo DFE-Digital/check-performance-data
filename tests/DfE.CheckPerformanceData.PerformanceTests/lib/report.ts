@@ -1,3 +1,7 @@
+import type {
+    DownloadKind,
+} from "./downloads.ts";
+
 /*
  * Builds the HTML and console reports from the data that
  * k6 passes to handleSummary(). The reports hold aggregated
@@ -22,10 +26,6 @@ export interface SummaryData {
         checks?: SummaryCheck[];
     } | undefined;
 }
-
-import type {
-    DownloadKind,
-} from "./downloads.ts";
 
 export interface ReportContext {
     runId: string;
@@ -209,7 +209,7 @@ interface BusinessDuration {
     label: string;
     metric: string;
     runMetric: string;
-    downloadKind?: "zip" | "csv";
+    downloadKind?: DownloadKind;
 }
 
 const BUSINESS_DURATIONS: BusinessDuration[] = [

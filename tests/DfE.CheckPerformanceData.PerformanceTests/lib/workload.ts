@@ -2,8 +2,6 @@ import type {
     Options,
 } from "k6/options";
 
-import exec from "k6/execution";
-
 import {
     journeyRegistry,
 } from "../journey-config/registry.ts";
@@ -25,6 +23,7 @@ import {
     DOWNLOAD_TARGET_VARIABLES,
     describeTargets,
     downloadThresholds,
+    expectedDownloadCount,
     minimumDownloadCount,
     minimumDownloadLabel,
     resolveDownloadTargets,
@@ -124,7 +123,16 @@ const CONCURRENT_ONLY_VARIABLES = [
 ];
 
 /* Scenario fields the execution model must match. */
-export type ScenarioFields = Record<string, unknown>;
+import {
+    assertScenarios,
+    durationFrom,
+    positiveInteger,
+} from "./workload-config.ts";
+
+import type {
+    ScenarioFields,
+} from "./workload-config.ts";
+
 
 export interface Workload {
     profile: ProfileName;
@@ -302,67 +310,6 @@ function rejectProfileVariables(
     }
 }
 
-export function positiveInteger(name: string, profile: string = "load"): number {
-    const text = env(name);
-
-    if (text === undefined) {
-        throw new Error(
-            `${name} is required for PROFILE=${profile}`
-        );
-    }
-
-    const value = Number(text);
-
-    if (!Number.isInteger(value) || value < 1) {
-        throw new Error(
-            `${name} must be a whole number of at least 1, got "${text}"`
-        );
-    }
-
-    return value;
-}
-
-/**
- * Parses a duration such as 300s or 5m. Returns the text
- * for k6 and the length in seconds.
- */
-export function durationFrom(name: string, profile: string = "load"): {
-    text: string;
-    seconds: number;
-} {
-    const text = env(name);
-
-    if (text === undefined) {
-        throw new Error(
-            `${name} is required for PROFILE=${profile}, for example 5m or 300s`
-        );
-    }
-
-    const match = /^(\d+)([sm])$/.exec(text);
-
-    if (!match) {
-        throw new Error(
-            `${name} must be a whole number followed by s or m, got "${text}"`
-        );
-    }
-
-    const amount = Number(match[1]);
-
-    if (amount < 1) {
-        throw new Error(
-            `${name} must be greater than zero`
-        );
-    }
-
-    return {
-        text,
-        seconds:
-            match[2] === "m"
-                ? amount * 60
-                : amount,
-    };
-}
-
 /**
  * Thresholds shared by every profile. Fixed profiles add
  * an exact completion count.
@@ -391,120 +338,6 @@ function thresholdsFor(
     }
 
     return thresholds;
-}
-
-/**
- * Checks the scenarios that k6 is running against the
- * scenarios this profile defines.
- */
-export function assertScenarios(
-    expected: Record<string, ScenarioFields>
-): void {
-    const actual = exec.test.options as unknown as {
-        scenarios?: Record<string, ScenarioFields>;
-    };
-
-    const actualScenarios = actual.scenarios ?? {};
-
-    /*
-     * k6 moves --vus, --iterations, --duration and --stages
-     * into a scenario named "default", so that name means
-     * the command line has replaced the profile's scenarios.
-     */
-    if (actualScenarios.default !== undefined) {
-        throw new Error(
-            "The command line overrides the execution model " +
-            "(--vus, --iterations, --duration or --stages). " +
-            "Remove them; the PROFILE sets them."
-        );
-    }
-
-    const expectedNames = Object.keys(expected).sort();
-    const actualNames = Object.keys(actualScenarios).sort();
-
-    if (expectedNames.join(",") !== actualNames.join(",")) {
-        throw new Error(
-            "The execution model does not match the profile. " +
-            `Expected scenarios: ${expectedNames.join(", ")}; ` +
-            `found: ${actualNames.join(", ")}`
-        );
-    }
-
-    for (const name of expectedNames) {
-        const fields = expected[name] ?? {};
-        const scenario = actualScenarios[name] ?? {};
-
-        for (const [key, value] of Object.entries(fields)) {
-            if (key === "maxDuration" || key === "gracefulStop") {
-                continue;
-            }
-
-            if (DURATION_FIELDS.has(key)) {
-                if (sameDuration(scenario[key], value)) {
-                    continue;
-                }
-            } else if (scenario[key] === value) {
-                continue;
-            }
-
-            if (DURATION_FIELDS.has(key)) {
-                if (sameDuration(scenario[key], value)) {
-                    continue;
-                }
-            } else if (scenario[key] === value) {
-                continue;
-            }
-
-            throw new Error(
-                `The execution model does not match the profile: ` +
-                `${name}.${key} is ${JSON.stringify(scenario[key])}, ` +
-                `expected ${JSON.stringify(value)}`
-            );
-        }
-    }
-}
-
-/*
- * k6 reports durations in Go form, for example "1m0s" for
- * "1m". Keys that hold a duration are compared by length.
- */
-const DURATION_FIELDS = new Set(["timeUnit", "duration"]);
-
-/*
- * Converts a duration such as "1m", "1m0s", "10m0s" or
- * "1h2m0.5s" to milliseconds. Returns undefined when the
- * text is not a duration.
- */
-function durationMs(text: string): number | undefined {
-    const match =
-        /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/
-            .exec(text);
-
-    if (!match || text === "") {
-        return undefined;
-    }
-
-    const [, hours, minutes, seconds, millis] = match;
-
-    return (
-        Number(hours ?? 0) * 3_600_000 +
-        Number(minutes ?? 0) * 60_000 +
-        Number(seconds ?? 0) * 1_000 +
-        Number(millis ?? 0)
-    );
-}
-
-function sameDuration(actual: unknown, expected: unknown): boolean {
-    if (typeof actual !== "string" || typeof expected !== "string") {
-        return false;
-    }
-
-    const actualMs = durationMs(actual);
-
-    return (
-        actualMs !== undefined &&
-        actualMs === durationMs(expected)
-    );
 }
 
 /**
@@ -813,7 +646,7 @@ function loadWorkload(): Workload {
     );
 
     const expectedIterations =
-        Math.ceil(ratePerMinute * duration.seconds / 60);
+        expectedDownloadCount(ratePerMinute, duration.seconds);
 
     if (
         mix.some(isAddPupil) &&
@@ -851,7 +684,7 @@ function loadWorkload(): Workload {
                 ? downloadThresholds(
                     downloads.targets,
                     minimumDownloadCount(
-                        Math.ceil(downloads.ratePerMinute * duration.seconds / 60)
+                        expectedDownloadCount(downloads.ratePerMinute, duration.seconds)
                     ).value
                 )
                 : {}),
@@ -900,7 +733,7 @@ function loadWorkload(): Workload {
                     `Downloads: ${downloads.ratePerMinute} per minute beside the journeys`,
                     `Minimum downloads completed: ${minimumDownloadLabel(
                         minimumDownloadCount(
-                            Math.ceil(downloads.ratePerMinute * duration.seconds / 60)
+                            expectedDownloadCount(downloads.ratePerMinute, duration.seconds)
                         )
                     )}`,
                     ...describeTargets(downloads.targets),

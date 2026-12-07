@@ -641,6 +641,10 @@ Defines:
 - workload validation
 - safety guards
 
+## `lib/workload-config.ts`
+
+Provides shared positive-number, duration and scenario-execution validation. It is used by both journey and download profiles.
+
 ## `lib/metrics.ts`
 
 Defines custom metrics used to determine whether expected business journeys actually completed.
@@ -741,7 +745,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `DOWNLOAD_PEAK_RATE_PER_MINUTE` | downloads stress | Highest download rate |
 | `DOWNLOAD_RAMP_DURATION` | downloads stress | Time to go up to the peak rate, and down again |
 | `DOWNLOAD_HOLD_DURATION` | downloads stress | Time at the peak rate |
-| `DOWNLOAD_MIN_COMPLETED` | load and stress | Optional minimum count of completed downloads. Load defaults to 100 percent of expected starts. Stress defaults to N-1 of expected starts |
+| `DOWNLOAD_MIN_COMPLETED` | load and stress | Optional minimum count of completed downloads. Values must be from 1 to the expected start count. Load defaults to 100 percent of expected starts. Stress defaults to N-1 of expected starts |
 | `ZIP_P95_THRESHOLD_MS` | all download profiles and mixed load | ZIP p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 | `CSV_P95_THRESHOLD_MS` | all download profiles and mixed load | CSV p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 
@@ -912,7 +916,7 @@ There are two kinds of download:
 | Kind | Link | Checks |
 | --- | --- | --- |
 | `zip` | Download all CSV files as a ZIP file | 200, `application/zip`, a `.zip` attachment, `no-store`, a ZIP signature, at least one entry, and only `.csv` entries |
-| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, and a body that is not empty |
+| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, at least one header line, and at least one nonblank data row |
 
 The `csv` kind takes the links from the page, so it does not need exercise ids. Each pass over the targets moves on to the next link, so a long run reaches every link.
 
@@ -970,7 +974,7 @@ Downloaded (csv): KS5_Summary_26-142313-Post16-2027.csv, 200, 5082 bytes, 164 ms
 Download failed (zip): ks4 - (not chosen): Authentication failed: role=editor, status=0, location=
 ```
 
-- The start line gives the window, the kind and the link. The link is the part of the URL after `/download/`.
+- The start line gives the window, the kind and the link. The link is the part of the URL after `/download/`. Exercise dataset links keep their `tab` query value, so included and non-included tabs have distinct log labels.
 - The success line gives the file name from the server, the status, the size and the HTTP time. A ZIP line also gives the number of entries.
 - The failure line gives the target, the link and the error. `(not chosen)` means the run failed before it chose a link, for example at sign-in. k6 then prints the same error at `level=error`.
 

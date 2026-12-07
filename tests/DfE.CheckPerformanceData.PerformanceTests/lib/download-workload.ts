@@ -11,6 +11,7 @@ import {
     describeTargets,
     downloadFor,
     downloadThresholds,
+    expectedDownloadCount,
     minimumDownloadCount,
     minimumDownloadLabel,
     resolveDownloadTargets,
@@ -27,11 +28,11 @@ import {
     assertScenarios,
     durationFrom,
     positiveInteger,
-} from "./workload.ts";
+} from "./workload-config.ts";
 
 import type {
     ScenarioFields,
-} from "./workload.ts";
+} from "./workload-config.ts";
 
 /*
  * Profiles of tests/downloads.ts. Downloads only read data,
@@ -176,8 +177,9 @@ export function resolveDownloadWorkload(): DownloadWorkload {
     const thresholds: Record<string, string[]> = {
         checks: ["rate==1"],
         http_req_failed: ["rate==0"],
-        ...downloadThresholds(targets),
     };
+
+    let minimumCompleted: number | undefined;
 
     let scenario: ScenarioFields;
 
@@ -195,7 +197,7 @@ export function resolveDownloadWorkload(): DownloadWorkload {
                 maxDuration: "10m",
             };
 
-            thresholds.downloads_completed = [`count==${targets.length}`];
+            minimumCompleted = targets.length;
 
             settings = [
                 "Virtual users: 1",
@@ -221,19 +223,17 @@ export function resolveDownloadWorkload(): DownloadWorkload {
             thresholds.dropped_iterations = ["count==0"];
 
             const expectedDownloads =
-                Math.ceil(ratePerMinute * duration.seconds / 60);
+                expectedDownloadCount(ratePerMinute, duration.seconds);
 
-            const minimumCompleted =
+            const minimumCompletedCount =
                 minimumDownloadCount(expectedDownloads);
 
-            thresholds.downloads_completed = [
-                `count>=${minimumCompleted.value}`,
-            ];
+            minimumCompleted = minimumCompletedCount.value;
 
             settings = [
                 `Rate: ${ratePerMinute} downloads per minute for ${duration.text}`,
                 `Expected downloads: about ${expectedDownloads}`,
-                `Minimum downloads completed: ${minimumDownloadLabel(minimumCompleted)}`,
+                `Minimum downloads completed: ${minimumDownloadLabel(minimumCompletedCount)}`,
                 `Virtual users: pre-allocated ${pool.preAllocatedVUs}, max ${pool.maxVUs}`,
             ];
 
@@ -271,15 +271,13 @@ export function resolveDownloadWorkload(): DownloadWorkload {
                 );
             }
 
-            const minimumCompleted = minimumDownloadCount(expectedDownloads, true);
+            const minimumCompletedCount = minimumDownloadCount(expectedDownloads, true);
 
-            thresholds.downloads_completed = [
-                `count>=${minimumCompleted.value}`,
-            ];
+            minimumCompleted = minimumCompletedCount.value;
 
             settings = [
                 `Expected downloads: about ${expectedDownloads}`,
-                `Minimum downloads completed: ${minimumDownloadLabel(minimumCompleted)}`,
+                `Minimum downloads completed: ${minimumDownloadLabel(minimumCompletedCount)}`,
                 `Rate: 0 to ${peak} downloads per minute over ${ramp.text}, ` +
                 `hold for ${hold.text}, then down to 0 over ${ramp.text}`,
                 `Virtual users: pre-allocated ${pool.preAllocatedVUs}, max ${pool.maxVUs}`,
@@ -289,6 +287,11 @@ export function resolveDownloadWorkload(): DownloadWorkload {
             break;
         }
     }
+
+    Object.assign(
+        thresholds,
+        downloadThresholds(targets, minimumCompleted)
+    );
 
     const expectedScenarios = { [profile]: scenario };
 

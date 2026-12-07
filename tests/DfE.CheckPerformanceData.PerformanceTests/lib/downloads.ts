@@ -162,6 +162,13 @@ export function downloadFor(
     };
 }
 
+export function expectedDownloadCount(
+    ratePerMinute: number,
+    durationSeconds: number
+): number {
+    return Math.ceil(ratePerMinute * durationSeconds / 60);
+}
+
 export function downloadThresholds(
     targets: DownloadTarget[],
     minimumCompleted?: number
@@ -233,9 +240,9 @@ export function minimumDownloadCount(
 
     const value = Number(override);
 
-    if (!Number.isInteger(value) || value < 0 || value > expected) {
+    if (!Number.isInteger(value) || value < 1 || value > expected) {
         throw new Error(
-            `DOWNLOAD_MIN_COMPLETED must be a whole number from 0 to ${expected}, got "${override}"`
+            `DOWNLOAD_MIN_COMPLETED must be a whole number from 1 to ${expected}, got "${override}"`
         );
     }
 
@@ -427,14 +434,30 @@ function chooseLink(
     return files[fileIndex % files.length]!;
 }
 
-/* The part of the link after /download/, for example "all" or "exercise/<id>/summary". */
+/* The part of the link after /download/, including the tab key for split exercise datasets. */
 function linkLabel(
     href: string,
     windowId: string
 ): string {
     const prefix = `/CheckYourPupilData/${windowId}/download/`;
+    const withoutOrigin = href.startsWith(prefix)
+        ? href.slice(prefix.length)
+        : href;
 
-    return safeForLog(href.split("?")[0]!.slice(prefix.length));
+    const [path, query] = withoutOrigin.split("?", 2);
+
+    if (query === undefined) {
+        return safeForLog(path);
+    }
+
+    const tabMatch = /(?:^|&)tab=([^&]+)/.exec(query);
+    const tab = tabMatch === null
+        ? null
+        : safeDecodeURIComponent(tabMatch[1]!);
+
+    return tab === null
+        ? safeForLog(path)
+        : safeForLog(`${path}?tab=${tab}`);
 }
 
 function downloadZip(href: string): DownloadResult {
@@ -488,6 +511,7 @@ function downloadZip(href: string): DownloadResult {
 function downloadCsv(href: string): DownloadResult {
     const response = getFile(href, "csv");
     const body = bodyBytes(response);
+    const hasHeaderAndData = csvHasHeaderAndData(body);
 
     const passed = check(response, {
         "CSV download returned 200":
@@ -502,8 +526,8 @@ function downloadCsv(href: string): DownloadResult {
         "CSV download is not stored":
             (r: Response) => header(r, "Cache-Control").includes("no-store"),
 
-        "CSV download is not empty":
-            () => body.byteLength > 0,
+        "CSV download has a header and data row":
+            () => hasHeaderAndData,
     });
 
     if (!passed) {
@@ -545,6 +569,14 @@ function fileNameOf(response: Response): string {
 }
 
 /* Stops a header or an error message from adding lines to the log. */
+function safeDecodeURIComponent(text: string): string {
+    try {
+        return decodeURIComponent(text);
+    } catch {
+        return text;
+    }
+}
+
 function safeForLog(text: string): string {
     return text.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300);
 }
@@ -561,6 +593,36 @@ function getFile(
             tags: { transaction: DOWNLOAD_TRANSACTIONS[kind] },
         }
     );
+}
+
+function csvHasHeaderAndData(body: ArrayBuffer): boolean {
+    const bytes = new Uint8Array(body);
+
+    if (bytes.length === 0) {
+        return false;
+    }
+
+    const start =
+        bytes.length >= 3 &&
+        bytes[0] === 0xef &&
+        bytes[1] === 0xbb &&
+        bytes[2] === 0xbf
+            ? 3
+            : 0;
+
+    let text = "";
+
+    for (let index = start; index < bytes.length; index++) {
+        text += String.fromCharCode(bytes[index]!);
+    }
+
+    const lines = text
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n")
+        .split("\n")
+        .filter((line) => line.trim().length > 0);
+
+    return lines.length >= 2;
 }
 
 function bodyBytes(response: Response): ArrayBuffer {

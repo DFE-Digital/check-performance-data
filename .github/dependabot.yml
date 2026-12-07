@@ -1,5 +1,5 @@
 # Version updates for NuGet, Docker, the .NET SDK and GitHub Actions (#616, #662). Security alerts
-# and security updates are repository settings, not part of this file. See docs/dependabot.md.
+# and security updates are repository settings, not part of this file. See docs/technical/security/dependabot.md.
 version: 2
 
 updates:
@@ -92,7 +92,7 @@ updates:
       - dependency-name: "*playwright/dotnet"
 
   - package-ecosystem: dotnet-sdk
-    # The SDK version in /global.json, which the workflows install (#662). See docs/dependabot.md.
+    # The SDK version in /global.json, which the workflows install (#662). See docs/technical/security/dependabot.md.
     # There is no cooldown. The dotnet/sdk image digest is not held back either, and the three
     # pull requests (global.json and one for each Dockerfile) should come in the same week.
     directory: /
@@ -110,7 +110,7 @@ updates:
     # / is the workflows in .github/workflows. Each composite action is listed by its own directory.
     # Official GitHub, verified-publisher and DfE actions stay on a major version or branch. Other
     # actions are pinned to a commit SHA with the version in a comment, and Dependabot updates both
-    # (#617, docs/dependabot.md#pins). It does not update DFE-Digital/github-actions/*@master.
+    # (#617, docs/technical/security/dependabot.md#pins). It does not update DFE-Digital/github-actions/*@master.
     directories:
       - /
       - /.github/actions/image-sbom

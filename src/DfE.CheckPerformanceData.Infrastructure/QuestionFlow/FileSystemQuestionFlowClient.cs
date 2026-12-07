@@ -9,7 +9,7 @@ namespace DfE.CheckPerformanceData.Infrastructure.QuestionFlow;
 /// <summary>
 /// Serves question flow configs from the files that ship inside the release image, at
 /// <c>{contentRootPath}/Data/QuestionFlows/{WhatToChange}_{CheckingWindowType}.json</c>. This is
-/// the only source in every environment — see <c>docs/question-flow-deployment.md</c> for why the
+/// the only source in every environment — see <c>docs/technical/journeys/question-flow-deployment.md</c> for why the
 /// blob-backed source and its Development-gated seeding step were removed.
 ///
 /// A missing file returns null (the caller decides what an absent flow means); malformed JSON is

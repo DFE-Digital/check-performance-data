@@ -236,7 +236,7 @@ public class PupilRecordDeserializationTests
     public void IsIncludable_is_false_when_the_stamp_is_absent()
     {
         // A blob written before the stamp existed offers nobody for inclusion until the exercise is
-        // validated again (docs/blob-storage.md).
+        // validated again (docs/technical/domain/blob-storage.md).
         var pupil = DeserializeSingle("""[ { "INCLUDED": false, "SURNAME": "Smith" } ]""");
 
         Assert.False(pupil.IsIncludable);

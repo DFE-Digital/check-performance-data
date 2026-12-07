@@ -11,7 +11,7 @@
          builds with the solution — so a solution build (which Test Explorer triggers)
          can remove a stack you brought up from the terminal, and the E2E suite then
          fails wholesale with ERR_CONNECTION_REFUSED on :8080. Recover with
-         `docker compose up -d`. See docs/E2E-Playwright.md, "Visual Studio". -->
+         `docker compose up -d`. See docs/technical/testing/E2E-Playwright.md, "Visual Studio". -->
     <DockerComposeProjectName>check_performance_data</DockerComposeProjectName>
     <DockerLaunchBrowser>True</DockerLaunchBrowser>
     <DockerServiceUrl>{Scheme}://localhost:{ServicePort}</DockerServiceUrl>

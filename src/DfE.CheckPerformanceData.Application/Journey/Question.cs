@@ -23,7 +23,7 @@ public sealed class Question
     /// <summary>
     /// What the question means, for code that reads the answer (for example the Zendesk ticket).
     /// Null for a question that no code reads. Submission copies it onto the
-    /// <c>AnswerRecord</c>. See docs/journey-config-first.md, pattern 4.
+    /// <c>AnswerRecord</c>. See docs/technical/journeys/journey-config-first.md, pattern 4.
     /// </summary>
     public QuestionRole? Role { get; init; }
 
@@ -49,7 +49,7 @@ public sealed class Question
 
     /// <summary>
     /// <c>Date</c> questions only: the rules that the answer must meet, in the order that they
-    /// run. The first rule that fails gives the message. See docs/question-flows.md.
+    /// run. The first rule that fails gives the message. See docs/technical/journeys/question-flows.md.
     /// </summary>
     public IReadOnlyList<DateRule>? DateRules { get; init; }
 

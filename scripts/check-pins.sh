@@ -14,7 +14,7 @@ set -eu
 #   - official GitHub actions (actions/*, github/*)
 #   - first-party DfE actions (DFE-Digital/*)
 #   - verified publishers we use, listed in VERIFIED_OWNERS below
-# See docs/dependabot.md#pins.
+# See docs/technical/security/dependabot.md#pins.
 #
 # Run this from the repo root:
 #   bash scripts/check-pins.sh
@@ -67,7 +67,7 @@ done
 if [ "$failed" -ne 0 ]; then
     echo
     echo "Pin each such action as owner/repo@<commit sha> # vX.Y.Z and each base image as"
-    echo "image:tag@sha256:<digest>. docs/dependabot.md#pins says how to find them."
+    echo "image:tag@sha256:<digest>. docs/technical/security/dependabot.md#pins says how to find them."
     exit 1
 fi
 

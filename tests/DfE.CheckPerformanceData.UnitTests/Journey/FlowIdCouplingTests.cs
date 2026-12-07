@@ -8,7 +8,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Journey;
 /// Stops new code from naming a page id or question id from a shipped question flow. Code that
 /// names an id makes that part of the journey impossible to edit from an admin screen: the screen
 /// cannot show the rule, and a renamed or deleted id stops the rule with no error.
-/// See docs/journey-config-first.md for the rule and for the patterns that replace such code.
+/// See docs/technical/journeys/journey-config-first.md for the rule and for the patterns that replace such code.
 ///
 /// The test reads every page and question id from Web/Data/QuestionFlows/*.json, then finds each
 /// string literal in src/**/*.cs and src/**/*.cshtml that is equal to one of them (comments are
@@ -21,7 +21,7 @@ public sealed class FlowIdCouplingTests
 {
     /// <summary>
     /// The coupling that existed when the guard was added (2026-10-26). Do not add to it to make the
-    /// build pass: use a pattern from docs/journey-config-first.md. If an entry is truly necessary,
+    /// build pass: use a pattern from docs/technical/journeys/journey-config-first.md. If an entry is truly necessary,
     /// add it with a comment that says why.
     /// </summary>
     private static readonly Dictionary<string, string[]> Baseline = new(StringComparer.Ordinal)
@@ -82,7 +82,7 @@ public sealed class FlowIdCouplingTests
 
         Assert.True(added.Count == 0,
             "These files name a page or question id from a question flow. Code that names a flow id " +
-            "cannot be edited from the admin screen. Use a pattern from docs/journey-config-first.md " +
+            "cannot be edited from the admin screen. Use a pattern from docs/technical/journeys/journey-config-first.md " +
             "(branch on the answer, a generic answer condition, a declared date rule, or a question " +
             "role) instead.\n\n" + Describe(added) +
             "\n\nIf the coupling is truly necessary, add these lines to the Baseline with a reason:\n" +

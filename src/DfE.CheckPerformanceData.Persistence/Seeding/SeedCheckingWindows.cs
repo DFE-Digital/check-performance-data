@@ -28,7 +28,7 @@ public static class SeedCheckingWindows
     // lets the landing page keep deciding card visibility from the outer pair alone. Single-activity
     // window types get one PupilData exercise across the whole window; Post16 splits, with results
     // enquiry running far longer than pupil data checking (7 Oct - 31 Mar against 7 Oct - 18 Oct in
-    // the real calendar). See docs/16-19-window-model.md.
+    // the real calendar). See docs/adrs/0005-checking-exercises-inside-a-window.md.
     //
     // Every seeded exercise is new style: named, enabled and on a tab, so the Check Your Pupil
     // Data page draws exercise tabs for every seeded window.

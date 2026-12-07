@@ -13,7 +13,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Journey;
 // deliberately NOT named (#389). In our reading of the audit (JAWS on Chrome, unconfirmed
 // with the auditor), Chrome exposes a native file input as a button and JAWS, rather than
 // reading its description aloud, directs the user to press a key to hear "descriptive text",
-// which would have been the hint they could already see. See docs/accessibility.md.
+// which would have been the hint they could already see. See docs/technical/frontend/accessibility.md.
 public class QuestionPartialModelDescribedByTests
 {
     private static QuestionPartialModel Build(string? hint, string? error = null, string? uploadError = null) =>

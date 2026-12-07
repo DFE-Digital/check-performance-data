@@ -696,7 +696,7 @@
 /* ==========================================================================
    GOV.UK confirm modal — destructive-action dialog (govuk-modal-dialogue)
 
-   Structure (rendered by GovukConfirmModalTagHelper, see /docs/govuk-confirm-modal.md):
+   Structure (rendered by GovukConfirmModalTagHelper, see /docs/technical/frontend/govuk-confirm-modal.md):
 
        dialog.govuk-modal-dialogue__box     — native <dialog>, opened via .showModal()
          .govuk-modal-dialogue__header      — black band + right-aligned X close

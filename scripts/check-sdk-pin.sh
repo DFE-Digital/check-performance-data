@@ -8,7 +8,7 @@ set -eu
 # dotnet/sdk image that each Dockerfile pins by digest. Dependabot updates global.json and each
 # Dockerfile in separate pull requests. This check fails a pull request until global.json and
 # every pinned dotnet/sdk image have the same SDK, so the SDK that runs the tests is the SDK that
-# builds the images. See docs/dependabot.md#net-sdk.
+# builds the images. See docs/technical/security/dependabot.md#net-sdk.
 #
 # The check reads the image configuration from the registry. It does not pull the image.
 #
@@ -70,7 +70,7 @@ if [ "$unreadable" -ne 0 ] || [ "$failed" -ne 0 ]; then
         echo
         echo "Make global.json and every dotnet/sdk FROM line name the same SDK in this pull request:"
         echo "change sdk.version in $GLOBAL_JSON, or the dotnet/sdk digest in each Dockerfile."
-        echo "See docs/dependabot.md#net-sdk."
+        echo "See docs/technical/security/dependabot.md#net-sdk."
     fi
     exit 1
 fi

@@ -21,9 +21,9 @@ that the Department for Education (DfE) holds for them. Schools ask for changes 
 include, merge pupils, and results enquiries). Admins set up checking windows, load supplier
 files, and send the requests on to Zendesk.
 
-Stack: .NET 10, ASP.NET Core MVC with Razor views, EF Core with PostgreSQL (Npgsql), Azure Blob
-Storage and Storage Queues (Azurite locally), GOV.UK Frontend (`GovUk.Frontend.AspNetCore`),
-DfE Sign-in (OIDC).
+Stack: .NET 10, ASP.NET Core MVC with Razor views, EF Core with PostgreSQL (Npgsql), a queue in
+PostgreSQL (`PostgresQueueService`), Azure Blob Storage (Azurite locally), GOV.UK Frontend
+(`GovUk.Frontend.AspNetCore`), DfE Sign-in (OIDC).
 
 Two facts shape every rule below:
 
@@ -86,11 +86,11 @@ and the [OWASP Top 10 (2025)](https://owasp.org/Top10/). Each rule below applies
 - Add a package only when the framework cannot do the job. Choose a maintained package, and
   add its version in `src/Directory.Packages.props`.
 - Commit the lock files. Do not turn off a Dependabot, Snyk, SBOM or ZAP check to make a build
-  pass. See `docs/dependabot.md`, `docs/sbom.md`, `docs/zap-baseline.md`.
+  pass. See `docs/technical/security/dependabot.md`, `docs/technical/security/sbom.md`, `docs/technical/security/zap-baseline.md`.
 
 ### Logging and monitoring (OWASP A09, Secure by Design: build in detect and respond)
 
-- Record admin actions that change data in the audit log (`docs/audit-log.md`).
+- Record admin actions that change data in the audit log (`docs/technical/admin/audit-log.md`).
 - Log security events with enough to investigate (who, what, where), but no personal data and
   no secrets or tokens.
 - An event that an alert matches has a name and an id in `Application/Logging/OperationalLog`
@@ -122,7 +122,7 @@ make test-e2e-fast                                 # E2E suite on the host SDK
 ```
 
 `make test-e2e` does not rebuild the web image. Rebuild it first, or a stale image fails the
-whole suite with "deployment not ready". See `docs/E2E-Playwright.md`.
+whole suite with "deployment not ready". See `docs/technical/testing/E2E-Playwright.md`.
 
 ## Architecture
 
@@ -135,7 +135,7 @@ Clean (onion) architecture, six projects:
 | Persistence | EF Core `PortalDbContext`, repositories, entity configurations, seeders |
 | Infrastructure | Authentication (DfE Sign-in or fake dev auth), HTTP clients, blob clients |
 | Web | Controllers and Razor views |
-| RulesEngineWorker | Background worker that reads Azure Storage Queues and creates Zendesk tickets |
+| RulesEngineWorker | Background worker that reads the PostgreSQL queue and creates Zendesk tickets |
 
 Each layer registers its dependencies in its own `DependencyManager.cs`, called from
 `Program.cs`.
@@ -154,7 +154,7 @@ Each layer registers its dependencies in its own `DependencyManager.cs`, called 
 ## Domain model
 
 Read the linked doc before you change one of these areas. The full reference is
-`docs/domain-model.md`.
+`docs/technical/domain/domain-model.md`.
 
 - **CheckingWindow**: a period in which schools check data, with a window type and key stage.
   Its start and end dates are **derived** from its exercises. Do not set them directly.
@@ -164,15 +164,15 @@ Read the linked doc before you change one of these areas. The full reference is
 - **Dataset slot** (`CheckingWindowDataset`): one supplier file that an exercise ingests. A slot
   can be optional or retired.
 - **Release**: each clean validation run of an exercise publishes a release. Schools see the
-  current release only. See `docs/checking-exercise-releases.md`.
+  current release only. See `docs/technical/domain/checking-exercise-releases.md`.
 - **ChangeRequest**: a school's request. `Status` is what the school did. `ProcessingStatus` is
   where the request is on its way to a Zendesk ticket. Only the documented code paths change
-  `ProcessingStatus`. See `docs/rules-engine.md`.
-- **RequestState**: the session state of a request in progress. See `docs/request-journey.md`.
+  `ProcessingStatus`. See `docs/technical/journeys/rules-engine.md`.
+- **RequestState**: the session state of a request in progress. See `docs/technical/journeys/request-journey.md`.
 - **PupilRecord**: the read model for supplier pupil JSON. Pupils are not in the database. They
   are one JSON file per school in blob storage.
 
-Results enquiries and 16-19 windows: `docs/results-enquiry.md`, `docs/16-19-window-model.md`.
+Results enquiries and 16-19 windows: `docs/technical/journeys/results-enquiry.md`, `docs/adrs/0005-checking-exercises-inside-a-window.md`.
 
 ## Rules that are easy to break
 
@@ -224,7 +224,7 @@ When the code cannot decide, it shows nothing and allows no action:
 ### Journeys
 
 - **Code must not name a page id, a question id or an option value from a flow file.** Use a
-  pattern in `docs/journey-config-first.md`. `FlowIdCouplingTests` fails for a new id in code. Add
+  pattern in `docs/technical/journeys/journey-config-first.md`. `FlowIdCouplingTests` fails for a new id in code. Add
   an id to its baseline only with a reason, and remove an entry when the code stops using it.
 - **A change to journey code must not change a journey.** Check each changed journey by hand in
   the browser before the pull request merges. Name the journeys that you checked in the pull
@@ -245,7 +245,7 @@ When the code cannot decide, it shows nothing and allows no action:
 ## Accessibility
 
 WCAG 2.2 AA and the Public Sector Bodies Accessibility Regulations 2018 apply. Read
-`docs/accessibility.md` before you add or change a view. The main rules:
+`docs/technical/frontend/accessibility.md` before you add or change a view. The main rules:
 
 - Each page sets `ViewData["Title"]` to the same words as its one `<h1>`. Do not add an
   "Error: " prefix in a view. The layouts do it.
@@ -284,18 +284,41 @@ Technical English:
 
 Update documentation in the **same pull request** as the change that makes it true.
 
+**Documentation describes the repository as it is now.** Write the current behaviour in the
+present tense. Do not add:
+
+- a date that says when a document was written or checked;
+- an issue, pull request or work item number, such as `#747` or `AB#302158`;
+- history, such as "since #466", "renamed from", "used to" or "no longer".
+
+Git keeps the history of a feature. An ADR is the one exception: it records a decision on its date.
+
 | If you change | Update |
 | --- | --- |
 | A project, a layer rule, or a command | This file |
-| An entity, a feature or an Application service | `docs/domain-model.md` |
-| Exercises, slots or releases | `docs/checking-exercise-releases.md` |
-| Blob paths | `docs/blob-storage.md` |
-| Question flow format | `docs/question-flows.md`, and `docs/journey-rules.md` for a change to conditions or facts |
-| Dev seed data | `docs/LocalDevelopement/dev-seed-data.md` |
-| A view's accessibility | `docs/accessibility.md` |
+| An entity, a feature or an Application service | `docs/technical/domain/domain-model.md` |
+| Exercises, slots or releases | `docs/technical/domain/checking-exercise-releases.md` |
+| Blob paths | `docs/technical/domain/blob-storage.md` |
+| Question flow format | `docs/technical/journeys/question-flows.md`, and `docs/technical/journeys/journey-rules.md` for a change to conditions or facts |
+| Dev seed data | `docs/technical/local-development/dev-seed-data.md` |
+| A view's accessibility | `docs/technical/frontend/accessibility.md` |
+| Closing an exercise, or the automatic hand-over | `docs/technical/domain/exercise-close-and-hand-over.md` |
+| A document in `docs/technical/` (add, move, rename or delete) | `docs/technical/README.md`, the index of that section |
+| A document in `docs/stakeholders/` (add, move, rename or delete) | `docs/stakeholders/README.md`, the index of that section |
+| What the service does for schools or admins | `docs/stakeholders/functional-overview.md` |
 | An alert, a named log event, or an operational workflow | `docs/runbook.md` and `docs/alerts/` |
 
-A significant architecture decision gets an ADR in `docs/adrs/`, with the next number.
+`docs/README.md` lists the sections of `docs/`. Each section has a `README.md` index:
+
+- `docs/technical/`: developer documents, in subject folders such as `domain/` or `journeys/`. Only
+  the `README.md` index goes in the root of `docs/technical/`.
+- `docs/stakeholders/`: plain-language documents for people who do not write code.
+- `docs/user-guides/`: guides for admin users and content editors.
+- `docs/adrs/`: architecture decision records.
+- `docs/runbook.md` and `docs/alerts/`: what to do when production alerts, and the Logit alert rules.
+
+A significant architecture decision gets an ADR in `docs/adrs/`, with the next number. Add it to
+`docs/adrs/README.md`.
 
 If this file is wrong or out of date, fix it in the same pull request.
 

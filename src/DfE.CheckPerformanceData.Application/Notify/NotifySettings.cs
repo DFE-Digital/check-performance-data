@@ -25,7 +25,7 @@ public class NotifySettings
 
     /// <summary>
     /// AB#298309: confirms a submitted results enquiry (every enquiry type; template content in
-    /// docs/results-enquiry.md, "Confirmation email"). Not <c>[Required]</c> — until the template
+    /// docs/technical/journeys/results-enquiry.md, "Confirmation email"). Not <c>[Required]</c> — until the template
     /// exists an unset value must degrade to "no email sent, warning logged" rather than stopping
     /// the app from starting.
     /// </summary>

@@ -1,4 +1,4 @@
-# Each base image is pinned by digest, which Dependabot keeps current (docs/dependabot.md#pins).
+# Each base image is pinned by digest, which Dependabot keeps current (docs/technical/security/dependabot.md#pins).
 
 # Base runtime stage — targeted by Visual Studio Container Tools for fast-mode
 # debugging. Keep the FROM image and EXPOSE in sync with the compose `web`
@@ -17,7 +17,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:aac50ceef10391e78a899e3d2ccd00b
 # build time keeps the shipped image at the current noble-security level.
 # CI reuses this layer from its build cache, so the upgrade does not run at each build. To get
 # the current Ubuntu packages now, set OS_PACKAGES_DATE to today's date: a new value makes Docker
-# run the layer again (docs/dependabot.md#os-packages).
+# run the layer again (docs/technical/security/dependabot.md#os-packages).
 ARG OS_PACKAGES_DATE=2026-11-05
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \

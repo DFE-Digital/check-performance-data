@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace DfE.CheckPerformanceData.Application.Journey.DateRules;
 
 /// <summary>
-/// Runs the <c>dateRules</c> of each <c>Date</c> question on a page. See docs/question-flows.md.
+/// Runs the <c>dateRules</c> of each <c>Date</c> question on a page. See docs/technical/journeys/question-flows.md.
 /// <para>
 /// The rules of a question run in list order, and the first rule that fails gives the message,
 /// so a question gets at most one message. Put <c>notInFuture</c> first: a date that is wrong by

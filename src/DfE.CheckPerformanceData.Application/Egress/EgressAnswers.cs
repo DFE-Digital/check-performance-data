@@ -4,7 +4,7 @@ namespace DfE.CheckPerformanceData.Application.Egress;
 
 /// <summary>
 /// Flattens a journey's answers to strings keyed by question id. Dates become yyyy-MM-dd (the
-/// journey blob stores DateAnswer parts, never an ISO string — docs/add-pupil-journey.md), an
+/// journey blob stores DateAnswer parts, never an ISO string — docs/technical/journeys/add-pupil-journey.md), an
 /// autocomplete's stable code wins over its label, checkbox values join with "|", and a blank
 /// answer is omitted so callers can use "missing" and "empty" interchangeably.
 /// </summary>

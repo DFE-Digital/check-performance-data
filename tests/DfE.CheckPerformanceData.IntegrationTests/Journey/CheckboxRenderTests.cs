@@ -20,7 +20,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Journey;
 
 // Renders Views/Journey/_Checkbox.cshtml through the real Razor view engine, the same way
 // FreeTextRenderTests does for the single-line input. The accessibility rules this pins are the
-// ones docs/accessibility.md records as defects found once: exactly one <h1> per page (the
+// ones docs/technical/frontend/accessibility.md records as defects found once: exactly one <h1> per page (the
 // legend carries the heading, never a second one), and an aria-describedby that names only
 // elements the view actually emits.
 public sealed class CheckboxRenderTests

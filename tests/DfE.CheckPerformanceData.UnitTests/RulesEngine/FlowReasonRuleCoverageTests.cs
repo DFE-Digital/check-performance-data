@@ -7,7 +7,7 @@ using DfE.CheckPerformanceData.Application.RulesEngine.Json;
 namespace DfE.CheckPerformanceData.Application.UnitTests.RulesEngine;
 
 /// <summary>
-/// A flow file turns a journey on for its window type (docs/ks2-journeys.md, decision 1), but the
+/// A flow file turns a journey on for its window type (docs/technical/journeys/ks2-journeys.md, decision 1), but the
 /// seed rules are keyed by window type too. When an outcome auto-decides on some window types,
 /// it must have a rule that can auto-decide on the window type of every flow that sends it.
 /// Otherwise a new flow file sends every request for that reason to Scrutiny, and nothing fails.

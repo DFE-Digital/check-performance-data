@@ -2,11 +2,21 @@ import type {
     Options,
 } from "k6/options";
 
-import exec from "k6/execution";
-
 import {
     journeyRegistry,
 } from "../journey-config/registry.ts";
+
+import {
+    assertScenarios,
+    durationFrom,
+    expectedArrivalCount,
+    positiveInteger,
+    vuPool,
+} from "./workload-config.ts";
+
+import type {
+    ScenarioFields,
+} from "./workload-config.ts";
 
 import type {
     JourneyConfig,
@@ -18,7 +28,21 @@ import type {
 
 import {
     BASE_URL,
+    env,
 } from "./config.ts";
+
+import {
+    DOWNLOAD_TARGET_VARIABLES,
+    describeTargets,
+    downloadThresholds,
+    minimumDownloadCount,
+    minimumDownloadLabel,
+    resolveDownloadTargets,
+} from "./downloads.ts";
+
+import type {
+    DownloadTarget,
+} from "./downloads.ts";
 
 import {
     buildSchedule,
@@ -77,20 +101,37 @@ const CLEANUP_TRANSACTIONS = [
     "cleanup-request-result-page",
 ];
 
+/* Variables that add a download scenario to PROFILE=load. */
+const MIXED_DOWNLOAD_VARIABLES = [
+    "DOWNLOAD_RATE_PER_MINUTE",
+    "DOWNLOAD_PREALLOCATED_VUS",
+    "DOWNLOAD_MAX_VUS",
+    "DOWNLOAD_MIN_COMPLETED",
+    "ZIP_P95_THRESHOLD_MS",
+    "CSV_P95_THRESHOLD_MS",
+    ...DOWNLOAD_TARGET_VARIABLES,
+];
+
+/* Download variables belong to tests/downloads.ts or its mixed-load scenario. */
+const DOWNLOAD_ONLY_VARIABLES = [
+    "DOWNLOAD_DURATION",
+    "DOWNLOAD_PEAK_RATE_PER_MINUTE",
+    "DOWNLOAD_RAMP_DURATION",
+    "DOWNLOAD_HOLD_DURATION",
+];
+
 /* Variables that only PROFILE=load reads. */
 const LOAD_ONLY_VARIABLES = [
     "LOAD_RATE_PER_MINUTE",
     "LOAD_DURATION",
     "LOAD_PREALLOCATED_VUS",
     "LOAD_MAX_VUS",
+    ...MIXED_DOWNLOAD_VARIABLES,
 ];
 
 const CONCURRENT_ONLY_VARIABLES = [
     "CONCURRENT_ITERATIONS",
 ];
-
-/* Scenario fields the execution model must match. */
-type ScenarioFields = Record<string, unknown>;
 
 export interface Workload {
     profile: ProfileName;
@@ -108,6 +149,9 @@ export interface Workload {
     /* Returns the pupil iteration index for an iteration. */
     pupilIterationFor(iteration: number): number;
 
+    /* Files that the mixed-load download scenario fetches, in turn. */
+    downloadTargets?: DownloadTarget[];
+
     /*
      * Fails when the command line has replaced the
      * scenarios (for example --vus or --iterations).
@@ -117,18 +161,6 @@ export interface Workload {
 
     /* Lines printed from setup() to describe the run. */
     describe(): string[];
-}
-
-/**
- * Returns an environment variable, or undefined when it
- * is unset or empty.
- */
-function env(name: string): string | undefined {
-    const value: string | undefined = __ENV[name];
-
-    return value === undefined || value === ""
-        ? undefined
-        : value;
 }
 
 function isProfile(value: string): value is ProfileName {
@@ -249,7 +281,23 @@ function rejectProfileVariables(
     }
 
     if (profile === "load") {
+        for (const name of DOWNLOAD_ONLY_VARIABLES) {
+            if (env(name) !== undefined) {
+                throw new Error(
+                    `${name} is only used by tests/downloads.ts, not PROFILE=load in tests/journey.ts`
+                );
+            }
+        }
+
         return;
+    }
+
+    for (const name of DOWNLOAD_ONLY_VARIABLES) {
+        if (env(name) !== undefined) {
+            throw new Error(
+                `${name} is only used by a download profile in tests/downloads.ts`
+            );
+        }
     }
 
     for (const name of LOAD_ONLY_VARIABLES) {
@@ -259,67 +307,6 @@ function rejectProfileVariables(
             );
         }
     }
-}
-
-function positiveInteger(name: string, profile: ProfileName = "load"): number {
-    const text = env(name);
-
-    if (text === undefined) {
-        throw new Error(
-            `${name} is required for PROFILE=${profile}`
-        );
-    }
-
-    const value = Number(text);
-
-    if (!Number.isInteger(value) || value < 1) {
-        throw new Error(
-            `${name} must be a whole number of at least 1, got "${text}"`
-        );
-    }
-
-    return value;
-}
-
-/**
- * Parses a duration such as 300s or 5m. Returns the text
- * for k6 and the length in seconds.
- */
-function durationFrom(name: string): {
-    text: string;
-    seconds: number;
-} {
-    const text = env(name);
-
-    if (text === undefined) {
-        throw new Error(
-            `${name} is required for PROFILE=load, for example 5m or 300s`
-        );
-    }
-
-    const match = /^(\d+)([sm])$/.exec(text);
-
-    if (!match) {
-        throw new Error(
-            `${name} must be a whole number followed by s or m, got "${text}"`
-        );
-    }
-
-    const amount = Number(match[1]);
-
-    if (amount < 1) {
-        throw new Error(
-            `${name} must be greater than zero`
-        );
-    }
-
-    return {
-        text,
-        seconds:
-            match[2] === "m"
-                ? amount * 60
-                : amount,
-    };
 }
 
 /**
@@ -350,120 +337,6 @@ function thresholdsFor(
     }
 
     return thresholds;
-}
-
-/**
- * Checks the scenarios that k6 is running against the
- * scenarios this profile defines.
- */
-function assertScenarios(
-    expected: Record<string, ScenarioFields>
-): void {
-    const actual = exec.test.options as unknown as {
-        scenarios?: Record<string, ScenarioFields>;
-    };
-
-    const actualScenarios = actual.scenarios ?? {};
-
-    /*
-     * k6 moves --vus, --iterations, --duration and --stages
-     * into a scenario named "default", so that name means
-     * the command line has replaced the profile's scenarios.
-     */
-    if (actualScenarios.default !== undefined) {
-        throw new Error(
-            "The command line overrides the execution model " +
-            "(--vus, --iterations, --duration or --stages). " +
-            "Remove them; the PROFILE sets them."
-        );
-    }
-
-    const expectedNames = Object.keys(expected).sort();
-    const actualNames = Object.keys(actualScenarios).sort();
-
-    if (expectedNames.join(",") !== actualNames.join(",")) {
-        throw new Error(
-            "The execution model does not match the profile. " +
-            `Expected scenarios: ${expectedNames.join(", ")}; ` +
-            `found: ${actualNames.join(", ")}`
-        );
-    }
-
-    for (const name of expectedNames) {
-        const fields = expected[name] ?? {};
-        const scenario = actualScenarios[name] ?? {};
-
-        for (const [key, value] of Object.entries(fields)) {
-            if (key === "maxDuration" || key === "gracefulStop") {
-                continue;
-            }
-
-            if (DURATION_FIELDS.has(key)) {
-                if (sameDuration(scenario[key], value)) {
-                    continue;
-                }
-            } else if (scenario[key] === value) {
-                continue;
-            }
-
-            if (DURATION_FIELDS.has(key)) {
-                if (sameDuration(scenario[key], value)) {
-                    continue;
-                }
-            } else if (scenario[key] === value) {
-                continue;
-            }
-
-            throw new Error(
-                `The execution model does not match the profile: ` +
-                `${name}.${key} is ${JSON.stringify(scenario[key])}, ` +
-                `expected ${JSON.stringify(value)}`
-            );
-        }
-    }
-}
-
-/*
- * k6 reports durations in Go form, for example "1m0s" for
- * "1m". Keys that hold a duration are compared by length.
- */
-const DURATION_FIELDS = new Set(["timeUnit", "duration"]);
-
-/*
- * Converts a duration such as "1m", "1m0s", "10m0s" or
- * "1h2m0.5s" to milliseconds. Returns undefined when the
- * text is not a duration.
- */
-function durationMs(text: string): number | undefined {
-    const match =
-        /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/
-            .exec(text);
-
-    if (!match || text === "") {
-        return undefined;
-    }
-
-    const [, hours, minutes, seconds, millis] = match;
-
-    return (
-        Number(hours ?? 0) * 3_600_000 +
-        Number(minutes ?? 0) * 60_000 +
-        Number(seconds ?? 0) * 1_000 +
-        Number(millis ?? 0)
-    );
-}
-
-function sameDuration(actual: unknown, expected: unknown): boolean {
-    if (typeof actual !== "string" || typeof expected !== "string") {
-        return false;
-    }
-
-    const actualMs = durationMs(actual);
-
-    return (
-        actualMs !== undefined &&
-        actualMs === durationMs(expected)
-    );
 }
 
 /**
@@ -689,6 +562,50 @@ function concurrentWorkload(): Workload {
 }
 
 /**
+ * Returns the optional download scenario of PROFILE=load.
+ * It runs beside the journeys, so downloads share the load
+ * with amendments. DOWNLOAD_RATE_PER_MINUTE turns it on.
+ */
+function mixedDownloads(duration: string): {
+    ratePerMinute: number;
+    targets: DownloadTarget[];
+    scenario: ScenarioFields;
+} | undefined {
+    if (env("DOWNLOAD_RATE_PER_MINUTE") === undefined) {
+        for (const name of MIXED_DOWNLOAD_VARIABLES) {
+            if (env(name) !== undefined) {
+                throw new Error(
+                    `${name} requires DOWNLOAD_RATE_PER_MINUTE`
+                );
+            }
+        }
+
+        return undefined;
+    }
+
+    const ratePerMinute = positiveInteger("DOWNLOAD_RATE_PER_MINUTE");
+    const { preAllocatedVUs, maxVUs } = vuPool(
+        "load",
+        "DOWNLOAD_PREALLOCATED_VUS",
+        "DOWNLOAD_MAX_VUS"
+    );
+
+    return {
+        ratePerMinute,
+        targets: resolveDownloadTargets(),
+        scenario: {
+            executor: "constant-arrival-rate",
+            exec: "downloads",
+            rate: ratePerMinute,
+            timeUnit: "1m",
+            duration,
+            preAllocatedVUs,
+            maxVUs,
+        },
+    };
+}
+
+/**
  * Builds PROFILE=load. It runs a weighted, deterministic
  * schedule at a constant arrival rate.
  */
@@ -725,7 +642,7 @@ function loadWorkload(): Workload {
     );
 
     const expectedIterations =
-        Math.ceil(ratePerMinute * duration.seconds / 60);
+        expectedArrivalCount(ratePerMinute, duration.seconds);
 
     if (
         mix.some(isAddPupil) &&
@@ -738,6 +655,14 @@ function loadWorkload(): Workload {
         );
     }
 
+    const downloads = mixedDownloads(duration.text);
+
+    const mixedMinimum = downloads === undefined
+        ? undefined
+        : minimumDownloadCount(
+            expectedArrivalCount(downloads.ratePerMinute, duration.seconds)
+        );
+
     const expectedScenarios: Record<string, ScenarioFields> = {
         load: {
             executor: "constant-arrival-rate",
@@ -747,6 +672,7 @@ function loadWorkload(): Workload {
             preAllocatedVUs,
             maxVUs,
         },
+        ...(downloads ? { downloads: downloads.scenario } : {}),
     };
 
     const options: Options = {
@@ -756,6 +682,12 @@ function loadWorkload(): Workload {
         thresholds: {
             ...thresholdsFor(undefined),
             dropped_iterations: ["count==0"],
+            ...(downloads
+                ? downloadThresholds(
+                    downloads.targets,
+                    mixedMinimum?.value
+                )
+                : {}),
         },
     };
 
@@ -789,11 +721,23 @@ function loadWorkload(): Workload {
             return iteration;
         },
 
+        ...(downloads ? { downloadTargets: downloads.targets } : {}),
+
         assertExecutionModel() {
             assertScenarios(expectedScenarios);
         },
 
         describe() {
+            const downloadLines = downloads
+                ? [
+                    `Downloads: ${downloads.ratePerMinute} per minute beside the journeys`,
+                    `Minimum downloads completed: ${mixedMinimum === undefined
+                        ? "not configured"
+                        : minimumDownloadLabel(mixedMinimum)}`,
+                    ...describeTargets(downloads.targets),
+                ]
+                : ["Downloads: none (set DOWNLOAD_RATE_PER_MINUTE to add them)"];
+
             return [
                 "Profile: load",
                 `Rate: ${ratePerMinute} iterations per minute for ${duration.text}`,
@@ -804,6 +748,7 @@ function loadWorkload(): Workload {
                 `Expected ks4-add-pupil iterations: about ${Math.round(expectedIterations * addPupilShare)}`,
                 `Expected results enquiry iterations: about ${Math.round(expectedIterations * resultsEnquiryShare)}`,
                 "Default mix is PROVISIONAL unless JOURNEY_WEIGHTS is set.",
+                ...downloadLines,
             ];
         },
     };

@@ -118,7 +118,7 @@ refresh is failing. The rule does not count `Degraded`.
 2. Run `kubectl -n schoolstandards-production get pods` and look at the restart count of the
    worker pods.
 3. For `queue`, check the database server in the Azure portal.
-4. For `rules-readiness`, read the worker's start-up log entries and `docs/rules-engine.md`.
+4. For `rules-readiness`, read the worker's start-up log entries and `docs/technical/journeys/rules-engine.md`.
 
 **Fix it or reduce the effect.**
 

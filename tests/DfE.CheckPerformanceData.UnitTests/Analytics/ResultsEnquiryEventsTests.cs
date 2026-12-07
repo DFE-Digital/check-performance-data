@@ -32,7 +32,7 @@ public sealed class ResultsEnquiryEventsTests
     [Fact]
     public void The_event_names_are_snake_case_and_plural_to_match_the_window_model()
     {
-        // "ResultsEnquiry" (plural) throughout, per docs/16-19-window-model.md.
+        // "ResultsEnquiry" (plural) throughout, per docs/adrs/0005-checking-exercises-inside-a-window.md.
         Assert.Equal("results_enquiry_started", Started().EventType);
         Assert.Equal("results_enquiry_submitted", Submitted().EventType);
     }

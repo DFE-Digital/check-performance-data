@@ -4,7 +4,7 @@ namespace DfE.CheckPerformanceData.Application.Journey;
 
 /// <summary>
 /// What a question means. A question declares its role in the flow file (<c>"role"</c>), and
-/// code finds an answer by role, never by question id. See docs/journey-config-first.md,
+/// code finds an answer by role, never by question id. See docs/technical/journeys/journey-config-first.md,
 /// pattern 4. A role occurs at most once in a flow.
 /// </summary>
 /// <remarks>

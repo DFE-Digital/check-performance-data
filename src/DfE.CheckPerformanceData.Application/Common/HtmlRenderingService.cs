@@ -17,6 +17,14 @@ public interface IHtmlRenderingService
     /// tag malformations remain.
     /// </summary>
     string StripTagsToPlainText(string? sanitisedHtml);
+
+    /// <summary>
+    /// True when <paramref name="content"/> carries an HTML tag, so <see cref="RenderHtml"/>
+    /// takes its HTML path. A value without a tag is auto-encoded plain text. Views use this
+    /// to route a subLabel through the sanitised path only when it has markup, so a plain
+    /// value such as "aged &lt; 5" renders unchanged.
+    /// </summary>
+    bool ContainsMarkup(string content);
 }
 
 public sealed partial class HtmlRenderingService : IHtmlRenderingService
@@ -90,6 +98,8 @@ public sealed partial class HtmlRenderingService : IHtmlRenderingService
         var collapsed = WhitespaceCollapse().Replace(stripped, " ");
         return collapsed.Trim();
     }
+
+    public bool ContainsMarkup(string content) => ContainsHtmlTags().IsMatch(content);
 
     [GeneratedRegex(@"<[^>]+>")]
     private static partial Regex HtmlTagPattern();

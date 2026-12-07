@@ -105,7 +105,7 @@ public sealed class ResultRecordTests
     [Fact]
     public void Blob_path_is_scoped_to_the_results_enquiry_exercise()
     {
-        // docs/16-19-window-model.md consequence #2: each checking exercise owns its blob prefix,
+        // docs/adrs/0005-checking-exercises-inside-a-window.md: each checking exercise owns its blob prefix,
         // so a per-exercise ingress sweep cannot destroy another exercise's output.
         Assert.Equal("results-enquiry/data/", ResultsEnquiryBlobPaths.ResultsPrefix);
         Assert.Equal("results-enquiry/data/9334070_results.json", ResultsEnquiryBlobPaths.ResultsBlobName("933/4070"));

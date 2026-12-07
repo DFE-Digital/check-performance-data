@@ -26,7 +26,7 @@ namespace DfE.CheckPerformanceData.Web.Seeding;
 /// <item><c>results/16to19_INC_REV_RET.csv</c>, in the supplier's 16-18 results data file shape →
 /// <c>results-included-revised-retention_schema.json</c>. Its rows are
 /// <see cref="SeedResults.IncludedRevisedWithRetention"/>. Testing guide:
-/// <c>docs/testing-revised-results.md</c>.</item>
+/// <c>docs/technical/testing/testing-revised-results.md</c>.</item>
 /// <item><c>students/aims.csv</c>, in the supplier's pupil aims data file shape →
 /// <c>students-aims_schema.json</c>. Its rows are one or two learning aims for every included
 /// student.</item>

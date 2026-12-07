@@ -42,6 +42,16 @@ public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture)
             .ToHaveTextAsync("Been absent for a long time with no agreed leave and no clear reason");
         await Expect(Page.Locator("label[for='q_why_removed-other']")).ToHaveTextAsync("Other");
         await Expect(Page.Locator("#q_why_removed-other-item-hint")).ToHaveCountAsync(0); // no sub-label on Other
+
+        // The Ground hints carry the full regulation text as a link to the School Attendance
+        // Regulations 2024; the plain "Other" option stays hint-free.
+        var groundHLink = Page.Locator("#q_why_removed-not-returned-after-agreed-leave-item-hint a");
+        await Expect(groundHLink).ToHaveTextAsync("Ground H (regulation 9(1)(h) of the School Attendance Regulations 2024)");
+        await Expect(groundHLink).ToHaveAttributeAsync("href", "https://www.legislation.gov.uk/uksi/2024/208/made");
+
+        var groundILink = Page.Locator("#q_why_removed-no-agreed-leave-or-reason-item-hint a");
+        await Expect(groundILink).ToHaveTextAsync("Ground I (regulation 9(1)(i) of the School Attendance Regulations 2024)");
+        await Expect(groundILink).ToHaveAttributeAsync("href", "https://www.legislation.gov.uk/uksi/2024/208/made");
     }
 
     [RetryFact]
@@ -71,6 +81,28 @@ public sealed class ChildMissingEducationOptionsTests(PlaywrightFixture fixture)
 
         await Expect(Page.GetByRole(AriaRole.Heading, new() { Level = 1 }))
             .ToContainTextAsync("Provide evidence for the removal of Alice Smith");
+    }
+
+    [RetryFact]
+    public async Task RemoveFlow_ChildMissingEducation_EvidenceExplanationIsOptional()
+    {
+        await SeedHelpers.CleanupDevRequestsAsync(Fixture.SeedClient);
+
+        await NavigateToReasonPageAsync("child-missing-education");
+        await Page.Locator("input[name='q_why_removed'][value='other']").CheckAsync();
+        await FillDateAsync("date-removed-from-roll", day: 1, month: 9, year: 2025);
+        await ContinueAsync();
+
+        // The explanation is optional on child missing education (KS4 June aligns with KS2);
+        // the file upload stays required. The suffix is appended to the label, not the heading.
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Level = 1 }))
+            .ToContainTextAsync("Provide evidence for the removal of Alice Smith");
+        // The upload question keeps its plain heading — no "(optional)" suffix.
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Level = 2, Name = "Upload files" }))
+            .ToHaveTextAsync("Upload files");
+        // The explanation question is labelled optional.
+        await Expect(Page.Locator("label[for='q_how_evidence_supports']"))
+            .ToHaveTextAsync("Explain how the evidence supports removing Alice Smith (optional)");
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

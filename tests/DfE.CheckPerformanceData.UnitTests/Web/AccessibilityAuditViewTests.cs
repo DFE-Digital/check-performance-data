@@ -681,7 +681,7 @@ public sealed class AccessibilityAuditViewTests
 		// DisclosureTriangle), announced with the expanded or collapsed state and the summary
 		// text — name, role and state are all exposed, which is what WCAG 4.1.2 asks for.
 		// The panel is the GOV.UK Details component as GOV.UK Frontend 5 ships it, and the
-		// decision recorded in docs/accessibility.md ("Expandable sections") is to keep it:
+		// decision recorded in docs/technical/frontend/accessibility.md ("Expandable sections") is to keep it:
 		// a role="button" on the summary, or a button-with-aria-expanded in its place, changes
 		// how the element is exposed on every platform (O'Hara found macOS VoiceOver then drops
 		// the state and loses headings nested in the summary) and every screen reader and browser

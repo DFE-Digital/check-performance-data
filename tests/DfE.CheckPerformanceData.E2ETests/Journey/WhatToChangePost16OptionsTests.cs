@@ -6,7 +6,7 @@ namespace DfE.CheckPerformanceData.E2ETests.Journey;
 
 // What to change on a 16-19 (Post16) window offers exactly the changes with a flow file: Include
 // (#711), Merge and Remove. Add has no 16-19 flow, so it is not offered and a crafted post of it is
-// refused server-side (docs/ks2-journeys.md, decision 1). A KS4 June window keeps all four.
+// refused server-side (docs/technical/journeys/ks2-journeys.md, decision 1). A KS4 June window keeps all four.
 //
 // The seeded "16 to 19 Oct" window (DevDataSeeder.Post16OctoberCheckingWindowId) and the seeded
 // KS4June window (DevDataSeeder.KeyStage4JuneCheckingWindowId) — the same ids AddPupilJourneyTests uses.

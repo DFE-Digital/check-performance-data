@@ -21,7 +21,7 @@ public sealed class WhatToChangeController(
     IAnalyticsService analytics,
     DfE.CheckPerformanceData.Application.Impersonation.IEstablishmentViewContext? viewContext = null) : Controller
 {
-    // Index and Confirm check this exercise. Back writes nothing. See docs/request-journey.md, Stage 2.
+    // Index and Confirm check this exercise. Back writes nothing. See docs/technical/journeys/request-journey.md, Stage 2.
     private string EstablishmentLaestab => viewContext?.OrganisationLaestab ?? currentUserService.OrganisationLaestab;
     // #318: every WhatToChange option belongs to pupil data checking, so both actions gate on that
     // one exercise. The option list on Check your pupil data is presentation only — a bookmarked

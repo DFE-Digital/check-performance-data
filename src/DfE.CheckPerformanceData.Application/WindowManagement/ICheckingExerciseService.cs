@@ -8,7 +8,7 @@ namespace DfE.CheckPerformanceData.Application.WindowManagement;
 /// Closed means "no actions", never "no content" — read-only content stays available for the whole
 /// outer window, so callers must not use an empty
 /// <see cref="OpenCheckingExercises(IReadOnlyList{CheckingExerciseDto}, string?)"/> to hide a card or a
-/// page. See docs/16-19-window-model.md.
+/// page. See docs/adrs/0005-checking-exercises-inside-a-window.md.
 /// </summary>
 /// <remarks>
 /// The list is the parameter rather than a window DTO because two unrelated classes are named

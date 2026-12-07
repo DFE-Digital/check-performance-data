@@ -10,7 +10,7 @@ namespace DfE.CheckPerformanceData.Application.Journey;
 /// Read-only on purpose. The configs ship inside the release image and are served from it, so
 /// nothing writes one at runtime — the upload method this interface used to carry existed only
 /// for the Development-gated blob seeding step that has been removed. See
-/// <c>docs/question-flow-deployment.md</c>.
+/// <c>docs/technical/journeys/question-flow-deployment.md</c>.
 /// </summary>
 public interface IQuestionFlowConfigSource
 {

@@ -37,7 +37,7 @@ public sealed class OrganisationLoginRecorder(
 
         // userId is used only for the skip-log above — the row itself stores organisation
         // data only. The DfE Sign-In user id was dropped on data-minimisation grounds: no
-        // feature reads it and the table has no retention limit (see docs/admin-dashboard.md).
+        // feature reads it and the table has no retention limit (see docs/technical/admin/admin-dashboard.md).
         await repository.RecordAsync(
             new OrganisationLoginRecord(urn, laestab, name), cancellationToken);
     }

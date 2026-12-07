@@ -70,16 +70,21 @@ public sealed class SampleDataIngressTests(AzuriteFixture fixture)
         return (windowId, container);
     }
 
-    private async Task<List<ValidationProgress>> RunAsync(Guid windowId, string schema, params ISampleDataGenerator[] generators)
+    private static IReadOnlyList<IngressDataset> Datasets(string schema) =>
+        [new("pupils", "pupils.csv", Checksum(Csv), "pupils.json", Checksum(schema), Included: null)];
+
+    private Task<List<ValidationProgress>> RunAsync(Guid windowId, string schema, params ISampleDataGenerator[] generators)
+        => RunAsync(windowId, schema, summaryCapture: null, generators);
+
+    private async Task<List<ValidationProgress>> RunAsync(Guid windowId, string schema,
+        IngressSummaryCapture? summaryCapture, params ISampleDataGenerator[] generators)
     {
         var processor = new CsvSchemaFileProcessor(NullLogger<CsvSchemaFileProcessor>.Instance,
             new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new SampleDataGenerators(generators));
-        IReadOnlyList<IngressDataset> datasets =
-            [new("pupils", "pupils.csv", Checksum(Csv), "pupils.json", Checksum(schema), Included: null)];
 
         List<ValidationProgress> all = [];
-        await foreach (var p in processor.ProcessAsync(windowId, CheckingExerciseType.PupilData, datasets,
-                           sampleSchools: SampleSchools))
+        await foreach (var p in processor.ProcessAsync(windowId, CheckingExerciseType.PupilData, Datasets(schema),
+                           summaryCapture: summaryCapture, sampleSchools: SampleSchools))
             all.Add(p);
         return all;
     }
@@ -141,6 +146,28 @@ public sealed class SampleDataIngressTests(AzuriteFixture fixture)
         var absent = await ReadAsync(container, AbsentLaestab);
         Assert.NotNull(absent);
         Assert.All(absent, r => Assert.Equal("654321", r["URN"]!.Value<string>()));
+    }
+
+    // #1010: impersonation reads the ingress summary to find a school's exercises. The summary
+    // counts the generated rows of each sample school, not the supplier rows that ingress removed.
+    [Fact]
+    public async Task The_ingress_summary_counts_the_generated_rows_of_each_sample_school()
+    {
+        var schema = Schema("test-pupils");
+        var (windowId, _) = await SeedAsync(schema);
+        var capture = new IngressSummaryCapture(windowId, Guid.NewGuid(), Datasets(schema), DateTime.UtcNow);
+
+        var last = (await RunAsync(windowId, schema, capture, new TestGenerator("test-pupils")))[^1];
+
+        Assert.False(last.IsError, last.Message);
+        var file = Assert.Single(capture.Build(IngressOutcome.Succeeded, Guid.NewGuid(), DateTime.UtcNow).Files);
+        Assert.Equal([RealSchool, SampleLaestab, AbsentLaestab], file.Laestabs.Select(l => l.Laestab));
+        Assert.Equal(1, file.Laestabs[0].Totals.RowsImported);
+        Assert.Equal(2, file.Laestabs[1].Totals.RowsImported);
+        Assert.Equal("123456", Assert.Single(file.Laestabs[1].Urns!).Urn);
+        Assert.Equal(2, file.Laestabs[2].Totals.RowsImported);
+        Assert.Equal("654321", Assert.Single(file.Laestabs[2].Urns!).Urn);
+        Assert.Equal(5, file.Totals.RowsImported);
     }
 
     [Fact]

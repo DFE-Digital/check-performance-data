@@ -86,5 +86,5 @@ runs:
           echo "oras discover $IMAGE"
           echo '```'
           echo
-          echo "See \`docs/sbom.md\` for fetching and querying it."
+          echo "See \`docs/technical/security/sbom.md\` for fetching and querying it."
         } >> "$GITHUB_STEP_SUMMARY"

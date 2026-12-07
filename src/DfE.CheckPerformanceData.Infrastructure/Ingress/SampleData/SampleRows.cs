@@ -19,9 +19,10 @@ internal static class SampleRows
         var removed = records.RemoveAll(r =>
             r.TryGetValue(institutionColumn, out var value) && listed.Contains(LaestabNormaliser.Normalise(value?.ToString())));
 
-        var added = 0;
+        var addedBySchool = new List<(SampleSchool School, int Rows)>();
         foreach (var school in schools)
         {
+            var added = 0;
             foreach (var row in generator.Rows(school, schema))
             {
                 var record = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -34,11 +35,16 @@ internal static class SampleRows
                 records.Add(record);
                 added++;
             }
+
+            addedBySchool.Add((school, added));
         }
 
-        return new SampleRowSwap(removed, added);
+        return new SampleRowSwap(removed, addedBySchool);
     }
 }
 
-/// <summary>How many supplier rows went, and how many generated rows took their place.</summary>
-internal sealed record SampleRowSwap(int Removed, int Added);
+/// <summary>How many supplier rows went, and how many generated rows took their place for each school.</summary>
+internal sealed record SampleRowSwap(int Removed, IReadOnlyList<(SampleSchool School, int Rows)> AddedBySchool)
+{
+    public int Added => AddedBySchool.Sum(school => school.Rows);
+}

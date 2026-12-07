@@ -19,7 +19,7 @@ namespace DfE.CheckPerformanceData.Web.Seeding;
 /// <c>results/16to19_LR2.csv</c>, in the supplier's late results shape. Its schema is
 /// <c>results-late-2_schema.json</c> in <c>src/DfE.CheckPerformanceData.Web/Data/Ingress/post16/</c>.
 /// Its rows are <see cref="SeedResults.LateResults2"/>. Testing guide:
-/// <c>docs/testing-late-results-2.md</c>. The seed also replaces the summary share's file with
+/// <c>docs/technical/testing/testing-late-results-2.md</c>. The seed also replaces the summary share's file with
 /// <c>summary/summary-value-added.csv</c> → <c>summary-november-va_schema.json</c>
 /// (<see cref="SeedPost16Summary"/>), and adds <c>students/value-added.csv</c> →
 /// <c>students-value-added_schema.json</c> to pupil data (<see cref="SeedPost16ValueAdded"/>).

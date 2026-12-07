@@ -10,7 +10,7 @@ using NSubstitute;
 namespace DfE.CheckPerformanceData.IntegrationTests.ResultsEnquiry;
 
 // AB#296648: the results blob client against real blob storage — the blob path (exercise-scoped
-// per docs/16-19-window-model.md), the per-student filter, the source-tag probe that drives late
+// per docs/adrs/0005-checking-exercises-inside-a-window.md), the per-student filter, the source-tag probe that drives late
 // results availability, and the caching that keeps a journey from re-downloading the file on
 // every page.
 [Collection(nameof(AzuriteCollection))]

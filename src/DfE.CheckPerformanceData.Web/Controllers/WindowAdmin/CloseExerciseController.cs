@@ -96,7 +96,7 @@ public sealed class CloseExerciseController(
         var name = NameOf(row);
 
         // When the close took effect, on the same clock as every exercise date on the page: UK
-        // time (#535, see docs/16-19-window-model.md).
+        // time (#535, see docs/technical/domain/exercise-close-and-hand-over.md).
         var closed =
             $"{name} was closed early on " +
             $"{closure.ClosedAt.ToString("dd/MM/yyyy, HH:mm", CultureInfo.InvariantCulture)} by {currentUser.DisplayName}.";

@@ -727,7 +727,7 @@ public class QuestionFlowServiceTests
             QuestionAnswers = answers ?? new()
         };
 
-    // ── GetPupilDataChangesAsync (docs/ks2-journeys.md, decision 1) ─────────
+    // ── GetPupilDataChangesAsync (docs/technical/journeys/ks2-journeys.md, decision 1) ─────────
 
     private static readonly QuestionFlowConfig AnyFlow = new() { FirstPageId = "p", Pages = [] };
 

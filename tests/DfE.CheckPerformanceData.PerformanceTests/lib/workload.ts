@@ -6,6 +6,18 @@ import {
     journeyRegistry,
 } from "../journey-config/registry.ts";
 
+import {
+    assertScenarios,
+    durationFrom,
+    expectedArrivalCount,
+    positiveInteger,
+    vuPool,
+} from "./workload-config.ts";
+
+import type {
+    ScenarioFields,
+} from "./workload-config.ts";
+
 import type {
     JourneyConfig,
 } from "../types/journey-config.ts";
@@ -23,7 +35,6 @@ import {
     DOWNLOAD_TARGET_VARIABLES,
     describeTargets,
     downloadThresholds,
-    expectedDownloadCount,
     minimumDownloadCount,
     minimumDownloadLabel,
     resolveDownloadTargets,
@@ -121,18 +132,6 @@ const LOAD_ONLY_VARIABLES = [
 const CONCURRENT_ONLY_VARIABLES = [
     "CONCURRENT_ITERATIONS",
 ];
-
-/* Scenario fields the execution model must match. */
-import {
-    assertScenarios,
-    durationFrom,
-    positiveInteger,
-} from "./workload-config.ts";
-
-import type {
-    ScenarioFields,
-} from "./workload-config.ts";
-
 
 export interface Workload {
     profile: ProfileName;
@@ -585,14 +584,11 @@ function mixedDownloads(duration: string): {
     }
 
     const ratePerMinute = positiveInteger("DOWNLOAD_RATE_PER_MINUTE");
-    const preAllocatedVUs = positiveInteger("DOWNLOAD_PREALLOCATED_VUS");
-    const maxVUs = positiveInteger("DOWNLOAD_MAX_VUS");
-
-    if (preAllocatedVUs > maxVUs) {
-        throw new Error(
-            "DOWNLOAD_PREALLOCATED_VUS cannot exceed DOWNLOAD_MAX_VUS"
-        );
-    }
+    const { preAllocatedVUs, maxVUs } = vuPool(
+        "load",
+        "DOWNLOAD_PREALLOCATED_VUS",
+        "DOWNLOAD_MAX_VUS"
+    );
 
     return {
         ratePerMinute,
@@ -646,7 +642,7 @@ function loadWorkload(): Workload {
     );
 
     const expectedIterations =
-        expectedDownloadCount(ratePerMinute, duration.seconds);
+        expectedArrivalCount(ratePerMinute, duration.seconds);
 
     if (
         mix.some(isAddPupil) &&
@@ -684,7 +680,7 @@ function loadWorkload(): Workload {
                 ? downloadThresholds(
                     downloads.targets,
                     minimumDownloadCount(
-                        expectedDownloadCount(downloads.ratePerMinute, duration.seconds)
+                        expectedArrivalCount(downloads.ratePerMinute, duration.seconds)
                     ).value
                 )
                 : {}),
@@ -733,7 +729,7 @@ function loadWorkload(): Workload {
                     `Downloads: ${downloads.ratePerMinute} per minute beside the journeys`,
                     `Minimum downloads completed: ${minimumDownloadLabel(
                         minimumDownloadCount(
-                            expectedDownloadCount(downloads.ratePerMinute, duration.seconds)
+                            expectedArrivalCount(downloads.ratePerMinute, duration.seconds)
                         )
                     )}`,
                     ...describeTargets(downloads.targets),

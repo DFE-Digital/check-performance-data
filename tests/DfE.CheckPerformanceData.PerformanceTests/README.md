@@ -643,7 +643,7 @@ Defines:
 
 ## `lib/workload-config.ts`
 
-Provides shared positive-number, duration and scenario-execution validation. It is used by both journey and download profiles.
+Provides shared positive-number, duration, arrival-count, VU-pool and scenario-execution validation. It is used by both journey and download profiles.
 
 ## `lib/metrics.ts`
 
@@ -916,7 +916,7 @@ There are two kinds of download:
 | Kind | Link | Checks |
 | --- | --- | --- |
 | `zip` | Download all CSV files as a ZIP file | 200, `application/zip`, a `.zip` attachment, `no-store`, a ZIP signature, at least one entry, and only `.csv` entries |
-| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, at least one header line, and at least one nonblank data row |
+| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, at least one header line and at least one nonblank data row. The check stops after finding those lines; it does not copy or log the file content |
 
 The `csv` kind takes the links from the page, so it does not need exercise ids. Each pass over the targets moves on to the next link, so a long run reaches every link.
 

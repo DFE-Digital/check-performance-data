@@ -11,7 +11,6 @@ import {
     describeTargets,
     downloadFor,
     downloadThresholds,
-    expectedDownloadCount,
     minimumDownloadCount,
     minimumDownloadLabel,
     resolveDownloadTargets,
@@ -28,6 +27,8 @@ import {
     assertScenarios,
     durationFrom,
     positiveInteger,
+    expectedArrivalCount,
+    vuPool,
 } from "./workload-config.ts";
 
 import type {
@@ -140,20 +141,15 @@ function rejectOtherVariables(profile: DownloadProfileName): void {
     }
 }
 
-function vuPool(profile: DownloadProfileName): {
+function downloadVuPool(profile: DownloadProfileName): {
     preAllocatedVUs: number;
     maxVUs: number;
 } {
-    const preAllocatedVUs = positiveInteger("DOWNLOAD_PREALLOCATED_VUS", profile);
-    const maxVUs = positiveInteger("DOWNLOAD_MAX_VUS", profile);
-
-    if (preAllocatedVUs > maxVUs) {
-        throw new Error(
-            "DOWNLOAD_PREALLOCATED_VUS cannot exceed DOWNLOAD_MAX_VUS"
-        );
-    }
-
-    return { preAllocatedVUs, maxVUs };
+    return vuPool(
+        profile,
+        "DOWNLOAD_PREALLOCATED_VUS",
+        "DOWNLOAD_MAX_VUS"
+    );
 }
 
 /**
@@ -197,7 +193,9 @@ export function resolveDownloadWorkload(): DownloadWorkload {
                 maxDuration: "10m",
             };
 
-            minimumCompleted = targets.length;
+            Object.assign(thresholds, {
+                downloads_completed: [`count==${targets.length}`],
+            });
 
             settings = [
                 "Virtual users: 1",
@@ -210,7 +208,7 @@ export function resolveDownloadWorkload(): DownloadWorkload {
         case "load": {
             const ratePerMinute = positiveInteger("DOWNLOAD_RATE_PER_MINUTE", profile);
             const duration = durationFrom("DOWNLOAD_DURATION", profile);
-            const pool = vuPool(profile);
+            const pool = downloadVuPool(profile);
 
             scenario = {
                 executor: "constant-arrival-rate",
@@ -223,7 +221,7 @@ export function resolveDownloadWorkload(): DownloadWorkload {
             thresholds.dropped_iterations = ["count==0"];
 
             const expectedDownloads =
-                expectedDownloadCount(ratePerMinute, duration.seconds);
+                expectedArrivalCount(ratePerMinute, duration.seconds);
 
             const minimumCompletedCount =
                 minimumDownloadCount(expectedDownloads);
@@ -244,7 +242,7 @@ export function resolveDownloadWorkload(): DownloadWorkload {
             const peak = positiveInteger("DOWNLOAD_PEAK_RATE_PER_MINUTE", profile);
             const ramp = durationFrom("DOWNLOAD_RAMP_DURATION", profile);
             const hold = durationFrom("DOWNLOAD_HOLD_DURATION", profile);
-            const pool = vuPool(profile);
+            const pool = downloadVuPool(profile);
 
             scenario = {
                 executor: "ramping-arrival-rate",

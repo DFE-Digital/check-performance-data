@@ -162,12 +162,7 @@ export function downloadFor(
     };
 }
 
-export function expectedDownloadCount(
-    ratePerMinute: number,
-    durationSeconds: number
-): number {
-    return Math.ceil(ratePerMinute * durationSeconds / 60);
-}
+
 
 export function downloadThresholds(
     targets: DownloadTarget[],
@@ -568,7 +563,7 @@ function fileNameOf(response: Response): string {
         : safeForLog(name);
 }
 
-/* Stops a header or an error message from adding lines to the log. */
+/* Decodes a tab key when the URL contains valid percent encoding. */
 function safeDecodeURIComponent(text: string): string {
     try {
         return decodeURIComponent(text);
@@ -577,6 +572,7 @@ function safeDecodeURIComponent(text: string): string {
     }
 }
 
+/* Stops a header or an error message from adding lines to the log. */
 function safeForLog(text: string): string {
     return text.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300);
 }
@@ -602,7 +598,7 @@ function csvHasHeaderAndData(body: ArrayBuffer): boolean {
         return false;
     }
 
-    const start =
+    let index =
         bytes.length >= 3 &&
         bytes[0] === 0xef &&
         bytes[1] === 0xbb &&
@@ -610,19 +606,36 @@ function csvHasHeaderAndData(body: ArrayBuffer): boolean {
             ? 3
             : 0;
 
-    let text = "";
+    let nonBlankLines = 0;
+    let lineHasContent = false;
 
-    for (let index = start; index < bytes.length; index++) {
-        text += String.fromCharCode(bytes[index]!);
+    for (; index < bytes.length; index++) {
+        const byte = bytes[index]!;
+
+        if (byte === 0x0a || byte === 0x0d) {
+            if (lineHasContent) {
+                nonBlankLines++;
+
+                if (nonBlankLines >= 2) {
+                    return true;
+                }
+
+                lineHasContent = false;
+            }
+
+            continue;
+        }
+
+        if (byte !== 0x20 && byte !== 0x09) {
+            lineHasContent = true;
+        }
     }
 
-    const lines = text
-        .replace(/\r\n/g, "\n")
-        .replace(/\r/g, "\n")
-        .split("\n")
-        .filter((line) => line.trim().length > 0);
+    if (lineHasContent) {
+        nonBlankLines++;
+    }
 
-    return lines.length >= 2;
+    return nonBlankLines >= 2;
 }
 
 function bodyBytes(response: Response): ArrayBuffer {

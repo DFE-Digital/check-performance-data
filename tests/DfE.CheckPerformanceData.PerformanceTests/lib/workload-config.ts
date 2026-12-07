@@ -24,6 +24,33 @@ export function positiveInteger(name: string, profile: string = "load"): number 
     return value;
 }
 
+export function vuPool(
+    profile: string,
+    preAllocatedName: string,
+    maxName: string
+): {
+    preAllocatedVUs: number;
+    maxVUs: number;
+} {
+    const preAllocatedVUs = positiveInteger(preAllocatedName, profile);
+    const maxVUs = positiveInteger(maxName, profile);
+
+    if (preAllocatedVUs > maxVUs) {
+        throw new Error(
+            `${preAllocatedName} cannot exceed ${maxName}`
+        );
+    }
+
+    return { preAllocatedVUs, maxVUs };
+}
+
+export function expectedArrivalCount(
+    ratePerMinute: number,
+    durationSeconds: number
+): number {
+    return Math.ceil(ratePerMinute * durationSeconds / 60);
+}
+
 export function durationFrom(name: string, profile: string = "load"): {
     text: string;
     seconds: number;

@@ -4,7 +4,7 @@ using DfE.CheckPerformanceData.Domain.Enums;
 namespace DfE.CheckPerformanceData.Application.WindowManagement;
 
 /// <summary>
-/// Option A of docs/16-19-window-model.md: each <see cref="WhatToChange"/> member belongs to
+/// See docs/adrs/0005-checking-exercises-inside-a-window.md: each <see cref="WhatToChange"/> member belongs to
 /// one checking exercise. <see cref="ICheckingExerciseService"/> gating consumes this; nothing else
 /// may hardcode the mapping.
 /// </summary>

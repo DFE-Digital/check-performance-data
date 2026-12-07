@@ -21,7 +21,7 @@ services:
       - ASPNETCORE_URLS=http://+:8080
       # GOV.UK Notify. With nothing set, the console fake is used and every notification surface
       # works; emails are logged, not sent. To send through your own Notify service set
-      # NOTIFY_USEFAKE=false and the four values below in .env (see docs/notify-configuration.md).
+      # NOTIFY_USEFAKE=false and the four values below in .env (see docs/technical/local-development/notify-configuration.md).
       # These are only the fallback: the admin area's Email settings page can set the key,
       # template id, reply-to id and the sending switch itself, taking effect immediately.
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
@@ -68,6 +68,8 @@ services:
       - DfEAnalytics__Namespace=${DfEAnalytics_Namespace}
       - DfEAnalytics__CredentialsJson=${DfEAnalytics_CredentialsJson}
 
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - db
       - azurite
@@ -85,7 +87,7 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
       # Must follow the same flag as the web app: the outbox drain here resolves a Notify channel
-      # per send exactly as the web app's request handlers do (see docs/notify-configuration.md).
+      # per send exactly as the web app's request handlers do (see docs/technical/local-development/notify-configuration.md).
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
       - Notify__ApiKey=${NOTIFY_API_KEY:-}
       - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}

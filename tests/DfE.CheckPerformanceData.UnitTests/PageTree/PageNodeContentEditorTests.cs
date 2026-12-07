@@ -518,5 +518,6 @@ public class PageNodeContentEditorTests
     {
         public string? RenderHtml(string? content) => content;
         public string StripTagsToPlainText(string? sanitisedHtml) => sanitisedHtml ?? string.Empty;
+        public bool ContainsMarkup(string content) => content.Contains('<');
     }
 }

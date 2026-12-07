@@ -64,7 +64,7 @@ public static class BlobStorageExtensions
         // The trade is that a flow cannot be hotfixed without a redeploy. Nothing edits these at
         // runtime — there is no admin flow editor — so that costs nothing today. Reinstating a
         // storage-backed source means reinstating a seeder that overwrites on every startup,
-        // version-gated like RulesConfigSeeder; see docs/question-flow-deployment.md.
+        // version-gated like RulesConfigSeeder; see docs/technical/journeys/question-flow-deployment.md.
         services.AddSingleton<IQuestionFlowConfigSource>(sp =>
             new FileSystemQuestionFlowClient(
                 sp.GetRequiredService<IHostEnvironment>().ContentRootPath));

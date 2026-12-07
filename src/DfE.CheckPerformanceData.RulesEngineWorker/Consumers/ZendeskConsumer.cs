@@ -32,7 +32,7 @@ public sealed class ZendeskConsumer : ConsumerBase
     private const string EvidenceFolder = "evidence-uploads";
 
     // The Add flows' "Admission date" question (Add_KS4June.json, Add_KS4Autumn.json). Egress
-    // reads the same answer. Question roles (docs/journey-config-first.md, step 3) replace this.
+    // reads the same answer. Question roles (docs/technical/journeys/journey-config-first.md, step 3) replace this.
     private const string AdmissionDateQuestionId = "admission-date";
 
     // Scoped collaborators. In the hosting path they are rebound from the

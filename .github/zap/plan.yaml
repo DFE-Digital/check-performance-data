@@ -1,4 +1,4 @@
-# OWASP ZAP automation plan for the review-app baseline scan (#618). docs/zap-baseline.md says what
+# OWASP ZAP automation plan for the review-app baseline scan (#618). docs/technical/security/zap-baseline.md says what
 # the scan covers and how to triage a finding.
 #
 # This is the plan zap-baseline.py generates, with changes it cannot make: the spider submits

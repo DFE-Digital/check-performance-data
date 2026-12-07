@@ -25,7 +25,7 @@ namespace DfE.CheckPerformanceData.Web.Seeding;
 /// <c>results-included-revised_schema.json</c> and <c>results/16to19_NONINC_REV.csv</c> →
 /// <c>results-non-included-revised_schema.json</c>, both in the supplier's 16-18 results data file
 /// shape, in <c>src/DfE.CheckPerformanceData.Web/Data/Ingress/post16/</c>. Their rows are
-/// <see cref="SeedResults.Revised"/>. Testing guide: <c>docs/testing-revised-results.md</c>.
+/// <see cref="SeedResults.Revised"/>. Testing guide: <c>docs/technical/testing/testing-revised-results.md</c>.
 /// <c>students/previously-published-revised.csv</c> → <c>students-previously-published-revised_schema.json</c>
 /// is in the supplier's previously published shape, with the same columns as October's file.
 /// <c>summary/summary-value-added-revised.csv</c> → <c>summary-november-va-revised_schema.json</c> replaces

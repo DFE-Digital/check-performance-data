@@ -136,5 +136,6 @@ public class SubscribeWidgetRegistrationTests
     {
         public string? RenderHtml(string? content) => content;
         public string StripTagsToPlainText(string? html) => html ?? string.Empty;
+        public bool ContainsMarkup(string content) => content.Contains('<');
     }
 }

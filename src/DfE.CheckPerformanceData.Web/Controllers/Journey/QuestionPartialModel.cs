@@ -77,7 +77,7 @@ public sealed class QuestionPartialModel
     // Chrome; what was announced is not confirmed with the auditor): Chrome exposes a native
     // file input as a button, and JAWS, rather than reading a button's description aloud,
     // tells the user to press a key to hear it — and what they would then have heard is the
-    // sentence already on screen under the question heading. See docs/accessibility.md.
+    // sentence already on screen under the question heading. See docs/technical/frontend/accessibility.md.
     // The hint paragraph stays; it is just not the input's description.
     public string DescribedBy => string.Join(" ", new[]
     {

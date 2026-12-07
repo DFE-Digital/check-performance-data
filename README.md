@@ -14,7 +14,7 @@ Prerequisites
 - [Docker Desktop](https://docs.docker.com/desktop/) (for development time hosting of dependencies)
 
 Email works with no setup: GOV.UK Notify sends are logged rather than sent by default. See
-[`docs/notify-configuration.md`](docs/notify-configuration.md) to send through a real Notify
+[`docs/technical/local-development/notify-configuration.md`](docs/technical/local-development/notify-configuration.md) to send through a real Notify
 service.
 
 ## Infrastructure validation workflow

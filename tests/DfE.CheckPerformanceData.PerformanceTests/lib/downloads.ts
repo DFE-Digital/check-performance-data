@@ -66,13 +66,18 @@ export const DOWNLOAD_TRANSACTIONS: Record<DownloadKind, string> = {
  */
 const DEFAULT_PROVISIONAL_ZIP_P95_MS = 2000;
 const DEFAULT_PROVISIONAL_CSV_P95_MS = 2000;
+const DEFAULT_PROVISIONAL_PAGE_P95_MS = 2000;
+
+export function p95VariableName(kind: DownloadKind): string {
+    return kind === "zip"
+        ? "ZIP_P95_THRESHOLD_MS"
+        : "CSV_P95_THRESHOLD_MS";
+}
 
 function configuredP95Threshold(
     kind: DownloadKind
 ): number {
-    const name = kind === "zip"
-        ? "ZIP_P95_THRESHOLD_MS"
-        : "CSV_P95_THRESHOLD_MS";
+    const name = p95VariableName(kind);
 
     const text = env(name);
 
@@ -162,8 +167,6 @@ export function downloadFor(
     };
 }
 
-
-
 export function downloadThresholds(
     targets: DownloadTarget[],
     minimumCompleted?: number
@@ -177,6 +180,10 @@ export function downloadThresholds(
             `count>=${minimumCompleted}`,
         ];
     }
+
+    thresholds[
+        "http_req_duration{transaction:download-check-data-page}"
+    ] = [`p(95)<${DEFAULT_PROVISIONAL_PAGE_P95_MS}`];
 
     for (const kind of new Set(targets.map((target) => target.kind))) {
         thresholds[
@@ -194,12 +201,11 @@ export function describeTargets(
 
     return [
         `Download targets (${targets.length}, run in turn):`,
+        `Download page p(95) threshold: ${DEFAULT_PROVISIONAL_PAGE_P95_MS} ms (PROVISIONAL)`,
         ...targets.map((target) => `  ${target.window}: ${target.kind}`),
         ...kinds.map((kind) => {
             const limit = configuredP95Threshold(kind);
-            const source = env(kind === "zip"
-                ? "ZIP_P95_THRESHOLD_MS"
-                : "CSV_P95_THRESHOLD_MS") === undefined
+            const source = env(p95VariableName(kind)) === undefined
                 ? "PROVISIONAL"
                 : "CONFIGURED";
 

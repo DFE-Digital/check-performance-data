@@ -745,7 +745,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `DOWNLOAD_PEAK_RATE_PER_MINUTE` | downloads stress | Highest download rate |
 | `DOWNLOAD_RAMP_DURATION` | downloads stress | Time to go up to the peak rate, and down again |
 | `DOWNLOAD_HOLD_DURATION` | downloads stress | Time at the peak rate |
-| `DOWNLOAD_MIN_COMPLETED` | load and stress | Optional minimum count of completed downloads. Values must be from 1 to the expected start count. Load defaults to 100 percent of expected starts. Stress defaults to N-1 of expected starts, with a minimum of 1 when N is 1 |
+| `DOWNLOAD_MIN_COMPLETED` | load (mixed), downloads load/stress | Optional minimum count of completed downloads. Values must be from 1 to the expected start count. Load defaults to 100 percent of expected starts. Stress defaults to N-1 of expected starts, with a minimum of 1 when N is 1 |
 | `ZIP_P95_THRESHOLD_MS` | all download profiles and mixed load | ZIP p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 | `CSV_P95_THRESHOLD_MS` | all download profiles and mixed load | CSV p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 
@@ -949,6 +949,7 @@ To run downloads beside the journeys, see [Mixed load with downloads](#mixed-loa
 | `dropped_iterations count==0` | Load and stress only. k6 started every download on time |
 | `http_req_duration{transaction:download-all-zip}` | `ZIP_P95_THRESHOLD_MS`, default `2000 ms`, marked PROVISIONAL |
 | `http_req_duration{transaction:download-single-csv}` | `CSV_P95_THRESHOLD_MS`, default `2000 ms`, marked PROVISIONAL |
+| `http_req_duration{transaction:download-check-data-page}` | Download page p95, default `2000 ms`, marked PROVISIONAL |
 
 The test rotates the selected window and kind targets. It does not rotate organisations.
 

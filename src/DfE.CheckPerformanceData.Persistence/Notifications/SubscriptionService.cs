@@ -274,8 +274,23 @@ public sealed class SubscriptionService : ISubscriptionService
         };
 
         _dbContext.Subscribers.Add(subscriber);
-        await _dbContext.SaveChangesAsync(cancellationToken);
-        return subscriber;
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return subscriber;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
+        {
+            SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
+        })
+        {
+            // A second request for the same person (a double click, or two tabs on first use)
+            // inserted first. Its row is the one to use, as the sibling paths in this file do. The
+            // failed row is detached so that no later save tries it again.
+            _dbContext.Subscribers.Entry(subscriber).State = EntityState.Detached;
+            return await _dbContext.Subscribers
+                .SingleAsync(s => s.UserSub == identity.UserSub, cancellationToken);
+        }
     }
 
     // Two tabs, or a double-submitted form, can both pass the existence check and both insert. The

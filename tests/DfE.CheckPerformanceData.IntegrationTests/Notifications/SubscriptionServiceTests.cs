@@ -81,6 +81,22 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     // ── Page watching ───────────────────────────────────────────────────────
 
     [Fact]
+    public async Task FollowPage_WhenAnotherRequestCreatesTheSameSignedInRowFirst_UsesThatRow()
+    {
+        var pageId = await SeedPageAsync();
+        var race = new RacingSubscriberInsert(fixture.ConnectionString);
+        await using var ctx = fixture.CreateRetryingContext(race);
+
+        var created = await Sut(ctx).FollowPageAsync(Identity(), pageId);
+
+        Assert.True(created);
+        await using var verify = fixture.CreateContext();
+        var only = await verify.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal(race.RacedId, only.Id);
+        Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == only.Id && s.PageNodeId == pageId));
+    }
+
+    [Fact]
     public async Task FollowPage_CreatesTheSubscriberOnFirstUse_AndNormalisesTheAddress()
     {
         var pageId = await SeedPageAsync();

@@ -101,6 +101,22 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     [Fact]
+    public async Task Request_WhenAnotherRequestCreatesTheSameAddressFirst_UsesThatRow()
+    {
+        var address = NewAddress();
+        var race = new RacingSubscriberInsert(fixture.ConnectionString);
+        await using var ctx = fixture.CreateRetryingContext(race);
+
+        var outcome = await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        await using var verify = fixture.CreateContext();
+        var only = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.Equal(race.RacedId, only.Id);
+        Assert.True(await verify.SubscriberTokens.AnyAsync(t => t.SubscriberId == only.Id));
+    }
+
+    [Fact]
     public async Task Confirm_JoinsTheList_AndMarksTheAddressConfirmed()
     {
         var address = NewAddress();

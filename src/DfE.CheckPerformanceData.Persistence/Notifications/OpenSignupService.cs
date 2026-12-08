@@ -392,8 +392,25 @@ public sealed class OpenSignupService : IOpenSignupService
         };
 
         _dbContext.Subscribers.Add(subscriber);
-        await _dbContext.SaveChangesAsync(cancellationToken);
-        return subscriber;
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return subscriber;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation
+        })
+        {
+            // A second request for the same address (a double submit, or two tabs) passed the
+            // check above and inserted first. Its row is the one to use, the same as the other
+            // insert paths here. The failed row is detached so that no later save tries it again.
+            _dbContext.Subscribers.Entry(subscriber).State = EntityState.Detached;
+            return await _dbContext.Subscribers
+                .Where(s => s.EmailNormalised == normalisedEmail)
+                .OrderByDescending(s => s.UserSub != null)
+                .FirstAsync(cancellationToken);
+        }
     }
 
     private async Task ApplyConfirmationLifetimeAsync(string token, CancellationToken cancellationToken)

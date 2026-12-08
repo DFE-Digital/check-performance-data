@@ -65,19 +65,27 @@ public interface INotificationOutbox
     Task<OutboxClaim> ClaimAsync(
         int batchSize, int sendsPerMinute, CancellationToken cancellationToken = default);
 
+    // The three Mark methods change a row only while this worker still holds its claim: the row
+    // is Sending, and its attempt count is the one this claim set. Every claim adds one to the
+    // count, so a row that another worker reclaimed after the lease expired has a higher count.
+    // Each returns false and changes nothing when the claim is lost. That stops a batch that
+    // outlives its lease from writing over the other worker's result, for example putting a Sent
+    // row back to Pending.
+
     /// <param name="mocked">True when this send was logged by the console fake rather than
     /// handed to GOV.UK Notify — a NoKey mode on a UseFake host simulating the outbox.</param>
-    Task MarkSentAsync(
-        Guid recipientId, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default);
+    Task<bool> MarkSentAsync(
+        ClaimedRecipient recipient, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Records a failure. <paramref name="retryable"/> false parks the row as Failed rather than
     /// backing it off — a 400 from Notify will fail identically however many times it is retried.
     /// </summary>
-    Task MarkFailedAsync(
-        Guid recipientId, string error, bool retryable, CancellationToken cancellationToken = default);
+    Task<bool> MarkFailedAsync(
+        ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default);
 
-    Task MarkSkippedAsync(Guid recipientId, string reason, CancellationToken cancellationToken = default);
+    Task<bool> MarkSkippedAsync(
+        ClaimedRecipient recipient, string reason, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Stops the undelivered remainder of a send that has not already finished. Already-sent

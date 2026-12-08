@@ -156,21 +156,21 @@ public sealed class NotificationOutboxJob : BackgroundService
             // the row this worker had already reached, rather than the rest of the batch.
             if (await outbox.IsSendCancelledAsync(recipient.SendId, cancellationToken))
             {
-                await outbox.MarkSkippedAsync(recipient.RecipientId, "SendCancelled", cancellationToken);
+                await outbox.MarkSkippedAsync(recipient, "SendCancelled", cancellationToken);
                 continue;
             }
 
             try
             {
-                await SendOneAsync(recipient, outbox, templates, tokens, mailer, pages, notifySettings, cancellationToken);
+                await SendOneAsync(
+                    recipient, outbox, templates, tokens, mailer, pages, notifySettings, logger, cancellationToken);
             }
             catch (Exception ex)
             {
                 // A row that throws unexpectedly is backed off rather than left Sending forever,
                 // so one poisonous recipient cannot stall the send it belongs to.
                 logger.LogError(ex, "Unexpected failure sending a notification; it will be retried.");
-                await outbox.MarkFailedAsync(
-                    recipient.RecipientId, ex.Message, retryable: true, cancellationToken);
+                await outbox.MarkFailedAsync(recipient, ex.Message, retryable: true, cancellationToken);
             }
         }
 
@@ -185,6 +185,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         INotificationMailer mailer,
         Application.PageTree.IPageNodeService pages,
         IOptions<NotifySettings> notifySettings,
+        ILogger logger,
         CancellationToken cancellationToken)
     {
         // A bounce recorded against an earlier send can land in the gap between the rows for this
@@ -193,13 +194,13 @@ public sealed class NotificationOutboxJob : BackgroundService
         // a token minted, or Notify called.
         if (recipient.Suppressed)
         {
-            await outbox.MarkSkippedAsync(recipient.RecipientId, "Suppressed", cancellationToken);
+            await outbox.MarkSkippedAsync(recipient, "Suppressed", cancellationToken);
             return;
         }
 
         if (recipient.EmailTemplateVersionId is null || recipient.PageNodeId is null)
         {
-            await outbox.MarkSkippedAsync(recipient.RecipientId, "NoTemplate", cancellationToken);
+            await outbox.MarkSkippedAsync(recipient, "NoTemplate", cancellationToken);
             return;
         }
 
@@ -209,7 +210,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         var page = await pages.GetNodeByIdAsync(recipient.PageNodeId.Value);
         if (page is null)
         {
-            await outbox.MarkSkippedAsync(recipient.RecipientId, "PageRemoved", cancellationToken);
+            await outbox.MarkSkippedAsync(recipient, "PageRemoved", cancellationToken);
             return;
         }
 
@@ -239,15 +240,14 @@ public sealed class NotificationOutboxJob : BackgroundService
 
         if (rendered is null)
         {
-            await outbox.MarkSkippedAsync(recipient.RecipientId, "TemplateMissing", cancellationToken);
+            await outbox.MarkSkippedAsync(recipient, "TemplateMissing", cancellationToken);
             return;
         }
 
         if (!rendered.IsSendable)
         {
             // A misconfigured LinkBaseUrl, not a transient failure — retrying would fail identically.
-            await outbox.MarkFailedAsync(
-                recipient.RecipientId,
+            await outbox.MarkFailedAsync(recipient,
                 $"Link rejected: {string.Join(", ", rendered.RejectedLinks)} does not point at this service",
                 retryable: false, cancellationToken);
             return;
@@ -270,13 +270,46 @@ public sealed class NotificationOutboxJob : BackgroundService
 
         if (outcome.Succeeded)
         {
-            await outbox.MarkSentAsync(
-                recipient.RecipientId, outcome.MessageId ?? string.Empty, outcome.Mocked, cancellationToken);
+            await RecordSentAsync(recipient, outbox, outcome, logger);
             return;
         }
 
-        await outbox.MarkFailedAsync(
-            recipient.RecipientId, outcome.Error ?? "Unknown error", outcome.Retryable, cancellationToken);
+        await outbox.MarkFailedAsync(recipient, outcome.Error ?? "Unknown error", outcome.Retryable, cancellationToken);
     }
 
+    // Notify has accepted the email, so the row must never go back to Pending: the next attempt
+    // would email the person again. A failure to record it is tried once more, and then the row is
+    // left Sending. It is sent again only if the lease expires, which is the documented
+    // at-least-once case. Not cancellable, because the email has already gone.
+    private static async Task RecordSentAsync(
+        ClaimedRecipient recipient, INotificationOutbox outbox, NotifySendOutcome outcome, ILogger logger)
+    {
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            try
+            {
+                if (!await outbox.MarkSentAsync(
+                        recipient, outcome.MessageId ?? string.Empty, outcome.Mocked, CancellationToken.None))
+                {
+                    logger.LogWarning(
+                        "Notification recipient {RecipientId} was sent, but its claim had expired, so another " +
+                        "worker holds the row", recipient.RecipientId);
+                }
+
+                return;
+            }
+            catch (Exception ex) when (attempt == 1)
+            {
+                logger.LogWarning(ex,
+                    "Could not record notification recipient {RecipientId} as sent; trying once more",
+                    recipient.RecipientId);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex,
+                    "Notification recipient {RecipientId} was sent but could not be recorded. It stays Sending " +
+                    "and can be sent again when its lease expires", recipient.RecipientId);
+            }
+        }
+    }
 }

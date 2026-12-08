@@ -287,64 +287,47 @@ public sealed class NotificationOutbox : INotificationOutbox
         }, cancellationToken);
     }
 
-    public async Task MarkSentAsync(
-        Guid recipientId, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default)
+    public async Task<bool> MarkSentAsync(
+        ClaimedRecipient recipient, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default)
     {
-        await _dbContext.NotificationSendRecipients
-            .Where(r => r.Id == recipientId)
+        var changed = await StillClaimed(recipient)
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.Status, "Sent")
                 .SetProperty(r => r.NotifyMessageId, notifyMessageId)
                 .SetProperty(r => r.SentAtUtc, _clock.GetUtcNow().UtcDateTime)
                 .SetProperty(r => r.LastError, (string?)null)
                 .SetProperty(r => r.Mocked, mocked),
-                cancellationToken);
+                cancellationToken) > 0;
 
-        await CompleteIfDrainedAsync(recipientId, cancellationToken);
+        if (changed) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+        return changed;
     }
 
-    public async Task MarkFailedAsync(
-        Guid recipientId, string error, bool retryable, CancellationToken cancellationToken = default)
+    public async Task<bool> MarkFailedAsync(
+        ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default)
     {
         // Truncated: Notify's error bodies can be long, and the column is for diagnosis rather than
         // for a full transcript.
         var trimmed = error.Length > 900 ? error[..900] : error;
 
-        if (!retryable)
+        // A 400 will fail identically however many times it is retried. Parking it as Failed is
+        // what stops the job spinning on a malformed personalisation until somebody notices. A row
+        // at the attempt ceiling is parked the same way. The claim set the attempt count, so it is
+        // the count to compare.
+        if (!retryable || recipient.Attempts >= MaxAttempts)
         {
-            // A 400 will fail identically however many times it is retried. Parking it as Failed is
-            // what stops the job spinning on a malformed personalisation until somebody notices.
-            await _dbContext.NotificationSendRecipients
-                .Where(r => r.Id == recipientId)
+            var parked = await StillClaimed(recipient)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.Status, "Failed")
                     .SetProperty(r => r.LastError, trimmed),
-                    cancellationToken);
+                    cancellationToken) > 0;
 
-            await CompleteIfDrainedAsync(recipientId, cancellationToken);
-            return;
-        }
-
-        var attempts = await _dbContext.NotificationSendRecipients
-            .Where(r => r.Id == recipientId)
-            .Select(r => r.Attempts)
-            .SingleOrDefaultAsync(cancellationToken);
-
-        if (attempts >= MaxAttempts)
-        {
-            await _dbContext.NotificationSendRecipients
-                .Where(r => r.Id == recipientId)
-                .ExecuteUpdateAsync(set => set
-                    .SetProperty(r => r.Status, "Failed")
-                    .SetProperty(r => r.LastError, trimmed),
-                    cancellationToken);
-
-            await CompleteIfDrainedAsync(recipientId, cancellationToken);
-            return;
+            if (parked) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+            return parked;
         }
 
         // Exponential back-off with the attempt count already incremented by the claim.
-        var delay = TimeSpan.FromMinutes(Math.Pow(2, Math.Max(0, attempts - 1)));
+        var delay = TimeSpan.FromMinutes(Math.Pow(2, Math.Max(0, recipient.Attempts - 1)));
         var nextAttemptAtUtc = _clock.GetUtcNow().UtcDateTime.Add(delay);
 
         // One transaction, so a stop landing between reading the send's cancelled flag and writing
@@ -352,7 +335,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         // The send row is locked first, then the recipient row — the same order CancelAsync and the
         // reconciler's technical-failure re-queue take it, so none of the three can ever interleave
         // with one holding the send lock while another writes the recipient row.
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        var changed = await _dbContext.ExecuteInTransactionAsync(async () =>
         {
             _dbContext.ChangeTracker.Clear();
 
@@ -360,8 +343,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                 .SqlQuery<DateTime?>($"""
                     SELECT s.cancelled_at_utc AS "Value"
                     FROM notification_sends s
-                    JOIN notification_send_recipients r ON r.notification_send_id = s.id
-                    WHERE r.id = {recipientId}
+                    WHERE s.id = {recipient.SendId}
                     FOR UPDATE OF s
                     """)
                 .SingleOrDefaultAsync(cancellationToken);
@@ -371,43 +353,47 @@ public sealed class NotificationOutbox : INotificationOutbox
                 // The send was stopped while this attempt was in flight. Nothing will ever claim
                 // this row again, so putting it back to Pending would strand it waiting forever —
                 // it is recorded as not sent instead, the same as every other row the stop caught.
-                await _dbContext.NotificationSendRecipients
-                    .Where(r => r.Id == recipientId)
+                return await StillClaimed(recipient)
                     .ExecuteUpdateAsync(set => set
                         .SetProperty(r => r.Status, "Skipped")
                         .SetProperty(r => r.SkipReason, "SendCancelled")
                         .SetProperty(r => r.LastError, trimmed),
-                        cancellationToken);
+                        cancellationToken) > 0;
             }
-            else
-            {
-                await _dbContext.NotificationSendRecipients
-                    .Where(r => r.Id == recipientId)
-                    .ExecuteUpdateAsync(set => set
-                        .SetProperty(r => r.Status, "Pending")
-                        .SetProperty(r => r.LastError, trimmed)
-                        .SetProperty(r => r.NextAttemptAtUtc, nextAttemptAtUtc),
-                        cancellationToken);
-            }
+
+            return await StillClaimed(recipient)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Pending")
+                    .SetProperty(r => r.LastError, trimmed)
+                    .SetProperty(r => r.NextAttemptAtUtc, nextAttemptAtUtc),
+                    cancellationToken) > 0;
         }, cancellationToken);
 
         // A skipped row can be the last one a send was waiting on; a re-queued Pending row cannot
         // be, so this is a no-op in that branch.
-        await CompleteIfDrainedAsync(recipientId, cancellationToken);
+        if (changed) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+        return changed;
     }
 
-    public async Task MarkSkippedAsync(
-        Guid recipientId, string reason, CancellationToken cancellationToken = default)
+    public async Task<bool> MarkSkippedAsync(
+        ClaimedRecipient recipient, string reason, CancellationToken cancellationToken = default)
     {
-        await _dbContext.NotificationSendRecipients
-            .Where(r => r.Id == recipientId)
+        var changed = await StillClaimed(recipient)
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.Status, "Skipped")
                 .SetProperty(r => r.SkipReason, reason),
-                cancellationToken);
+                cancellationToken) > 0;
 
-        await CompleteIfDrainedAsync(recipientId, cancellationToken);
+        if (changed) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+        return changed;
     }
+
+    // The row while this worker's claim on it holds: still Sending, with the attempt count that
+    // this claim set. A reclaim after the lease expired adds one to the count, so it no longer
+    // matches. See the comment on the Mark methods in INotificationOutbox.
+    private IQueryable<NotificationSendRecipient> StillClaimed(ClaimedRecipient recipient) =>
+        _dbContext.NotificationSendRecipients.Where(r =>
+            r.Id == recipient.RecipientId && r.Status == "Sending" && r.Attempts == recipient.Attempts);
 
     // Stopping cannot recall what has already gone. The header is stamped first, and only when the
     // send has not already been stopped or finished, so no worker claims anything more the moment
@@ -574,18 +560,6 @@ public sealed class NotificationOutbox : INotificationOutbox
 
     // Stamps the send complete once no row is left to process, so the history can distinguish
     // "still going" from "finished, some failed".
-    private async Task CompleteIfDrainedAsync(Guid recipientId, CancellationToken cancellationToken)
-    {
-        var sendId = await _dbContext.NotificationSendRecipients
-            .Where(r => r.Id == recipientId)
-            .Select(r => r.NotificationSendId)
-            .SingleOrDefaultAsync(cancellationToken);
-
-        if (sendId == Guid.Empty) return;
-
-        await CompleteSendIfDrainedAsync(sendId, cancellationToken);
-    }
-
     private async Task CompleteSendIfDrainedAsync(Guid sendId, CancellationToken cancellationToken)
     {
         var outstanding = await _dbContext.NotificationSendRecipients

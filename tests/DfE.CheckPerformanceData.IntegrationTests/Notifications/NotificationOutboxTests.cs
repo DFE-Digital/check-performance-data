@@ -561,6 +561,71 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
     // ── Resuming rows a dead worker left behind ────────────────────────────
 
+    // A batch can outlive its lease. Another worker then reclaims the row, and the first worker's
+    // late result must change nothing.
+    private async Task<(ClaimedRecipient Stale, ClaimedRecipient Fresh, NotificationOutbox Sut)> ReclaimedAfterTheLeaseAsync()
+    {
+        await FollowerAsync();
+        var clock = new SteppableTimeProvider(new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero));
+        var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, clock);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var stale = Assert.Single(await ClaimAsync(sut, 10));
+        clock.Advance(NotificationOutbox.SendingLease + TimeSpan.FromSeconds(1));
+        var fresh = Assert.Single(await ClaimAsync(sut, 10));
+        Assert.Equal(stale.RecipientId, fresh.RecipientId);
+        return (stale, fresh, sut);
+    }
+
+    [Fact]
+    public async Task MarkSent_AfterAnotherWorkerReclaimedTheRow_ChangesNothing()
+    {
+        var (stale, fresh, sut) = await ReclaimedAfterTheLeaseAsync();
+
+        Assert.False(await sut.MarkSentAsync(stale, "late", mocked: false));
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == stale.RecipientId);
+        Assert.Equal("Sending", row.Status);
+        Assert.Equal(fresh.Attempts, row.Attempts);
+        Assert.Null(row.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task ALateRetryableFailure_CannotPutASentRowBackToPending()
+    {
+        var (stale, fresh, sut) = await ReclaimedAfterTheLeaseAsync();
+        Assert.True(await sut.MarkSentAsync(fresh, "notify-2", mocked: false));
+
+        Assert.False(await sut.MarkFailedAsync(stale, "timeout", retryable: true));
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == stale.RecipientId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-2", row.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task ALateFailureOrSkip_CannotOverwriteASentRow()
+    {
+        var (stale, fresh, sut) = await ReclaimedAfterTheLeaseAsync();
+        Assert.True(await sut.MarkSentAsync(fresh, "notify-2", mocked: false));
+
+        Assert.False(await sut.MarkFailedAsync(stale, "bad", retryable: false));
+        Assert.False(await sut.MarkSkippedAsync(stale, "SendCancelled"));
+
+        await using var verify = Fresh();
+        Assert.Equal("Sent", (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == stale.RecipientId)).Status);
+    }
+
+    [Fact]
+    public async Task TheCurrentClaim_CanStillMarkItsRow()
+    {
+        var (_, fresh, sut) = await ReclaimedAfterTheLeaseAsync();
+
+        Assert.True(await sut.MarkSkippedAsync(fresh, "Suppressed"));
+    }
+
     [Fact]
     public async Task Claim_StampsWhenTheRowWasTaken()
     {
@@ -820,7 +885,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             var claim = await sut.ClaimAsync(batchSize, limit);
             if (claim.Recipients.Count == 0) emptyPassesWhileRowsRemained++;
             foreach (var _ in claim.Recipients) claimTimes.Add(clock.GetUtcNow().UtcDateTime);
-            foreach (var r in claim.Recipients) await sut.MarkSentAsync(r.RecipientId, "notify-x", mocked: false);
+            foreach (var r in claim.Recipients) await sut.MarkSentAsync(r, "notify-x", mocked: false);
             totalClaimed += claim.Recipients.Count;
             clock.Advance(TimeSpan.FromSeconds(1));
         }
@@ -916,7 +981,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await ClaimAsync(sut, 10);
 
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-message-1", mocked: false);
+        await sut.MarkSentAsync(claimed[0], "notify-message-1", mocked: false);
 
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
@@ -935,7 +1000,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await ClaimAsync(sut, 10);
 
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-message-1", mocked: true);
+        await sut.MarkSentAsync(claimed[0], "notify-message-1", mocked: true);
 
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
@@ -951,7 +1016,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await ClaimAsync(sut, 10);
 
-        await sut.MarkFailedAsync(claimed[0].RecipientId, "timeout", retryable: true);
+        await sut.MarkFailedAsync(claimed[0], "timeout", retryable: true);
 
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
@@ -973,7 +1038,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await ClaimAsync(sut, 10);
 
-        await sut.MarkFailedAsync(claimed[0].RecipientId, "Missing personalisation", retryable: false);
+        await sut.MarkFailedAsync(claimed[0], "Missing personalisation", retryable: false);
 
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
@@ -994,7 +1059,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         {
             var batch = await ClaimAsync(sut, 10);
             if (batch.Count == 0) break;
-            await sut.MarkFailedAsync(batch[0].RecipientId, "timeout", retryable: true);
+            await sut.MarkFailedAsync(batch[0], "timeout", retryable: true);
             // Clear the back-off so the loop can claim again without waiting.
             await ctx.NotificationSendRecipients
                 .Where(r => r.Id == batch[0].RecipientId)
@@ -1017,7 +1082,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sut = Sut(ctx);
         var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var claimed = await ClaimAsync(sut, 1);
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1", mocked: false);
+        await sut.MarkSentAsync(claimed[0], "notify-1", mocked: false);
 
         var outcome = await sut.CancelAsync(sendId!.Value, "admin");
 
@@ -1046,8 +1111,8 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         var claimed = await ClaimAsync(sut, 3);
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1", mocked: false);
-        await sut.MarkFailedAsync(claimed[1].RecipientId, "Bad personalisation", retryable: false);
+        await sut.MarkSentAsync(claimed[0], "notify-1", mocked: false);
+        await sut.MarkFailedAsync(claimed[1], "Bad personalisation", retryable: false);
         // claimed[2] is left Sending: the row already handed to a worker.
 
         var outcome = await sut.CancelAsync(sendId, "admin@school.test");
@@ -1091,7 +1156,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         var claimed = await ClaimAsync(sut, 1);
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1", mocked: false);
+        await sut.MarkSentAsync(claimed[0], "notify-1", mocked: false);
         Assert.NotNull((await ctx.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
 
         var outcome = await sut.CancelAsync(sendId, "admin");
@@ -1128,7 +1193,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
         Assert.Null((await ctx.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
 
-        await sut.MarkSentAsync(claimed[0].RecipientId, "notify-1", mocked: false);
+        await sut.MarkSentAsync(claimed[0], "notify-1", mocked: false);
 
         await using var verify = Fresh();
         Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
@@ -1143,7 +1208,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var claimed = await ClaimAsync(sut, 1);
         await sut.CancelAsync(sendId, "admin");
 
-        await sut.MarkFailedAsync(claimed[0].RecipientId, "503", retryable: true);
+        await sut.MarkFailedAsync(claimed[0], "503", retryable: true);
 
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
@@ -1162,16 +1227,17 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         // database serialises first, the row must never end up Pending on a send the claim will
         // never offer again.
         var sendId = await SeedStoppableSendAsync(1);
-        Guid recipientId;
+        ClaimedRecipient claimed;
         await using (var ctx = fixture.CreateContext())
         {
             var sut = Sut(ctx);
-            recipientId = (await ClaimAsync(sut, 1))[0].RecipientId;
+            claimed = (await ClaimAsync(sut, 1))[0];
         }
+        var recipientId = claimed.RecipientId;
 
         await using var ctxA = fixture.CreateContext();
         await using var ctxB = fixture.CreateContext();
-        var failTask = Sut(ctxA).MarkFailedAsync(recipientId, "503", retryable: true);
+        var failTask = Sut(ctxA).MarkFailedAsync(claimed, "503", retryable: true);
         var stopTask = Sut(ctxB).CancelAsync(sendId, "admin");
         await Task.WhenAll(failTask, stopTask);
 

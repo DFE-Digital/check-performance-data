@@ -79,14 +79,18 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     // the sending-off tests below override it.
     private ServiceProvider BuildServices(
         string? linkBaseUrl = null, int? sendsPerMinute = null, NotifyMode mode = NotifyMode.Live,
-        IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null)
+        IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null,
+        int markSentFailures = 0)
     {
         var services = new ServiceCollection();
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
             _ => fixture.CreateContext());
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.IPortalDbContext>(
             sp => sp.GetRequiredService<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>());
-        services.AddScoped<INotificationOutbox, NotificationOutbox>();
+        services.AddScoped<NotificationOutbox>();
+        var failuresLeft = new[] { markSentFailures };
+        services.AddScoped<INotificationOutbox>(sp =>
+            new MarkSentFailsOutbox(sp.GetRequiredService<NotificationOutbox>(), failuresLeft));
         if (templates is null) services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         else services.AddSingleton(templates);
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
@@ -983,6 +987,37 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.Contains("notify exploded", failed.LastError);
     }
 
+    // Notify accepted the email, then recording it failed (for example a short database outage).
+    // The row must not go back to Pending, because the next attempt would email the person again.
+    [Fact]
+    public async Task WhenRecordingASentEmailFailsOnce_ItIsRecordedOnTheSecondTry_AndNotRetried()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices(markSentFailures: 1);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await OnlyRecipientAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task WhenRecordingASentEmailKeepsFailing_TheRowIsNotPutBackToPending()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var logger = new ErrorCountingLogger();
+        await using var services = BuildServices(markSentFailures: 5, logger: logger);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await OnlyRecipientAsync(sendId);
+        Assert.Equal("Sending", row.Status);
+        Assert.True(logger.Errors > 0);
+    }
+
     [Fact]
     public async Task ARecipientWithNoTemplateVersion_IsSkippedAsNoTemplate_AndNothingIsSent()
     {
@@ -1137,5 +1172,47 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         {
             if (logLevel == LogLevel.Error) Interlocked.Increment(ref _errors);
         }
+    }
+
+    // Delegates to the real outbox, except that MarkSentAsync throws while failures are left.
+    private sealed class MarkSentFailsOutbox(NotificationOutbox inner, int[] failuresLeft) : INotificationOutbox
+    {
+        public Task<Guid?> EnqueuePageChangeAsync(
+            Guid pageNodeId, string subject, Guid? templateVersionId, string? userId, string? ruleKey,
+            bool recipientCeilingConfirmed = false, Guid? pageNodeVersionId = null,
+            CancellationToken cancellationToken = default) =>
+            inner.EnqueuePageChangeAsync(pageNodeId, subject, templateVersionId, userId, ruleKey,
+                recipientCeilingConfirmed, pageNodeVersionId, cancellationToken);
+
+        public Task<OutboxClaim> ClaimAsync(int batchSize, int sendsPerMinute, CancellationToken cancellationToken = default) =>
+            inner.ClaimAsync(batchSize, sendsPerMinute, cancellationToken);
+
+        public Task<bool> MarkSentAsync(
+            ClaimedRecipient recipient, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default)
+        {
+            if (failuresLeft[0] > 0)
+            {
+                failuresLeft[0]--;
+                throw new InvalidOperationException("database unavailable");
+            }
+
+            return inner.MarkSentAsync(recipient, notifyMessageId, mocked, cancellationToken);
+        }
+
+        public Task<bool> MarkFailedAsync(
+            ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default) =>
+            inner.MarkFailedAsync(recipient, error, retryable, cancellationToken);
+
+        public Task<bool> MarkSkippedAsync(
+            ClaimedRecipient recipient, string reason, CancellationToken cancellationToken = default) =>
+            inner.MarkSkippedAsync(recipient, reason, cancellationToken);
+
+        public Task<SendStopOutcome> CancelAsync(Guid sendId, string? userId, CancellationToken cancellationToken = default) =>
+            inner.CancelAsync(sendId, userId, cancellationToken);
+
+        public Task<bool> IsSendCancelledAsync(Guid sendId, CancellationToken cancellationToken = default) =>
+            inner.IsSendCancelledAsync(sendId, cancellationToken);
+
+        public Task<int> SettleAsync(CancellationToken cancellationToken = default) => inner.SettleAsync(cancellationToken);
     }
 }

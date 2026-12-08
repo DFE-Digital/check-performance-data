@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Security.Claims;
@@ -151,6 +152,8 @@ public static class DependencyManager
                 "Set DfeSignIn:MetadataAddress, DfeSignIn:ClientId, DfeSignIn:ClientSecret, " +
                 "DfeSignIn:Audience and DfeSignIn:ApiClientSecret in appsettings.json " +
                 "or via environment variables (e.g. DfeSignIn__MetadataAddress).");
+        Validator.ValidateObject(settings, new ValidationContext(settings), validateAllProperties: true);
+        var idleTimeout = TimeSpan.FromMinutes(settings.IdleTimeoutMinutes);
 
         // The auth cookie leaves the pod, so outside Development it must carry Secure. Development
         // keeps SameAsRequest because the local stack runs over plain HTTP and a forced-Secure
@@ -172,7 +175,7 @@ public static class DependencyManager
         })
             .AddCookie(o =>
             {
-                o.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+                o.ExpireTimeSpan = idleTimeout;
                 o.SlidingExpiration = true;
                 o.Cookie.SecurePolicy = securePolicy;
                 // o.LogoutPath = "/auth/logout";
@@ -196,6 +199,8 @@ public static class DependencyManager
                 options.SaveTokens = true;
                 options.CallbackPath = "/auth/callback";
                 options.SignedOutCallbackPath = "/auth/signout-callback";
+                // max_age, not prompt=login: prompt=login makes a user who has just signed in at DfE Sign-in sign in twice.
+                options.MaxAge = idleTimeout;
 
                 // These already default to Always on the framework options, but the correlation
                 // and nonce cookies are SameSite=None, which browsers reject unless Secure is

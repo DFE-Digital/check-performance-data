@@ -81,20 +81,20 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         var row = await FindUnsubscribeAsync(token, cancellationToken);
         if (row is null) return false;
 
+        // Every scope acts on every row sharing the token holder's address, not just the row the
+        // token was minted for. Two DfE Sign-in accounts on one mailbox can both follow a page or
+        // join a list, and the person who clicked the link in their inbox means "stop emailing me
+        // about this", not "stop emailing whichever account this token happened to name".
+        // Widening only ever reduces mail to that mailbox, so it is the safe direction for a link
+        // that needs no sign-in to use.
+        var address = await _dbContext.Subscribers
+            .Where(s => s.Id == row.SubscriberId)
+            .Select(s => s.EmailNormalised)
+            .SingleAsync(cancellationToken);
+
         switch (ParseScope(row.Scope))
         {
             case SubscriberTokenScope.UnsubscribePage when row.PageNodeId is { } pageId:
-                // Every row sharing the token holder's address, not just the row the token was
-                // minted for — two DfE Sign-in accounts on one mailbox can both follow the page,
-                // and the person who clicked the link in their inbox means "stop emailing me about
-                // this", not "stop emailing whichever account this token happened to name".
-                // Widening only ever reduces mail to that mailbox, so it is the safe direction for
-                // a link that needs no sign-in to use.
-                var address = await _dbContext.Subscribers
-                    .Where(s => s.Id == row.SubscriberId)
-                    .Select(s => s.EmailNormalised)
-                    .SingleAsync(cancellationToken);
-
                 await _dbContext.PageSubscriptions
                     .Where(s => s.PageNodeId == pageId && s.Subscriber.EmailNormalised == address)
                     .ExecuteDeleteAsync(cancellationToken);
@@ -103,16 +103,16 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
             case SubscriberTokenScope.UnsubscribeList when row.MailingListId is { } listId:
                 // IgnoreQueryFilters: an old unsubscribe link must still work after the list is deleted.
                 await _dbContext.ListSubscriptions.IgnoreQueryFilters()
-                    .Where(s => s.SubscriberId == row.SubscriberId && s.MailingListId == listId)
+                    .Where(s => s.MailingListId == listId && s.Subscriber.EmailNormalised == address)
                     .ExecuteDeleteAsync(cancellationToken);
                 break;
 
             case SubscriberTokenScope.UnsubscribeAll:
                 await _dbContext.PageSubscriptions
-                    .Where(s => s.SubscriberId == row.SubscriberId)
+                    .Where(s => s.Subscriber.EmailNormalised == address)
                     .ExecuteDeleteAsync(cancellationToken);
                 await _dbContext.ListSubscriptions.IgnoreQueryFilters()
-                    .Where(s => s.SubscriberId == row.SubscriberId)
+                    .Where(s => s.Subscriber.EmailNormalised == address)
                     .ExecuteDeleteAsync(cancellationToken);
                 break;
 

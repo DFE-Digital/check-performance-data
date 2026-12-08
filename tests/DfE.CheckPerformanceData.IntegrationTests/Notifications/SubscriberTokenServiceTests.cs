@@ -357,6 +357,64 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
             s => s.PageNodeId == onlyForOtherAccountPageId && s.SubscriberId == otherAccountId));
     }
 
+    // The list and "stop all" links end email to the mailbox that clicked them, the same as a page
+    // link: a second account on the same address loses the same memberships.
+    private async Task<Guid> SeedSecondAccountOnTheSameAddressAsync(Guid listId, Guid pageId)
+    {
+        var email = _subscriberId.ToString("N") + "-shared@school.test";
+        var otherAccountId = Guid.NewGuid();
+        _otherSubscriberIds.Add(otherAccountId);
+        await using var seed = fixture.CreateContext();
+        await seed.Subscribers.Where(s => s.Id == _subscriberId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, email));
+        seed.Subscribers.Add(new Subscriber
+        {
+            Id = otherAccountId, UserSub = $"dsi-{otherAccountId:N}", EmailNormalised = email,
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        seed.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = otherAccountId, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow
+        });
+        seed.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = otherAccountId, PageNodeId = pageId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await seed.SaveChangesAsync();
+        return otherAccountId;
+    }
+
+    [Fact]
+    public async Task RedeemingAListUnsubscribe_LeavesThatListForEveryRowWithTheSameAddress()
+    {
+        var listId = await SeedJoinedListAsync();
+        var pageId = await SeedFollowedPageAsync();
+        var otherAccountId = await SeedSecondAccountOnTheSameAddressAsync(listId, pageId);
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribeList, mailingListId: listId);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.False(await ctx.ListSubscriptions.AnyAsync(s => s.MailingListId == listId));
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == otherAccountId));
+    }
+
+    [Fact]
+    public async Task RedeemingAnUnsubscribeAll_EndsEverythingForEveryRowWithTheSameAddress()
+    {
+        var listId = await SeedJoinedListAsync();
+        var pageId = await SeedFollowedPageAsync();
+        var otherAccountId = await SeedSecondAccountOnTheSameAddressAsync(listId, pageId);
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.False(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == otherAccountId));
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == otherAccountId));
+    }
+
     [Fact]
     public async Task RedeemingAPageUnsubscribe_LeavesOtherAddressesAlone()
     {

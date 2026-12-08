@@ -5,7 +5,9 @@ using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -334,6 +336,24 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         Assert.Equal(1, purged);
         Assert.Null(await Sut().GetAsync(old));
         Assert.NotNull(await Sut().GetAsync(recent));
+    }
+
+    // A send that finishes as the host shuts down cancels the log write. That is not a failure of
+    // the log, so it writes no "could not write" warning to the shared sinks.
+    [Fact]
+    public async Task Record_when_the_host_is_shutting_down_logs_no_warning()
+    {
+        var logger = Substitute.For<ILogger<EmailLog>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var sut = new EmailLog(_provider.GetRequiredService<IServiceScopeFactory>(), logger, _clock);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        var ex = await Record.ExceptionAsync(() => sut.RecordAsync(Entry(NewRecipient()), cancelled.Token));
+
+        Assert.Null(ex);
+        Assert.DoesNotContain(logger.ReceivedCalls(), c =>
+            c.GetMethodInfo().Name == nameof(ILogger.Log) && (LogLevel)c.GetArguments()[0]! >= LogLevel.Warning);
     }
 
     [Fact]

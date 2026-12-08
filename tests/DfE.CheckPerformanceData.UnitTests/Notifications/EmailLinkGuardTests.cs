@@ -43,7 +43,10 @@ public sealed class EmailLinkGuardTests
         // and could be used to break up a host a reviewer would otherwise recognise as safe.
         // Written as an escape rather than the raw character so it stays visible in source and an
         // editor cannot silently "tidy" it away.
-        new object[] { "/guid\u200Bance/x", null!, false }
+        new object[] { "/guid\u200Bance/x", null!, false },
+        // The base must be a web address. A misconfigured base of another scheme allows nothing.
+        new object[] { "ftp://cpd.example.gov.uk/x", "ftp://cpd.example.gov.uk/", false },
+        new object[] { "file://cpd.example.gov.uk/x", "file://cpd.example.gov.uk/", false }
     };
 
     [Theory]

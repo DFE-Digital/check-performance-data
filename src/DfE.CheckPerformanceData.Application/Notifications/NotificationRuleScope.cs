@@ -37,7 +37,8 @@ public static class NotificationRuleScope
     /// </summary>
     public static bool Covers(string prefix, string pagePath)
     {
-        var normalisedPrefix = Normalise(prefix) ?? string.Empty;
+        // A malformed prefix covers nothing. Read as empty, it would cover the whole site.
+        if (Normalise(prefix) is not { } normalisedPrefix) return false;
         var normalisedPath = Normalise(pagePath) ?? string.Empty;
 
         if (normalisedPrefix.Length == 0) return true;

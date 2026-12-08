@@ -122,6 +122,25 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.Equal(1, await verify.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId));
     }
 
+    // A sign-in with no email claim has nothing to send to. Following or joining with it would
+    // create a subscriber row that no email can reach, so nothing is created.
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task FollowAndJoin_WithABlankAddress_CreateNothing(string blank)
+    {
+        var pageId = await SeedPageAsync();
+        var listKey = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var identity = Identity() with { Email = blank };
+
+        Assert.False(await Sut(ctx).FollowPageAsync(identity, pageId));
+        await Sut(ctx).JoinListAsync(identity, listKey);
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.UserSub == _userSub));
+    }
+
     [Fact]
     public async Task FollowPage_CreatesTheSubscriberOnFirstUse_AndNormalisesTheAddress()
     {
@@ -562,6 +581,39 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     // ── Stop everything ─────────────────────────────────────────────────────
+
+    // The two deletes are one change. When the second fails, the first is undone, so the person is
+    // never left with their pages gone and their lists still there.
+    [Fact]
+    public async Task UnsubscribeFromEverything_WhenTheListDeleteFails_KeepsThePageFollows()
+    {
+        var pageId = await SeedPageAsync();
+        var key = await SeedListAsync();
+        await using (var seed = fixture.CreateContext())
+        {
+            await Sut(seed).FollowPageAsync(Identity(), pageId);
+            await Sut(seed).JoinListAsync(Identity(), key);
+        }
+        await using var ctx = fixture.CreateRetryingContext(new FailingCommand("DELETE FROM list_subscriptions"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Sut(ctx).UnsubscribeFromEverythingAsync(_userSub));
+
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.PageNodeId == pageId));
+    }
+
+    private sealed class FailingCommand(string sqlStart)
+        : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default) =>
+            command.CommandText.Contains(sqlStart, StringComparison.OrdinalIgnoreCase)
+                ? throw new InvalidOperationException("Injected failure")
+                : base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+    }
 
     [Fact]
     public async Task UnsubscribeFromEverything_RemovesBothKinds_ButKeepsTheSubscriberRow()

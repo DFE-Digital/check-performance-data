@@ -55,6 +55,10 @@ public sealed class EmailLog : IEmailLog
             db.EmailLogEntries.Add(entry);
             await db.SaveChangesAsync(ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The host is shutting down. That is not a failure of the log, so nothing is reported.
+        }
         catch (Exception ex)
         {
             // Never the address: this warning goes to the shared log sinks, the row would not have.

@@ -33,6 +33,9 @@ public class NotifyMarkdownEscaperTests
     [InlineData("^ inset text")]
     // An escape of an escape.
     [InlineData(@"\[not a link\]")]
+    // Markup: "<" opens an HTML tag or an autolink in Markdown.
+    [InlineData("<b>bold</b>")]
+    [InlineData("<https://evil.test>")]
     public void EveryMarkdownConstruct_IsNeutralised(string hostile)
     {
         var escaped = NotifyMarkdownEscaper.Escape(hostile);
@@ -40,7 +43,7 @@ public class NotifyMarkdownEscaperTests
         // Every significant character is preceded by a backslash, so nothing can open a construct.
         foreach (var (ch, index) in escaped.Select((c, i) => (c, i)))
         {
-            if (!@"`*_{}[]()#+-.!|>~^".Contains(ch)) continue;
+            if (!@"`*_{}[]()#+-.!|<>~^".Contains(ch)) continue;
             Assert.True(index > 0 && escaped[index - 1] == '\\',
                 $"'{ch}' at {index} in \"{escaped}\" was not escaped.");
         }

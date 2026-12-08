@@ -134,6 +134,19 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
         Assert.Single(page2.Sends);
     }
 
+    // A hand-edited ?page= far past the end shows an empty page, not a 500 from a wrapped OFFSET.
+    [Fact]
+    public async Task List_AndRecipients_WithAHugePageNumber_AreEmpty()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var sends = await Sut(ctx).ListAsync(int.MaxValue, 50, _pageId);
+        var recipients = await Sut(ctx).GetRecipientsAsync(Guid.NewGuid(), default, int.MaxValue, 50);
+
+        Assert.Empty(sends.Sends);
+        Assert.NotNull(recipients);
+    }
+
     [Fact]
     public async Task List_FilteredByAPageWithNoSends_IsEmpty()
     {

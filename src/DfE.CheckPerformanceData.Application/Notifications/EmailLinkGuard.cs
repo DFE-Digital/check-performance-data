@@ -48,6 +48,8 @@ public static class EmailLinkGuard
 
         if (Uri.TryCreate(linkBaseUrl, UriKind.Absolute, out var baseUri))
         {
+            // The base must be a web address. A base of any other scheme allows nothing.
+            if (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp) return false;
             if (!Uri.TryCreate(value, UriKind.Absolute, out var candidate)) return false;
 
             var matches =

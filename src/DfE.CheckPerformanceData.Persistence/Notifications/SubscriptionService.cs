@@ -25,7 +25,7 @@ public sealed class SubscriptionService : ISubscriptionService
     public async Task<bool> FollowPageAsync(
         SubscriberIdentity identity, Guid pageNodeId, CancellationToken cancellationToken = default)
     {
-        if (pageNodeId == Guid.Empty) return false;
+        if (pageNodeId == Guid.Empty || !HasAddress(identity)) return false;
 
         var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
 
@@ -67,7 +67,7 @@ public sealed class SubscriptionService : ISubscriptionService
         // Unknown or closed: nothing to join. Silent rather than an error, because the control that
         // posted here only renders for an open list — reaching this means the list closed between
         // render and click, and telling the visitor off for that would be perverse.
-        if (list is not { IsActive: true }) return;
+        if (list is not { IsActive: true } || !HasAddress(identity)) return;
 
         var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
 
@@ -201,20 +201,29 @@ public sealed class SubscriptionService : ISubscriptionService
 
         // The subscriber row itself survives. It carries the suppression state and the audit of what
         // this address has been sent, and deleting it would resurrect the person as a brand-new
-        // subscriber the next time anything touched their address.
-        var removed = await _dbContext.PageSubscriptions
-            .Where(s => s.Subscriber.UserSub == userSub)
-            .ExecuteDeleteAsync(cancellationToken);
+        // subscriber the next time anything touched their address. One transaction, so the person
+        // is never left with the pages gone and the lists still there.
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            var removed = await _dbContext.PageSubscriptions
+                .Where(s => s.Subscriber.UserSub == userSub)
+                .ExecuteDeleteAsync(cancellationToken);
 
-        // IgnoreQueryFilters: leaving everything includes lists that have since been deleted.
-        removed += await _dbContext.ListSubscriptions.IgnoreQueryFilters()
-            .Where(s => s.Subscriber.UserSub == userSub)
-            .ExecuteDeleteAsync(cancellationToken);
+            // IgnoreQueryFilters: leaving everything includes lists that have since been deleted.
+            removed += await _dbContext.ListSubscriptions.IgnoreQueryFilters()
+                .Where(s => s.Subscriber.UserSub == userSub)
+                .ExecuteDeleteAsync(cancellationToken);
 
-        return removed;
+            return removed;
+        }, cancellationToken);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    // A sign-in with no email claim has nothing to send to. A subscriber row for it could never be
+    // emailed, so following or joining with it creates nothing.
+    private static bool HasAddress(SubscriberIdentity identity) =>
+        !string.IsNullOrWhiteSpace(identity.Email) && !string.IsNullOrWhiteSpace(identity.UserSub);
 
     private Task<MailingList?> FindListAsync(string listKey, CancellationToken cancellationToken)
     {
@@ -281,7 +290,7 @@ public sealed class SubscriptionService : ISubscriptionService
         }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
         {
-            SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
+            SqlState: Npgsql.PostgresErrorCodes.UniqueViolation, ConstraintName: "ux_subscribers_user_sub"
         })
         {
             // A second request for the same person (a double click, or two tabs on first use)

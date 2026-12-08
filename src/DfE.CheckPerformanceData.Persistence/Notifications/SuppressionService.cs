@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
@@ -31,7 +32,7 @@ public sealed class SuppressionService : ISuppressionService
     public async Task<IReadOnlyList<SuppressedSubscriber>> ListAsync(
         int page, int pageSize, CancellationToken cancellationToken = default)
     {
-        var skip = Math.Max(0, (page - 1) * pageSize);
+        var skip = PageOffset.Skip(page, pageSize);
 
         return await _dbContext.Subscribers
             .Where(s => s.SuppressedAtUtc != null)

@@ -36,6 +36,9 @@ public sealed class NotificationRuleScopeTests
     [InlineData("guidance", "guidance-old", false)]
     [InlineData("guidance/ks4", "guidance", false)]
     [InlineData("guidance", "GUIDANCE/ks4", true)]
+    // A malformed prefix is not "no prefix": it covers nothing rather than the whole site.
+    [InlineData("../etc", "guidance", false)]
+    [InlineData("guidance?x=1", "guidance", false)]
     public void Covers(string prefix, string pagePath, bool expected) =>
         Assert.Equal(expected, NotificationRuleScope.Covers(prefix, pagePath));
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -38,7 +39,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
         var total = await pages.CountAsync(cancellationToken);
         var rows = await pages
             .OrderBy(p => p.Title).ThenBy(p => p.PageId)
-            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Skip(PageOffset.Skip(page, pageSize)).Take(pageSize)
             .ToListAsync(cancellationToken);
 
         return new AdminPagedResult<PageFollowerPageRow>(
@@ -80,7 +81,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
         var total = await query.CountAsync(cancellationToken);
         var rows = await query
             .OrderBy(s => s.Subscriber.EmailNormalised).ThenBy(s => s.SubscriberId)
-            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Skip(PageOffset.Skip(page, pageSize)).Take(pageSize)
             .Select(s => new
             {
                 s.SubscriberId, s.Subscriber.EmailNormalised, s.Subscriber.DisplayName, s.CreatedAtUtc,

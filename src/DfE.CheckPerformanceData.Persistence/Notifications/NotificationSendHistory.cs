@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -30,7 +31,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
 
         var headers = await sends
             .OrderByDescending(s => s.CreatedAtUtc).ThenByDescending(s => s.Id)
-            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Skip(PageOffset.Skip(page, pageSize)).Take(pageSize)
             .Select(HeaderProjection)
             .ToListAsync(ct);
 
@@ -91,7 +92,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 : r.Status == "Skipped" ? 3
                 : 4)
             .ThenBy(r => r.CreatedAtUtc).ThenBy(r => r.Id)
-            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Skip(PageOffset.Skip(page, pageSize)).Take(pageSize)
             .Select(r => new
             {
                 r.Id,

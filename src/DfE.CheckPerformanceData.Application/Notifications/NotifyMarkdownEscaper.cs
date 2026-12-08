@@ -29,8 +29,8 @@ public static class NotifyMarkdownEscaper
     // Every character that begins a construct in Notify's Markdown subset, plus the ones that
     // continue one. Backslash is first so escaping it cannot re-escape the escapes. "^" starts
     // Notify's inset-text marker and is escaped for the same reason as everything else here — an
-    // interpolated value must not be able to start one.
-    private const string Significant = @"\`*_{}[]()#+-.!|>~^";
+    // interpolated value must not be able to start one. "<" opens an HTML tag or an autolink.
+    private const string Significant = @"\`*_{}[]()#+-.!|<>~^";
 
     /// <summary>
     /// Returns <paramref name="value"/> with every Markdown-significant character escaped, and

@@ -48,6 +48,8 @@ namespace DfE.CheckPerformanceData.Infrastructure;
 
 public static class DependencyManager
 {
+    private const string SignInAgainPath = "/Account/SignInAgain";
+
     public static IServiceCollection AddInfrastructureDependencies(this IServiceCollection services, IConfiguration config)
     {
         var conn = config.GetConnectionString("AzureStorage");
@@ -267,6 +269,19 @@ public static class DependencyManager
 
                 options.Events.OnTokenValidated = async ctx =>
                 {
+                    var now = (ctx.Options.TimeProvider ?? TimeProvider.System).GetUtcNow();
+                    if (!SignInAge.IsWithinLimit(
+                            ctx.SecurityToken, idleTimeout, ctx.Options.TokenValidationParameters.ClockSkew, now))
+                    {
+                        ctx.HttpContext.RequestServices
+                            .GetRequiredService<ILoggerFactory>()
+                            .CreateLogger("DfeSignIn")
+                            .LogWarning("DfE Sign-in returned a sign-in with no auth_time or one older than the limit; redirecting to the sign-in-again page.");
+                        ctx.HandleResponse();
+                        ctx.Response.Redirect(SignInAgainPath);
+                        return;
+                    }
+
                     var enrichmentService = ctx.HttpContext.RequestServices
                         .GetRequiredService<IClaimsEnrichmentService>();
 

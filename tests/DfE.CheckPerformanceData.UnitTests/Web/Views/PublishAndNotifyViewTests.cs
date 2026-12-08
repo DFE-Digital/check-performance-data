@@ -15,6 +15,16 @@ public sealed class PublishAndNotifyViewTests
     }
 
     [Fact]
+    public void TheConfirmButton_PreventsADoubleClick()
+    {
+        var view = ReadView();
+        var button = view[view.IndexOf("govuk-button--warning", StringComparison.Ordinal)..];
+        button = button[..button.IndexOf('>')];
+
+        Assert.Contains("data-prevent-double-click=\"true\"", button);
+    }
+
+    [Fact]
     public void TheView_HasAnOverrideCeilingCheckbox()
     {
         var view = ReadView();

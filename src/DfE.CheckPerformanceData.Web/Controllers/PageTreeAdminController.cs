@@ -281,6 +281,18 @@ public sealed class PageTreeAdminController(
 
         if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
 
+        if (result is PublishAndNotifyResult.AlreadyAnnounced)
+        {
+            // Usually a double click: the first request published the page and queued the emails.
+            // The editor goes to the same place as after a success, and learns that nobody got a
+            // second email.
+            TempData["PublishNotifyResult"] =
+                "This version of the page is already published and announced. Nothing was sent again.";
+            TempData["PublishNotifyShowHistory"] = user is not null
+                && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSends);
+            return Redirect($"/admin/pages/{id}/edit");
+        }
+
         if (result is not PublishAndNotifyResult.Published)
         {
             // Nothing published and nothing queued. Re-render with the live figures so the editor

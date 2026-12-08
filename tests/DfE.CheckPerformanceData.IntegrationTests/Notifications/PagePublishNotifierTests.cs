@@ -372,6 +372,106 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task PublishAndNotify_RecordsThePageVersionItAnnounced()
+    {
+        await AddWatchersAsync(1);
+        await PublishTemplateAsync();
+        var versionId = Guid.NewGuid();
+        _pageNodes.PublishDraftAsync(_pageId, Arg.Any<string?>()).Returns(versionId);
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+
+        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, preview!.RuleKey, preview.TemplateVersionId, "editor");
+
+        var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
+        Assert.Equal(versionId, send.PageNodeVersionId);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_SubmittedTwiceForTheSameVersion_QueuesOneSend()
+    {
+        await AddWatchersAsync(3);
+        await PublishTemplateAsync();
+        _pageNodes.PublishDraftAsync(_pageId, Arg.Any<string?>()).Returns(Guid.NewGuid());
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+
+        var first = await Sut(ctx).PublishAndNotifyAsync(
+            _pageId, 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        await using var ctx2 = fixture.CreateContext();
+        var second = await Sut(ctx2).PublishAndNotifyAsync(
+            _pageId, 3, preview.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.Published, first);
+        Assert.Equal(PublishAndNotifyResult.AlreadyAnnounced, second);
+        await using var check = fixture.CreateContext();
+        Assert.Equal(1, await check.NotificationSends.CountAsync(s => s.PageNodeId == _pageId));
+        Assert.Equal(3, await check.NotificationSendRecipients
+            .CountAsync(r => r.NotificationSend.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_SubmittedTwiceAtOnce_QueuesOneSend()
+    {
+        await AddWatchersAsync(3);
+        await PublishTemplateAsync();
+        _pageNodes.PublishDraftAsync(_pageId, Arg.Any<string?>()).Returns(Guid.NewGuid());
+        PublishAndNotifyPreview preview;
+        await using (var p = fixture.CreateContext()) preview = (await Sut(p).PreviewAsync(_pageId))!;
+
+        async Task<PublishAndNotifyResult> SubmitAsync()
+        {
+            await using var ctx = fixture.CreateContext();
+            return await Sut(ctx).PublishAndNotifyAsync(
+                _pageId, 3, preview.RuleKey, preview.TemplateVersionId, "editor");
+        }
+
+        var results = await Task.WhenAll(SubmitAsync(), SubmitAsync());
+
+        Assert.Single(results, r => r == PublishAndNotifyResult.Published);
+        Assert.Single(results, r => r == PublishAndNotifyResult.AlreadyAnnounced);
+        await using var check = fixture.CreateContext();
+        Assert.Equal(1, await check.NotificationSends.CountAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_AfterTheEarlierSendWasStopped_QueuesANewSend()
+    {
+        await AddWatchersAsync(2);
+        await PublishTemplateAsync();
+        _pageNodes.PublishDraftAsync(_pageId, Arg.Any<string?>()).Returns(Guid.NewGuid());
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+        await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        await ctx.NotificationSends.Where(s => s.PageNodeId == _pageId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.CancelledAtUtc, DateTime.UtcNow));
+
+        await using var ctx2 = fixture.CreateContext();
+        var again = await Sut(ctx2).PublishAndNotifyAsync(
+            _pageId, 2, preview.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.Published, again);
+        Assert.Equal(2, await ctx2.NotificationSends.CountAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_ANewerVersion_IsAnnouncedAgain()
+    {
+        await AddWatchersAsync(2);
+        await PublishTemplateAsync();
+        _pageNodes.PublishDraftAsync(_pageId, Arg.Any<string?>()).Returns(Guid.NewGuid(), Guid.NewGuid());
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+        await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, preview!.RuleKey, preview.TemplateVersionId, "editor");
+
+        await using var ctx2 = fixture.CreateContext();
+        var again = await Sut(ctx2).PublishAndNotifyAsync(
+            _pageId, 2, preview.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.Published, again);
+    }
+
+    [Fact]
     public async Task PublishAndNotify_RecordsTheTemplateVersionActuallyUsed()
     {
         // So the audit survives a later reword: "what did we actually say to these people?".

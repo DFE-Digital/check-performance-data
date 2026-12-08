@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
@@ -108,6 +109,8 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         };
     }
 
+    private const string AnnouncedVersionIndex = "ux_notification_sends_page_node_version_announced";
+
     public async Task<PublishAndNotifyResult> PublishAndNotifyAsync(
         Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
         string? userId, bool overrideCeiling = false, CancellationToken cancellationToken = default)
@@ -188,36 +191,54 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // delete that is mid-flight on the same version can never race this enqueue: whichever
         // commits first is the one the other sees.
         var versionStillUsable = true;
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        try
         {
-            // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault,
-            // including a deadlock (40P01) from the enqueue's own subscriber-row locking racing a
-            // concurrent erasure or merge. Without clearing, a prior attempt's Added NotificationSend
-            // and recipient rows would still be tracked, and the retry's own Add calls would save a
-            // second set alongside them — or fail with a 23503 if the earlier attempt's subscriber
-            // has since been deleted from under it.
-            _dbContext.ChangeTracker.Clear();
-
-            var found = await _dbContext.Database
-                .SqlQuery<int>($"""
-                    SELECT 1 AS "Value" FROM email_template_versions
-                    WHERE id = {preview.TemplateVersionId} AND deleted_at_utc IS NULL
-                    FOR SHARE
-                    """)
-                .SingleOrDefaultAsync(cancellationToken);
-            if (found == 0)
+            await _dbContext.ExecuteInTransactionAsync(async () =>
             {
-                versionStillUsable = false;
-                return;
-            }
+                // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault,
+                // including a deadlock (40P01) from the enqueue's own subscriber-row locking racing a
+                // concurrent erasure or merge. Without clearing, a prior attempt's Added NotificationSend
+                // and recipient rows would still be tracked, and the retry's own Add calls would save a
+                // second set alongside them — or fail with a 23503 if the earlier attempt's subscriber
+                // has since been deleted from under it.
+                _dbContext.ChangeTracker.Clear();
 
-            await _pageNodes.PublishDraftAsync(pageNodeId, userId);
+                var found = await _dbContext.Database
+                    .SqlQuery<int>($"""
+                        SELECT 1 AS "Value" FROM email_template_versions
+                        WHERE id = {preview.TemplateVersionId} AND deleted_at_utc IS NULL
+                        FOR SHARE
+                        """)
+                    .SingleOrDefaultAsync(cancellationToken);
+                if (found == 0)
+                {
+                    versionStillUsable = false;
+                    return;
+                }
 
-            await _outbox.EnqueuePageChangeAsync(
-                pageNodeId, preview.Subject, preview.TemplateVersionId, userId, preview.RuleKey,
-                recipientCeilingConfirmed: verdict.ExceedsCeiling && overrideCeiling,
-                cancellationToken: cancellationToken);
-        }, cancellationToken);
+                var publishedVersionId = await _pageNodes.PublishDraftAsync(pageNodeId, userId);
+
+                await _outbox.EnqueuePageChangeAsync(
+                    pageNodeId, preview.Subject, preview.TemplateVersionId, userId, preview.RuleKey,
+                    recipientCeilingConfirmed: verdict.ExceedsCeiling && overrideCeiling,
+                    pageNodeVersionId: publishedVersionId,
+                    cancellationToken: cancellationToken);
+            }, cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: AnnouncedVersionIndex
+        })
+        {
+            // A double click, a browser resubmit or a second editor: another send already announces
+            // this version. The transaction rolled back, so this request published nothing again and
+            // queued nothing. The unique index decides, so two requests at the same moment cannot
+            // both pass a check.
+            _dbContext.ChangeTracker.Clear();
+            _logger.LogWarning(
+                "Refused a second announcement of the same version of page {PageNodeId}", pageNodeId);
+            return PublishAndNotifyResult.AlreadyAnnounced;
+        }
 
         if (!versionStillUsable) return PublishAndNotifyResult.NoTemplate;
 

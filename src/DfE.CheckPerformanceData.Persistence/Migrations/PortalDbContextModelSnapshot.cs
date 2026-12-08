@@ -2608,6 +2608,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("page_node_id");
 
+                    b.Property<Guid?>("PageNodeVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_version_id");
+
                     b.Property<int>("RecipientCount")
                         .HasColumnType("integer")
                         .HasColumnName("recipient_count");
@@ -2637,6 +2641,11 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 
                     b.HasIndex("PageNodeId")
                         .HasDatabaseName("ix_notification_sends_page_node_id");
+
+                    b.HasIndex("PageNodeVersionId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_sends_page_node_version_announced")
+                        .HasFilter("page_node_version_id IS NOT NULL AND cancelled_at_utc IS NULL");
 
                     b.ToTable("notification_sends", (string)null);
                 });

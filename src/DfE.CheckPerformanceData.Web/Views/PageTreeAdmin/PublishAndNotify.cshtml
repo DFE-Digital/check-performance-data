@@ -229,7 +229,7 @@
             }
             <div class="govuk-button-group">
                 <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
-                        @(blocked ? "disabled" : null)>
+                        data-prevent-double-click="true" @(blocked ? "disabled" : null)>
                     Publish and notify @preview.WatcherCount.ToString("N0")
                     @(preview.WatcherCount == 1 ? "subscriber" : "subscribers")
                 </button>

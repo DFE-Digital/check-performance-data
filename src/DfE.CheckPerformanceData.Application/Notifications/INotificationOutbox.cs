@@ -47,11 +47,14 @@ public interface INotificationOutbox
     /// <summary>
     /// Creates a send and one recipient row per subscriber, and returns the send id. Writes nothing
     /// and returns null when the audience is empty — an editor pressing notify on a page nobody
-    /// follows should not leave a send in the history.
+    /// follows should not leave a send in the history. <paramref name="pageNodeVersionId"/> is the
+    /// page version that the send announces. Only one send that was not stopped can hold a version,
+    /// so a second enqueue for it fails with a unique violation.
     /// </summary>
     Task<Guid?> EnqueuePageChangeAsync(
         Guid pageNodeId, string subject, Guid? templateVersionId, string? userId, string? ruleKey,
-        bool recipientCeilingConfirmed = false, CancellationToken cancellationToken = default);
+        bool recipientCeilingConfirmed = false, Guid? pageNodeVersionId = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Claims up to <paramref name="batchSize"/> pending recipients for this worker, skipping rows

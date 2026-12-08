@@ -1200,6 +1200,22 @@ public sealed class PageTreeAdminControllerTests
     }
 
     [Fact]
+    public async Task PublishAndNotify_AlreadyAnnounced_RedirectsToTheEditPageAndSaysNothingWasSentAgain()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.AlreadyAnnounced);
+
+        var controller = Sut();
+        var result = await controller.PublishAndNotify(id, 5, "page-change", versionId, false, CancellationToken.None);
+
+        Assert.Equal($"/admin/pages/{id}/edit", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Contains("Nothing was sent again", (string)controller.TempData["PublishNotifyResult"]!);
+    }
+
+    [Fact]
     public async Task PublishAndNotify_Success_NoLongerWritesToTheSubscriberBanner()
     {
         var id = Guid.NewGuid();

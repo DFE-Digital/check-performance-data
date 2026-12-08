@@ -64,7 +64,13 @@ public enum PublishAndNotifyResult
     /// More people than the configured ceiling, and the editor did not confirm the size
     /// explicitly. Nothing published, nothing queued.
     /// </summary>
-    RecipientCeilingExceeded
+    RecipientCeilingExceeded,
+
+    /// <summary>
+    /// This version of the page is already announced by a send that was not stopped. Nothing
+    /// published again, nothing queued. A double click or a second editor gets this result.
+    /// </summary>
+    AlreadyAnnounced
 }
 
 /// <summary>

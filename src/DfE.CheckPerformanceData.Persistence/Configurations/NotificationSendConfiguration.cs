@@ -14,6 +14,7 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
         builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(x => x.Kind).HasColumnName("kind").IsRequired().HasMaxLength(40);
         builder.Property(x => x.PageNodeId).HasColumnName("page_node_id");
+        builder.Property(x => x.PageNodeVersionId).HasColumnName("page_node_version_id");
         builder.Property(x => x.EmailTemplateVersionId).HasColumnName("email_template_version_id");
         builder.Property(x => x.RuleKey).HasColumnName("rule_key").HasMaxLength(64);
         builder.Property(x => x.Subject).HasColumnName("subject").IsRequired().HasMaxLength(500);
@@ -38,6 +39,14 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
         // removed; without this the check would be a full scan of every send ever made.
         builder.HasIndex(x => x.EmailTemplateVersionId)
             .HasDatabaseName("ix_notification_sends_email_template_version_id");
+
+        // One announcement for each page version. A second "Publish and notify" for the same
+        // version fails on this index inside its transaction, so nothing is published or queued
+        // again. A stopped send does not count: the editor can announce that version again.
+        builder.HasIndex(x => x.PageNodeVersionId)
+            .HasDatabaseName("ux_notification_sends_page_node_version_announced")
+            .IsUnique()
+            .HasFilter("page_node_version_id IS NOT NULL AND cancelled_at_utc IS NULL");
 
         // The reconcile claim's index: sends still due a poll, oldest first. Partial, so it stays
         // small as reconciled history accumulates.

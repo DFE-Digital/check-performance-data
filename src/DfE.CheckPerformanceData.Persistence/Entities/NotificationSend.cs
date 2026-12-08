@@ -16,6 +16,13 @@ public sealed class NotificationSend
     /// <summary>The page whose publication triggered it.</summary>
     public Guid? PageNodeId { get; set; }
 
+    /// <summary>
+    /// The page version that this send announces. A unique index lets only one send that was not
+    /// stopped exist for each version, so a second submit cannot email everybody again. Null for
+    /// a page with no versions. No foreign key: the history stays when a version is deleted.
+    /// </summary>
+    public Guid? PageNodeVersionId { get; set; }
+
     /// <summary>The template version actually rendered, so the audit survives a later reword.</summary>
     public Guid? EmailTemplateVersionId { get; set; }
 

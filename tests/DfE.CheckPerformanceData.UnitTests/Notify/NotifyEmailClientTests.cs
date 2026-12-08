@@ -309,6 +309,16 @@ public class NotifyEmailClientTests
     }
 
     [Fact]
+    public async Task GetStatusById_AServerErrorThatMentions404_Propagates()
+    {
+        _sdk.GetNotificationByIdAsync("msg-1").Returns<Notification>(_ => throw
+            new global::Notify.Exceptions.NotifyClientException("Status code 500. Exception: upstream 404 page"));
+
+        await Assert.ThrowsAsync<global::Notify.Exceptions.NotifyClientException>(
+            () => Sut().GetEmailStatusByIdAsync("msg-1"));
+    }
+
+    [Fact]
     public async Task GetStatusById_AnyOtherFailure_Propagates()
     {
         _sdk.GetNotificationByIdAsync("msg-1").Returns<Notification>(_ => throw

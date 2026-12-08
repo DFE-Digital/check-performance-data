@@ -191,6 +191,29 @@ public sealed class NotificationMailerTests
         Assert.False(outcome.Retryable);
     }
 
+    // Retry or give up is decided by the status code at the start of the SDK's message, never by
+    // digits anywhere in it: a 500 or a 429 whose text happens to contain "400" is still worth
+    // another go.
+    [Theory]
+    [InlineData("Status code 400. ValidationError: bad", false)]
+    [InlineData("Status code 403. AuthError: Invalid token", false)]
+    [InlineData("Status code 500. Exception: request 4003 failed", true)]
+    [InlineData("Status code 429. RateLimitError: Exceeded rate limit for key type LIVE of 3000 requests per 60 seconds", true)]
+    [InlineData("Status code 503. Exception: retry after 400 ms", true)]
+    [InlineData("Something went wrong (code 400)", true)]
+    public async Task SendRenderedAsync_DecidesRetryFromTheStatusCode(string message, bool retryable)
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new global::Notify.Exceptions.NotifyClientException(message));
+        var sut = Sut(RealSettings());
+
+        var outcome = await sut.SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.Equal(retryable, outcome.Retryable);
+    }
+
     [Fact]
     public async Task SendRenderedAsync_UnexpectedException_IsRetryable()
     {

@@ -76,6 +76,16 @@ internal static partial class EmailLogRecording
         }
     }
 
+    /// <summary>
+    /// The HTTP status code at the start of a GOV.UK Notify client error ("Status code 400. ..."),
+    /// or null when the message does not start with one. The SDK has no status property, so this
+    /// anchored match is the one place that reads it. Digits elsewhere in the text never count.
+    /// </summary>
+    public static int? StatusCodeOf(string? message) =>
+        message is not null && StatusCode().Match(message) is { Success: true } match
+            ? int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)
+            : null;
+
     [GeneratedRegex(@"^Status code (\d{3})")]
     private static partial Regex StatusCode();
 

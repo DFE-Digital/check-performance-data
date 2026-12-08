@@ -123,17 +123,15 @@ public sealed class NotifyEmailClient : INotifyEmailClient, INotifyDeliveryStatu
         }
         catch (global::Notify.Exceptions.NotifyClientException ex)
         {
-            // The SDK does not surface the status code as a property (see NotificationMailer's
-            // send-failure handling), so the message is the only signal available.
-            var message = ex.Message ?? string.Empty;
-            if (message.Contains("404", StringComparison.Ordinal) ||
-                message.Contains("NoResultFound", StringComparison.OrdinalIgnoreCase))
+            // The SDK does not surface the status code as a property, so it is read from the start
+            // of the message (EmailLogRecording.StatusCodeOf). Digits elsewhere never count.
+            var status = EmailLogRecording.StatusCodeOf(ex.Message);
+            if (status == 404)
             {
                 return NotifyVerifyOutcome.TemplateNotFound;
             }
 
-            if (message.Contains("403", StringComparison.Ordinal) ||
-                message.Contains("AuthError", StringComparison.OrdinalIgnoreCase))
+            if (status == 403)
             {
                 return NotifyVerifyOutcome.KeyRejected;
             }
@@ -197,9 +195,7 @@ public sealed class NotifyEmailClient : INotifyEmailClient, INotifyDeliveryStatu
     // calls can wrap the failure in an AggregateException (see NotifyAuthExceptionUnwrapper).
     private static bool IsNotFound(Exception ex) => ex switch
     {
-        global::Notify.Exceptions.NotifyClientException c =>
-            c.Message.Contains("404", StringComparison.Ordinal) ||
-            c.Message.Contains("NoResultFound", StringComparison.OrdinalIgnoreCase),
+        global::Notify.Exceptions.NotifyClientException c => EmailLogRecording.StatusCodeOf(c.Message) == 404,
         AggregateException a => a.Flatten().InnerExceptions.Any(IsNotFound),
         _ => false
     };

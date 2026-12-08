@@ -106,6 +106,8 @@ Privacy, Cookies, Accessibility statement and Guidance live as **static markup**
 
 Publishing an accessibility statement is a legal requirement under the 2018 regulations, so a CMS editor must not be able to retarget it, blank it, or leave it as a placeholder. Do not move these links back into an `EditableContent` block.
 
+The words of the accessibility statement are the `accessibility-v2` content block. Its default text is in `Views/Accessibility/Index.cshtml`. `AccessibilityStatementViewSourceTests` checks the default text. It checks for placeholder text, the compliance status, the required sections and the heading levels. An editor can change the block in one environment. To change the statement in every environment, change the default text and give the block a new key.
+
 > **Content-block gotcha:** `IContentBlockService.EnsureAsync` seeds `defaultHtml` only when no block exists for the key. Editing `defaultHtml` in a view is therefore inert on every environment whose database already holds that block. That is why the footer block was re-keyed to `footer-support-and-guidance-v2` rather than edited in place; the old block is left orphaned (visible in `/admin/content-blocks`, no longer rendered) so hand-edited prose can still be recovered.
 
 ## Journey pages must render exactly one heading

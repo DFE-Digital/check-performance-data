@@ -17,7 +17,7 @@ namespace DfE.CheckPerformanceData.E2ETests.ContentPages;
 [Collection("E2E")]
 public sealed class RichTextLibraryEditorsE2ETests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
 {
-    private const string AccessibilityKey = "accessibility";
+    private const string AccessibilityKey = "accessibility-v2";
     private readonly List<Guid> _pages = [];
     private readonly List<Guid> _images = [];
     private readonly string _term = $"e2e-{Guid.NewGuid():N}";

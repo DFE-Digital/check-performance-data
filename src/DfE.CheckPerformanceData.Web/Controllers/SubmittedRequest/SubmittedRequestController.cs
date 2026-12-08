@@ -143,13 +143,21 @@ public sealed class SubmittedRequestController(
             await analytics.TrackSafeAsync(deletedEvent);
         }
 
-        // A draft and a data-correct confirmation are both hard-deleted, so the amendment-request
-        // wording keys on the row's type; the confirmation keeps its own message.
-        TempData["DeletedMessage"] = result.WasHardDeleted
-            ? (result.RequestType is RequestType.Amendment
-                ? $"The amendment request for {result.PupilName} has been deleted"
-                : $"{result.PupilName} has been removed from your saved request")
-            : $"The submitted amendment request for {result.PupilName} (reference number {referenceNumber}) has been deleted";
+        // A draft is hard-deleted. A submitted request is withdrawn. In both cases only an
+        // amendment request gets the amendment-request wording. Other types keep their own message.
+        // No request type means no request was found, so nothing was deleted and no message shows.
+        if (result.RequestType is not null)
+        {
+            var isAmendment = result.RequestType is RequestType.Amendment;
+            TempData["DeletedMessage"] = result.WasHardDeleted
+                ? (isAmendment
+                    ? $"The amendment request for {result.PupilName} has been deleted"
+                    : $"{result.PupilName} has been removed from your saved request")
+                : (isAmendment
+                    ? $"The submitted amendment request for {result.PupilName} (reference number {referenceNumber}) has been deleted"
+                    : $"{result.PupilName} (reference number - {referenceNumber}) has been removed from your submitted request.");
+        }
+
         if (allEst)
         {
             return RedirectToAction("Index", "EstablishmentAmendmentRequests");

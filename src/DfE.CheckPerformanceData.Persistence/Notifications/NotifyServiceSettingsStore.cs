@@ -161,7 +161,9 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
         {
             // Another save landed between our read and our write. EF's generated UPDATE included
             // the version we loaded in its WHERE clause and matched zero rows, so nothing here
-            // was written — re-read to report the version the caller should retry against.
+            // was written — re-read to report the version the caller should retry against. The
+            // refused change and its audit entry must not stay tracked for the next save.
+            _dbContext.ChangeTracker.RejectPendingChanges();
             var current = await _dbContext.NotifyServiceSettings.AsNoTracking()
                 .Select(x => x.Version)
                 .SingleAsync(cancellationToken);

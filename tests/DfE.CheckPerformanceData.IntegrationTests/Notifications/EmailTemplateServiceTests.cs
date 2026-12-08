@@ -46,6 +46,38 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
 
     private EmailTemplateService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
 
+    // Two admins create templates with the same name at the same moment. Both pick the same free
+    // key, and the unique index refuses the second insert. The loser takes the next free key
+    // instead of failing, and nothing from the refused insert stays tracked.
+    [Fact]
+    public async Task Create_WhenAnotherCreateTakesTheKeyFirst_UsesTheNextFreeKey()
+    {
+        var name = $"Race {Guid.NewGuid():N}"[..20];
+        var raced = Guid.NewGuid();
+        var race = new RacingWrite<EmailTemplate>(fixture.ConnectionString, template => (
+            "INSERT INTO email_templates (id, key, name, trigger, created_at_utc, updated_at_utc) VALUES (@p0, @p1, @p2, @p3, now(), now())",
+            [raced, template.Key, template.Name, template.Trigger]));
+        try
+        {
+            await using var ctx = fixture.CreateRetryingContext(race);
+
+            var id = await Sut(ctx).CreateAsync(name, null, EmailTemplateTriggers.PagePublished, "admin-1");
+
+            Assert.DoesNotContain(ctx.ChangeTracker.Entries(), e => e.State != EntityState.Unchanged);
+            await using var verify = fixture.CreateContext();
+            var keys = await verify.EmailTemplates.Where(t => t.Id == id || t.Id == raced)
+                .Select(t => t.Key).ToListAsync();
+            Assert.Equal(2, keys.Distinct().Count());
+        }
+        finally
+        {
+            await using var cleanup = fixture.CreateContext();
+            var ids = await cleanup.EmailTemplates.Where(t => t.Name == name).Select(t => t.Id).ToListAsync();
+            await cleanup.EmailTemplateEvents.Where(e => ids.Contains(e.EmailTemplateId)).ExecuteDeleteAsync();
+            await cleanup.EmailTemplates.Where(t => ids.Contains(t.Id)).ExecuteDeleteAsync();
+        }
+    }
+
     private EmailTemplateService Sut(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, TimeProvider clock) =>
         new(ctx, notifySettings: null, clock);

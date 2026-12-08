@@ -96,6 +96,32 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == only.Id && s.PageNodeId == pageId));
     }
 
+    // A double click that loses the race is told "already following". The rejected insert, and
+    // the audit row staged for it, must not stay tracked: the next save on the same request would
+    // try them again and fail, or record a follow that was never written.
+    [Fact]
+    public async Task FollowPage_WhenAnotherRequestFollowsFirst_LeavesNothingTrackedForTheNextSave()
+    {
+        var pageId = await SeedPageAsync();
+        // The subscriber exists already, so the only insert that races is the follow itself.
+        await using (var seed = fixture.CreateContext())
+        {
+            await Sut(seed).FollowPageAsync(Identity(), await SeedPageAsync("Other page"));
+        }
+        var race = new RacingWrite<PageSubscription>(fixture.ConnectionString, follow => (
+            "INSERT INTO page_subscriptions (id, subscriber_id, page_node_id, created_at_utc) VALUES (@p0, @p1, @p2, now())",
+            [Guid.NewGuid(), follow.SubscriberId, follow.PageNodeId]));
+        await using var ctx = fixture.CreateRetryingContext(race);
+
+        var created = await Sut(ctx).FollowPageAsync(Identity(), pageId);
+
+        Assert.False(created);
+        Assert.DoesNotContain(ctx.ChangeTracker.Entries(), e => e.State != EntityState.Unchanged);
+        await ctx.SaveChangesAsync();
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId));
+    }
+
     [Fact]
     public async Task FollowPage_CreatesTheSubscriberOnFirstUse_AndNormalisesTheAddress()
     {

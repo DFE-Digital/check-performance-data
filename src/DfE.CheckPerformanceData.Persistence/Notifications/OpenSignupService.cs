@@ -408,8 +408,8 @@ public sealed class OpenSignupService : IOpenSignupService
         {
             // A second request for the same address (a double submit, or two tabs) passed the
             // check above and inserted first. Its row is the one to use, the same as the other
-            // insert paths here. The failed row is detached so that no later save tries it again.
-            _dbContext.Subscribers.Entry(subscriber).State = EntityState.Detached;
+            // insert paths here. The failed row is rejected so that no later save tries it again.
+            _dbContext.ChangeTracker.RejectPendingChanges();
             return await _dbContext.Subscribers
                 .Where(s => s.EmailNormalised == normalisedEmail)
                 .OrderByDescending(s => s.UserSub != null)

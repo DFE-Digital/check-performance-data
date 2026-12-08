@@ -77,6 +77,25 @@ public sealed class PageFollowerListNameTests(PostgresFixture fixture) : IAsyncL
         return await Pages(ctx).SetPageListNameAsync(pageId, name, "admin-sub");
     }
 
+    // Two pages take the same name at the same moment. The loser is told the name is taken, and
+    // its refused row and rename audit must not stay tracked for the next save.
+    [Fact]
+    public async Task Rename_ThatLosesARace_IsADuplicate_AndLeavesNothingTracked()
+    {
+        var (pageId, _) = await SeedPageAsync(Title("loser"));
+        var (otherId, _) = await SeedPageAsync(Title("winner"));
+        var name = Title("shared name");
+        var race = new RacingWrite<PageFollowerList>(fixture.ConnectionString, row => (
+            "INSERT INTO page_follower_lists (page_node_id, name, name_normalised, updated_at_utc) VALUES (@p0, @p1, @p2, now())",
+            [otherId, row.Name, row.NameNormalised]));
+        await using var ctx = fixture.CreateRetryingContext(race);
+
+        var result = await Pages(ctx).SetPageListNameAsync(pageId, name, "admin-sub");
+
+        Assert.Equal(PageListNameResult.Duplicate, result);
+        Assert.DoesNotContain(ctx.ChangeTracker.Entries(), e => e.State != EntityState.Unchanged);
+    }
+
     // ── Reading the name ────────────────────────────────────────────────────
 
     [Fact]

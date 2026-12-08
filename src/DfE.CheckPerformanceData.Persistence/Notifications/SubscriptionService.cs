@@ -286,8 +286,8 @@ public sealed class SubscriptionService : ISubscriptionService
         {
             // A second request for the same person (a double click, or two tabs on first use)
             // inserted first. Its row is the one to use, as the sibling paths in this file do. The
-            // failed row is detached so that no later save tries it again.
-            _dbContext.Subscribers.Entry(subscriber).State = EntityState.Detached;
+            // failed row is rejected so that no later save tries it again.
+            _dbContext.ChangeTracker.RejectPendingChanges();
             return await _dbContext.Subscribers
                 .SingleAsync(s => s.UserSub == identity.UserSub, cancellationToken);
         }
@@ -308,7 +308,9 @@ public sealed class SubscriptionService : ISubscriptionService
             SqlState: Npgsql.PostgresErrorCodes.UniqueViolation
         })
         {
-            // Intentionally swallowed: the row exists, which is what was wanted.
+            // Intentionally swallowed: the row exists, which is what was wanted. The rejected
+            // insert and its audit row must not stay tracked for the next save.
+            _dbContext.ChangeTracker.RejectPendingChanges();
             return false;
         }
     }

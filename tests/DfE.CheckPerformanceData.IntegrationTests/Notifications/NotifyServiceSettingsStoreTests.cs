@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -40,18 +41,40 @@ public sealed class NotifyServiceSettingsStoreTests(PostgresFixture fixture) : I
              """);
     }
 
-    private NotifyServiceSettingsStore BuildStore(out ServiceProvider provider)
+    private NotifyServiceSettingsStore BuildStore(
+        out ServiceProvider provider, Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor? interceptor = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<ICurrentUserService>(new FakeCurrentUserService());
         services.AddDbContext<PortalDbContext>(o =>
-            o.UseNpgsql(fixture.ConnectionString, npgsql => npgsql.EnableRetryOnFailure()));
+        {
+            o.UseNpgsql(fixture.ConnectionString, npgsql => npgsql.EnableRetryOnFailure());
+            if (interceptor is not null) o.AddInterceptors(interceptor);
+        });
         services.AddScoped<IPortalDbContext>(sp => sp.GetRequiredService<PortalDbContext>());
         services.AddDataProtection();
         provider = services.BuildServiceProvider();
 
         var ctx = provider.GetRequiredService<IPortalDbContext>();
         return new NotifyServiceSettingsStore(ctx, provider.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System);
+    }
+
+    // Another admin saves between this read and this write. The save reports a conflict, and the
+    // refused change (the bumped version and its audit row) must not stay tracked for the next save.
+    [Fact]
+    public async Task SaveThatLosesARace_ReportsAConflict_AndLeavesNothingTracked()
+    {
+        var race = new RacingWrite<NotifyServiceSettingsRow>(fixture.ConnectionString, _ => (
+            "UPDATE notify_service_settings SET version = version + 1 WHERE id = 1", []));
+        var store = BuildStore(out var provider, race);
+        await using var _ = provider;
+        var version = (await store.GetAsync()).Version;
+
+        var result = await store.SetSendingAsync(true, version, "admin-1");
+
+        Assert.True(result.ConcurrencyConflict);
+        var ctx = provider.GetRequiredService<IPortalDbContext>();
+        Assert.DoesNotContain(ctx.ChangeTracker.Entries(), e => e.State != EntityState.Unchanged);
     }
 
     [Fact]

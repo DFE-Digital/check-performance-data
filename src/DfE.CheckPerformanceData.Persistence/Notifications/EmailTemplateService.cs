@@ -437,7 +437,29 @@ public sealed class EmailTemplateService : IEmailTemplateService
         var definition = EmailTemplateCatalogue.ForTrigger(trigger)
             ?? throw new ArgumentException($"'{trigger}' is not a known trigger.", nameof(trigger));
 
-        var key = await UniqueKeyAsync(Slugify(name), cancellationToken);
+        // Two creates with the same name can pick the same free key at once. The unique index
+        // refuses the second, which then rejects its refused rows and picks the next free key.
+        for (var attempt = 1; ; attempt++)
+        {
+            var key = await UniqueKeyAsync(Slugify(name), cancellationToken);
+            try
+            {
+                return await InsertTemplateAsync(name, description, definition.Trigger, key, userId, cancellationToken);
+            }
+            catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "ux_email_templates_key"
+            })
+            {
+                _dbContext.ChangeTracker.RejectPendingChanges();
+            }
+        }
+    }
+
+    private async Task<Guid> InsertTemplateAsync(
+        string name, string? description, string trigger, string key, string? userId,
+        CancellationToken cancellationToken)
+    {
         var now = Now;
 
         var template = new EmailTemplate
@@ -448,7 +470,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
             Description = description,
             // ForTrigger matches case-insensitively; storing its canonical value rather than
             // whatever casing was passed in keeps every later exact-match comparison working.
-            Trigger = definition.Trigger,
+            Trigger = trigger,
             CreatedAtUtc = now,
             CreatedBy = userId,
             UpdatedAtUtc = now,
@@ -645,9 +667,10 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 SqlState: PostgresErrorCodes.UniqueViolation
             })
             {
-                // Another replica starting at the same time inserted this key first. Only this
-                // template's own tracked entries are dropped — saving one template at a time means
-                // losing this race never costs a different, still-missing template its own insert.
+                // Another replica starting at the same time inserted this key first. Clear() drops
+                // every tracked entry in the context, not only this template's. That is safe here:
+                // this runs at startup, saves one template at a time, and the context holds nothing
+                // else, so losing this race never costs a different template its own insert.
                 _dbContext.ChangeTracker.Clear();
             }
         }

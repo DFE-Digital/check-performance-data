@@ -207,6 +207,8 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
         })
         {
             // Two pages took the same name at the same time. The unique index refuses the second.
+            // The refused row and its audit entry must not stay tracked for the next save.
+            _dbContext.ChangeTracker.RejectPendingChanges();
             return PageListNameResult.Duplicate;
         }
 

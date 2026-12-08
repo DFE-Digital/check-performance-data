@@ -11,11 +11,16 @@ public class CsvFieldTests
 {
     [Theory]
     [InlineData("=HYPERLINK(\"http://evil.test\",\"Click\")")]
-    [InlineData("+1234")]
+    [InlineData("+1234+A1")]
     [InlineData("-1+1")]
     [InlineData("@SUM(A1:A9)")]
     [InlineData("\tleading tab")]
     [InlineData("\rleading cr")]
+    [InlineData("\nleading lf")]
+    [InlineData("＝SUM(A1:A9)")]   // full-width =
+    [InlineData("＋1+1")]          // full-width +
+    [InlineData("－1+1")]          // full-width -
+    [InlineData("＠SUM(A1)")]      // full-width @
     public void AValueThatWouldBecomeAFormula_IsNeutralised(string hostile)
     {
         var escaped = CsvField.Escape(hostile);
@@ -24,6 +29,30 @@ public class CsvFieldTests
         // be stripped along with them and the formula would evaluate.
         var firstVisible = escaped.StartsWith('"') ? escaped[1] : escaped[0];
         Assert.Equal('\'', firstVisible);
+    }
+
+    [Theory]
+    [InlineData("=1+1")]
+    [InlineData("\nleading lf")]
+    [InlineData("＝1+1")]
+    [InlineData("-1.00")]
+    [InlineData("plain")]
+    public void BothEscapes_FollowTheRepositoryFormulaRule(string value)
+    {
+        var expected = SpreadsheetFormula.Neutralise(value);
+
+        Assert.Equal("\"" + expected.Replace("\"", "\"\"") + "\"", CsvField.EscapeQuoted(value));
+        var escaped = CsvField.Escape(value);
+        Assert.Equal(expected, escaped.StartsWith('"') ? escaped[1..^1] : escaped);
+    }
+
+    [Theory]
+    [InlineData("-1.00")]
+    [InlineData("+5%")]
+    [InlineData("-1.10 (-2.35 to 0.15)")]
+    public void ASignedNumber_IsLeftAlone(string number)
+    {
+        Assert.Equal(number, CsvField.Escape(number));
     }
 
     [Fact]

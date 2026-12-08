@@ -41,7 +41,7 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
     }
 
     private static SubscriberErasureService Sut(
-        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx, new PostgresRateLimiter(ctx));
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx, TestRateLimiter.For(ctx));
 
     private async Task<(Guid Id, string Email)> SeedSubscriberAsync(
         string? emailOverride = null, bool signedIn = true)
@@ -237,7 +237,7 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
         var (id, email) = await SeedSubscriberAsync();
         await using (var ctx = fixture.CreateContext())
         {
-            await new PostgresRateLimiter(ctx).AcquireAsync($"signup:addr:{email}", 3, TimeSpan.FromDays(1));
+            await TestRateLimiter.For(ctx).AcquireAsync($"signup:addr:{email}", 3, TimeSpan.FromDays(1));
         }
 
         await using var runCtx = fixture.CreateContext();
@@ -246,7 +246,7 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
         await using var verify = fixture.CreateContext();
         // No direct read of the hashed rate-limit table is exposed, so this proves the same key
         // starts fresh: a first acquire after erasure reports count 1, not a continuation.
-        var decision = await new PostgresRateLimiter(verify).AcquireAsync($"signup:addr:{email}", 3, TimeSpan.FromDays(1));
+        var decision = await TestRateLimiter.For(verify).AcquireAsync($"signup:addr:{email}", 3, TimeSpan.FromDays(1));
         Assert.Equal(1, decision.Count);
     }
 

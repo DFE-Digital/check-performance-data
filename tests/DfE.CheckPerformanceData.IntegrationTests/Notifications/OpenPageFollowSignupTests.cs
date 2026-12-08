@@ -63,7 +63,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         new(ctx,
             new SubscriberTokenService(ctx),
             _mailer,
-            new PostgresRateLimiter(ctx),
+            TestRateLimiter.For(ctx),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
             NullLogger<OpenSignupService>.Instance);
 
@@ -390,7 +390,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         var mailer = new DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer(
             runtime, settings, templates, log, NullLogger<DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>.Instance);
         var sut = new OpenSignupService(
-            ctx, new SubscriberTokenService(ctx), mailer, new PostgresRateLimiter(ctx),
+            ctx, new SubscriberTokenService(ctx), mailer, TestRateLimiter.For(ctx),
             Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
 
         await sut.RequestPageFollowAsync(address, Source(), NewClient());

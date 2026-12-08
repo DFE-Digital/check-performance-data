@@ -63,7 +63,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         new(ctx,
             new SubscriberTokenService(ctx),
             _mailer,
-            new PostgresRateLimiter(ctx),
+            TestRateLimiter.For(ctx),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
             NullLogger<OpenSignupService>.Instance);
 

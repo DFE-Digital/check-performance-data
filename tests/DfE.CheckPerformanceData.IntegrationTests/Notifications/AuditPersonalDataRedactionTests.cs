@@ -203,7 +203,7 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
         await using (var ctx = fixture.CreateContext())
         {
             var sut = new OpenSignupService(
-                ctx, new SubscriberTokenService(ctx), mailer, new PostgresRateLimiter(ctx),
+                ctx, new SubscriberTokenService(ctx), mailer, TestRateLimiter.For(ctx),
                 Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
             await sut.RequestAsync(address, listKey, "client-redact");
         }

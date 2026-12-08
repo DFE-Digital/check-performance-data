@@ -14,7 +14,25 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 [Collection(nameof(PostgresCollection))]
 public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
 {
-    private PostgresRateLimiter Sut() => new(fixture.CreateContext());
+    private PostgresRateLimiter Sut() => TestRateLimiter.For(fixture.CreateContext());
+
+    // A key names an address or a client IP. A plain hash of either is reversed by guessing (an
+    // IPv4 address has only 2^32 values), so the stored key is an HMAC with the service's secret.
+    [Fact]
+    public async Task Acquire_StoresAKeyedHash_NeverAPlainHashOfTheKey()
+    {
+        var key = $"signup:addr:{Guid.NewGuid():N}@example.test";
+        await Sut().AcquireAsync(key, limit: 5, TimeSpan.FromMinutes(30));
+
+        var plain = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        await using var ctx = fixture.CreateContext();
+        Assert.Equal(0, await ctx.Database
+            .SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM notification_rate_limits WHERE key = {plain}")
+            .SingleAsync());
+        Assert.Equal(1, await ctx.Database
+            .SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM notification_rate_limits WHERE key = {TestRateLimiter.HashOf(key)}")
+            .SingleAsync());
+    }
 
     private static string UniqueKey() => $"test:{Guid.NewGuid()}";
 
@@ -59,7 +77,7 @@ public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
         // Age the row directly rather than waiting on the wall clock: WSL can step the clock
         // backwards by a couple of seconds mid-test, and a delay-based wait cannot tell that apart
         // from the window not having lapsed yet.
-        var hashedKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        var hashedKey = TestRateLimiter.HashOf(key);
         await using (var ctx = fixture.CreateContext())
         {
             await ctx.Database.ExecuteSqlInterpolatedAsync(
@@ -99,7 +117,7 @@ public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
         var window = TimeSpan.FromMinutes(30);
 
         var results = await Task.WhenAll(Enumerable.Range(0, 10)
-            .Select(_ => new PostgresRateLimiter(fixture.CreateContext()).AcquireAsync(key, limit: 4, window)));
+            .Select(_ => TestRateLimiter.For(fixture.CreateContext()).AcquireAsync(key, limit: 4, window)));
 
         Assert.Equal(Enumerable.Range(1, 10), results.Select(r => r.Count).OrderBy(c => c));
         Assert.Equal(4, results.Count(r => r.Allowed));
@@ -114,7 +132,7 @@ public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
         await sut.AcquireAsync(key, limit: 5, window);
         await sut.AcquireAsync(key, limit: 5, window);
 
-        var hashedKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        var hashedKey = TestRateLimiter.HashOf(key);
         await using (var ctx = fixture.CreateContext())
         {
             Assert.Equal(1, await ctx.Database

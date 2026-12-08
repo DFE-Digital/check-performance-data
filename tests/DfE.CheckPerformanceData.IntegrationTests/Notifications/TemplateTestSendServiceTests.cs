@@ -129,7 +129,7 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
             ctx,
             new EmailTemplateService(ctx, NotifySettingsOptions),
             _mailer,
-            new PostgresRateLimiter(ctx),
+            TestRateLimiter.For(ctx),
             hasher,
             abuseOptions,
             NotifySettingsOptions,
@@ -425,7 +425,7 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
             .Returns(new RenderedTemplate { Subject = "Subject", Body = "Body", RejectedLinks = ["PageUrl"] });
         var hasher = HasherFor(ctx);
         var rejectingSut = new TemplateTestSendService(
-            ctx, rejectingTemplates, _mailer, new PostgresRateLimiter(ctx), hasher,
+            ctx, rejectingTemplates, _mailer, TestRateLimiter.For(ctx), hasher,
             Options.Create(abuse), NotifySettingsOptions,
             BuildRuntime(), environment,
             TimeProvider.System, NullLogger<TemplateTestSendService>.Instance);

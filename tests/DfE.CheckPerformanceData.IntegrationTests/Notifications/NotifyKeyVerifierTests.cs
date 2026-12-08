@@ -23,7 +23,7 @@ public sealed class NotifyKeyVerifierTests
     public NotifyKeyVerifierTests(PostgresFixture fixture) => _fixture = fixture;
 
     private NotifyKeyVerifier Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) =>
-        new(_runtime, new PostgresRateLimiter(ctx), ctx, TimeProvider.System, NullLogger<NotifyKeyVerifier>.Instance);
+        new(_runtime, TestRateLimiter.For(ctx), ctx, TimeProvider.System, NullLogger<NotifyKeyVerifier>.Instance);
 
     private void SetChannel(bool isMocked, NotifyMockReason? mockReason = null, string? templateId = "template-abc")
     {

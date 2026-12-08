@@ -193,7 +193,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await using var ctx = fixture.CreateContext();
         var sut = new OpenSignupService(
             ctx, new SubscriberTokenService(ctx), Substitute.For<INotificationMailer>(),
-            new PostgresRateLimiter(ctx), Options.Create(new NotificationAbuseSettings()),
+            TestRateLimiter.For(ctx), Options.Create(new NotificationAbuseSettings()),
             NullLogger<OpenSignupService>.Instance);
 
         var outcome = await sut.RequestAsync(_email, key, $"client-{Guid.NewGuid():N}");
@@ -287,7 +287,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         var subscriberId = await AddMemberAsync(id, _email);
         await DeleteAsync(id);
         await using var ctx = fixture.CreateContext();
-        var sut = new SubscriberErasureService(ctx, new PostgresRateLimiter(ctx));
+        var sut = new SubscriberErasureService(ctx, TestRateLimiter.For(ctx));
 
         var preview = await sut.PreviewAsync(subscriberId);
         Assert.Equal(1, preview!.ListCount);

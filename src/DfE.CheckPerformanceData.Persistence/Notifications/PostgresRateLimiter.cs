@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
@@ -17,13 +15,19 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // INSERT ... ON CONFLICT DO UPDATE ... RETURNING does the read, the window roll and the increment in
 // a single round trip, under the row lock Postgres takes for the conflicting row. Concurrent callers
 // serialise on that row and each sees a distinct count.
+//
+// A key can name an email address or a client IP, so the table holds an HMAC of the key with the
+// service's recipient-hash secret, never the key or a plain hash of it. A plain hash of an IP or a
+// common address is reversed by guessing.
 public sealed class PostgresRateLimiter : IRateLimiter
 {
     private readonly IPortalDbContext _dbContext;
+    private readonly IRecipientHasher _hasher;
 
-    public PostgresRateLimiter(IPortalDbContext dbContext)
+    public PostgresRateLimiter(IPortalDbContext dbContext, IRecipientHasher hasher)
     {
         _dbContext = dbContext;
+        _hasher = hasher;
     }
 
     public async Task<RateLimitDecision> AcquireAsync(
@@ -37,7 +41,7 @@ public sealed class PostgresRateLimiter : IRateLimiter
         if (limit <= 0) return new RateLimitDecision(true, 0, now, now);
 
         var cutoff = now - window;
-        var hashed = HashKey(key);
+        var hashed = await _hasher.HashAsync(key, cancellationToken);
 
         // Counting continues past the limit deliberately: someone who keeps hammering should not
         // slide back under it the moment their earliest attempt ages out.
@@ -71,7 +75,7 @@ public sealed class PostgresRateLimiter : IRateLimiter
 
     public async Task ForgetAsync(string key, CancellationToken cancellationToken = default)
     {
-        var hashed = HashKey(key);
+        var hashed = await _hasher.HashAsync(key, cancellationToken);
         await _dbContext.Database.ExecuteSqlInterpolatedAsync(
             $"DELETE FROM notification_rate_limits WHERE key = {hashed}", cancellationToken);
     }
@@ -80,9 +84,4 @@ public sealed class PostgresRateLimiter : IRateLimiter
     // ADO.NET mapping does not carry that through — DateTime.SpecifyKind above is what actually
     // fixes it up; this record is just the shape RETURNING is projected into.
     private sealed record RateLimitRow(int Count, DateTime WindowStartUtc);
-
-    // The key can be an email address, so it is hashed before it reaches the table. A rate-limit
-    // counter is not a place to accumulate a list of addresses people have tried to sign up.
-    private static string HashKey(string key) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
 }

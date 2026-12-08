@@ -66,7 +66,7 @@ real secrets. They work only with the mock.
 |---|---|
 | `/.well-known/openid-configuration`, `/.well-known/jwks` | OIDC discovery and a dummy signing key |
 | `/connect/authorize` | A redirect back to the app with the code `mock_auth_code` |
-| `/connect/token` | Fixed access and ID tokens |
+| `/connect/token` | Fixed access and ID tokens. The ID token has `auth_time` set to 1 January 2100, so the sign-in age check passes |
 | `/connect/userinfo` | The user "Mock User" |
 | `/users/:userId/organisations` | One organisation: Kingsmead, LAESTAB 860/4070, URN 142313 (data item `User4to16`) |
 | `/services/:serviceId/organisations/:orgId/users/:userid` | The roles `cypmd_user`, `cypmd_content_access_user` and `cypmd_admin` |

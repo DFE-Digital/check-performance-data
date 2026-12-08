@@ -17,18 +17,18 @@ public sealed class DfeSignInCookieRenewalTests
     private const string RenewalIntervalKey = "DfeSignIn:RenewalIntervalMinutes";
 
     [Theory]
-    [InlineData(null, 0.5, false)]
-    [InlineData(null, 1, true)]
-    [InlineData(null, 14, true)]
-    [InlineData("5", 4, false)]
-    [InlineData("5", 5, true)]
-    [InlineData("1", 1, true)]
-    [InlineData("1440", 1439, false)]
-    [InlineData("1440", 1440, true)]
+    [InlineData(null, null, 0.5, false)]
+    [InlineData(null, null, 1, true)]
+    [InlineData(null, null, 14, true)]
+    [InlineData("5", null, 4, false)]
+    [InlineData("5", null, 5, true)]
+    [InlineData("1", null, 1, true)]
+    [InlineData("1439", "1440", 1438, false)]
+    [InlineData("1439", "1440", 1439, true)]
     public async Task Request_RenewsTheCookie_WhenTheRenewalIntervalHasPassed(
-        string? renewalIntervalMinutes, double elapsedMinutes, bool expected)
+        string? renewalIntervalMinutes, string? idleTimeoutMinutes, double elapsedMinutes, bool expected)
     {
-        using var provider = BuildProvider(renewalIntervalMinutes);
+        using var provider = BuildProvider(renewalIntervalMinutes, idleTimeoutMinutes);
         var context = SlidingContext(provider, TimeSpan.FromMinutes(elapsedMinutes), frameworkDecision: false);
 
         await context.Options.Events.CheckSlidingExpiration(context);
@@ -50,12 +50,34 @@ public sealed class DfeSignInCookieRenewalTests
     [Theory]
     [InlineData("0")]
     [InlineData("-1")]
-    [InlineData("1441")]
+    [InlineData("1440")]
     public void OutOfRangeRenewalInterval_StopsRegistration(string renewalIntervalMinutes)
     {
         var exception = Assert.Throws<ValidationException>(() => BuildProvider(renewalIntervalMinutes));
 
         Assert.Contains(RenewalIntervalKey, exception.Message);
+    }
+
+    [Theory]
+    [InlineData("10", "10")]
+    [InlineData("11", "10")]
+    [InlineData("30", null)]
+    public void RenewalIntervalNotLessThanTheIdleTimeout_StopsRegistration(
+        string renewalIntervalMinutes, string? idleTimeoutMinutes)
+    {
+        var exception = Assert.Throws<ValidationException>(
+            () => BuildProvider(renewalIntervalMinutes, idleTimeoutMinutes));
+
+        Assert.Contains(RenewalIntervalKey, exception.Message);
+        Assert.Contains("DfeSignIn:IdleTimeoutMinutes", exception.Message);
+    }
+
+    [Fact]
+    public void RenewalIntervalOneLessThanTheIdleTimeout_IsAccepted()
+    {
+        using var provider = BuildProvider(renewalIntervalMinutes: "9", idleTimeoutMinutes: "10");
+
+        Assert.Equal(TimeSpan.FromMinutes(10), CookieOptions(provider).ExpireTimeSpan);
     }
 
     private static CookieSlidingExpirationContext SlidingContext(
@@ -78,7 +100,7 @@ public sealed class DfeSignInCookieRenewalTests
         provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
             .Get(CookieAuthenticationDefaults.AuthenticationScheme);
 
-    private static ServiceProvider BuildProvider(string? renewalIntervalMinutes)
+    private static ServiceProvider BuildProvider(string? renewalIntervalMinutes, string? idleTimeoutMinutes = null)
     {
         var values = new Dictionary<string, string?>
         {
@@ -91,6 +113,11 @@ public sealed class DfeSignInCookieRenewalTests
         if (renewalIntervalMinutes is not null)
         {
             values[RenewalIntervalKey] = renewalIntervalMinutes;
+        }
+
+        if (idleTimeoutMinutes is not null)
+        {
+            values["DfeSignIn:IdleTimeoutMinutes"] = idleTimeoutMinutes;
         }
 
         var services = new ServiceCollection();

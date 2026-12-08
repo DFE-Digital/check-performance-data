@@ -61,7 +61,7 @@ public sealed class DfeSignInIdleTimeoutTests
     }
 
     [Theory]
-    [InlineData("1", 1)]
+    [InlineData("2", 2)]
     [InlineData("1440", 1440)]
     public void SettingAtARangeBound_IsAccepted(string idleTimeoutMinutes, int expectedMinutes)
     {
@@ -74,6 +74,7 @@ public sealed class DfeSignInIdleTimeoutTests
     [Theory]
     [InlineData("0")]
     [InlineData("-1")]
+    [InlineData("1")]
     [InlineData("1441")]
     public void OutOfRangeSetting_StopsRegistration(string idleTimeoutMinutes)
     {

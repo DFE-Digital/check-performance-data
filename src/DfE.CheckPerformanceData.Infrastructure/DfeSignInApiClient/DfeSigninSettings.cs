@@ -2,15 +2,15 @@ using System.ComponentModel.DataAnnotations;
 
 namespace DfE.CheckPerformanceData.Infrastructure.DfeSignInApiClient;
 
-public sealed class DfeSigninSettings
+public sealed class DfeSigninSettings : IValidatableObject
 {
     public const string SectionName = "DfeSignIn";
     public const int DefaultIdleTimeoutMinutes = 30;
-    public const int MinIdleTimeoutMinutes = 1;
+    public const int MinIdleTimeoutMinutes = MinRenewalIntervalMinutes + 1;
     public const int MaxIdleTimeoutMinutes = 1440;
     public const int DefaultRenewalIntervalMinutes = 1;
     public const int MinRenewalIntervalMinutes = 1;
-    public const int MaxRenewalIntervalMinutes = 1440;
+    public const int MaxRenewalIntervalMinutes = MaxIdleTimeoutMinutes - 1;
 
     public string BaseUrl { get; init; } = string.Empty;
     public required string ApiClientSecret { get; init; }
@@ -32,9 +32,21 @@ public sealed class DfeSigninSettings
     /// <summary>
     /// Minutes after the sign-in cookie was issued or last renewed before a request renews it.
     /// ASP.NET Core also renews the cookie in the second half of <see cref="IdleTimeoutMinutes"/>,
-    /// so a value larger than that half changes nothing.
+    /// so a value larger than that half changes nothing. It must be less than
+    /// <see cref="IdleTimeoutMinutes"/>.
     /// </summary>
     [Range(MinRenewalIntervalMinutes, MaxRenewalIntervalMinutes,
         ErrorMessage = SectionName + ":" + nameof(RenewalIntervalMinutes) + " must be between {1} and {2}.")]
     public int RenewalIntervalMinutes { get; init; } = DefaultRenewalIntervalMinutes;
+
+    /// <inheritdoc cref="IValidatableObject.Validate(ValidationContext)" />
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (RenewalIntervalMinutes >= IdleTimeoutMinutes)
+        {
+            yield return new ValidationResult(
+                $"{SectionName}:{nameof(RenewalIntervalMinutes)} must be less than {SectionName}:{nameof(IdleTimeoutMinutes)}.",
+                [nameof(RenewalIntervalMinutes), nameof(IdleTimeoutMinutes)]);
+        }
+    }
 }

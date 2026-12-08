@@ -2,7 +2,7 @@ namespace DfE.CheckPerformanceData.Application.CheckYourPupilData;
 
 /// <summary>
 /// Maps the signed-in school's GIAS establishment type to the key of its KS4 autumn
-/// summary report.
+/// summary CSV.
 ///
 /// The type id comes from the DfE Sign-in <c>organisation_type_id</c> claim, which the
 /// journeys already read for independent schools. The claim arrives zero-padded (for
@@ -12,10 +12,10 @@ namespace DfE.CheckPerformanceData.Application.CheckYourPupilData;
 /// (Other Independent School) give <see cref="Independent"/>; 18 (Further Education) gives
 /// <see cref="FeCollege"/>; 8 (Non-Maintained Special School) gives
 /// <see cref="NonMaintainedSpecial"/>. Any other id, a missing id and a non-numeric id
-/// give <see cref="State"/> (FR-004). The state report is the superset, so a new GIAS
+/// give <see cref="State"/> (FR-004). The state summary CSV is the superset, so a new GIAS
 /// type cannot hide data.
 /// </summary>
-public static class SummaryReport
+public static class SummaryCsv
 {
     public const string State = "state";
     public const string Independent = "independent";

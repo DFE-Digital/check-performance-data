@@ -513,11 +513,11 @@ public class ExerciseDisplayServiceTests
     [InlineData("independent", "DfE number", "Pupils", "Score", "Prior attainment", "Independent only")]
     [InlineData("fe-college", "DfE number", "Pupils", "Prior attainment")]
     [InlineData("non-maintained-special", "DfE number", "Pupils", "Prior attainment")]
-    public void Vertical_view_keeps_the_fields_the_report_declares(string? report, params string[] expected)
+    public void Vertical_view_keeps_the_fields_the_summary_csv_declares(string? summaryCsv, params string[] expected)
     {
-        // No key is no filter. A field the report does not declare is left out even when the
+        // No key is no filter. A field the summary CSV does not declare is left out even when the
         // record carries a value for it: TNMOB is populated but the row is an independent school.
-        var view = Service().BuildVertical(ReportRows(), ReportDefinition(), report);
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), summaryCsv);
 
         Assert.Equal(expected, view.Fields.Select(f => f.Label));
     }
@@ -525,17 +525,17 @@ public class ExerciseDisplayServiceTests
     [Theory]
     [InlineData("state", null, "Cohort", "Progress")]
     [InlineData("independent", null, "Cohort", "Progress", "Independent only")]
-    public void Vertical_view_drops_a_group_heading_the_report_keeps_no_field_in(string? report, params string?[] expectedTitles)
+    public void Vertical_view_drops_a_group_heading_the_summary_csv_keeps_no_field_in(string? summaryCsv, params string?[] expectedTitles)
     {
-        var view = Service().BuildVertical(ReportRows(), ReportDefinition(), report);
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), summaryCsv);
 
         Assert.Equal(expectedTitles, view.Sections.Select(s => s.Title));
     }
 
     [Fact]
-    public void Vertical_view_dropped_report_fields_leave_their_group_fields_in_order()
+    public void Vertical_view_dropped_summary_csv_fields_leave_their_group_fields_in_order()
     {
-        var view = Service().BuildVertical(ReportRows(), ReportDefinition(), "independent");
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), "independent");
 
         // DfE number leads with no title; the cohort group keeps only Pupils, and Mobility's
         // place in the order is gone.
@@ -546,21 +546,21 @@ public class ExerciseDisplayServiceTests
     }
 
     [Fact]
-    public void Vertical_view_shows_a_report_field_with_a_blank_NA_or_suppressed_value()
+    public void Vertical_view_shows_a_summary_csv_field_with_a_blank_NA_or_suppressed_value()
     {
         var rows = new List<Dictionary<string, string>>
         {
             new() { ["LAESTAB"] = "8412009", ["TNMOB"] = "+", ["PUPILS"] = "30", ["SCORE"] = "NA", ["BLANK"] = "" }
         };
 
-        var view = Service().BuildVertical(rows, ReportDefinition(), "state");
+        var view = Service().BuildVertical(rows, SummaryCsvDefinition(), "state");
 
         Assert.Equal([("Mobility", "+"), ("Pupils", "30"), ("Score", "NA"), ("Prior attainment", "")],
             view.Fields.Skip(1).Select(f => (f.Label, f.Value)));
     }
 
     [Fact]
-    public void Vertical_view_without_reports_is_unchanged_for_every_report_key()
+    public void Vertical_view_without_summary_csvs_is_unchanged_for_every_summary_csv_key()
     {
         var definition = SummaryDefinition("vertical");
         var rows = new List<Dictionary<string, string>>
@@ -569,9 +569,9 @@ public class ExerciseDisplayServiceTests
         };
         var baseline = Service().BuildVertical(rows, definition);
 
-        foreach (var report in new[] { "state", "independent", "fe-college", "non-maintained-special" })
+        foreach (var summaryCsv in new[] { "state", "independent", "fe-college", "non-maintained-special" })
         {
-            var view = Service().BuildVertical(rows, definition, report);
+            var view = Service().BuildVertical(rows, definition, summaryCsv);
 
             Assert.Equal(baseline.Fields.Select(f => (f.Label, f.Value)),
                 view.Fields.Select(f => (f.Label, f.Value)));
@@ -583,11 +583,11 @@ public class ExerciseDisplayServiceTests
     [Theory]
     [InlineData("state", "LAESTAB", "TNMOB", "PUPILS", "SCORE", "BLANK")]
     [InlineData("independent", "LAESTAB", "PUPILS", "SCORE", "BLANK", "ONLYIND")]
-    public void Vertical_view_csv_columns_are_the_fields_the_report_declares(string? report, params string[] expectedFields)
+    public void Vertical_view_csv_columns_are_the_fields_the_summary_csv_declares(string? summaryCsv, params string[] expectedFields)
     {
-        // The DfE number exports for every report even though the page hides it: it declares no
-        // reports. Mobility stays out of the independent download, as it stays off the page.
-        var view = Service().BuildVertical(ReportRows(), ReportDefinition(), report);
+        // The DfE number exports for every summary CSV even though the page hides it: it declares
+        // no summary CSVs. Mobility stays out of the independent download, as it stays off the page.
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), summaryCsv);
 
         Assert.Equal(expectedFields, view.Dataset.CsvColumns.Select(c => c.Field));
         var csv = System.Text.Encoding.UTF8.GetString(Service().Csv(view.Dataset));
@@ -798,10 +798,10 @@ public class ExerciseDisplayServiceTests
         return Service().ParseDefinition("summary", null, json.RootElement);
     }
 
-    // A summary schema that declares x-reports per field. LAESTAB, PUPILS and BLANK name no
-    // reports, so they sit in every report; TNMOB sits in the state report only, SCORE in the
-    // state and independent ones, and ONLYIND in the independent report only.
-    private static ExerciseDataset ReportDefinition()
+    // A summary schema that declares x-summary-csv per field. LAESTAB, PUPILS and BLANK name no
+    // summary CSVs, so they sit in every summary CSV; TNMOB sits in the state summary CSV only,
+    // SCORE in the state and independent ones, and ONLYIND in the independent summary CSV only.
+    private static ExerciseDataset SummaryCsvDefinition()
     {
         var schema = """
             {
@@ -815,17 +815,17 @@ public class ExerciseDisplayServiceTests
                 "LAESTAB": { "x-display": { "label": "DfE number" },
                              "x-csv": { "columns": { "default": "A" }, "heading": "DfE number" } },
                 "TNMOB": { "x-display": { "label": "Mobility", "order": 1, "group": "cohort" },
-                           "x-reports": ["state"],
+                           "x-summary-csv": ["state"],
                            "x-csv": { "columns": { "default": "B" }, "heading": "Mobility" } },
                 "PUPILS": { "x-display": { "label": "Pupils", "order": 2, "group": "cohort" },
                             "x-csv": { "columns": { "default": "C" }, "heading": "Pupils" } },
                 "SCORE": { "x-display": { "label": "Score", "order": 3, "group": "progress" },
-                           "x-reports": ["state", "independent"],
+                           "x-summary-csv": ["state", "independent"],
                            "x-csv": { "columns": { "default": "D" }, "heading": "Score" } },
                 "BLANK": { "x-display": { "label": "Prior attainment", "order": 4, "group": "progress" },
                            "x-csv": { "columns": { "default": "E" }, "heading": "Prior attainment" } },
                 "ONLYIND": { "x-display": { "label": "Independent only", "order": 5, "group": "indonly" },
-                             "x-reports": ["independent"],
+                             "x-summary-csv": ["independent"],
                              "x-csv": { "columns": { "default": "F" }, "heading": "Independent only" } }
               }
             }
@@ -834,7 +834,7 @@ public class ExerciseDisplayServiceTests
         return Service().ParseDefinition("summary", null, json.RootElement);
     }
 
-    private static List<Dictionary<string, string>> ReportRows() => new()
+    private static List<Dictionary<string, string>> SummaryCsvRows() => new()
     {
         new() { ["LAESTAB"] = "8412009", ["TNMOB"] = "1", ["PUPILS"] = "30",
                 ["SCORE"] = "1.10", ["BLANK"] = "", ["ONLYIND"] = "7" }

@@ -118,7 +118,7 @@ public sealed class ExerciseTabBuilderTests
     }
 
     [Fact]
-    public async Task TheReportKey_ReachesTheVerticalTab()
+    public async Task TheSummaryCsvKey_ReachesTheVerticalTab()
     {
         var exercise = Exercise(layout: ExerciseLayout.Vertical);
         exercise.Datasets =
@@ -134,7 +134,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), "s.json", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""
                 {"properties":{"ULN":{"x-display":{"label":"DfE number"}},
-                                "SCORE":{"x-display":{"label":"Score","order":1},"x-reports":["state"]}}}
+                                "SCORE":{"x-display":{"label":"Score","order":1},"x-summary-csv":["state"]}}}
                 """));
 
         var state = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", "state", null, null, null, 0, 10, default));
@@ -145,9 +145,9 @@ public sealed class ExerciseTabBuilderTests
     }
 
     [Fact]
-    public async Task TheReportKey_StaysOutOfATableTab()
+    public async Task TheSummaryCsvKey_StaysOutOfATableTab()
     {
-        // A report shapes a school's summary, not a list of pupils, so the table shows the
+        // A summary CSV shapes a school's summary, not a list of pupils, so the table shows the
         // state-only field too.
         var exercise = Exercise();
         _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
@@ -155,7 +155,7 @@ public sealed class ExerciseTabBuilderTests
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), "d.json", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""
                 {"properties":{"ULN":{"x-display":{"label":"DfE number","order":0}},
-                                "SCORE":{"x-display":{"label":"Score","order":1},"x-reports":["state"]}}}
+                                "SCORE":{"x-display":{"label":"Score","order":1},"x-summary-csv":["state"]}}}
                 """));
 
         var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", "independent", null, null, null, 0, 10, default));

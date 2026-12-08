@@ -3,18 +3,18 @@ using DfE.CheckPerformanceData.Web.Seeding;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
 
-// A schema that declares x-reports names, for each field, the reports the field sits in: state,
-// independent, fe-college or non-maintained-special. A field without x-reports sits in every
-// report. These tests read every shipped schema, so a typo in a report key fails here. They check
-// the rules, not which reports a schema declares.
-public sealed class ShippedSchemaReportTests
+// A schema that declares x-summary-csv names, for each field, the summary CSVs the field sits in:
+// state, independent, fe-college or non-maintained-special. A field without x-summary-csv sits in
+// every summary CSV. These tests read every shipped schema, so a typo in a summary CSV key fails
+// here. They check the rules, not which summary CSVs a schema declares.
+public sealed class ShippedSchemaSummaryCsvTests
 {
     private static readonly string IngressFolder = Path.Combine(AppContext.BaseDirectory, "Data", "Ingress");
 
-    private static readonly string[] ReportKeys =
+    private static readonly string[] SummaryCsvKeys =
         ["state", "independent", "fe-college", "non-maintained-special"];
 
-    public static TheoryData<string> ReportingSchemas()
+    public static TheoryData<string> SummaryCsvSchemas()
     {
         var data = new TheoryData<string>();
         foreach (var file in Directory.EnumerateFiles(IngressFolder, "*_schema.json", SearchOption.AllDirectories))
@@ -24,7 +24,7 @@ public sealed class ShippedSchemaReportTests
             {
                 foreach (var property in properties.EnumerateObject())
                 {
-                    if (property.Value.TryGetProperty("x-reports", out _))
+                    if (property.Value.TryGetProperty("x-summary-csv", out _))
                     {
                         data.Add(Path.GetRelativePath(IngressFolder, file));
                         break;
@@ -36,32 +36,33 @@ public sealed class ShippedSchemaReportTests
     }
 
     [Fact]
-    public void At_least_one_shipped_schema_declares_reports()
+    public void At_least_one_shipped_schema_declares_summary_csvs()
     {
-        Assert.NotEmpty(ReportingSchemas());
+        Assert.NotEmpty(SummaryCsvSchemas());
     }
 
     [Theory]
-    [MemberData(nameof(ReportingSchemas))]
-    public void A_reporting_schema_uses_only_the_report_keys(string file)
+    [MemberData(nameof(SummaryCsvSchemas))]
+    public void A_summary_csv_schema_uses_only_the_summary_csv_keys(string file)
     {
-        Assert.All(Reports(file), reports => Assert.All(reports, report => Assert.Contains(report, ReportKeys)));
+        Assert.All(SummaryCsvs(file), summaryCsvs =>
+            Assert.All(summaryCsvs, summaryCsv => Assert.Contains(summaryCsv, SummaryCsvKeys)));
     }
 
     [Theory]
-    [MemberData(nameof(ReportingSchemas))]
-    public void A_reporting_field_names_a_non_empty_list_that_contains_state(string file)
+    [MemberData(nameof(SummaryCsvSchemas))]
+    public void A_summary_csv_field_names_a_non_empty_list_that_contains_state(string file)
     {
-        Assert.All(Reports(file), reports =>
+        Assert.All(SummaryCsvs(file), summaryCsvs =>
         {
-            Assert.NotEmpty(reports);
-            Assert.Contains("state", reports);
+            Assert.NotEmpty(summaryCsvs);
+            Assert.Contains("state", summaryCsvs);
         });
     }
 
     // The dev seed blanks every field of the independent school's row that is not in the
-    // independent report, so the two must name the same fields. LAESTAB is the row key; the seed
-    // always gives it a value, so it sits outside the set.
+    // independent summary CSV, so the two must name the same fields. LAESTAB is the row key; the
+    // seed always gives it a value, so it sits outside the set.
     [Fact]
     public void The_seed_independent_fields_equal_the_summary_schema_independent_declaration()
     {
@@ -72,24 +73,24 @@ public sealed class ShippedSchemaReportTests
         Assert.Empty(SeedKs4AutumnSamples.IndependentFields.Except(declared));
     }
 
-    private static List<IReadOnlyList<string>> Reports(string file)
+    private static List<IReadOnlyList<string>> SummaryCsvs(string file)
     {
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(IngressFolder, file)));
-        var reports = new List<IReadOnlyList<string>>();
+        var summaryCsvs = new List<IReadOnlyList<string>>();
         foreach (var property in json.RootElement.GetProperty("properties").EnumerateObject())
         {
-            if (property.Value.TryGetProperty("x-reports", out var list))
-                reports.Add(list.EnumerateArray().Select(element => element.GetString()!).ToList());
+            if (property.Value.TryGetProperty("x-summary-csv", out var list))
+                summaryCsvs.Add(list.EnumerateArray().Select(element => element.GetString()!).ToList());
         }
-        return reports;
+        return summaryCsvs;
     }
 
-    private static List<string> SchemaFields(string file, string report)
+    private static List<string> SchemaFields(string file, string summaryCsv)
     {
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(IngressFolder, file)));
         return json.RootElement.GetProperty("properties").EnumerateObject()
-            .Where(property => property.Value.TryGetProperty("x-reports", out var list) &&
-                list.EnumerateArray().Any(element => element.GetString() == report))
+            .Where(property => property.Value.TryGetProperty("x-summary-csv", out var list) &&
+                list.EnumerateArray().Any(element => element.GetString() == summaryCsv))
             .Select(property => property.Name)
             .ToList();
     }

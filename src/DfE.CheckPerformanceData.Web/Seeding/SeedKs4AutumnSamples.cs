@@ -58,7 +58,7 @@ public static class SeedKs4AutumnSamples
     // Kingsmead School, the school the dev impersonation signs in as, as the supplier writes it.
     private const string KingsmeadLaestab = "8604070";
 
-    // Abingdon School is independent, so its summary has only the independent schools report's
+    // Abingdon School is independent, so its summary has only the independent summary CSV's
     // fields. The other fields are blank.
     private const string IndependentLaestab = "9316095";
 
@@ -383,10 +383,10 @@ public static class SeedKs4AutumnSamples
 
     // ── Summary ──────────────────────────────────────────────────────────────
 
-    // The fields of the independent schools report. The other reports are the state schools one
+    // The fields of the independent summary CSV. The other summary CSVs are the state schools one
     // (every field) and two subsets that the seeded schools do not need.
-    // Internal so ShippedSchemaReportTests checks this agrees with the summary schema's
-    // x-reports declaration.
+    // Internal so ShippedSchemaSummaryCsvTests checks this agrees with the summary schema's
+    // x-summary-csv declaration.
     internal static readonly HashSet<string> IndependentFields =
     [
         "TPUP", "ATT8SCR", "PTL2BASICS_95", "PTL2BASICS_97", "PTL2BASICS_94", "PTmultiLan_E", "PTtripleSci_E",

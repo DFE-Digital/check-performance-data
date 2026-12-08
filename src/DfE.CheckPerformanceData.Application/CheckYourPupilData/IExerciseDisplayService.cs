@@ -24,11 +24,12 @@ public interface IExerciseDisplayService
         IReadOnlyList<ExerciseDataset> definitions, string? dataset, string? search, int page, int pageSize);
 
     /// <summary>The one-record view, pivoted to label/value rows.</summary>
-    /// <param name="report">The report key, <c>state</c>, <c>independent</c>, <c>fe-college</c> or
-    /// <c>non-maintained-special</c>. When set, only the fields the report declares, and the fields
-    /// that declare no reports, are shown and exported. Null keeps every field.</param>
+    /// <param name="summaryCsv">The summary CSV key, <c>state</c>, <c>independent</c>,
+    /// <c>fe-college</c> or <c>non-maintained-special</c>. When set, only the fields the summary CSV
+    /// declares, and the fields that declare no summary CSVs, are shown and exported. Null keeps
+    /// every field.</param>
     VerticalExerciseView BuildVertical(IReadOnlyList<Dictionary<string, string>> rows,
-        ExerciseDataset definition, string? report = null);
+        ExerciseDataset definition, string? summaryCsv = null);
 
     /// <summary>The dataset as a CSV, in the schema's export order.</summary>
     byte[] Csv(ExerciseDataset dataset);

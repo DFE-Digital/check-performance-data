@@ -54,8 +54,8 @@
     <EmbeddedResource Include="Data/Impersonation/EstablishmentDetails.csv" LogicalName="DfE.CheckPerformanceData.Web.Data.Impersonation.EstablishmentDetails.csv" />
   </ItemGroup>
   <ItemGroup>
-    <!-- SeedKs4AutumnSamples.IndependentFields: ShippedSchemaReportTests checks the seed agrees
-         with the summary schema's x-reports declaration. -->
+    <!-- SeedKs4AutumnSamples.IndependentFields: ShippedSchemaSummaryCsvTests checks the seed agrees
+         with the summary schema's x-summary-csv declaration. -->
     <InternalsVisibleTo Include="DfE.CheckPerformanceData.IntegrationTests" />
   </ItemGroup>
   <!-- Rules-config seed JSON, linked from the rules-engine worker so there is one source of

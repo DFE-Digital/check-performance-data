@@ -6,21 +6,21 @@ using DfE.CheckPerformanceData.E2ETests.Retrying;
 
 namespace DfE.CheckPerformanceData.E2ETests.Journey;
 
-// The KS4 autumn Summary tab shows one school only the fields of its own supplier report.
-// The schema summary_schema.json declares the membership per field (x-reports); the sign-in
-// organisation type resolves to a report; the display service filters the tab and the CSV
+// The KS4 autumn Summary tab shows one school only the fields of its own summary CSV.
+// The schema summary_schema.json declares the membership per field (x-summary-csv); the sign-in
+// organisation type resolves to a summary CSV; the display service filters the tab and the CSV
 // together. The shared fixture signs in as a type "1" school (Kingsmead), so the state class
 // uses the fixture session and the independent class re-impersonates as the seeded
 // independent school Abingdon (type "11") on its own Playwright context.
 //
 // The seed works out every summary value from the school's included pupils. Abingdon's row
-// fills all 14 fields of the independent report. Kingsmead's row fills the state report, but
+// fills all 14 fields of the independent summary CSV. Kingsmead's row fills the state summary CSV, but
 // the prior attainment and progress 8 fields are blank in 2025 and 2026, so the blank-value
 // assertions read from the state tab.
 
 [Trait("Category", "FullRegression")]
 [Collection("E2E")]
-public sealed class Ks4AutumnSummaryReportIndependentTests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
+public sealed class Ks4AutumnSummaryCsvIndependentTests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
 {
     // Seeded KS4 autumn window (DevDataSeeder.KeyStage4AutumnCheckingWindowId) whose summary
     // share holds one row per seeded school.
@@ -54,22 +54,22 @@ public sealed class Ks4AutumnSummaryReportIndependentTests(PlaywrightFixture fix
         }]);
     }
 
-    // FR-001: the independent school sees only its own report's fields.
+    // FR-001: the independent school sees only its own summary CSV's fields.
 
     [RetryFact]
-    public async Task SummaryTab_ShowsOnlyTheIndependentReportFields()
+    public async Task SummaryTab_ShowsOnlyTheIndependentSummaryCsvFields()
     {
         var panel = await OpenSummaryPanelAsync();
         var labels = await FieldLabelsAsync(panel);
 
-        // The lead-in field and fields of the independent report are present.
+        // The lead-in field and fields of the independent summary CSV are present.
         Assert.Contains("DfE Establishment number", labels);
         Assert.Contains("Number of pupils at the end of Key Stage 4", labels);
         Assert.Contains("Average attainment 8 score per pupil", labels);
         Assert.Contains("Attainment 8 score for maths element", labels);
         Assert.Contains("% achieving grade 7 or above in English and maths", labels);
 
-        // Fields outside the independent report are absent, though the seed holds values for
+        // Fields outside the independent summary CSV are absent, though the seed holds values for
         // the state school: the first three are state only, the last two are state and
         // FE-college only.
         Assert.DoesNotContain("Number of key stage 4 pupils who are non-mobile", labels);
@@ -90,7 +90,7 @@ public sealed class Ks4AutumnSummaryReportIndependentTests(PlaywrightFixture fix
         // The cohort group keeps one field, so its heading stays.
         Assert.Contains("Cohort information for pupils at the end of key stage 4", headings);
 
-        // Every field of these groups lies outside the independent report, so each heading
+        // Every field of these groups lies outside the independent summary CSV, so each heading
         // is gone with its fields.
         Assert.DoesNotContain("Progress 8 metadata", headings);
         Assert.DoesNotContain("Measures by pupil type - Low prior attainers", headings);
@@ -100,10 +100,10 @@ public sealed class Ks4AutumnSummaryReportIndependentTests(PlaywrightFixture fix
     }
 
     // FR-007: the download holds one row for the school, one column per field of its own
-    // report and no other column, and the header equals the tab's labels in order.
+    // summary CSV and no other column, and the header equals the tab's labels in order.
 
     [RetryFact]
-    public async Task SummaryTab_CsvHoldsTheSchoolsRowWithItsOwnReportColumns()
+    public async Task SummaryTab_CsvHoldsTheSchoolsRowWithItsOwnSummaryCsvColumns()
     {
         var panel = await OpenSummaryPanelAsync();
         var labels = await FieldLabelsAsync(panel);
@@ -113,7 +113,7 @@ public sealed class Ks4AutumnSummaryReportIndependentTests(PlaywrightFixture fix
         var lines = File.ReadAllLines(await download.PathAsync());
 
         // The header equals the tab's field labels, in the same order: one column per
-        // field of this school's report and no other column.
+        // field of this school's summary CSV and no other column.
         Assert.Equal(labels, lines[0].Split(','));
 
         // One row for the school, and the lead-in column carries its own establishment
@@ -160,20 +160,20 @@ public sealed class Ks4AutumnSummaryReportIndependentTests(PlaywrightFixture fix
 
 [Trait("Category", "FullRegression")]
 [Collection("E2E")]
-public sealed class Ks4AutumnSummaryReportStateTests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
+public sealed class Ks4AutumnSummaryCsvStateTests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
 {
     // Same seeded window as the independent class. No cookie override: the fixture session
-    // is a type "1" school (Kingsmead), which resolves to the state report.
+    // is a type "1" school (Kingsmead), which resolves to the state summary CSV.
     private static readonly Guid SeededWindowId = Guid.Parse("7D2E9A14-5C38-4B6F-A0E1-3F8B6C2D4A97");
 
     // Kingsmead's establishment number, as the supplier writes it. The independent class
     // pins Abingdon's number, so the two schools' files differ.
     private const string ExpectedLaestab = "8604070";
 
-    // FR-001: the state school sees every field of the state report.
+    // FR-001: the state school sees every field of the state summary CSV.
 
     [RetryFact]
-    public async Task SummaryTab_ShowsTheStateReportFields()
+    public async Task SummaryTab_ShowsTheStateSummaryCsvFields()
     {
         var panel = await OpenSummaryPanelAsync();
         var labels = await FieldLabelsAsync(panel);
@@ -205,10 +205,10 @@ public sealed class Ks4AutumnSummaryReportStateTests(PlaywrightFixture fixture) 
     }
 
     // FR-007: the download holds one row for the school, one column per field of its own
-    // report and no other column, and the header equals the tab's labels in order.
+    // summary CSV and no other column, and the header equals the tab's labels in order.
 
     [RetryFact]
-    public async Task SummaryTab_CsvHoldsTheSchoolsRowWithItsOwnReportColumns()
+    public async Task SummaryTab_CsvHoldsTheSchoolsRowWithItsOwnSummaryCsvColumns()
     {
         var panel = await OpenSummaryPanelAsync();
         var labels = await FieldLabelsAsync(panel);
@@ -218,7 +218,7 @@ public sealed class Ks4AutumnSummaryReportStateTests(PlaywrightFixture fixture) 
         var lines = File.ReadAllLines(await download.PathAsync());
 
         // The header equals the tab's field labels, in the same order: one column per
-        // field of this school's report and no other column.
+        // field of this school's summary CSV and no other column.
         Assert.Equal(labels, lines[0].Split(','));
 
         // One row for the school, and the lead-in column carries its own establishment

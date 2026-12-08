@@ -6,10 +6,10 @@ namespace DfE.CheckPerformanceData.Application.CheckYourPupilData;
 
 public interface IExerciseTabBuilder
 {
-    /// <param name="report">
-    /// The key of the supplier report for the school's establishment type, from
-    /// <see cref="SummaryReport.For"/>. A vertical tab shows only the fields of that report, and
-    /// its download follows. Null keeps every field. A table tab ignores it: a report shapes a
+    /// <param name="summaryCsv">
+    /// The key of the summary CSV for the school's establishment type, from
+    /// <see cref="SummaryCsv.For"/>. A vertical tab shows only the fields of that summary CSV, and
+    /// its download follows. Null keeps every field. A table tab ignores it: a summary CSV shapes a
     /// school's summary, not a list of pupils.
     /// </param>
     /// <param name="activeTab">
@@ -17,7 +17,7 @@ public interface IExerciseTabBuilder
     /// starts on its first dataset, with no search, on its first page. Null applies them to every
     /// tab, which is how a link from before tab keys existed still works.
     /// </param>
-    Task<IReadOnlyList<ExerciseTab>> BuildAsync(CheckingWindowDto window, string? laestab, string? report,
+    Task<IReadOnlyList<ExerciseTab>> BuildAsync(CheckingWindowDto window, string? laestab, string? summaryCsv,
         string? activeTab, string? selectedDataset, string? search, int page, int pageSize,
         CancellationToken cancellationToken);
 
@@ -42,7 +42,7 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
     TimeProvider clock, ILogger<ExerciseTabBuilder> logger) : IExerciseTabBuilder
 {
     public async Task<IReadOnlyList<ExerciseTab>> BuildAsync(CheckingWindowDto window, string? laestab,
-        string? report, string? activeTab, string? selectedDataset, string? search, int page, int pageSize,
+        string? summaryCsv, string? activeTab, string? selectedDataset, string? search, int page, int pageSize,
         CancellationToken cancellationToken)
     {
         var now = clock.GetLocalNow().DateTime;
@@ -183,7 +183,7 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
                         ? display.BuildTable(tabRows, tabDefinitions, active ? selectedDataset : null,
                             active ? search : null, active ? page : 0, pageSize)
                         : null,
-                    Vertical = vertical ? display.BuildVertical(verticalRows, definitions[0], report) : null
+                    Vertical = vertical ? display.BuildVertical(verticalRows, definitions[0], summaryCsv) : null
                 });
             }
         }

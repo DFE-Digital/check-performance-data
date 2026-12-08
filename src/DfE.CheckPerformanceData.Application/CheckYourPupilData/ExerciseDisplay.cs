@@ -4,10 +4,11 @@ namespace DfE.CheckPerformanceData.Application.CheckYourPupilData;
 /// <see cref="DisplayGroup"/> that the column shows under (<c>x-display.group</c>), or null.
 /// <see cref="SubGroup"/> is the key of the <see cref="DisplaySubGroup"/> that the column shows
 /// under (<c>x-display.subgroup</c>), or null. It names a key inside <see cref="Group"/>.
-/// <see cref="Reports"/> are the keys of the reports the field is in (<c>x-reports</c>). Null
-/// means the field is in every report: the schema names the subset reports only.</summary>
+/// <see cref="SummaryCsvs"/> are the keys of the summary CSVs the field is in
+/// (<c>x-summary-csv</c>). Null means the field is in every summary CSV: the schema names the
+/// subset summary CSVs only.</summary>
 public sealed record DisplayColumn(string Field, string Label, int Order, bool Searchable, string? Group = null,
-    string? SubGroup = null, IReadOnlySet<string>? Reports = null);
+    string? SubGroup = null, IReadOnlySet<string>? SummaryCsvs = null);
 
 /// <summary>A titled group of fields, from the schema's <c>x-display.groups</c>. A summary list shows
 /// each group under its own heading, in the order the schema lists them.</summary>
@@ -60,11 +61,11 @@ public sealed record ExerciseDataset(string Key, string Label, string FileName,
     public IReadOnlyList<DisplayGroup> Groups { get; init; } = [];
 
     /// <summary>
-    /// The reports a field declares with <c>x-reports</c>, per field name. A field with no entry is
-    /// in every report. <see cref="Columns"/> holds only the visible fields, so the download
-    /// filters its fields, which the schema can also export without showing.
+    /// The summary CSVs a field declares with <c>x-summary-csv</c>, per field name. A field with
+    /// no entry is in every summary CSV. <see cref="Columns"/> holds only the visible fields, so
+    /// the download filters its fields, which the schema can also export without showing.
     /// </summary>
-    public IReadOnlyDictionary<string, IReadOnlySet<string>> FieldReports { get; init; } =
+    public IReadOnlyDictionary<string, IReadOnlySet<string>> FieldSummaryCsvs { get; init; } =
         new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase);
 }
 

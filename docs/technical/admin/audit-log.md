@@ -152,7 +152,8 @@ Entity id,Checking window,Output types,Status`. No cap; rows stream straight to 
   names which column changed. The audit trail is immutable, so erasing a subscriber cannot remove
   anything from it.
 - The email log (`/admin/notifications/email-log`) is separate from the audit trail and holds
-  recipient addresses and the content of every email the service tries to send. It is visible only
+  recipient addresses and the content of every email the service tries to send. The token in each
+  confirm, preferences and unsubscribe link is stored masked, so the log holds no live link. It is visible only
   to holders of the `email-log` section (administrators by default), its rows are deleted once they
   are older than `Notifications:EmailLogRetentionDays` (default 90), and erasing a subscriber
   deletes every row for their address. The erasure's audit entry carries only the count.

@@ -16,14 +16,19 @@ public sealed class EmailLogResenderTests
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
     private readonly INotifyService _journey = Substitute.For<INotifyService>();
     private readonly IEmailResendGuard _guard = Substitute.For<IEmailResendGuard>();
+    private readonly IEmailLinkRenewer _links = Substitute.For<IEmailLinkRenewer>();
     private readonly EmailLogResender _sut;
 
     public EmailLogResenderTests()
     {
-        _sut = new EmailLogResender(_log, _mailer, _journey, _guard);
+        _sut = new EmailLogResender(_log, _mailer, _journey, _guard, _links);
         // NSubstitute answers a string with "", which would read as a refusal.
         _guard.RefuseAsync(Arg.Any<EmailLogEntryView>(), Arg.Any<CancellationToken>())
             .Returns((string?)null);
+        _links.RefuseAsync(Arg.Any<EmailLogEntryView>(), Arg.Any<CancellationToken>())
+            .Returns((string?)null);
+        _links.RenewAsync(Arg.Any<EmailLogEntryView>(), Arg.Any<CancellationToken>())
+            .Returns(ci => ci.Arg<EmailLogEntryView>());
     }
 
     private EmailLogEntryView Stored(
@@ -78,6 +83,94 @@ public sealed class EmailLogResenderTests
         Assert.Equal("This address is suppressed, so nothing can be sent to it.", result.Detail);
         Assert.Empty(_mailer.ReceivedCalls());
         await _log.DidNotReceiveWithAnyArgs().TryClaimResendAsync(default, default!, default);
+    }
+
+    // --- Fresh links: the log keeps no live token ---
+
+    private const string MaskedBody = "[Stop](https://x.test/notifications/unsubscribe/[redacted])";
+
+    [Fact]
+    public async Task ALinkRefusal_IsNotResendable_WithTheReason_AndNothingIsCheckedClaimedOrSent()
+    {
+        var entry = StoredGeneric();
+        _links.RefuseAsync(entry, Arg.Any<CancellationToken>())
+            .Returns("This email holds a confirmation link. The person can sign up again to get a new link.");
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Contains("sign up again", result.Detail);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await _guard.DidNotReceiveWithAnyArgs().RefuseAsync(default!, default);
+        await _log.DidNotReceiveWithAnyArgs().TryClaimResendAsync(default, default!, default);
+        await _links.DidNotReceiveWithAnyArgs().RenewAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task TheRenewedRow_IsWhatGoesOut_WithItsFreshLinks()
+    {
+        var entry = Stored(EmailLogSource.Module, NotificationMailer.GenericTemplateKey,
+            new Dictionary<string, string?> { ["subject"] = "Page changed", ["body"] = MaskedBody });
+        var renewed = entry with
+        {
+            Personalisation = new Dictionary<string, string?>
+            {
+                ["subject"] = "Page changed", ["body"] = "[Stop](https://x.test/notifications/unsubscribe/FRESH)"
+            },
+            UnsubscribeUrl = "https://x.test/notifications/unsubscribe/FRESH"
+        };
+        _links.RenewAsync(entry, Arg.Any<CancellationToken>()).Returns(renewed);
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "m" });
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+        await _mailer.Received(1).SendRenderedAsync(
+            entry.Recipient, "Page changed", "[Stop](https://x.test/notifications/unsubscribe/FRESH)",
+            "https://x.test/notifications/unsubscribe/FRESH", entry.ClientReference, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ARenewalThatFailsAfterTheClaim_SendsNothing()
+    {
+        var entry = StoredGeneric();
+        _links.RenewAsync(entry, Arg.Any<CancellationToken>()).Returns((EmailLogEntryView?)null);
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.False(string.IsNullOrWhiteSpace(result.Detail));
+        Assert.Empty(_mailer.ReceivedCalls());
+        Assert.Empty(_journey.ReceivedCalls());
+    }
+
+    public static TheoryData<EmailLogSource, string, string, string?> MaskedRows => new()
+    {
+        { EmailLogSource.Module, NotificationMailer.GenericTemplateKey, "body", null },
+        { EmailLogSource.Module, NotificationMailer.GenericTemplateKey, "subject", null },
+        { EmailLogSource.Module, NotificationMailer.GenericTemplateKey, "none", "https://x.test/notifications/unsubscribe/[redacted]" },
+        { EmailLogSource.Module, NotificationMailer.ListSignupConfirmationTemplateKey, "confirm url", null },
+        { EmailLogSource.Module, NotificationMailer.PageFollowConfirmationTemplateKey, "ConfirmUrl", null },
+        { EmailLogSource.Module, NotificationMailer.PageFollowWelcomeTemplateKey, "UnsubscribeUrl", null },
+        { EmailLogSource.Journey, "SomeJourneyEmail", "link", null }
+    };
+
+    // The last check before a send: whatever the renewer returned, a masked link never goes out.
+    [Theory]
+    [MemberData(nameof(MaskedRows))]
+    public async Task ARowThatStillHoldsAMaskedLink_IsNeverSent(
+        EmailLogSource source, string templateKey, string maskedKey, string? unsubscribeUrl)
+    {
+        var values = new Dictionary<string, string?> { ["subject"] = "Page changed", ["body"] = "Body text" };
+        values[maskedKey] = "https://x.test/notifications/confirm/[redacted]";
+        var entry = Stored(source, templateKey, values) with { UnsubscribeUrl = unsubscribeUrl };
+        _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Empty(_mailer.ReceivedCalls());
+        Assert.Empty(_journey.ReceivedCalls());
     }
 
     [Fact]

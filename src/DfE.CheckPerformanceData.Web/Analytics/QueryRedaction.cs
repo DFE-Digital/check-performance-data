@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -19,7 +20,7 @@ public static class QueryRedaction
     // email address a signed-in admin typed, so it is masked like the pupil-name parameters.
     private const string SubscriberFilterParam = "fq";
 
-    public const string Mask = "[redacted]";
+    public const string Mask = EmailLinkRedaction.Marker;
 
     /// <summary>
     /// Whether <paramref name="key"/> is one of the pupil-name-carrying params that
@@ -46,14 +47,9 @@ public static class QueryRedaction
     // Public pages whose path carries a live token. The confirm token completes a mailing-list
     // sign-up on the address owner's behalf. The preferences and unsubscribe tokens do not expire
     // and can change or stop every subscription that person has. Nothing third party should see
-    // them, even though these pages sit outside /admin entirely. Trailing slash is part of the
-    // prefix: the page with no token is not a token page.
-    private static readonly string[] TokenPathPrefixes =
-    [
-        "/notifications/confirm/",
-        "/notifications/preferences/",
-        "/notifications/unsubscribe/",
-    ];
+    // them, even though these pages sit outside /admin entirely. The email log masks the same
+    // links, so the prefixes come from the one rule in EmailLinkRedaction.
+    private static readonly IReadOnlyList<string> TokenPathPrefixes = EmailLinkRedaction.TokenPathPrefixes;
 
     // The page shown after a sign-up is confirmed. It has no token in its path but it renders the
     // live preferences link, so it is kept from third parties like the token pages.

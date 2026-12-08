@@ -38,13 +38,13 @@ public sealed class EmailLog : IEmailLog
                 Source = Fit(record.Source.ToString(), SourceLength)!,
                 TemplateKey = Fit(record.TemplateKey, TemplateKeyLength) ?? string.Empty,
                 Recipient = Fit(Normalise(record.Recipient), RecipientLength)!,
-                Subject = Fit(record.Subject, SubjectLength) ?? string.Empty,
+                Subject = Fit(EmailLinkRedaction.Redact(record.Subject), SubjectLength) ?? string.Empty,
                 TemplateId = Fit(record.TemplateId, TemplateIdLength),
-                PersonalisationJson = JsonSerializer.Serialize(record.Personalisation ?? new Dictionary<string, object?>()),
+                PersonalisationJson = JsonSerializer.Serialize(Redact(record.Personalisation)),
                 ClientReference = Fit(record.ClientReference, ClientReferenceLength),
-                UnsubscribeUrl = Fit(record.UnsubscribeUrl, UnsubscribeUrlLength),
+                UnsubscribeUrl = Fit(EmailLinkRedaction.Redact(record.UnsubscribeUrl), UnsubscribeUrlLength),
                 Outcome = Fit(record.Outcome.ToString(), OutcomeLength)!,
-                OutcomeDetail = Fit(record.OutcomeDetail, OutcomeDetailLength),
+                OutcomeDetail = Fit(EmailLinkRedaction.Redact(record.OutcomeDetail), OutcomeDetailLength),
                 NotifyMessageId = Fit(record.NotifyMessageId, NotifyMessageIdLength),
                 SentBy = Fit(record.SentBy ?? EmailLogSentByScope.Current, SentByLength),
                 ResendOfId = EmailLogResendScope.Current
@@ -67,6 +67,12 @@ public sealed class EmailLog : IEmailLog
                 record.Source, record.TemplateKey, record.Outcome);
         }
     }
+
+    // Every admin with the email log grant reads these rows, so no row keeps a live link. A token
+    // link keeps its path and loses its token. A resend gets fresh links (IEmailLinkRenewer).
+    private static Dictionary<string, object?> Redact(IReadOnlyDictionary<string, object?>? personalisation) =>
+        (personalisation ?? new Dictionary<string, object?>()).ToDictionary(
+            kv => kv.Key, kv => kv.Value is string text ? EmailLinkRedaction.Redact(text) : kv.Value);
 
     public async Task<EmailLogPage> ListAsync(
         int page, int pageSize, EmailLogOutcome? outcome, string? search, CancellationToken ct = default)

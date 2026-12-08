@@ -16,8 +16,6 @@ public sealed class EmailResendGuard(
     IPortalDbContext dbContext, TestSendRateLimits rateLimits, IRecipientHasher hasher,
     ICurrentUserService currentUser) : IEmailResendGuard
 {
-    private const string UnsubscribePath = "/notifications/unsubscribe/";
-
     public async Task<string?> RefuseAsync(EmailLogEntryView entry, CancellationToken ct = default)
     {
         var address = entry.Recipient.Trim().ToLowerInvariant();
@@ -50,29 +48,16 @@ public sealed class EmailResendGuard(
     }
 
     // The page a row is about: the send it came from (a page-change email carries the send id as
-    // its client reference), or else the page its unsubscribe link names (a welcome email). Null
-    // for an email about no page, such as a sign-up confirmation or a journey email.
+    // its client reference). Null for an email about no page. The log masks the token in an
+    // unsubscribe link, so the link cannot name the page. IEmailLinkRenewer refuses the other rows
+    // that hold one, such as a welcome email.
     private async Task<Guid?> PageOfAsync(EmailLogEntryView entry, CancellationToken ct)
     {
-        if (Guid.TryParse(entry.ClientReference, out var sendId))
-        {
-            var fromSend = await dbContext.NotificationSends.AsNoTracking()
-                .Where(s => s.Id == sendId)
-                .Select(s => s.PageNodeId)
-                .FirstOrDefaultAsync(ct);
-            if (fromSend is not null) return fromSend;
-        }
+        if (!Guid.TryParse(entry.ClientReference, out var sendId)) return null;
 
-        var url = entry.UnsubscribeUrl;
-        var at = url?.IndexOf(UnsubscribePath, StringComparison.Ordinal) ?? -1;
-        if (at < 0) return null;
-
-        var hash = SubscriberTokenService.HashForLookup(url![(at + UnsubscribePath.Length)..]);
-        if (hash is null) return null;
-
-        return await dbContext.SubscriberTokens.AsNoTracking()
-            .Where(t => t.TokenHash == hash)
-            .Select(t => t.PageNodeId)
+        return await dbContext.NotificationSends.AsNoTracking()
+            .Where(s => s.Id == sendId)
+            .Select(s => s.PageNodeId)
             .FirstOrDefaultAsync(ct);
     }
 

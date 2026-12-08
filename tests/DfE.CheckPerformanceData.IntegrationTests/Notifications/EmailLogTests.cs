@@ -91,6 +91,84 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         Assert.True(page1.Total >= 3);
     }
 
+    // A token in an email link acts for the subscriber without a sign-in. The log is open to every
+    // admin with the email log grant, so it keeps the path of each link and masks the token.
+    [Fact]
+    public async Task Record_masks_the_token_in_every_confirm_preferences_and_unsubscribe_link()
+    {
+        var to = NewRecipient();
+        var confirm = "Cf" + Guid.NewGuid().ToString("N");
+        var manage = "Mg" + Guid.NewGuid().ToString("N");
+        var unsubscribe = "Un" + Guid.NewGuid().ToString("N");
+        var record = Entry(to, subject: $"Confirm https://x.test/notifications/confirm/{confirm}") with
+        {
+            Personalisation = new Dictionary<string, object?>
+            {
+                ["body"] = $"[Manage](https://x.test/notifications/preferences/{manage}) " +
+                           $"[Stop](https://x.test/notifications/unsubscribe/{unsubscribe})",
+                ["confirm url"] = $"https://x.test/notifications/confirm/{confirm}",
+                ["count"] = 3
+            },
+            UnsubscribeUrl = $"https://x.test/notifications/unsubscribe/{unsubscribe}",
+            OutcomeDetail = $"Refused /notifications/unsubscribe/{unsubscribe}"
+        };
+
+        await Sut().RecordAsync(record);
+
+        await using var ctx = fixture.CreateContext();
+        var row = await ctx.EmailLogEntries.SingleAsync(e => e.Recipient == to);
+        var stored = string.Join("\n", row.Subject, row.PersonalisationJson, row.UnsubscribeUrl, row.OutcomeDetail);
+        foreach (var token in new[] { confirm, manage, unsubscribe })
+        {
+            Assert.DoesNotContain(token, stored);
+        }
+        Assert.Equal("https://x.test/notifications/unsubscribe/[redacted]", row.UnsubscribeUrl);
+        Assert.Contains("/notifications/confirm/[redacted]", row.Subject);
+        Assert.Contains("/notifications/preferences/[redacted]", row.PersonalisationJson);
+        Assert.Contains("/notifications/confirm/[redacted]", row.PersonalisationJson);
+        Assert.Contains("\"count\": 3", row.PersonalisationJson);
+    }
+
+    // Rows written before the log masked links get the same mask from the migration.
+    [Fact]
+    public async Task The_mask_migration_masks_the_tokens_in_a_stored_row()
+    {
+        var to = NewRecipient();
+        var token = "Tk" + Guid.NewGuid().ToString("N");
+        var id = Guid.NewGuid();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.EmailLogEntries.Add(new EmailLogEntry
+            {
+                Id = id, CreatedAtUtc = Future.UtcDateTime, Source = "Module", TemplateKey = "Generic",
+                Recipient = to, Subject = $"See /notifications/confirm/{token}", Outcome = "Sent",
+                PersonalisationJson = $$"""{"body": "[Stop](https://x.test/notifications/unsubscribe/{{token}})", "confirm url": "/Notifications/Confirm/{{token}}", "count": 3}""",
+                UnsubscribeUrl = $"https://x.test/notifications/unsubscribe/{token}",
+                OutcomeDetail = $"Refused /notifications/preferences/{token}/pages"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        // A plain command, as the migrator runs it: ExecuteSqlRaw would read {32,} as a format item.
+        await using var ctx = fixture.CreateContext();
+        await ctx.Database.OpenConnectionAsync();
+        foreach (var operation in new DfE.CheckPerformanceData.Persistence.Migrations.MaskEmailLogTokenLinks().UpOperations
+                     .OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.SqlOperation>())
+        {
+            await using var command = ctx.Database.GetDbConnection().CreateCommand();
+            command.CommandText = operation.Sql;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var row = await ctx.EmailLogEntries.AsNoTracking().SingleAsync(e => e.Id == id);
+        Assert.DoesNotContain(token, string.Join("\n", row.Subject, row.PersonalisationJson, row.UnsubscribeUrl, row.OutcomeDetail));
+        Assert.Equal("See /notifications/confirm/[redacted]", row.Subject);
+        Assert.Equal("https://x.test/notifications/unsubscribe/[redacted]", row.UnsubscribeUrl);
+        Assert.Equal("Refused /notifications/preferences/[redacted]/pages", row.OutcomeDetail);
+        Assert.Contains("\"confirm url\": \"/Notifications/Confirm/[redacted]\"", row.PersonalisationJson);
+        Assert.Contains("\"count\": 3", row.PersonalisationJson);
+    }
+
     [Fact]
     public async Task List_filters_by_outcome()
     {

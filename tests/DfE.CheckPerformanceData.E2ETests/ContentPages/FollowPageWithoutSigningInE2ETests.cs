@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using DfE.CheckPerformanceData.E2ETests.Fixtures;
 using DfE.CheckPerformanceData.E2ETests.Helpers;
@@ -7,9 +9,9 @@ using Npgsql;
 namespace DfE.CheckPerformanceData.E2ETests.ContentPages;
 
 // A visitor who is not signed in follows a page by email, from the "Email sign-up without signing
-// in" test page. The confirmation link is read from the email log, which records the email body
-// whether GOV.UK Notify sends it or only logs it. Each test uses a new address and removes the
-// rows it made.
+// in" test page. The email log records the email whether GOV.UK Notify sends it or only logs it,
+// with the token in the confirmation link masked. The test gives the confirm token a value it
+// knows. Each test uses a new address and removes the rows it made.
 [Collection("E2E")]
 public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
 {
@@ -149,24 +151,39 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
         }
     }
 
-    // The body of the confirmation email holds the link. The email log stores the body for a sent
-    // email and for one that a stack without a GOV.UK Notify key only logs. When the template could
-    // not be used (for example, no link base is set), the row holds the link as ConfirmUrl instead.
+    // The email log masks the token in the confirmation link, so the test cannot read a live link
+    // there. It checks that the logged email holds the masked link. Then it gives the newest
+    // confirm token of the address a token it knows, stored as a SHA-256 hash like the app does.
     private static async Task<string> ConfirmPathFromTheEmailLogAsync(NpgsqlConnection conn, string address)
     {
+        await using (var logged = conn.CreateCommand())
+        {
+            logged.CommandText = """
+                SELECT COALESCE(personalisation ->> 'body', personalisation ->> 'ConfirmUrl') FROM email_log_entries
+                WHERE recipient = @address AND client_reference = 'page-follow-confirmation'
+                ORDER BY created_at_utc DESC LIMIT 1
+                """;
+            logged.Parameters.AddWithValue("address", address);
+            var body = (string?)await logged.ExecuteScalarAsync();
+            Assert.NotNull(body);
+            Assert.Contains("/notifications/confirm/[redacted]", body);
+        }
+
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT COALESCE(personalisation ->> 'body', personalisation ->> 'ConfirmUrl') FROM email_log_entries
-            WHERE recipient = @address AND client_reference = 'page-follow-confirmation'
-            ORDER BY created_at_utc DESC LIMIT 1
+            UPDATE subscriber_tokens SET token_hash = @hash
+            WHERE id = (
+                SELECT t.id FROM subscriber_tokens t
+                JOIN subscribers s ON s.id = t.subscriber_id
+                WHERE s.email_normalised = @address AND t.scope = 'ConfirmAddress'
+                ORDER BY t.created_at_utc DESC LIMIT 1)
             """;
         cmd.Parameters.AddWithValue("address", address);
-        var body = (string?)await cmd.ExecuteScalarAsync();
-        Assert.NotNull(body);
-
-        var match = Regex.Match(body, @"/notifications/confirm/[A-Za-z0-9_-]+");
-        Assert.True(match.Success, "the confirmation email has no confirm link");
-        return match.Value;
+        cmd.Parameters.AddWithValue("hash", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))));
+        Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+        return $"/notifications/confirm/{token}";
     }
 
     private static async Task<long> FollowCountAsync(NpgsqlConnection conn, string address)

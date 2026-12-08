@@ -57,6 +57,7 @@ public static class NotificationExtensions
         // The admin email log's resend. Web only, because its guard spends the same
         // TestSendRateLimits allowance as the two test-send forms above.
         services.AddScoped<IEmailResendGuard, DfE.CheckPerformanceData.Persistence.Notifications.EmailResendGuard>();
+        services.AddScoped<IEmailLinkRenewer, DfE.CheckPerformanceData.Persistence.Notifications.EmailLinkRenewer>();
         services.AddScoped<IEmailLogResender, DfE.CheckPerformanceData.Infrastructure.Notify.EmailLogResender>();
 
         // Checks the API key and template id from the settings page without sending anything.

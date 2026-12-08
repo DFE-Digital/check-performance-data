@@ -1,0 +1,71 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+
+namespace DfE.CheckPerformanceData.UnitTests.Notifications;
+
+// The email log keeps no live link: the token in a confirm, preferences or unsubscribe link is
+// replaced by a fixed marker before the row is written.
+public sealed class EmailLinkRedactionTests
+{
+    private const string Token = "AbC123_-xYz0987654321AbC123_-xYz0987654321q";
+
+    [Theory]
+    [InlineData("https://cpd.example.gov.uk/notifications/confirm/{0}", "https://cpd.example.gov.uk/notifications/confirm/[redacted]")]
+    [InlineData("/notifications/preferences/{0}", "/notifications/preferences/[redacted]")]
+    [InlineData("/notifications/unsubscribe/{0}", "/notifications/unsubscribe/[redacted]")]
+    [InlineData("/Notifications/Unsubscribe/{0}", "/Notifications/Unsubscribe/[redacted]")]
+    [InlineData("/notifications/preferences/{0}/pages/1/stop", "/notifications/preferences/[redacted]/pages/1/stop")]
+    public void ATokenLink_KeepsItsPath_AndLosesItsToken(string format, string expected)
+    {
+        Assert.Equal(expected, EmailLinkRedaction.Redact(string.Format(format, Token)));
+    }
+
+    [Fact]
+    public void EveryLinkInAMarkdownBody_IsMasked()
+    {
+        var body = $"[Manage](https://x.test/notifications/preferences/{Token}) or " +
+                   $"[stop](https://x.test/notifications/unsubscribe/{Token}).";
+
+        var redacted = EmailLinkRedaction.Redact(body);
+
+        Assert.DoesNotContain(Token, redacted);
+        Assert.Equal(
+            "[Manage](https://x.test/notifications/preferences/[redacted]) or " +
+            "[stop](https://x.test/notifications/unsubscribe/[redacted]).",
+            redacted);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Plain words with /notifications and https://x.test/page")]
+    [InlineData("/notifications/unsubscribe/")]
+    [InlineData("/notifications/unsubscribe/[redacted]")]
+    [InlineData("https://x.test/notifications/confirm/sample")]
+    public void TextWithNoToken_IsKeptAsItIs(string? text)
+    {
+        Assert.Equal(text, EmailLinkRedaction.Redact(text));
+    }
+
+    [Fact]
+    public void HoldsMaskedLink_IsTrueOnlyForAMaskedTokenLink()
+    {
+        Assert.True(EmailLinkRedaction.HoldsMaskedLink("see /notifications/confirm/[redacted] now"));
+        Assert.False(EmailLinkRedaction.HoldsMaskedLink($"see /notifications/confirm/{Token} now"));
+        Assert.False(EmailLinkRedaction.HoldsMaskedLink("[redacted]"));
+        Assert.False(EmailLinkRedaction.HoldsMaskedLink(null));
+    }
+
+    [Fact]
+    public void Fill_PutsAFreshTokenIntoEveryMaskedLinkOfOneKind()
+    {
+        var text = "a /notifications/unsubscribe/[redacted] b https://x.test/notifications/unsubscribe/[redacted] " +
+                   "c /notifications/preferences/[redacted]";
+
+        var filled = EmailLinkRedaction.Fill(text, EmailLinkRedaction.UnsubscribePrefix, "NEW");
+
+        Assert.Equal(
+            "a /notifications/unsubscribe/NEW b https://x.test/notifications/unsubscribe/NEW " +
+            "c /notifications/preferences/[redacted]",
+            filled);
+    }
+}

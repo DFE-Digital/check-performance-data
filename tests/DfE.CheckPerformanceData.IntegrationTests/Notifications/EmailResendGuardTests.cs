@@ -137,25 +137,6 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
     }
 
     [Fact]
-    public async Task AWelcomeEmail_WhoseUnsubscribeLinkNamesAPageTheyLeft_IsRefused()
-    {
-        var email = NewAddress();
-        var subscriberId = await AddSubscriberAsync(email, follows: false);
-        string token;
-        await using (var seed = fixture.CreateContext())
-        {
-            token = await new SubscriberTokenService(seed).MintAsync(
-                subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
-        }
-        await using var ctx = fixture.CreateContext();
-
-        var refusal = await Sut(ctx).RefuseAsync(
-            Entry(email, "page-follow-welcome", "page-follow-welcome", $"https://x.test/notifications/unsubscribe/{token}"));
-
-        Assert.Contains("no longer follows", refusal);
-    }
-
-    [Fact]
     public async Task AnEmailAboutNoPage_ToAnAddressWithNoSubscriber_IsAllowed()
     {
         await using var ctx = fixture.CreateContext();

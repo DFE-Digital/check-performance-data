@@ -1,0 +1,52 @@
+using System.Text.RegularExpressions;
+
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>
+/// The one rule for the tokens in email links. A confirm, preferences or unsubscribe link carries
+/// a token that acts for the subscriber without a sign-in, and the preferences and unsubscribe
+/// tokens do not expire. Nothing that keeps text (the email log, the request log, analytics) may
+/// keep a token. This replaces each token with <see cref="Marker"/> and keeps the rest of the link.
+/// </summary>
+public static partial class EmailLinkRedaction
+{
+    /// <summary>What a stored link holds in place of its token.</summary>
+    public const string Marker = "[redacted]";
+
+    public const string ConfirmPrefix = "/notifications/confirm/";
+    public const string PreferencesPrefix = "/notifications/preferences/";
+    public const string UnsubscribePrefix = "/notifications/unsubscribe/";
+
+    /// <summary>
+    /// The paths whose next segment is a token. The trailing slash is part of each prefix: the
+    /// page with no token is not a token page.
+    /// </summary>
+    public static IReadOnlyList<string> TokenPathPrefixes { get; } = [ConfirmPrefix, PreferencesPrefix, UnsubscribePrefix];
+
+    /// <summary>
+    /// <paramref name="text"/> with the token of each token link replaced by <see cref="Marker"/>.
+    /// The link can be absolute or relative, alone or inside other text such as an email body.
+    /// Case-insensitive. A token is base64url text, so the match stops at any other character. A
+    /// minted token has 43 characters. A shorter segment, such as the "sample" in a test email, is
+    /// not a token and stays, so the test email can be sent again.
+    /// </summary>
+    public static string? Redact(string? text) =>
+        string.IsNullOrEmpty(text) ? text : TokenLink().Replace(text, "${prefix}" + Marker);
+
+    /// <summary>Whether <paramref name="text"/> holds a token link whose token is masked.</summary>
+    public static bool HoldsMaskedLink(string? text) =>
+        text is not null
+        && TokenPathPrefixes.Any(prefix => text.Contains(prefix + Marker, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// <paramref name="text"/> with <paramref name="token"/> in each masked link that starts with
+    /// <paramref name="prefix"/>. Links of other kinds stay masked.
+    /// </summary>
+    public static string Fill(string text, string prefix, string token) =>
+        text.Replace(prefix + Marker, prefix + token, StringComparison.OrdinalIgnoreCase);
+
+    [GeneratedRegex(
+        "(?<prefix>/notifications/(?:confirm|preferences|unsubscribe)/)[A-Za-z0-9_-]{32,}",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TokenLink();
+}

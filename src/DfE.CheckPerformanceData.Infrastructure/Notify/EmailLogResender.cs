@@ -17,14 +17,17 @@ public sealed class EmailLogResender : IEmailLogResender
     private readonly INotificationMailer _mailer;
     private readonly INotifyService _journey;
     private readonly IEmailResendGuard _guard;
+    private readonly IEmailLinkRenewer _links;
 
     public EmailLogResender(
-        IEmailLog log, INotificationMailer mailer, INotifyService journey, IEmailResendGuard guard)
+        IEmailLog log, INotificationMailer mailer, INotifyService journey, IEmailResendGuard guard,
+        IEmailLinkRenewer links)
     {
         _log = log;
         _mailer = mailer;
         _journey = journey;
         _guard = guard;
+        _links = links;
     }
 
     public async Task<EmailLogResendResult> ResendAsync(Guid id, string? resentBy, CancellationToken ct = default)
@@ -42,6 +45,13 @@ public sealed class EmailLogResender : IEmailLogResender
                 "The log does not hold enough of this email to send it again.");
         }
 
+        // The log keeps no live token. Checked before the guard, so a row that cannot get fresh
+        // links spends none of the admin's allowance.
+        if (await _links.RefuseAsync(entry, ct) is { } linkRefusal)
+        {
+            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, linkRefusal);
+        }
+
         if (await _guard.RefuseAsync(entry, ct) is { } refusal)
         {
             return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
@@ -57,16 +67,31 @@ public sealed class EmailLogResender : IEmailLogResender
                 "This email was resent a moment ago, so it was not sent again.");
         }
 
+        // Minted after the claim, so a double click makes no spare tokens. The last check stops a
+        // masked link going out whatever the renewer returned.
+        var renewed = await _links.RenewAsync(entry, ct);
+        if (renewed is null || HoldsMaskedLink(renewed))
+        {
+            return new EmailLogResendResult(
+                EmailLogResendStatus.NotResendable,
+                "The links in this email could not be made again, so it was not sent.");
+        }
+
         // The senders write the new row, so the scope is how it learns which entry it repeats.
         EmailResendResult attempt;
         using (EmailLogResendScope.Begin(id))
         using (EmailLogSentByScope.Begin(resentBy))
         {
-            attempt = (await AttemptAsync(entry, ct))!;
+            attempt = (await AttemptAsync(renewed, ct))!;
         }
 
         return EmailLogResendResult.From(attempt);
     }
+
+    private static bool HoldsMaskedLink(EmailLogEntryView entry) =>
+        EmailLinkRedaction.HoldsMaskedLink(entry.Subject)
+        || EmailLinkRedaction.HoldsMaskedLink(entry.UnsubscribeUrl)
+        || entry.Personalisation.Values.Any(EmailLinkRedaction.HoldsMaskedLink);
 
     // The same decision AttemptAsync takes, without sending: true when the row holds enough to
     // rebuild the email.

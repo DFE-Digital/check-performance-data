@@ -106,6 +106,11 @@ Each row shows the date, recipient, subject, type and outcome, newest first, and
 outcome. A row's detail page also shows the values handed to GOV.UK Notify (the subject and body
 for a generic email), the Notify message id, and whether and by whom it was resent.
 
+The log keeps no live link. A confirm, preferences or unsubscribe link acts for the subscriber
+without a sign-in. Before a row is written, `EmailLinkRedaction` replaces the token in each of these
+links with `[redacted]`. This applies to the subject, every personalisation value, the unsubscribe
+link and the outcome detail. The rest of the link stays, so the detail page shows where it went.
+
 | Outcome | Meaning |
 |---|---|
 | Sent | GOV.UK Notify accepted the email. |
@@ -119,14 +124,16 @@ the host. Not sent and Failed emails are the ones to look at once the cause is f
 **Resend** sends an email again through the route that first sent it, using that route's
 configuration as it is now (for example the current key, template id and sending switch), not the
 configuration it was first attempted with. The new attempt is a row of its own with its own
-outcome. A resend is refused when:
+outcome. A page-change email gets fresh links: `IEmailLinkRenewer` mints a new unsubscribe token
+for the page and, where the email had one, a new preferences token. A resend never sends a masked
+link. A resend is refused when:
 
+- the email holds a confirmation link. The person can sign up again to get a new link;
+- the email holds another masked link and is not a page-change email, for example a welcome email;
+- the address of a page-change email belongs to more than one follower of the page;
 - the address is suppressed;
 - the email is about a page, and the person no longer follows that page;
 - the admin is over the test-send rate limits, which a resend shares with the two test-send forms;
-- the email is a mailing list confirmation that uses the built-in template, and a Notify key saved in the
-  admin settings is in use. The built-in template belongs to the service in the app settings, so it is
-  not sent through a different key. Once the CMS template is published, a resend uses that template instead;
 - the same row was resent less than one minute ago. This stops a double click sending twice.
 
 The original row is marked as resent before the send. After one minute it can be resent again.

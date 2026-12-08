@@ -21,8 +21,8 @@ public enum EmailLogResendStatus
     /// <summary>There is no such row in the email log. Nothing was attempted.</summary>
     NotFound,
 
-    /// <summary>The row was sent, has already been resent, or cannot be rebuilt. Nothing was
-    /// attempted.</summary>
+    /// <summary>The row cannot be rebuilt, a check refused the resend (the detail says which), or
+    /// the row was resent moments ago. Nothing was attempted.</summary>
     NotResendable
 }
 
@@ -43,9 +43,11 @@ public sealed record EmailLogResendResult(EmailLogResendStatus Status, string? D
 /// <summary>
 /// Tries again to send an email the log shows did not go, using the configuration as it is NOW —
 /// usually the reason it did not go in the first place was something missing that has since been
-/// set. The new attempt is recorded as a new row like any other send, and the original row is
-/// marked as resent by <c>resentBy</c> whatever happened, so the same email cannot be sent twice
-/// from the same row.
+/// set. The new attempt is recorded as a new row like any other send. A resend is refused for a
+/// suppressed address, for a page email to a person who no longer follows the page, and over the
+/// test-send rate limits. The original row is claimed and marked as resent by <c>resentBy</c>
+/// before the send, so a double click sends one email. The row can be resent again after
+/// <see cref="IEmailLog.ResendCooldown"/>.
 /// </summary>
 public interface IEmailLogResender
 {

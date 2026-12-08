@@ -116,12 +116,17 @@ Not sent covers every reason the service holds back on purpose, for example send
 on the Email settings page, no usable API key, no email template id, or `Notify:UseFake` on for
 the host. Not sent and Failed emails are the ones to look at once the cause is fixed.
 
-**Resend** sends a Not sent or Failed email again through the route that first sent it, using
-that route's configuration as it is now (for example the current key, template id and sending
-switch), not the configuration it was first attempted with.
-The original row is marked as resent and can't be resent again; the new attempt is a row of its
-own with its own outcome, so if that one doesn't go either, resend the newer row. A Sent email has
-nothing to resend.
+**Resend** sends an email again through the route that first sent it, using that route's
+configuration as it is now (for example the current key, template id and sending switch), not the
+configuration it was first attempted with. The new attempt is a row of its own with its own
+outcome. A resend is refused when:
+
+- the address is suppressed;
+- the email is about a page, and the person no longer follows that page;
+- the admin is over the test-send rate limits, which a resend shares with the two test-send forms;
+- the same row was resent less than one minute ago. This stops a double click sending twice.
+
+The original row is marked as resent before the send. After one minute it can be resent again.
 
 **Delivery** says whether a sent email reached the inbox, as far as Notify has told us. The worker
 asks Notify about the emails every 15 minutes, up to 50 by message id on each run. Until then the

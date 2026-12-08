@@ -78,8 +78,9 @@ public sealed record EmailLogEntryView
     /// for a resend whose original has since been deleted.</summary>
     public Guid? ResendOfId { get; init; }
 
-    /// <summary>Any entry can be resent, however often and whether or not it went the first time;
-    /// whether the log holds enough of it to rebuild is decided when the resend is attempted.</summary>
+    /// <summary>Any entry is offered for resend, whether or not it went the first time. The resend
+    /// itself decides: whether the log holds enough to rebuild it, the suppression, follow and rate
+    /// limit checks, and the cooldown after the last resend.</summary>
     public bool CanBeResent => true;
 }
 
@@ -108,8 +109,16 @@ public interface IEmailLog
     /// <summary>True when a row was deleted; false when there was no such row.</summary>
     Task<bool> DeleteAsync(Guid id, CancellationToken ct = default);
 
-    /// <summary>Stamps the row as resent by <paramref name="by"/>. False when there was no such row.</summary>
-    Task<bool> MarkResentAsync(Guid id, string by, CancellationToken ct = default);
+    /// <summary>How long a resend claim holds a row. A second resend inside it is refused, so a
+    /// double click sends one email. After it, the row can be resent again.</summary>
+    static readonly TimeSpan ResendCooldown = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Claims the row for a resend and stamps it as resent by <paramref name="by"/>, before anything
+    /// is sent. One conditional update decides, so two requests at once cannot both win. False when
+    /// there is no such row, or when the row was resent less than <see cref="ResendCooldown"/> ago.
+    /// </summary>
+    Task<bool> TryClaimResendAsync(Guid id, string by, CancellationToken ct = default);
 
     /// <summary>Deletes every row sent to this address, ignoring case. Returns how many went.</summary>
     Task<int> DeleteForRecipientAsync(string email, CancellationToken ct = default);

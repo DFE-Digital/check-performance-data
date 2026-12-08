@@ -590,8 +590,6 @@ public static class DependencyManager
         services.AddScoped<INotifyRuntime, DfE.CheckPerformanceData.Infrastructure.Notify.NotifyRuntime>();
 
         services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
-        // Scoped like the mailer it sends through; only the admin email log page asks for it.
-        services.AddScoped<IEmailLogResender, DfE.CheckPerformanceData.Infrastructure.Notify.EmailLogResender>();
 
         AddJourneyNotifyService(services, config);
 

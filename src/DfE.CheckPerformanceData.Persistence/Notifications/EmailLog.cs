@@ -118,14 +118,18 @@ public sealed class EmailLog : IEmailLog
         return await db.EmailLogEntries.Where(e => e.Id == id).ExecuteDeleteAsync(ct) > 0;
     }
 
-    public async Task<bool> MarkResentAsync(Guid id, string by, CancellationToken ct = default)
+    public async Task<bool> TryClaimResendAsync(Guid id, string by, CancellationToken ct = default)
     {
         var now = _clock.GetUtcNow().UtcDateTime;
+        var claimableBefore = now - IEmailLog.ResendCooldown;
         var resentBy = Fit(by, ResentByLength);
 
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
-        return await db.EmailLogEntries.Where(e => e.Id == id)
+        // One UPDATE with the condition in its WHERE clause. PostgreSQL re-checks the condition
+        // after a concurrent update commits, so only one of two simultaneous claims changes the row.
+        return await db.EmailLogEntries
+            .Where(e => e.Id == id && (e.ResentAtUtc == null || e.ResentAtUtc < claimableBefore))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(e => e.ResentAtUtc, now)
                 .SetProperty(e => e.ResentBy, resentBy), ct) > 0;

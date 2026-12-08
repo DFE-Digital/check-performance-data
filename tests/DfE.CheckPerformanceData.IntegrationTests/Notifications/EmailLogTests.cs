@@ -259,13 +259,50 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
         _clock.Now = Future.AddMinutes(45);
 
-        Assert.True(await Sut().MarkResentAsync(id, "admin@example.test"));
+        Assert.True(await Sut().TryClaimResendAsync(id, "admin@example.test"));
 
         var entry = await Sut().GetAsync(id);
         Assert.Equal(Future.AddMinutes(45).UtcDateTime, entry!.ResentAtUtc);
         Assert.Equal("admin@example.test", entry.ResentBy);
         Assert.True(entry.CanBeResent);
-        Assert.False(await Sut().MarkResentAsync(Guid.NewGuid(), "admin@example.test"));
+        Assert.False(await Sut().TryClaimResendAsync(Guid.NewGuid(), "admin@example.test"));
+    }
+
+    [Fact]
+    public async Task Claim_resend_refuses_a_second_claim_within_the_cooldown()
+    {
+        var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
+        _clock.Now = Future.AddMinutes(45);
+
+        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+        _clock.Now = Future.AddMinutes(45).AddSeconds(5);
+        Assert.False(await Sut().TryClaimResendAsync(id, "second@example.test"));
+
+        Assert.Equal("first@example.test", (await Sut().GetAsync(id))!.ResentBy);
+    }
+
+    [Fact]
+    public async Task Claim_resend_allows_a_new_claim_after_the_cooldown()
+    {
+        var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
+        _clock.Now = Future.AddMinutes(45);
+        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+
+        _clock.Now = Future.AddMinutes(45) + IEmailLog.ResendCooldown + TimeSpan.FromSeconds(1);
+
+        Assert.True(await Sut().TryClaimResendAsync(id, "second@example.test"));
+    }
+
+    [Fact]
+    public async Task Claim_resend_lets_one_of_two_simultaneous_claims_win()
+    {
+        var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
+        _clock.Now = Future.AddMinutes(45);
+
+        var claims = await Task.WhenAll(
+            Sut().TryClaimResendAsync(id, "a@example.test"), Sut().TryClaimResendAsync(id, "b@example.test"));
+
+        Assert.Single(claims, c => c);
     }
 
     [Fact]

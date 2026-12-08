@@ -54,6 +54,11 @@ public static class NotificationExtensions
         services.AddScoped<ITestEmailService, DfE.CheckPerformanceData.Persistence.Notifications.TestEmailService>();
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Notifications.TestSendBatchRunner>();
 
+        // The admin email log's resend. Web only, because its guard spends the same
+        // TestSendRateLimits allowance as the two test-send forms above.
+        services.AddScoped<IEmailResendGuard, DfE.CheckPerformanceData.Persistence.Notifications.EmailResendGuard>();
+        services.AddScoped<IEmailLogResender, DfE.CheckPerformanceData.Infrastructure.Notify.EmailLogResender>();
+
         // Checks the API key and template id from the settings page without sending anything.
         services.AddScoped<INotifyKeyVerifier, DfE.CheckPerformanceData.Persistence.Notifications.NotifyKeyVerifier>();
 

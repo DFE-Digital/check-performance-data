@@ -5,8 +5,9 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 
 // Sends a row of the email log again through the sender that owns that kind of email, so the new
 // attempt uses today's channel and template ids and is recorded by the same code that records a
-// first send. Nothing here writes a log row itself: the senders do, and this only marks the
-// original as resent once something has been attempted.
+// first send. Nothing here writes a log row itself: the senders do. Before anything is sent, the
+// guard checks suppression, the page follow and the rate limits, and the original row is claimed,
+// so a double click sends one email.
 public sealed class EmailLogResender : IEmailLogResender
 {
     // Who the original row says resent it when the caller could not say.
@@ -15,12 +16,15 @@ public sealed class EmailLogResender : IEmailLogResender
     private readonly IEmailLog _log;
     private readonly INotificationMailer _mailer;
     private readonly INotifyService _journey;
+    private readonly IEmailResendGuard _guard;
 
-    public EmailLogResender(IEmailLog log, INotificationMailer mailer, INotifyService journey)
+    public EmailLogResender(
+        IEmailLog log, INotificationMailer mailer, INotifyService journey, IEmailResendGuard guard)
     {
         _log = log;
         _mailer = mailer;
         _journey = journey;
+        _guard = guard;
     }
 
     public async Task<EmailLogResendResult> ResendAsync(Guid id, string? resentBy, CancellationToken ct = default)
@@ -31,28 +35,50 @@ public sealed class EmailLogResender : IEmailLogResender
             return new EmailLogResendResult(EmailLogResendStatus.NotFound, "There is no such email in the log.");
         }
 
-        // The senders write the new row, so the scope is how it learns which entry it repeats.
-        EmailResendResult? attempt;
-        using (EmailLogResendScope.Begin(id))
-        using (EmailLogSentByScope.Begin(resentBy))
-        {
-            attempt = await AttemptAsync(entry, ct);
-        }
-        if (attempt is null)
+        if (!CanRebuild(entry))
         {
             return new EmailLogResendResult(
                 EmailLogResendStatus.NotResendable,
                 "The log does not hold enough of this email to send it again.");
         }
 
-        // Whatever the outcome, the original is stamped with the latest resend (any entry can be
-        // resent again). Not cancellable, because an email that has been attempted must be
-        // recorded as such.
-        await _log.MarkResentAsync(id, string.IsNullOrWhiteSpace(resentBy) ? UnknownResender : resentBy,
-            CancellationToken.None);
+        if (await _guard.RefuseAsync(entry, resentBy, ct) is { } refusal)
+        {
+            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
+        }
+
+        // Claimed before the send, so a second click finds the row taken and sends nothing. The
+        // row can be resent again once IEmailLog.ResendCooldown has passed.
+        if (!await _log.TryClaimResendAsync(
+                id, string.IsNullOrWhiteSpace(resentBy) ? UnknownResender : resentBy, ct))
+        {
+            return new EmailLogResendResult(
+                EmailLogResendStatus.NotResendable,
+                "This email was resent a moment ago, so it was not sent again.");
+        }
+
+        // The senders write the new row, so the scope is how it learns which entry it repeats.
+        EmailResendResult attempt;
+        using (EmailLogResendScope.Begin(id))
+        using (EmailLogSentByScope.Begin(resentBy))
+        {
+            attempt = (await AttemptAsync(entry, ct))!;
+        }
 
         return EmailLogResendResult.From(attempt);
     }
+
+    // The same decision AttemptAsync takes, without sending: true when the row holds enough to
+    // rebuild the email.
+    private static bool CanRebuild(EmailLogEntryView entry) =>
+        entry.Source == EmailLogSource.Journey || entry.TemplateKey switch
+        {
+            NotificationMailer.GenericTemplateKey => entry.Personalisation.GetValueOrDefault("body") is not null,
+            NotificationMailer.ListSignupConfirmationTemplateKey => true,
+            NotificationMailer.PageFollowConfirmationTemplateKey => true,
+            NotificationMailer.PageFollowWelcomeTemplateKey => true,
+            _ => false
+        };
 
     // Null when the row cannot be rebuilt into an email, in which case nothing was attempted.
     private async Task<EmailResendResult?> AttemptAsync(EmailLogEntryView entry, CancellationToken ct)

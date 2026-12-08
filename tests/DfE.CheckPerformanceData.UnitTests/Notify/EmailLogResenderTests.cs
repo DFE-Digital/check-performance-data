@@ -15,11 +15,15 @@ public sealed class EmailLogResenderTests
     private readonly IEmailLog _log = Substitute.For<IEmailLog>();
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
     private readonly INotifyService _journey = Substitute.For<INotifyService>();
+    private readonly IEmailResendGuard _guard = Substitute.For<IEmailResendGuard>();
     private readonly EmailLogResender _sut;
 
     public EmailLogResenderTests()
     {
-        _sut = new EmailLogResender(_log, _mailer, _journey);
+        _sut = new EmailLogResender(_log, _mailer, _journey, _guard);
+        // NSubstitute answers a string with "", which would read as a refusal.
+        _guard.RefuseAsync(Arg.Any<EmailLogEntryView>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns((string?)null);
     }
 
     private EmailLogEntryView Stored(
@@ -44,7 +48,7 @@ public sealed class EmailLogResenderTests
             ResentAtUtc = resentAtUtc
         };
         _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
-        _log.MarkResentAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        _log.TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
         return entry;
     }
 
@@ -58,6 +62,66 @@ public sealed class EmailLogResenderTests
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .Returns(outcome);
+
+    // --- The guard and the claim ---
+
+    [Fact]
+    public async Task AGuardRefusal_IsNotResendable_WithTheReason_AndSendsAndClaimsNothing()
+    {
+        var entry = StoredGeneric();
+        _guard.RefuseAsync(entry, ResentBy, Arg.Any<CancellationToken>())
+            .Returns("This address is suppressed, so nothing can be sent to it.");
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Equal("This address is suppressed, so nothing can be sent to it.", result.Detail);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await _log.DidNotReceiveWithAnyArgs().TryClaimResendAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task ALostClaim_SendsNothing()
+    {
+        var entry = StoredGeneric();
+        _log.TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Contains("a moment ago", result.Detail);
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task TheClaim_IsTakenBeforeTheSend()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "m" });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Received.InOrder(() =>
+        {
+            _log.TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+            _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                Arg.Any<CancellationToken>());
+        });
+    }
+
+    [Fact]
+    public async Task ARowThatCannotBeRebuilt_IsNeitherCheckedNorClaimed()
+    {
+        var entry = Stored(EmailLogSource.Module, NotificationMailer.GenericTemplateKey,
+            new Dictionary<string, string?> { ["subject"] = "No body" });
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Empty(_guard.ReceivedCalls());
+        await _log.DidNotReceiveWithAnyArgs().TryClaimResendAsync(default, default!, default);
+    }
 
     // --- Which rows can be resent ---
 
@@ -83,7 +147,7 @@ public sealed class EmailLogResenderTests
         await _mailer.Received(1).SendRenderedAsync(
             "alice@example.org", "Page changed", "Body text",
             Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
-        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+        await _log.Received(1).TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -95,7 +159,7 @@ public sealed class EmailLogResenderTests
         var result = await _sut.ResendAsync(entry.Id, ResentBy);
 
         Assert.Equal(EmailLogResendStatus.Sent, result.Status);
-        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+        await _log.Received(1).TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -145,7 +209,7 @@ public sealed class EmailLogResenderTests
 
         Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
         Assert.Empty(_mailer.ReceivedCalls());
-        await _log.DidNotReceiveWithAnyArgs().MarkResentAsync(default, default!, default);
+        await _log.DidNotReceiveWithAnyArgs().TryClaimResendAsync(default, default!, default);
     }
 
     // --- The generic template ---
@@ -251,7 +315,7 @@ public sealed class EmailLogResenderTests
 
         Assert.Equal(EmailLogResendStatus.Sent, result.Status);
         Assert.Equal("message-2", result.NotifyMessageId);
-        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+        await _log.Received(1).TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -269,7 +333,7 @@ public sealed class EmailLogResenderTests
         var result = await _sut.ResendAsync(entry.Id, ResentBy);
 
         Assert.Equal(EmailLogResendStatus.NotSent, result.Status);
-        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+        await _log.Received(1).TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -289,7 +353,7 @@ public sealed class EmailLogResenderTests
         var result = await _sut.ResendAsync(entry.Id, ResentBy);
 
         Assert.Equal(EmailLogResendStatus.Sent, result.Status);
-        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+        await _log.Received(1).TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
     // --- Journey emails ---
@@ -309,7 +373,7 @@ public sealed class EmailLogResenderTests
 
         Assert.Equal(status, result.Status);
         Assert.Equal("detail", result.Detail);
-        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+        await _log.Received(1).TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
     // --- The original row ---
@@ -325,7 +389,7 @@ public sealed class EmailLogResenderTests
 
         await _sut.ResendAsync(entry.Id, ResentBy);
 
-        await _log.Received(1).MarkResentAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+        await _log.Received(1).TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -336,7 +400,7 @@ public sealed class EmailLogResenderTests
 
         await _sut.ResendAsync(entry.Id, resentBy: null);
 
-        await _log.Received(1).MarkResentAsync(
+        await _log.Received(1).TryClaimResendAsync(
             entry.Id, Arg.Is<string>(s => !string.IsNullOrWhiteSpace(s)), Arg.Any<CancellationToken>());
     }
 

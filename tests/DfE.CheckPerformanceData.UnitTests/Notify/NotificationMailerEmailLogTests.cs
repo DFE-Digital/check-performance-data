@@ -33,8 +33,15 @@ public sealed class NotificationMailerEmailLogTests
     }
 
     private NotificationMailer Sut(
-        bool mocked = false, NotifyMockReason? mockReason = null, string? listTemplateId = null)
+        bool mocked = false, NotifyMockReason? mockReason = null, string? listTemplateId = null,
+        ValueSource keySource = ValueSource.Configuration)
     {
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.Live, KeySource: keySource, KeyName: null, KeyLast4: null,
+            TemplateId: TemplateId, TemplateIdSource: keySource,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true, ServiceLabel: "Live", ConfiguredValueWarnings: [],
+            DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
         _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, Arg.Any<CancellationToken>())
             .Returns(new NotifyChannel(_client, null, mocked, mockReason, TemplateId, null));
         var settings = new NotifySettings
@@ -506,5 +513,50 @@ public sealed class NotificationMailerEmailLogTests
         Assert.Equal(EmailLogOutcome.Failed, result.Outcome);
         Assert.Equal("connection reset", result.Detail);
         Assert.Equal(EmailLogOutcome.Failed, Assert.Single(_rows).Outcome);
+    }
+
+    [Fact]
+    public async Task ResendListConfirmation_AdminKeyInUse_IsRefusedAndNothingIsSent()
+    {
+        ClientReturns();
+
+        var result = await Sut(keySource: ValueSource.Admin)
+            .ResendListConfirmationAsync("alice@example.org", StoredListValues);
+
+        Assert.Equal(EmailLogOutcome.NotSent, result.Outcome);
+        Assert.Contains("built-in template", result.Detail);
+        Assert.Contains("different Notify key", result.Detail);
+        await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
+            default!, default!, default!, default!, default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task SendListConfirmation_FallbackWithAdminKeyInUse_IsNotSentWithTheReason()
+    {
+        ClientReturns();
+
+        var sent = await Sut(keySource: ValueSource.Admin)
+            .SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        Assert.False(sent);
+        await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
+            default!, default!, default!, default!, default!, default!, default!);
+        Assert.Equal(EmailLogOutcome.NotSent, Assert.Single(_rows).Outcome);
+    }
+
+    [Fact]
+    public async Task ResendListConfirmation_TemplateNowPublished_GoesThroughTheCmsTemplate()
+    {
+        PublishedTemplate();
+        ClientReturns("message-cms");
+
+        var result = await Sut().ResendListConfirmationAsync("alice@example.org", StoredListValues);
+
+        Assert.Equal(EmailLogOutcome.Sent, result.Outcome);
+        Assert.Equal("message-cms", result.NotifyMessageId);
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org", TemplateId,
+            Arg.Is<Dictionary<string, object>>(p => (string)p["subject"] == "Confirm your list"),
+            "list-signup-confirmation", Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
     }
 }

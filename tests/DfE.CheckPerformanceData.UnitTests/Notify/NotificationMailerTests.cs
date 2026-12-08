@@ -37,6 +37,12 @@ public sealed class NotificationMailerTests
     {
         var channel = new NotifyChannel(_client, null, mocked, mockReason, templateId ?? ValidTemplateId, replyToId);
         _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, Arg.Any<CancellationToken>()).Returns(channel);
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.Live, KeySource: ValueSource.Configuration, KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.Configuration,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true, ServiceLabel: "Live", ConfiguredValueWarnings: [],
+            DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
         return new NotificationMailer(_runtime, Options.Create(settings), _templates, Substitute.For<IEmailLog>(), _logger);
     }
 

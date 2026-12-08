@@ -240,20 +240,67 @@ public sealed class NotificationMailer : INotificationMailer
         // The stored values are exactly what the first attempt handed Notify, the confirm url
         // already absolute, so they go back as they are.
         var values = personalisation.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty));
+
+        // A resend behaves as a first send would now: once a CMS template is published, it goes
+        // through that template, even when the row was logged on the fallback path. The names were
+        // not stored with the row, so they are left empty.
+        var rendered = await _templates.RenderPublishedAsync(
+            EmailTemplateCatalogue.ListSignupConfirmationKey,
+            new Dictionary<string, string?>
+            {
+                ["ListName"] = personalisation.GetValueOrDefault("list name"),
+                ["ConfirmUrl"] = personalisation.GetValueOrDefault("confirm url"),
+                ["FirstName"] = null,
+                ["LastName"] = null
+            },
+            cancellationToken);
+        if (rendered is not null)
+        {
+            if (!rendered.IsSendable)
+            {
+                var rejected = string.Join(", ", rendered.RejectedLinks);
+                var detail =
+                    $"The published mailing list confirmation template contains a link that is not allowed: {rejected}";
+                await RecordListConfirmationAsync(
+                    email, templateId: null, values, EmailLogOutcome.NotSent, detail, messageId: null);
+                return new EmailResendResult(EmailLogOutcome.NotSent, detail);
+            }
+
+            return ResendResultFor(await SendGenericTemplateAsync(
+                email, rendered.Subject, rendered.Body, unsubscribeUrl: null,
+                clientReference: ListSignupClientReference, cancellationToken));
+        }
+
         var (_, result) = await SendListConfirmationFallbackAsync(email, values, cancellationToken);
         return result;
     }
 
     // Interim fallback, only reached when nothing is published yet (or on a resend from the email
-    // log): belongs to the Notify service the deployment's own configuration names, not to an
-    // admin-entered key from a possibly different service — so it still goes through the Delivery
-    // channel (mocked whenever direct sends are), but always with this configured id rather than
-    // the channel's effective template id.
+    // log). Its template id comes from the deployment's own configuration, so it exists only in the
+    // Notify service that configured key belongs to. The channel's client uses the effective key,
+    // which an administrator can have replaced with a key for a different service, where this id
+    // is missing or is another template. So when an admin key is in use, nothing is sent (a
+    // mocked channel sends nothing anyway, so it still logs as before).
     private async Task<(bool Handled, EmailResendResult Result)> SendListConfirmationFallbackAsync(
         string email, Dictionary<string, object> personalisation, CancellationToken cancellationToken)
     {
         var templateId = _settings.ListSignupConfirmTemplateId;
         var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
+
+        if (!channel.IsMocked
+            && (await _runtime.GetStateAsync(cancellationToken)).KeySource == ValueSource.Admin)
+        {
+            const string adminKeyDetail =
+                "This email uses the built-in template, which belongs to the service in the app settings. " +
+                "It cannot be sent while a different Notify key is in use. Publish the mailing list " +
+                "confirmation template, or remove the Notify key saved in the admin settings.";
+            _logger.LogWarning(
+                "A mailing-list confirmation was not sent: the built-in template belongs to the configured " +
+                "Notify service, but an admin-entered key is in use.");
+            await RecordListConfirmationAsync(
+                email, templateId: null, personalisation, EmailLogOutcome.NotSent, adminKeyDetail, messageId: null);
+            return (false, new EmailResendResult(EmailLogOutcome.NotSent, adminKeyDetail));
+        }
 
         if (channel.IsMocked)
         {

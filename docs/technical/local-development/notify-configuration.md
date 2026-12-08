@@ -124,6 +124,9 @@ outcome. A resend is refused when:
 - the address is suppressed;
 - the email is about a page, and the person no longer follows that page;
 - the admin is over the test-send rate limits, which a resend shares with the two test-send forms;
+- the email is a mailing list confirmation that uses the built-in template, and a Notify key saved in the
+  admin settings is in use. The built-in template belongs to the service in the app settings, so it is
+  not sent through a different key. Once the CMS template is published, a resend uses that template instead;
 - the same row was resent less than one minute ago. This stops a double click sending twice.
 
 The original row is marked as resent before the send. After one minute it can be resent again.

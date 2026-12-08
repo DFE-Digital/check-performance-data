@@ -357,8 +357,9 @@ public sealed class OpenSignupService : IOpenSignupService
 
         if (row.MailingListId is not { } listId) return null;
 
+        // A closed list takes no new members, so a link sent before it closed is no longer valid.
         var list = await _dbContext.MailingLists
-            .SingleOrDefaultAsync(l => l.Id == listId, cancellationToken);
+            .SingleOrDefaultAsync(l => l.Id == listId && l.IsActive, cancellationToken);
         return list is null ? null : (row, list, null);
     }
 

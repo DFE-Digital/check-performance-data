@@ -547,6 +547,31 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await ctx.SaveChangesAsync();
     }
 
+    // Closing a list stops new members. A confirm link sent before it closed must not get round
+    // that: the preview and the confirm both treat it as a link that is no longer valid.
+    [Fact]
+    public async Task Confirm_AfterTheListIsClosed_JoinsNothing()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var token = TokenFrom(CapturedUrl(_mailer));
+        await using (var close = fixture.CreateContext())
+        {
+            await close.MailingLists.Where(l => l.Id == _listId)
+                .ExecuteUpdateAsync(u => u.SetProperty(l => l.IsActive, false));
+        }
+
+        Assert.Null(await sut.PreviewConfirmAsync(token));
+        var outcome = await sut.ConfirmAsync(token, null, null);
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, outcome.Result);
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.False(await verify.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+    }
+
     // A list set to collect no names stores none, even when a hand-made POST to the confirm page
     // carries them. The request step already drops them; the confirm step must do the same.
     [Fact]

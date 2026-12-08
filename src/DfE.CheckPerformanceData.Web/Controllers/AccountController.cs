@@ -15,8 +15,6 @@ public sealed class AccountController
     [AllowAnonymous]
     public IActionResult NoAccess() => View();
 
-    // Shown when DfE Sign-in returns a sign-in that is older than the idle timeout.
-    // Anonymous for the same reason as NoAccess: no auth cookie is issued.
     [AllowAnonymous]
     public IActionResult SignInAgain() => View();
 

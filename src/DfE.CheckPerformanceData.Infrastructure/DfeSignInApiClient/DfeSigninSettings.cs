@@ -6,11 +6,11 @@ public sealed class DfeSigninSettings : IValidatableObject
 {
     public const string SectionName = "DfeSignIn";
     public const int DefaultIdleTimeoutMinutes = 30;
-    public const int MinIdleTimeoutMinutes = MinRenewalIntervalMinutes + 1;
+    public const int MinIdleTimeoutMinutes = 1;
     public const int MaxIdleTimeoutMinutes = 1440;
     public const int DefaultRenewalIntervalMinutes = 1;
     public const int MinRenewalIntervalMinutes = 1;
-    public const int MaxRenewalIntervalMinutes = MaxIdleTimeoutMinutes - 1;
+    public const int MaxRenewalIntervalMinutes = 1440;
     public const int DefaultSignInAgeToleranceMinutes = 5;
     public const int MinSignInAgeToleranceMinutes = 0;
     public const int MaxSignInAgeToleranceMinutes = 60;

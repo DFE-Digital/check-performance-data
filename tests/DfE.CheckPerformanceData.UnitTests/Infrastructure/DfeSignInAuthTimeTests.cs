@@ -59,8 +59,14 @@ public sealed partial class DfeSignInAuthTimeTests
     {
         var check = SignInAge.Check(TokenWithAuthTime(authTime), Limit, Tolerance, Now);
 
-        Assert.Equal(SignInAgeResult.NoAuthTime, check.Result);
+        Assert.Equal(SignInAgeResult.NoUsableAuthTime, check.Result);
         Assert.Null(check.Age);
+    }
+
+    [Fact]
+    public void DefaultCheck_IsNotWithinTheLimit()
+    {
+        Assert.NotEqual(SignInAgeResult.WithinLimit, default(SignInAgeCheck).Result);
     }
 
     [Fact]
@@ -68,7 +74,7 @@ public sealed partial class DfeSignInAuthTimeTests
     {
         var check = SignInAge.Check(null, Limit, Tolerance, Now);
 
-        Assert.Equal(SignInAgeResult.NoAuthTime, check.Result);
+        Assert.Equal(SignInAgeResult.NoUsableAuthTime, check.Result);
         Assert.Null(check.Age);
     }
 
@@ -144,6 +150,30 @@ public sealed partial class DfeSignInAuthTimeTests
     }
 
     [Theory]
+    [InlineData(35 * 60 - 10, true)]
+    [InlineData(35 * 60 + 10, false)]
+    public async Task TokenValidated_UsesTheDefaultToleranceWhenNoneIsConfigured(int ageSeconds, bool accepted)
+    {
+        var enrichment = EnrichmentThatReturnsAnIdentity();
+        using var provider = BuildProvider(enrichment);
+        var context = TokenValidatedContextFor(provider, AuthTimeSecondsAgo(ageSeconds));
+
+        await context.Options.Events.TokenValidated(context);
+
+        Assert.Equal(accepted, context.Result is null);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("60")]
+    public void BoundaryTolerance_IsAccepted(string toleranceMinutes)
+    {
+        using var provider = BuildProvider(EnrichmentThatReturnsAnIdentity(), toleranceMinutes: toleranceMinutes);
+
+        Assert.NotNull(provider);
+    }
+
+    [Theory]
     [InlineData("-1")]
     [InlineData("61")]
     public void OutOfRangeTolerance_StopsRegistration(string toleranceMinutes)
@@ -164,7 +194,9 @@ public sealed partial class DfeSignInAuthTimeTests
         await context.Options.Events.TokenValidated(context);
 
         var entry = Assert.Single(logs.Logger.Entries, e => e.Level == LogLevel.Warning);
-        Assert.Contains(nameof(SignInAgeResult.NoAuthTime), entry.Message);
+        Assert.Contains(nameof(SignInAgeResult.NoUsableAuthTime), entry.Message);
+        Assert.Contains("no usable auth_time claim", entry.Message);
+        Assert.DoesNotContain("null", entry.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -178,7 +210,7 @@ public sealed partial class DfeSignInAuthTimeTests
 
         var entry = Assert.Single(logs.Logger.Entries, e => e.Level == LogLevel.Warning);
         Assert.Contains(nameof(SignInAgeResult.TooOld), entry.Message);
-        Assert.Contains("600", entry.Message);
+        Assert.Contains("600 minutes old", entry.Message);
     }
 
     [Theory]
@@ -204,8 +236,10 @@ public sealed partial class DfeSignInAuthTimeTests
         Assert.Equal(SignInAgainLocation, context.Response.Headers.Location.ToString());
     }
 
-    private static string AuthTimeMinutesAgo(int minutes) =>
-        DateTimeOffset.UtcNow.AddMinutes(-minutes).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+    private static string AuthTimeMinutesAgo(int minutes) => AuthTimeSecondsAgo(minutes * 60);
+
+    private static string AuthTimeSecondsAgo(int seconds) =>
+        DateTimeOffset.UtcNow.AddSeconds(-seconds).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
 
     private static JwtSecurityToken TokenWithAuthTime(string? authTime) =>
         new(claims: authTime is null ? [] : [new Claim("auth_time", authTime)]);

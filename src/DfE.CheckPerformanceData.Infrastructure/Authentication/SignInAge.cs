@@ -20,7 +20,7 @@ internal static class SignInAge
         if (!long.TryParse(authTime, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
             || seconds > MaxUnixSeconds)
         {
-            return new SignInAgeCheck(SignInAgeResult.NoAuthTime, null);
+            return new SignInAgeCheck(SignInAgeResult.NoUsableAuthTime, null);
         }
 
         var age = now - DateTimeOffset.FromUnixTimeSeconds(seconds);
@@ -31,9 +31,9 @@ internal static class SignInAge
 
 internal enum SignInAgeResult
 {
-    WithinLimit,
-    NoAuthTime,
+    NoUsableAuthTime,
     TooOld,
+    WithinLimit,
 }
 
 internal readonly record struct SignInAgeCheck(SignInAgeResult Result, TimeSpan? Age);

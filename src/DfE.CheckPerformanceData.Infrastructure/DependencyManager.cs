@@ -274,13 +274,11 @@ public static class DependencyManager
                     var signInAge = SignInAge.Check(ctx.SecurityToken, idleTimeout, signInAgeTolerance, now);
                     if (signInAge.Result != SignInAgeResult.WithinLimit)
                     {
-                        ctx.HttpContext.RequestServices
-                            .GetRequiredService<ILoggerFactory>()
-                            .CreateLogger("DfeSignIn")
-                            .LogWarning(
-                                "DfE Sign-in refused: {Reason}, sign-in age {AgeMinutes} minutes; redirecting to the sign-in-again page.",
-                                signInAge.Result,
-                                signInAge.Age is { } age ? (long)age.TotalMinutes : null);
+                        LogRefusedSignIn(
+                            ctx.HttpContext.RequestServices
+                                .GetRequiredService<ILoggerFactory>()
+                                .CreateLogger("DfeSignIn"),
+                            signInAge);
                         ctx.HandleResponse();
                         ctx.Response.Redirect(SignInAgainPath);
                         return;
@@ -345,6 +343,22 @@ public static class DependencyManager
             });
 
         return services;
+    }
+
+    private static void LogRefusedSignIn(ILogger logger, SignInAgeCheck signInAge)
+    {
+        if (signInAge.Age is { } age)
+        {
+            logger.LogWarning(
+                "Refused a DfE Sign-in ({Reason}): the sign-in is {AgeMinutes} minutes old; redirecting to the sign-in-again page.",
+                signInAge.Result,
+                (long)age.TotalMinutes);
+            return;
+        }
+
+        logger.LogWarning(
+            "Refused a DfE Sign-in ({Reason}): the ID token has no usable auth_time claim; redirecting to the sign-in-again page.",
+            signInAge.Result);
     }
 
     public static IServiceCollection AddDfeApiClient(this IServiceCollection services, IConfiguration config)

@@ -191,6 +191,56 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         Assert.Equal("Deleted guidance", target!.Description);
     }
 
+    [Fact]
+    public async Task Describe_NamesTheList()
+    {
+        var listId = await SeedJoinedListAsync("KS4 results updates");
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribeList, mailingListId: listId);
+
+        var target = await Sut(ctx).DescribeAsync(token);
+
+        Assert.Equal("KS4 results updates", target!.Description);
+    }
+
+    [Fact]
+    public async Task Describe_ForAListWithABlankName_FallsBackToAGenericPhrase()
+    {
+        var listId = await SeedJoinedListAsync("   ");
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribeList, mailingListId: listId);
+
+        var target = await Sut(ctx).DescribeAsync(token);
+
+        Assert.Equal("a mailing list you joined", target!.Description);
+    }
+
+    [Fact]
+    public async Task Describe_ForAPageWithABlankTitle_FallsBackToAGenericPhrase()
+    {
+        var pageId = await SeedFollowedPageAsync("   ");
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+
+        var target = await Sut(ctx).DescribeAsync(token);
+
+        Assert.Equal("a page you were following", target!.Description);
+    }
+
+    [Fact]
+    public async Task Describe_ForUnsubscribeAll_NamesAllEmailNotifications()
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        var target = await Sut(ctx).DescribeAsync(token);
+
+        Assert.Equal("all email notifications", target!.Description);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

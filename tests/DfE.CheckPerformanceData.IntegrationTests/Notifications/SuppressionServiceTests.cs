@@ -60,6 +60,41 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
+    public async Task Get_ReturnsTheSuppressedSubscriber_WithReasonAndDate()
+    {
+        await using var ctx = fixture.CreateContext();
+        var at = new DateTime(2026, 11, 2, 9, 30, 0, DateTimeKind.Utc);
+        var id = await SeedSuppressedAsync(ctx, suppressedAtUtc: at, reason: "complaint");
+
+        var found = await Sut(ctx).GetAsync(id);
+
+        Assert.NotNull(found);
+        Assert.Equal(id, found!.SubscriberId);
+        Assert.Equal("complaint", found.Reason);
+        Assert.Equal(at, found.SuppressedAtUtc);
+        Assert.True(found.SignedIn);
+    }
+
+    [Fact]
+    public async Task Get_ReturnsNullForASubscriberWhoIsNotSuppressed()
+    {
+        await using var ctx = fixture.CreateContext();
+        var id = await SeedSuppressedAsync(ctx);
+        await ctx.Subscribers.Where(s => s.Id == id)
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.SuppressedAtUtc, (DateTime?)null));
+
+        Assert.Null(await Sut(ctx).GetAsync(id));
+    }
+
+    [Fact]
+    public async Task Get_ReturnsNullForAnUnknownId()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).GetAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
     public async Task List_ReturnsSuppressedSubscribersNewestFirst_WithReasonAndDate()
     {
         await using var ctx = fixture.CreateContext();

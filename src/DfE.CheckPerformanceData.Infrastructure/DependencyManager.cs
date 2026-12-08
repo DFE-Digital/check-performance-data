@@ -199,7 +199,7 @@ public static class DependencyManager
                 options.SaveTokens = true;
                 options.CallbackPath = "/auth/callback";
                 options.SignedOutCallbackPath = "/auth/signout-callback";
-                // max_age, not prompt=login: prompt=login makes a user who has just signed in at DfE Sign-in sign in twice.
+                // Not prompt=login: it makes a user who has just signed in at DfE Sign-in sign in twice.
                 options.MaxAge = idleTimeout;
 
                 // These already default to Always on the framework options, but the correlation

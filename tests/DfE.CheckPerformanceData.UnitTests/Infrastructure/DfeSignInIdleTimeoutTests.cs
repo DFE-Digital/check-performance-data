@@ -39,10 +39,12 @@ public sealed class DfeSignInIdleTimeoutTests
         Assert.Equal(TimeSpan.FromMinutes(45), OidcOptions(provider).MaxAge);
     }
 
-    [Fact]
-    public async Task Challenge_SendsMaxAgeInSeconds_AndNoPrompt()
+    [Theory]
+    [InlineData(null, "1800")]
+    [InlineData("45", "2700")]
+    public async Task Challenge_SendsMaxAgeInSeconds_AndNoPrompt(string? idleTimeoutMinutes, string expectedMaxAge)
     {
-        using var provider = BuildProvider(idleTimeoutMinutes: null);
+        using var provider = BuildProvider(idleTimeoutMinutes);
         var context = new DefaultHttpContext { RequestServices = provider };
         context.Request.Method = "GET";
         context.Request.Scheme = "https";
@@ -54,8 +56,19 @@ public sealed class DfeSignInIdleTimeoutTests
         var location = new Uri(context.Response.Headers.Location.ToString());
         var query = HttpUtility.ParseQueryString(location.Query);
         Assert.Equal("oidc.signin.example", location.Host);
-        Assert.Equal("1800", query["max_age"]);
+        Assert.Equal(expectedMaxAge, query["max_age"]);
         Assert.Null(query["prompt"]);
+    }
+
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("1440", 1440)]
+    public void SettingAtARangeBound_IsAccepted(string idleTimeoutMinutes, int expectedMinutes)
+    {
+        using var provider = BuildProvider(idleTimeoutMinutes);
+
+        Assert.Equal(TimeSpan.FromMinutes(expectedMinutes), CookieOptions(provider).ExpireTimeSpan);
+        Assert.Equal(TimeSpan.FromMinutes(expectedMinutes), OidcOptions(provider).MaxAge);
     }
 
     [Theory]

@@ -131,7 +131,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
                 await Expect(BannerWith("turned off")).ToBeVisibleAsync();
             }
 
-            var button = Page.GetByRole(AriaRole.Link, new() { Name = "Publish and notify" });
+            var button = Page.GetByRole(AriaRole.Button, new() { Name = "Publish and notify" });
             var editUrl = $"{_fixture.BaseUrl}/admin/pages/{seeded.PageId}/edit";
 
             // Followers, but no rule covers the page: no button.
@@ -188,7 +188,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
             await CreateRuleAsync(ruleName, PathOf(seeded), templateName);
 
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{seeded.PageId}/edit");
-            await Page.GetByRole(AriaRole.Link, new() { Name = "Publish and notify" }).ClickAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Publish and notify" }).ClickAsync();
             await Page.WaitForURLAsync($"**/admin/pages/{seeded.PageId}/publish-and-notify");
 
             // The confirm screen: the audience, the rule and template, the subject and a preview.

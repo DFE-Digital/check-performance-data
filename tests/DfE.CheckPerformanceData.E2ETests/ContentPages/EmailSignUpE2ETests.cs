@@ -143,7 +143,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
             await Page.GotoAsync($"{Fixture.BaseUrl}/notifications");
             await Expect(listRow).ToHaveCountAsync(1);
 
-            await main.GetByRole(AriaRole.Link, new() { Name = "Stop all email notifications" }).ClickAsync();
+            await main.GetByRole(AriaRole.Button, new() { Name = "Stop all email notifications" }).ClickAsync();
             await Expect(Page.Locator("h1")).ToHaveTextAsync("Stop all email notifications");
             await Expect(main).ToContainTextAsync("1 page and 1 mailing list");
             await Page.GetByRole(AriaRole.Button, new() { Name = "Stop all email notifications" }).ClickAsync();

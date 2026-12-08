@@ -84,7 +84,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
             await Expect(main.GetByRole(AriaRole.Link, new() { Name = person.ListName }))
                 .ToHaveAttributeAsync("href", new Regex("^/admin/notifications/lists/"));
             await Expect(main.GetByRole(AriaRole.Link, new() { Name = person.PageTitle }))
-                .ToHaveAttributeAsync("href", new Regex($"^/admin/pages/{person.PageId}#subscribers$"));
+                .ToHaveAttributeAsync("href", new Regex($"^/admin/pages/{person.PageId}/edit#subscribers$"));
             await Expect(main.GetByRole(AriaRole.Link, new() { Name = person.EmailSubject }))
                 .ToHaveAttributeAsync("href", new Regex("^/admin/notifications/email-log/"));
             await AxeChecks.ExpectNoViolationsAsync(Page, IndexPath + "/{id}");
@@ -167,7 +167,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
         {
             await SignInAsAdminAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}{personPath}");
-            await Page.GetByRole(AriaRole.Link, new() { Name = "Turn off emails" }).ClickAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Turn off emails" }).ClickAsync();
 
             await Expect(Page.Locator("h1")).ToHaveTextAsync($"Stop emailing {person.Email}?");
             await AxeChecks.ExpectNoViolationsAsync(Page, IndexPath + "/{id}/turn-off");
@@ -185,7 +185,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
             await Expect(ResultRows.First).ToContainTextAsync("Emails turned off");
 
             await Page.GotoAsync($"{_fixture.BaseUrl}{personPath}");
-            await Page.GetByRole(AriaRole.Link, new() { Name = "Turn emails back on" }).ClickAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Turn emails back on" }).ClickAsync();
             await Expect(Page.Locator("h1")).ToHaveTextAsync($"Turn emails back on for {person.Email}?");
             await AxeChecks.ExpectNoViolationsAsync(Page, IndexPath + "/{id}/turn-on");
             Assert.True(await SubscriberAdminSeedHelper.IsSuppressedAsync(conn, person.Email));
@@ -214,7 +214,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
         {
             await SignInAsAdminAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}{IndexPath}/{person.Id}");
-            await Page.GetByRole(AriaRole.Link, new() { Name = "Erase this person's data" }).ClickAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Erase this person's data" }).ClickAsync();
 
             // The confirmation page says what will go.
             await Expect(Page.Locator("h1")).ToHaveTextAsync($"Erase all data about {person.Email}?");
@@ -255,7 +255,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
             await Expect(Page.Locator("main.admin-main")).Not.ToContainTextAsync(person.EmailSubject);
 
             // Turning emails back on is refused, with the reason, and offers no button.
-            await Page.GetByRole(AriaRole.Link, new() { Name = "Turn emails back on" }).ClickAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Turn emails back on" }).ClickAsync();
             await Expect(Page.Locator(".govuk-warning-text")).ToContainTextAsync("asked never to be contacted again");
             await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Turn emails back on" })).ToHaveCountAsync(0);
             Assert.True(await SubscriberAdminSeedHelper.IsSuppressedAsync(conn, person.Email));

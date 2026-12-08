@@ -155,12 +155,12 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
             await Page.Locator("form[action$='/close'] button[type=submit]").ClickAsync();
             await Page.WaitForURLAsync($"**/admin/notifications/lists/{key}");
             await Expect(Page.Locator("h1.govuk-heading-l .govuk-tag")).ToContainTextAsync("Closed");
-            await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Close list" })).ToHaveCountAsync(0);
+            await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Close list" })).ToHaveCountAsync(0);
 
             await Page.GetByRole(AriaRole.Button, new() { Name = "Reopen list" }).ClickAsync();
             await Page.WaitForURLAsync($"**/admin/notifications/lists/{key}");
             await Expect(Page.Locator("h1.govuk-heading-l .govuk-tag")).ToContainTextAsync("Open");
-            await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Close list" })).ToBeVisibleAsync();
+            await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Close list" })).ToBeVisibleAsync();
         }
         finally
         {

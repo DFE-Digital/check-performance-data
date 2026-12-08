@@ -43,6 +43,8 @@
         <p class=""govuk-body"">We know some parts of this service are not fully accessible:</p>
         <ul class=""govuk-list govuk-list--bullet"">
             <li>on the guidance page, groups of related links are not marked up as navigation, so a screen reader may not tell you that the links are related</li>
+            <li>on some guidance pages, text that looks like a heading is not marked up as a heading, so a screen reader does not list it as a heading</li>
+            <li>on some guidance pages, list items contain dashes that the VoiceOver and TalkBack screen readers read out</li>
             <li>some pages where you search for a pupil or choose a country do not work without JavaScript</li>
         </ul>
         <p class=""govuk-body"">
@@ -104,6 +106,16 @@
                 1.3.1 (info and relationships). We plan to fix this by 31 March 2027.
             </li>
             <li>
+                On some guidance pages, text that looks like a heading is not marked up as a heading.
+                A screen reader does not list it as a heading. This fails WCAG 2.2 success criterion
+                1.3.1 (info and relationships). We plan to fix this by 31 March 2027.
+            </li>
+            <li>
+                On some guidance pages, list items contain dashes. The VoiceOver and TalkBack screen
+                readers read the dashes out. This fails WCAG 2.2 success criterion 4.1.2 (name, role,
+                value). We plan to fix this by 31 March 2027.
+            </li>
+            <li>
                 A test found that the TalkBack screen reader on Android did not announce radio buttons.
                 This fails WCAG 2.2 success criterion 1.1.1 (non-text content). We changed the radio
                 buttons in September 2026. A retest has not yet confirmed the fix.
@@ -144,7 +156,7 @@
 
         <h2 class=""govuk-heading-m"">What we're doing to improve accessibility</h2>
         <p class=""govuk-body"">
-            We plan to fix the guidance page and to have the service retested by 31 March 2027.
+            We plan to fix the guidance pages and to have the service retested by 31 March 2027.
             When we find an accessibility problem, we give it priority in our work plans.
         </p>
 

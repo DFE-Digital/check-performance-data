@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Logging;
+using DfE.CheckPerformanceData.Web.Analytics;
 using Microsoft.AspNetCore.Http;
 
 namespace DfE.CheckPerformanceData.Web.Logging;
@@ -8,7 +9,8 @@ namespace DfE.CheckPerformanceData.Web.Logging;
 // every property is null — the sink handles that fine.
 public sealed class HttpLogRequestContext(IHttpContextAccessor accessor) : ILogRequestContext
 {
-    public string? RequestPath => accessor.HttpContext?.Request?.Path.Value;
+    // A notification token path keeps its prefix, but the token is masked: it is a credential.
+    public string? RequestPath => QueryRedaction.RedactPath(accessor.HttpContext?.Request?.Path.Value);
     public string? UserId => accessor.HttpContext?.User?.Identity?.Name;
     public string? CorrelationId => accessor.HttpContext?.TraceIdentifier;
 }

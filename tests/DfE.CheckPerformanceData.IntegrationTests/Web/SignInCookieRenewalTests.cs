@@ -21,7 +21,6 @@ public sealed class SignInCookieRenewalTests
     [Theory]
     [InlineData(14, 16.5)]
     [InlineData(2, 28.5)]
-    [InlineData(0.5, 28.9)]
     public async Task RequestsLessThanTwentyNineMinutesApart_KeepTheUserSignedIn(
         double firstRequestMinutes, double gapMinutes)
     {
@@ -37,6 +36,45 @@ public sealed class SignInCookieRenewalTests
 
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task AGapOfJustUnderTwentyNineMinutes_AfterARequestThatDoesNotRenew_KeepsTheUserSignedIn()
+    {
+        var clock = NewClock();
+        using var host = await BuildHostAsync(clock);
+        var client = host.GetTestClient();
+        var cookie = await SignInAsync(client);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var renewing = await GetAsync(client, cookie);
+        cookie = AuthCookieOf(renewing) ?? cookie;
+        clock.Advance(TimeSpan.FromSeconds(30));
+        var notRenewing = await GetAsync(client, cookie);
+        clock.Advance(TimeSpan.FromMinutes(28.9));
+        var last = await GetAsync(client, cookie);
+
+        Assert.NotNull(AuthCookieOf(renewing));
+        Assert.Null(AuthCookieOf(notRenewing));
+        Assert.Equal(HttpStatusCode.OK, last.StatusCode);
+    }
+
+    [Fact]
+    public async Task ARenewedCookie_StillExpiresAfterTheIdleTimeout()
+    {
+        var clock = NewClock();
+        using var host = await BuildHostAsync(clock);
+        var client = host.GetTestClient();
+        var cookie = await SignInAsync(client);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var renewing = await GetAsync(client, cookie);
+        cookie = AuthCookieOf(renewing) ?? cookie;
+        clock.Advance(TimeSpan.FromMinutes(31));
+        var response = await GetAsync(client, cookie);
+
+        Assert.NotNull(AuthCookieOf(renewing));
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
@@ -83,6 +121,7 @@ public sealed class SignInCookieRenewalTests
         Assert.NotNull(AuthCookieOf(response));
     }
 
+    // DistributedCacheTicketStore compares expiry with the real clock, so these tests do not exercise the cache entry's own expiry.
     private static SteppableTimeProvider NewClock() => new(DateTimeOffset.UtcNow);
 
     private static async Task<string> SignInAsync(HttpClient client)

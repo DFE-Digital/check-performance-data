@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -19,6 +20,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
     private readonly List<Guid> _sendIds = [];
     private readonly IRateLimiter _rateLimiter = Substitute.For<IRateLimiter>();
     private readonly IRecipientHasher _hasher = Substitute.For<IRecipientHasher>();
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
 
     public async Task InitializeAsync()
     {
@@ -32,6 +34,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         await ctx.SaveChangesAsync();
 
         _hasher.HashAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("HASH");
+        _currentUser.UserId.Returns("admin-user-id");
         _rateLimiter.AcquireAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
             .Returns(new RateLimitDecision(true, 1, DateTime.UtcNow, DateTime.UtcNow.AddHours(1)));
     }
@@ -48,7 +51,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
 
     private EmailResendGuard Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) =>
         new(ctx, new TestSendRateLimits(_rateLimiter, new NotificationAbuseSettings(),
-            new NotificationHostEnvironment("test-env", false)), _hasher);
+            new NotificationHostEnvironment("test-env", false)), _hasher, _currentUser);
 
     private static string NewAddress() => $"{Guid.NewGuid():N}@school.test";
 
@@ -104,7 +107,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         await AddSubscriberAsync(email, follows: true, suppressed: true);
         await using var ctx = fixture.CreateContext();
 
-        var refusal = await Sut(ctx).RefuseAsync(Entry(email), "admin");
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email));
 
         Assert.Contains("suppressed", refusal);
     }
@@ -117,7 +120,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         var sendId = await AddSendAsync();
         await using var ctx = fixture.CreateContext();
 
-        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString()), "admin");
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString()));
 
         Assert.Contains("no longer follows", refusal);
     }
@@ -130,7 +133,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         var sendId = await AddSendAsync();
         await using var ctx = fixture.CreateContext();
 
-        Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString()), "admin"));
+        Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString())));
     }
 
     [Fact]
@@ -147,8 +150,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         await using var ctx = fixture.CreateContext();
 
         var refusal = await Sut(ctx).RefuseAsync(
-            Entry(email, "page-follow-welcome", "page-follow-welcome", $"https://x.test/notifications/unsubscribe/{token}"),
-            "admin");
+            Entry(email, "page-follow-welcome", "page-follow-welcome", $"https://x.test/notifications/unsubscribe/{token}"));
 
         Assert.Contains("no longer follows", refusal);
     }
@@ -158,7 +160,19 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
     {
         await using var ctx = fixture.CreateContext();
 
-        Assert.Null(await Sut(ctx).RefuseAsync(Entry(NewAddress(), "list-signup-confirmation"), "admin"));
+        Assert.Null(await Sut(ctx).RefuseAsync(Entry(NewAddress(), "list-signup-confirmation")));
+    }
+
+    [Fact]
+    public async Task WithNoSignedInUserId_TheResendIsRefused_AndNoAllowanceIsSpent()
+    {
+        _currentUser.UserId.Returns(string.Empty);
+        await using var ctx = fixture.CreateContext();
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(NewAddress()));
+
+        Assert.Contains("no user id", refusal);
+        Assert.Empty(_rateLimiter.ReceivedCalls());
     }
 
     [Fact]
@@ -169,11 +183,11 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
             .Returns(new RateLimitDecision(false, 21, DateTime.UtcNow, new DateTime(2030, 1, 2, 9, 30, 0, DateTimeKind.Utc)));
         await using var ctx = fixture.CreateContext();
 
-        var refusal = await Sut(ctx).RefuseAsync(Entry(NewAddress()), "admin");
+        var refusal = await Sut(ctx).RefuseAsync(Entry(NewAddress()));
 
         Assert.Contains("limit", refusal);
         Assert.Contains("09:30 UTC", refusal);
         await _rateLimiter.Received().AcquireAsync(
-            "test-send:user-hour:admin", Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
+            "test-send:user-hour:admin-user-id", Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
     }
 }

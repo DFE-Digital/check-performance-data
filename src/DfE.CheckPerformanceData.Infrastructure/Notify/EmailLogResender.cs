@@ -42,7 +42,7 @@ public sealed class EmailLogResender : IEmailLogResender
                 "The log does not hold enough of this email to send it again.");
         }
 
-        if (await _guard.RefuseAsync(entry, resentBy, ct) is { } refusal)
+        if (await _guard.RefuseAsync(entry, ct) is { } refusal)
         {
             return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
         }

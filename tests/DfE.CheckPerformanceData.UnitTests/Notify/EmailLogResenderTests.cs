@@ -22,7 +22,7 @@ public sealed class EmailLogResenderTests
     {
         _sut = new EmailLogResender(_log, _mailer, _journey, _guard);
         // NSubstitute answers a string with "", which would read as a refusal.
-        _guard.RefuseAsync(Arg.Any<EmailLogEntryView>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+        _guard.RefuseAsync(Arg.Any<EmailLogEntryView>(), Arg.Any<CancellationToken>())
             .Returns((string?)null);
     }
 
@@ -69,7 +69,7 @@ public sealed class EmailLogResenderTests
     public async Task AGuardRefusal_IsNotResendable_WithTheReason_AndSendsAndClaimsNothing()
     {
         var entry = StoredGeneric();
-        _guard.RefuseAsync(entry, ResentBy, Arg.Any<CancellationToken>())
+        _guard.RefuseAsync(entry, Arg.Any<CancellationToken>())
             .Returns("This address is suppressed, so nothing can be sent to it.");
 
         var result = await _sut.ResendAsync(entry.Id, ResentBy);

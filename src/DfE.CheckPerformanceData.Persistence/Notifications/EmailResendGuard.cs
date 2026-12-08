@@ -1,4 +1,5 @@
 using System.Globalization;
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
@@ -12,13 +13,12 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// limiter keys: switching between the forms cannot double anybody's allowance.
 /// </summary>
 public sealed class EmailResendGuard(
-    IPortalDbContext dbContext, TestSendRateLimits rateLimits, IRecipientHasher hasher) : IEmailResendGuard
+    IPortalDbContext dbContext, TestSendRateLimits rateLimits, IRecipientHasher hasher,
+    ICurrentUserService currentUser) : IEmailResendGuard
 {
     private const string UnsubscribePath = "/notifications/unsubscribe/";
-    private const string UnknownUser = "unknown";
 
-    public async Task<string?> RefuseAsync(
-        EmailLogEntryView entry, string? resentBy, CancellationToken ct = default)
+    public async Task<string?> RefuseAsync(EmailLogEntryView entry, CancellationToken ct = default)
     {
         var address = entry.Recipient.Trim().ToLowerInvariant();
 
@@ -32,8 +32,14 @@ public sealed class EmailResendGuard(
             return "This person no longer follows the page this email is about.";
         }
 
+        // Fail closed: without a user id there is no allowance of this admin's own to spend.
+        var userId = currentUser.UserId;
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return "Your sign-in has no user id, so the email cannot be resent.";
+        }
+
         var hash = await hasher.HashAsync(address, ct);
-        var userId = string.IsNullOrWhiteSpace(resentBy) ? UnknownUser : resentBy;
         if (await rateLimits.CheckAsync(userId, isSelf: false, hash, ct) is { } refusal)
         {
             return "You have reached the limit on test and resent emails. Try again after " +

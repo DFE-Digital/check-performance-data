@@ -10,7 +10,8 @@ public interface IEmailResendGuard
 {
     /// <summary>
     /// Null when the resend may go. Otherwise one sentence for the admin that says why it may not.
-    /// <paramref name="resentBy"/> is the admin's sign-in name, which keys the rate limits.
+    /// The rate limits are keyed on the signed-in admin's user id, the same key the test-send forms
+    /// use. A request with no user id is refused, so it never shares one allowance with others.
     /// </summary>
-    Task<string?> RefuseAsync(EmailLogEntryView entry, string? resentBy, CancellationToken ct = default);
+    Task<string?> RefuseAsync(EmailLogEntryView entry, CancellationToken ct = default);
 }

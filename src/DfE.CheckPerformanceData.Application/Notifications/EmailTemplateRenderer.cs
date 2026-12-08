@@ -75,8 +75,8 @@ public static partial class EmailTemplateRenderer
             .ToList();
     }
 
-    // Splits on the FIRST '|' only: a fallback is free text and may itself contain no further '|'
-    // per the validator, but splitting on the first occurrence keeps this robust either way.
+    // Splits on the FIRST '|' only. A fallback is free text, and the validator checks only its
+    // length, so a fallback can contain a further '|'. It stays part of the fallback.
     private static (string Name, string? Fallback) SplitToken(string raw)
     {
         var bar = raw.IndexOf('|');

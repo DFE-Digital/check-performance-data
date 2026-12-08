@@ -203,12 +203,13 @@ public sealed class NotificationHealthService : INotificationHealthService
     {
         var scope = SubscriberTokenScope.ConfirmAddress.ToString();
 
-        var created = await _dbContext.SubscriberTokens
-            .Where(t => t.Scope == scope && t.UsedAtUtc == null && t.RevokedAtUtc == null && t.ExpiresAtUtc > now)
-            .Select(t => t.CreatedAtUtc)
-            .ToListAsync(ct);
+        // Counted in the database: the dates themselves are not needed, only how many and the oldest.
+        var live = _dbContext.SubscriberTokens
+            .Where(t => t.Scope == scope && t.UsedAtUtc == null && t.RevokedAtUtc == null && t.ExpiresAtUtc > now);
+        var count = await live.CountAsync(ct);
+        var oldest = count == 0 ? (DateTime?)null : await live.MinAsync(t => t.CreatedAtUtc, ct);
 
-        return (created.Count, created.Count == 0 ? null : created.Min());
+        return (count, oldest);
     }
 
     // A send older than an hour with rows still Pending or Sending.

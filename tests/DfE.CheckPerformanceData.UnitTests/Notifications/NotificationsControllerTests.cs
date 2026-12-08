@@ -1095,6 +1095,17 @@ public class NotificationsControllerTests
             .GetCustomAttribute<DfE.CheckPerformanceData.Web.Extensions.RequiresNoStoreAttribute>());
     }
 
+    // The signed-in preference pages list the address, the pages followed and the lists joined,
+    // so a shared browser's cache must not keep them, the same as the token page.
+    [Theory]
+    [InlineData(nameof(NotificationsController.Index))]
+    [InlineData(nameof(NotificationsController.ConfirmStopAll))]
+    public void SignedInPreferencePages_AreNoStore(string action)
+    {
+        Assert.NotNull(typeof(NotificationsController).GetMethod(action)!
+            .GetCustomAttribute<DfE.CheckPerformanceData.Web.Extensions.RequiresNoStoreAttribute>());
+    }
+
     [Fact]
     public async Task TokenPreferences_ForAValidLink_ShowsWhatTheHolderGets()
     {

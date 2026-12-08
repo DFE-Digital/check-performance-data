@@ -306,9 +306,9 @@ public sealed class NotificationOutbox : INotificationOutbox
     public async Task<bool> MarkFailedAsync(
         ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default)
     {
-        // Truncated: Notify's error bodies can be long, and the column is for diagnosis rather than
-        // for a full transcript.
-        var trimmed = error.Length > 900 ? error[..900] : error;
+        // Masked and truncated: an exception message can quote the address, and Notify's error
+        // bodies can be long. The column is for diagnosis rather than for a full transcript.
+        var trimmed = SendErrorText.Redact(error, 900) ?? string.Empty;
 
         // A 400 will fail identically however many times it is retried. Parking it as Failed is
         // what stops the job spinning on a malformed personalisation until somebody notices. A row

@@ -1104,6 +1104,24 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         return (await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null))!.Value;
     }
 
+    // An exception message can quote the address being sent to. The stored error is shown on an
+    // admin page and kept with the send, so the address in it is masked when it is written.
+    [Fact]
+    public async Task MarkFailed_StoresTheErrorWithAnyAddressMasked()
+    {
+        await SeedStoppableSendAsync(1);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var claimed = await ClaimAsync(sut, 1);
+
+        await sut.MarkFailedAsync(claimed[0], "Socket closed sending to pat.jones@example.test", retryable: false);
+
+        await using var verify = Fresh();
+        var failed = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
+        Assert.DoesNotContain("pat.jones@example.test", failed.LastError);
+        Assert.StartsWith("Socket closed sending to ", failed.LastError);
+    }
+
     [Fact]
     public async Task Stop_PartWayThroughASend_StopsWaitingRows_AndLeavesSentAndFailedRowsExactlyAsTheyWere()
     {

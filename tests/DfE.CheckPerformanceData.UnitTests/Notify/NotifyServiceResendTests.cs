@@ -26,6 +26,7 @@ public sealed class NotifyServiceResendTests
     private readonly INotifyEmailClient _client = Substitute.For<INotifyEmailClient>();
     private readonly IEmailLog _log = Substitute.For<IEmailLog>();
     private readonly List<EmailLogRecord> _rows = [];
+    private readonly ILogger<NotifyService> _logger = Substitute.For<ILogger<NotifyService>>();
 
     public NotifyServiceResendTests()
     {
@@ -43,7 +44,25 @@ public sealed class NotifyServiceResendTests
                 SubmissionNotificationTemplateId = submissionTemplateId,
                 DlqThresholdTemplateId = "dlq-template-now"
             }),
-            Substitute.For<ILogger<NotifyService>>(), _log, resiliencePipeline: null, mode);
+            _logger, _log, resiliencePipeline: null, mode);
+
+    // The shared log sinks must never hold a recipient's address (AGENTS.md: no personal data in
+    // logs). The failure line names a masked form instead.
+    [Fact]
+    public async Task Failure_LogsAMaskedAddress_NeverTheAddress()
+    {
+        _client.SendEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
+            .ThrowsAsync(new HttpRequestException("connection reset"));
+
+        await Sut().ResendAsync(Recipient, "SubmissionConfirmed", StoredValues);
+
+        var logged = _logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(c => c.GetArguments()[2]?.ToString() ?? string.Empty)
+            .ToList();
+        Assert.NotEmpty(logged);
+        Assert.DoesNotContain(logged, line => line.Contains(Recipient, StringComparison.OrdinalIgnoreCase));
+    }
 
     [Fact]
     public async Task Sent_UsesTheCurrentTemplateId_AndReturnsTheMessageId()

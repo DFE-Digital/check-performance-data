@@ -9,6 +9,7 @@ using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -78,11 +79,36 @@ public sealed class TestEmailServiceTests : IAsyncLifetime
         return runtime;
     }
 
-    private TestEmailService Sut(PortalDbContext ctx, INotifyRuntime? runtime = null, string? environmentName = null) =>
+    private TestEmailService Sut(
+        PortalDbContext ctx, INotifyRuntime? runtime = null, string? environmentName = null,
+        ILogger<TestEmailService>? logger = null) =>
         new(
             ctx, _mailer, HasherFor(ctx), runtime ?? BuildRuntime(),
             new NotificationHostEnvironment(environmentName ?? $"env-{Guid.NewGuid():N}", false),
-            TimeProvider.System, NullLogger<TestEmailService>.Instance);
+            TimeProvider.System, logger ?? NullLogger<TestEmailService>.Instance);
+
+    // Notify's error body can quote the address it refused. The warning goes to the shared log
+    // sinks, so the address in it is masked.
+    [Fact]
+    public async Task SendAsync_MailerFails_LogsTheErrorWithTheAddressMasked()
+    {
+        await using var ctx = _fixture.CreateContext();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = "Can't send to recipient@example.com" });
+        var logger = Substitute.For<ILogger<TestEmailService>>();
+
+        await Sut(ctx, logger: logger).SendAsync(
+            new TestEmailRequest("recipient@example.com", "Subject", "Body"), Sender());
+
+        var logged = logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(c => c.GetArguments()[2]?.ToString() ?? string.Empty)
+            .ToList();
+        Assert.NotEmpty(logged);
+        Assert.DoesNotContain(logged, line => line.Contains("recipient@example.com", StringComparison.Ordinal));
+    }
 
     private static TemplateTestSender Sender(string? userId = null) =>
         new(userId ?? $"user-{Guid.NewGuid():N}", "Jane Admin", "jane.admin@education.gov.uk");

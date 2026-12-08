@@ -63,8 +63,12 @@ public sealed class NotificationsController : Controller
     // ── Preferences ─────────────────────────────────────────────────────────
 
     [HttpGet("")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(CancellationToken cancellationToken)
     {
+        // The page shows the address and everything it follows, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
@@ -262,8 +266,12 @@ public sealed class NotificationsController : Controller
     /// space to say what it will do.
     /// </summary>
     [HttpGet("stop-all")]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmStopAll(CancellationToken cancellationToken)
     {
+        // The page shows the address and everything it follows, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 

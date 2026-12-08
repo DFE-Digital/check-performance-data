@@ -180,7 +180,8 @@ public class NotifyService : INotifyService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to resend a {TemplateKey} email to {RecipientEmail}", templateKey, recipient);
+            _logger.LogError(ex, "Failed to resend a {TemplateKey} email to {MaskedRecipient}",
+                templateKey, RecipientMask.Mask(recipient.Trim().ToLowerInvariant()));
             var detail = EmailLogRecording.FailureDetail(ex);
             await RecordAsync(templateKey, recipient, subject, templateId, values,
                 EmailLogOutcome.Failed, detail, messageId: null);

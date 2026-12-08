@@ -73,7 +73,7 @@ public sealed class TestEmailService(
         else
         {
             status = TestEmailStatus.SendFailed;
-            logger.LogWarning("Admin test email to a typed address failed: {Error}", outcome.Error);
+            logger.LogWarning("Admin test email to a typed address failed: {Error}", SendErrorText.Redact(outcome.Error));
         }
 
         await AuditAsync(request, sender, hash, masked, status, cancellationToken);

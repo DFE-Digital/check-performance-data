@@ -41,6 +41,14 @@ public sealed class AccessibilityStatementViewSourceTests
         Assert.DoesNotContain("href=\"\"/contact\"\"", Statement);
     }
 
+    [Theory]
+    [InlineData("Feedback and contact information")]
+    [InlineData("Compliance status")]
+    [InlineData("How we tested this service")]
+    [InlineData("Preparation of this accessibility statement")]
+    public void The_statement_has_each_required_section(string sectionHeading)
+        => Assert.Matches($"<h[2-3][^>]*>{Regex.Escape(sectionHeading)}</h[2-3]>", Statement);
+
     [Fact]
     public void The_page_title_matches_the_one_h1()
     {

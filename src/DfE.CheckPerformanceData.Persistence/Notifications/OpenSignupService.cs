@@ -114,9 +114,12 @@ public sealed class OpenSignupService : IOpenSignupService
         // The page lets the owner edit or clear whatever was parked at request time, so what is
         // stored is validated as typed here, not trusted from the token — format only, never
         // required, because refusing to confirm an address over a blank name would be a worse
-        // outcome than an address with no name recorded against it. A page follow keeps a name
-        // only when the widget asked for one, which the token shows by its parked name.
-        var collection = found.Page is null ? NameCollection.Optional : PageNameCollection(row);
+        // outcome than an address with no name recorded against it. A list set to collect no names
+        // keeps none, whatever the form posts. A page follow keeps a name only when the widget
+        // asked for one, which the token shows by its parked name.
+        var collection = found.Page is not null ? PageNameCollection(row)
+            : found.List!.NameCollection == NameCollection.None ? NameCollection.None
+            : NameCollection.Optional;
         var nameValidation = SubscriberNameRules.Validate(collection, firstName, lastName);
         if (!nameValidation.IsValid)
         {

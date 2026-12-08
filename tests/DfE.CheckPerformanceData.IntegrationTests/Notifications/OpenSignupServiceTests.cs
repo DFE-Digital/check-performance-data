@@ -547,6 +547,27 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await ctx.SaveChangesAsync();
     }
 
+    // A list set to collect no names stores none, even when a hand-made POST to the confirm page
+    // carries them. The request step already drops them; the confirm step must do the same.
+    [Fact]
+    public async Task Confirm_ForAListThatCollectsNoNames_StoresNoNames()
+    {
+        await SetNameCollectionAsync(NameCollection.None);
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient());
+
+        var outcome = await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), "Zebedee", "Quennell");
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var membership = await verify.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriber.Id);
+        Assert.Null(membership.FirstName);
+        Assert.Null(membership.LastName);
+    }
+
     [Fact]
     public async Task Request_WithNames_ParksThemOnTheConfirmationToken()
     {

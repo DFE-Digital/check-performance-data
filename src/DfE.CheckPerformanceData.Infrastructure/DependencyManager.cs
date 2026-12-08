@@ -157,6 +157,7 @@ public static class DependencyManager
         Validator.ValidateObject(settings, new ValidationContext(settings), validateAllProperties: true);
         var idleTimeout = TimeSpan.FromMinutes(settings.IdleTimeoutMinutes);
         var renewalInterval = TimeSpan.FromMinutes(settings.RenewalIntervalMinutes);
+        var signInAgeTolerance = TimeSpan.FromMinutes(settings.SignInAgeToleranceMinutes);
 
         // The auth cookie leaves the pod, so outside Development it must carry Secure. Development
         // keeps SameAsRequest because the local stack runs over plain HTTP and a forced-Secure
@@ -270,13 +271,16 @@ public static class DependencyManager
                 options.Events.OnTokenValidated = async ctx =>
                 {
                     var now = (ctx.Options.TimeProvider ?? TimeProvider.System).GetUtcNow();
-                    if (!SignInAge.IsWithinLimit(
-                            ctx.SecurityToken, idleTimeout, ctx.Options.TokenValidationParameters.ClockSkew, now))
+                    var signInAge = SignInAge.Check(ctx.SecurityToken, idleTimeout, signInAgeTolerance, now);
+                    if (signInAge.Result != SignInAgeResult.WithinLimit)
                     {
                         ctx.HttpContext.RequestServices
                             .GetRequiredService<ILoggerFactory>()
                             .CreateLogger("DfeSignIn")
-                            .LogWarning("DfE Sign-in returned a sign-in with no auth_time or one older than the limit; redirecting to the sign-in-again page.");
+                            .LogWarning(
+                                "DfE Sign-in refused: {Reason}, sign-in age {AgeMinutes} minutes; redirecting to the sign-in-again page.",
+                                signInAge.Result,
+                                signInAge.Age is { } age ? (long)age.TotalMinutes : null);
                         ctx.HandleResponse();
                         ctx.Response.Redirect(SignInAgainPath);
                         return;

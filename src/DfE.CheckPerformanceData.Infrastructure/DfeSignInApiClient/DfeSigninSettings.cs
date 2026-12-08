@@ -11,6 +11,9 @@ public sealed class DfeSigninSettings : IValidatableObject
     public const int DefaultRenewalIntervalMinutes = 1;
     public const int MinRenewalIntervalMinutes = 1;
     public const int MaxRenewalIntervalMinutes = MaxIdleTimeoutMinutes - 1;
+    public const int DefaultSignInAgeToleranceMinutes = 5;
+    public const int MinSignInAgeToleranceMinutes = 0;
+    public const int MaxSignInAgeToleranceMinutes = 60;
 
     public string BaseUrl { get; init; } = string.Empty;
     public required string ApiClientSecret { get; init; }
@@ -38,6 +41,14 @@ public sealed class DfeSigninSettings : IValidatableObject
     [Range(MinRenewalIntervalMinutes, MaxRenewalIntervalMinutes,
         ErrorMessage = SectionName + ":" + nameof(RenewalIntervalMinutes) + " must be between {1} and {2}.")]
     public int RenewalIntervalMinutes { get; init; } = DefaultRenewalIntervalMinutes;
+
+    /// <summary>
+    /// Minutes added to <see cref="IdleTimeoutMinutes"/> when the service checks the age of a
+    /// DfE Sign-in. It covers a clock difference and the time a user spends on DfE Sign-in pages.
+    /// </summary>
+    [Range(MinSignInAgeToleranceMinutes, MaxSignInAgeToleranceMinutes,
+        ErrorMessage = SectionName + ":" + nameof(SignInAgeToleranceMinutes) + " must be between {1} and {2}.")]
+    public int SignInAgeToleranceMinutes { get; init; } = DefaultSignInAgeToleranceMinutes;
 
     /// <inheritdoc cref="IValidatableObject.Validate(ValidationContext)" />
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)

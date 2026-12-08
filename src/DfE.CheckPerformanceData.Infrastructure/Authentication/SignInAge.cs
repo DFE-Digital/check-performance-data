@@ -11,14 +11,29 @@ internal static class SignInAge
 {
     private static readonly long MaxUnixSeconds = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
-    public static bool IsWithinLimit(
-        JwtSecurityToken? idToken, TimeSpan limit, TimeSpan clockSkew, DateTimeOffset now)
+    public static SignInAgeCheck Check(
+        JwtSecurityToken? idToken, TimeSpan limit, TimeSpan tolerance, DateTimeOffset now)
     {
         var authTime = idToken?.Claims
             .FirstOrDefault(claim => claim.Type == JwtRegisteredClaimNames.AuthTime)?.Value;
 
-        return long.TryParse(authTime, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
-            && seconds <= MaxUnixSeconds
-            && now - DateTimeOffset.FromUnixTimeSeconds(seconds) <= limit + clockSkew;
+        if (!long.TryParse(authTime, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+            || seconds > MaxUnixSeconds)
+        {
+            return new SignInAgeCheck(SignInAgeResult.NoAuthTime, null);
+        }
+
+        var age = now - DateTimeOffset.FromUnixTimeSeconds(seconds);
+        return new SignInAgeCheck(
+            age <= limit + tolerance ? SignInAgeResult.WithinLimit : SignInAgeResult.TooOld, age);
     }
 }
+
+internal enum SignInAgeResult
+{
+    WithinLimit,
+    NoAuthTime,
+    TooOld,
+}
+
+internal readonly record struct SignInAgeCheck(SignInAgeResult Result, TimeSpan? Age);

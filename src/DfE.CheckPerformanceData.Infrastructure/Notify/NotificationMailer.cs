@@ -23,10 +23,10 @@ public sealed class NotificationMailer : INotificationMailer
     public const string GenericTemplateKey = "Generic";
     public const string ListSignupConfirmationTemplateKey = EmailLogTemplateKeys.ListSignupConfirmation;
     public const string ListSignupConfirmationSubject = "Mailing list confirmation";
-    private const string ListSignupClientReference = "list-signup-confirmation";
+    private const string ListSignupClientReference = EmailLogTemplateKeys.ListSignupConfirmationReference;
     public const string PageFollowConfirmationTemplateKey = EmailLogTemplateKeys.PageFollowConfirmation;
     public const string PageFollowWelcomeTemplateKey = "PageFollowWelcome";
-    private const string PageFollowClientReference = "page-follow-confirmation";
+    private const string PageFollowClientReference = EmailLogTemplateKeys.PageFollowConfirmationReference;
     private const string PageFollowWelcomeClientReference = "page-follow-welcome";
 
     public NotificationMailer(

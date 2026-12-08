@@ -25,6 +25,9 @@ public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : 
     private static readonly string[] ConfirmationTemplateKeys =
         [EmailLogTemplateKeys.ListSignupConfirmation, EmailLogTemplateKeys.PageFollowConfirmation];
 
+    private static readonly string[] ConfirmationReferences =
+        [EmailLogTemplateKeys.ListSignupConfirmationReference, EmailLogTemplateKeys.PageFollowConfirmationReference];
+
     public Task<UnconfirmedSignupPurgeResult> PurgeAsync(
         DateTime cutoffUtc, CancellationToken cancellationToken = default) =>
         dbContext.ExecuteInTransactionAsync(async () =>
@@ -55,7 +58,9 @@ public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : 
             var emailLogRows = emails.Length == 0
                 ? 0
                 : await dbContext.EmailLogEntries
-                    .Where(e => emails.Contains(e.Recipient) && ConfirmationTemplateKeys.Contains(e.TemplateKey))
+                    .Where(e => emails.Contains(e.Recipient)
+                        && (ConfirmationTemplateKeys.Contains(e.TemplateKey)
+                            || ConfirmationReferences.Contains(e.ClientReference!)))
                     .ExecuteDeleteAsync(cancellationToken);
 
             // An anonymous person who did confirm once may have asked for a second list and never

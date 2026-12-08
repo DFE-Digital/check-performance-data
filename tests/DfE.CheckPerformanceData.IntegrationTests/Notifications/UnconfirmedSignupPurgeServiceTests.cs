@@ -92,13 +92,15 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
         await ctx.SaveChangesAsync();
     }
 
-    private async Task SeedEmailLogAsync(string recipient, string templateKey = "ListSignupConfirmation")
+    private async Task SeedEmailLogAsync(
+        string recipient, string templateKey = "ListSignupConfirmation", string? clientReference = null)
     {
         await using var ctx = fixture.CreateContext();
         ctx.EmailLogEntries.Add(new EmailLogEntry
         {
             Id = Guid.NewGuid(), CreatedAtUtc = Now.AddDays(-9), Source = "Module",
-            TemplateKey = templateKey, Recipient = recipient, Subject = "Confirm", Outcome = "Sent"
+            TemplateKey = templateKey, Recipient = recipient, Subject = "Confirm", Outcome = "Sent",
+            ClientReference = clientReference
         });
         await ctx.SaveChangesAsync();
     }
@@ -151,6 +153,28 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
         await using var ctx = fixture.CreateContext();
         var left = await ctx.EmailLogEntries.Where(e => e.Recipient == email).Select(e => e.TemplateKey).ToListAsync();
         Assert.Equal(["Generic", "PageFollowWelcome"], left.Order());
+        Assert.Equal(1, result.EmailLogRows);
+    }
+
+    // A confirmation sent through a published template is logged under the generic key, with the
+    // confirmation's own client reference. It is still the sign-up's confirmation, so it goes.
+    [Theory]
+    [InlineData("list-signup-confirmation")]
+    [InlineData("page-follow-confirmation")]
+    public async Task AConfirmationSentThroughAPublishedTemplate_IsPurged(string clientReference)
+    {
+        var email = $"purge-generic-{Guid.NewGuid():N}@example.test";
+        var id = await SeedAsync(Now.AddDays(-9), email: email);
+        await SeedTokenAsync(id, Now.AddDays(-9));
+        await SeedEmailLogAsync(email, "Generic", clientReference);
+        await SeedEmailLogAsync(email, "Generic", Guid.NewGuid().ToString());
+
+        var result = await PurgeAsync();
+
+        await using var ctx = fixture.CreateContext();
+        var left = await ctx.EmailLogEntries.Where(e => e.Recipient == email).Select(e => e.ClientReference).ToListAsync();
+        Assert.DoesNotContain(clientReference, left);
+        Assert.Single(left);
         Assert.Equal(1, result.EmailLogRows);
     }
 

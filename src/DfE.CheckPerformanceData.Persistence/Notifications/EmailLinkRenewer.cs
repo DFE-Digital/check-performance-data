@@ -1,6 +1,5 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
-using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -13,9 +12,13 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// <list type="bullet">
 /// <item>A page-change email names its send, and the send names the page. The follow of that page
 /// names the subscriber.</item>
-/// <item>A confirmation or a welcome email names no list or page. The first send minted a token
-/// just before the email was logged, and that token names the subscriber and the list or page.</item>
+/// <item>A confirmation names no list or page. The first send minted a confirm token just before
+/// the email was logged, and that token names the subscriber and the list or page.</item>
+/// <item>A welcome email names no page. The follow that caused it started just before the email
+/// was logged, and that follow names the subscriber and the page.</item>
 /// </list>
+/// When the row holds the list name or the page title, only that list or page can match. When more
+/// than one sign-up or follow can match, the resend is refused: the renewer does not guess.
 /// A confirmation gets a new confirm token for the same sign-up, as a repeated sign-up request
 /// does. A masked unsubscribe link gets a new page token, and a masked preferences link gets a new
 /// preferences token, as the outbox mints them. A row with no masked link goes as it is.
@@ -24,13 +27,12 @@ public sealed class EmailLinkRenewer(
     IPortalDbContext dbContext, ISubscriberTokenService tokens, IOptions<NotificationAbuseSettings> abuse)
     : IEmailLinkRenewer
 {
-    // How long before its log row the first send can have minted its token. A send mints the token,
-    // calls GOV.UK Notify, then writes the row. The allowance covers a slow call with a wide margin.
-    // An older token belongs to an earlier request.
+    // How long before its log row the first send can have minted its token or started its follow.
+    // A send does that, calls GOV.UK Notify, then writes the row. The allowance covers a slow call
+    // with a wide margin. Anything older belongs to an earlier request.
     private static readonly TimeSpan MintToLogAllowance = TimeSpan.FromHours(1);
 
     private const string ConfirmScope = nameof(SubscriberTokenScope.ConfirmAddress);
-    private const string UnsubscribePageScope = nameof(SubscriberTokenScope.UnsubscribePage);
 
     private const string AlreadyConfirmedRefusal = "This address has already confirmed. There is nothing to resend.";
 
@@ -39,6 +41,14 @@ public sealed class EmailLinkRenewer(
     private const string OtherRefusal =
         "This email holds a personal link, and the email log does not keep live links. " +
         "Fresh links can be made only for a page change, confirmation or welcome email.";
+
+    private const string TwoSignupsRefusal =
+        "This address asked for more than one sign-up at about the same time, so the email log cannot tell " +
+        "which one to confirm. The person can sign up again.";
+
+    private const string TwoFollowsRefusal =
+        "This address started to follow more than one page at about the same time, so the email log cannot " +
+        "tell which page this email is about.";
 
     private const string NotFollowingRefusal = "This person no longer follows the page this email is about.";
 
@@ -94,8 +104,9 @@ public sealed class EmailLinkRenewer(
 
     private sealed record Follower(Guid SubscriberId, Guid PageNodeId);
 
-    // The sign-up a confirmation email was sent for: the confirm token that the first send minted.
-    private sealed record Signup(Guid SourceTokenId, Guid SubscriberId, Guid? MailingListId, Guid? PageNodeId);
+    // The sign-up a confirmation email was sent for: the target of the confirm token that the first
+    // send minted.
+    private sealed record Signup(Guid SubscriberId, Guid? MailingListId, Guid? PageNodeId);
 
     private sealed record Plan(string? Refusal, Follower? Follower = null, Signup? Signup = null);
 
@@ -121,11 +132,41 @@ public sealed class EmailLinkRenewer(
     private async Task<Plan> PlanConfirmationAsync(
         EmailLogEntryView entry, string address, bool forList, CancellationToken ct)
     {
-        var source = await SourceTokens(entry, address, ConfirmScope)
-            .Where(t => forList ? t.MailingListId != null : t.PageNodeId != null)
-            .Select(t => new { t.Id, t.SubscriberId, t.MailingListId, t.PageNodeId, t.UsedAtUtc, t.RevokedAtUtc })
-            .FirstOrDefaultAsync(ct);
-        if (source is null || source.RevokedAtUtc is not null) return new Plan(SignupGoneRefusal);
+        var loggedAt = entry.CreatedAtUtc;
+        var earliest = loggedAt - MintToLogAllowance;
+        var candidates = dbContext.SubscriberTokens.AsNoTracking()
+            .Where(t => t.Scope == ConfirmScope
+                && t.Subscriber.EmailNormalised == address
+                && t.CreatedAtUtc <= loggedAt
+                && t.CreatedAtUtc >= earliest
+                && (forList ? t.MailingListId != null : t.PageNodeId != null));
+
+        // A row that was not sent through a published template keeps the list name or page title.
+        if (forList && entry.Personalisation.GetValueOrDefault("list name") is { } listName)
+        {
+            candidates = candidates.Where(t => dbContext.MailingLists.Any(l => l.Id == t.MailingListId && l.Name == listName));
+        }
+        else if (!forList && entry.Personalisation.GetValueOrDefault("PageTitle") is { } pageTitle)
+        {
+            candidates = candidates.Where(t => dbContext.PageNodes.Any(p => p.Id == t.PageNodeId && p.Title == pageTitle));
+        }
+
+        var signups = await candidates
+            .Select(t => new { t.SubscriberId, t.MailingListId, t.PageNodeId })
+            .Distinct()
+            .Take(2)
+            .ToListAsync(ct);
+        if (signups.Count > 1) return new Plan(TwoSignupsRefusal);
+        if (signups.Count == 0) return new Plan(SignupGoneRefusal);
+
+        var target = signups[0];
+        var source = await candidates
+            .Where(t => t.SubscriberId == target.SubscriberId
+                && t.MailingListId == target.MailingListId && t.PageNodeId == target.PageNodeId)
+            .OrderByDescending(t => t.CreatedAtUtc)
+            .Select(t => new { t.SubscriberId, t.MailingListId, t.PageNodeId, t.UsedAtUtc, t.RevokedAtUtc })
+            .FirstAsync(ct);
+        if (source.RevokedAtUtc is not null) return new Plan(SignupGoneRefusal);
         if (source.UsedAtUtc is not null) return new Plan(AlreadyConfirmedRefusal);
 
         // A closed list takes no new members, and a deleted page is hidden by its query filter.
@@ -142,23 +183,36 @@ public sealed class EmailLinkRenewer(
                 : s.PageSubscriptions.Any(m => m.PageNodeId == source.PageNodeId), ct);
         if (confirmed) return new Plan(AlreadyConfirmedRefusal);
 
-        return new Plan(null, Signup: new Signup(source.Id, source.SubscriberId, source.MailingListId, source.PageNodeId));
+        return new Plan(null, Signup: new Signup(source.SubscriberId, source.MailingListId, source.PageNodeId));
     }
 
-    // A welcome email carries the page token that its send minted, so that token names the page.
+    // A welcome email is sent when a follow starts, so that follow names the subscriber and the page.
+    // A page-change email to an older follow starts no follow, so it cannot match.
     private async Task<Plan> PlanWelcomeAsync(EmailLogEntryView entry, string address, CancellationToken ct)
     {
-        var source = await SourceTokens(entry, address, UnsubscribePageScope)
-            .Where(t => t.PageNodeId != null)
-            .Select(t => new { t.SubscriberId, t.PageNodeId })
-            .FirstOrDefaultAsync(ct);
-        if (source is null) return new Plan(NotFollowingRefusal);
+        var loggedAt = entry.CreatedAtUtc;
+        var earliest = loggedAt - MintToLogAllowance;
+        var follows = dbContext.PageSubscriptions.AsNoTracking()
+            .Where(s => s.Subscriber.EmailNormalised == address
+                && s.CreatedAtUtc <= loggedAt
+                && s.CreatedAtUtc >= earliest);
+        if (entry.Personalisation.GetValueOrDefault("PageTitle") is { } pageTitle)
+        {
+            follows = follows.Where(s => dbContext.PageNodes.Any(p => p.Id == s.PageNodeId && p.Title == pageTitle));
+        }
 
-        var follows = await dbContext.PageSubscriptions.AsNoTracking()
-            .AnyAsync(s => s.SubscriberId == source.SubscriberId && s.PageNodeId == source.PageNodeId, ct);
-        return follows
-            ? new Plan(null, Follower: new Follower(source.SubscriberId, source.PageNodeId!.Value))
-            : new Plan(NotFollowingRefusal);
+        var started = await follows
+            .Select(s => new { s.SubscriberId, s.PageNodeId })
+            .Distinct()
+            .Take(2)
+            .ToListAsync(ct);
+
+        return started.Count switch
+        {
+            0 => new Plan(NotFollowingRefusal),
+            1 => new Plan(null, Follower: new Follower(started[0].SubscriberId, started[0].PageNodeId)),
+            _ => new Plan(TwoFollowsRefusal)
+        };
     }
 
     private async Task<Plan> PlanPageChangeAsync(EmailLogEntryView entry, string address, CancellationToken ct)
@@ -186,27 +240,26 @@ public sealed class EmailLinkRenewer(
         };
     }
 
-    // The tokens of this address and scope that the first send can have minted, newest first.
-    private IQueryable<SubscriberToken> SourceTokens(EmailLogEntryView entry, string address, string scope)
-    {
-        var loggedAt = entry.CreatedAtUtc;
-        var earliest = loggedAt - MintToLogAllowance;
-        return dbContext.SubscriberTokens.AsNoTracking()
-            .Where(t => t.Scope == scope
-                && t.Subscriber.EmailNormalised == address
-                && t.CreatedAtUtc <= loggedAt
-                && t.CreatedAtUtc >= earliest)
-            .OrderByDescending(t => t.CreatedAtUtc);
-    }
-
-    // As a repeated sign-up request: the new token takes over the names typed with the request,
-    // and the earlier token keeps none. The earlier token stays live.
+    // As a repeated sign-up request: the new token takes over the names typed with the request, and
+    // the earlier tokens for this sign-up keep none. They stay live. The names can be on a token that
+    // an earlier resend minted, so every confirm token for the sign-up is read.
     private async Task<string> MintConfirmAsync(Signup signup, CancellationToken ct)
     {
-        var source = await dbContext.SubscriberTokens.SingleAsync(t => t.Id == signup.SourceTokenId, ct);
-        var names = new SubscriberNames(source.PendingFirstName, source.PendingLastName);
-        source.PendingFirstName = null;
-        source.PendingLastName = null;
+        var earlier = await dbContext.SubscriberTokens
+            .Where(t => t.SubscriberId == signup.SubscriberId && t.Scope == ConfirmScope
+                && t.MailingListId == signup.MailingListId && t.PageNodeId == signup.PageNodeId
+                && (t.PendingFirstName != null || t.PendingLastName != null))
+            .OrderByDescending(t => t.CreatedAtUtc)
+            .ToListAsync(ct);
+
+        var names = earlier.Count == 0
+            ? SubscriberNames.None
+            : new SubscriberNames(earlier[0].PendingFirstName, earlier[0].PendingLastName);
+        foreach (var token in earlier)
+        {
+            token.PendingFirstName = null;
+            token.PendingLastName = null;
+        }
 
         return await ConfirmAddressToken.MintAsync(
             dbContext, tokens, abuse.Value.ConfirmationLifetime, signup.SubscriberId,

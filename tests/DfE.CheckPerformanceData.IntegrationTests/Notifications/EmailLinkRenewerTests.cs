@@ -23,6 +23,9 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly Guid _listId = Guid.NewGuid();
     private readonly string _listKey = $"renew-{Guid.NewGuid():N}";
+    private readonly Guid _otherListId = Guid.NewGuid();
+    private readonly string _otherListKey = $"renew-{Guid.NewGuid():N}";
+    private readonly Guid _otherPageId = Guid.NewGuid();
     private readonly List<Guid> _subscriberIds = [];
     private readonly List<Guid> _sendIds = [];
     private readonly List<string> _addresses = [];
@@ -37,9 +40,18 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
             Id = _pageId, Segment = slug, Path = $"renew-{slug}", Title = "Renew page",
             PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
         });
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = _otherPageId, Segment = $"o{slug}", Path = $"renew-o{slug}", Title = "Other page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
         ctx.MailingLists.Add(new MailingList
         {
             Id = _listId, Key = _listKey, Name = "News", IsActive = true, CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = _otherListId, Key = _otherListKey, Name = "Updates", IsActive = true, CreatedAtUtc = DateTime.UtcNow
         });
         await ctx.SaveChangesAsync();
 
@@ -58,13 +70,17 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         _subscriberIds.AddRange(await ctx.Subscribers
             .Where(s => _addresses.Contains(s.EmailNormalised)).Select(s => s.Id).ToListAsync());
-        await ctx.ListSubscriptions.Where(s => s.MailingListId == _listId).ExecuteDeleteAsync();
-        await ctx.PageSubscriptions.Where(s => s.PageNodeId == _pageId).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(s => s.MailingListId == _listId || s.MailingListId == _otherListId)
+            .ExecuteDeleteAsync();
+        await ctx.PageSubscriptions.Where(s => s.PageNodeId == _pageId || s.PageNodeId == _otherPageId)
+            .ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
-        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
-        await ctx.MailingLists.IgnoreQueryFilters().Where(l => l.Id == _listId).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId || p.Id == _otherPageId)
+            .ExecuteDeleteAsync();
+        await ctx.MailingLists.IgnoreQueryFilters().Where(l => l.Id == _listId || l.Id == _otherListId)
+            .ExecuteDeleteAsync();
     }
 
     private static EmailLinkRenewer Sut(PortalDbContext ctx) =>
@@ -224,10 +240,10 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     private string CapturedConfirmUrl(string method) =>
         Host + (string)_mailer.ReceivedCalls().Last(c => c.GetMethodInfo().Name == method).GetArguments()[2]!;
 
-    private async Task<string> RequestListAsync(string email)
+    private async Task<string> RequestListAsync(string email, string? listKey = null)
     {
         await using var ctx = fixture.CreateContext();
-        await Signups(ctx).RequestAsync(email, _listKey, $"client-{Guid.NewGuid():N}");
+        await Signups(ctx).RequestAsync(email, listKey ?? _listKey, $"client-{Guid.NewGuid():N}");
         return CapturedConfirmUrl(nameof(INotificationMailer.SendListConfirmationAsync));
     }
 
@@ -240,11 +256,12 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         return CapturedConfirmUrl(nameof(INotificationMailer.SendPageFollowConfirmationAsync));
     }
 
-    private static EmailLogEntryView ListConfirmationRow(string email, string confirmUrl, bool fallback) =>
+    private static EmailLogEntryView ListConfirmationRow(
+        string email, string confirmUrl, bool fallback, string listName = "News") =>
         fallback
             ? Stored(email, EmailLogTemplateKeys.ListSignupConfirmationReference, body: "", unsubscribeUrl: null,
                 templateKey: EmailLogTemplateKeys.ListSignupConfirmation,
-                personalisation: new Dictionary<string, string?> { ["list name"] = "News", ["confirm url"] = confirmUrl })
+                personalisation: new Dictionary<string, string?> { ["list name"] = listName, ["confirm url"] = confirmUrl })
             : Stored(email, EmailLogTemplateKeys.ListSignupConfirmationReference,
                 $"[Confirm your email address]({confirmUrl})", unsubscribeUrl: null);
 
@@ -333,6 +350,56 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.NotNull(preview);
         Assert.Equal("Ada", preview.FirstName);
         Assert.Equal("Lovelace", preview.LastName);
+    }
+
+    [Fact]
+    public async Task ASecondResendOfTheSameRow_StillCarriesTheTypedName()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestPageFollowAsync(email, new SubscriberNames("Ada", "Lovelace"));
+        var entry = PageConfirmationRow(email, original, notSent: false);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).RenewAsync(entry);
+        var second = ConfirmTokenOf((await Sut(ctx).RenewAsync(entry))!);
+
+        var preview = await Signups(ctx).PreviewConfirmAsync(second);
+        Assert.NotNull(preview);
+        Assert.Equal("Ada", preview.FirstName);
+    }
+
+    [Fact]
+    public async Task AListConfirmation_WhenTheAddressAskedForTwoListsAtOnce_IsRefused_AndMakesNoToken()
+    {
+        var email = NewSignupAddress();
+        var first = await RequestListAsync(email);
+        await RequestListAsync(email, _otherListKey);
+        var tokensBefore = await TokenCountAsync(email);
+        var entry = ListConfirmationRow(email, first, fallback: false);
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Contains("more than one", await Sut(ctx).RefuseAsync(entry));
+        Assert.Null(await Sut(ctx).RenewAsync(entry));
+        Assert.Equal(tokensBefore, await TokenCountAsync(email));
+    }
+
+    [Fact]
+    public async Task AFallbackListConfirmation_NamesItsList_SoTwoSignUpsAtOnceAreToldApart()
+    {
+        var email = NewSignupAddress();
+        var first = await RequestListAsync(email);
+        await RequestListAsync(email, _otherListKey);
+        var entry = ListConfirmationRow(email, first, fallback: true, listName: "News");
+
+        await using var ctx = fixture.CreateContext();
+        var renewed = await Sut(ctx).RenewAsync(entry);
+
+        Assert.NotNull(renewed);
+        var fresh = ConfirmTokenOf(renewed);
+        var row = await ctx.SubscriberTokens.AsNoTracking()
+            .SingleAsync(t => t.TokenHash == SubscriberTokenService.HashForLookup(fresh));
+        Assert.Equal(_listId, row.MailingListId);
     }
 
     [Fact]
@@ -428,6 +495,56 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.All(renewed.Personalisation.Values, v => Assert.False(EmailLinkRedaction.HoldsMaskedLink(v)));
         await AssertLiveAsync(fresh, subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
         Assert.Equal(2, await TokenCountAsync(subscriberId));
+    }
+
+    [Fact]
+    public async Task AWelcomeEmail_IsForTheNewFollow_NotForAPageWhosePageChangeTokenIsNewer()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, signedIn: true);
+        await using (var setup = fixture.CreateContext())
+        {
+            // An older follow of another page, whose page-change email minted a token after the welcome.
+            setup.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = _otherPageId,
+                CreatedAtUtc = DateTime.UtcNow.AddDays(-30)
+            });
+            await setup.SaveChangesAsync();
+        }
+        var old = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _otherPageId);
+        var entry = WelcomeRow(email, old, notSent: false);
+
+        await using var ctx = fixture.CreateContext();
+        var renewed = await Sut(ctx).RenewAsync(entry);
+
+        Assert.NotNull(renewed);
+        var fresh = TokenAfter(renewed.UnsubscribeUrl!, EmailLinkRedaction.UnsubscribePrefix);
+        await AssertLiveAsync(fresh, subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+    }
+
+    [Fact]
+    public async Task AWelcomeEmail_WhenTheAddressStartedTwoFollowsAtOnce_IsRefused()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, signedIn: true);
+        await using (var setup = fixture.CreateContext())
+        {
+            setup.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = _otherPageId, CreatedAtUtc = DateTime.UtcNow
+            });
+            await setup.SaveChangesAsync();
+        }
+        var old = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        var entry = WelcomeRow(email, old, notSent: false);
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Contains("more than one", await Sut(ctx).RefuseAsync(entry));
+        Assert.Null(await Sut(ctx).RenewAsync(entry));
+        Assert.Equal(1, await TokenCountAsync(subscriberId));
     }
 
     [Fact]

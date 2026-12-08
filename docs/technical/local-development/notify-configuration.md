@@ -132,17 +132,22 @@ Every kind of email can be resent. A resend mints fresh links, by the rules of t
 - A page-change email gets a new unsubscribe token for the page. Where the email had a preferences
   link, it also gets a new preferences token.
 - A page follow welcome email gets a new unsubscribe token for the page. The renewer finds the page
-  from the unsubscribe token that the first send minted.
+  from the follow that started just before the email was logged.
 - A mailing list confirmation or a page follow confirmation gets a new confirm token for the same
   sign-up, as a repeated sign-up request does. The new token has the full confirmation lifetime and
   keeps the names that were typed with the request. The earlier link stays live until it expires.
   The renewer finds the sign-up from the confirm token that the first send minted.
+
+When the row holds the list name or the page title, only that list or page can match. When more than
+one sign-up or follow of the address can match, the resend is refused. The renewer does not guess.
 
 A resend never sends a masked link. A resend is refused when:
 
 - the email is a confirmation, and the address has already confirmed that sign-up;
 - the email is a confirmation, and the sign-up no longer exists. For example, the unconfirmed
   sign-up was deleted, the list is closed or the page is deleted. The person can sign up again;
+- the email is a confirmation or a welcome email, and more than one sign-up or follow of the address
+  can match it;
 - the email holds another masked link and is not one of the kinds above;
 - the address of a page-change email belongs to more than one follower of the page;
 - the email is a mailing list confirmation that uses the built-in template, and a Notify key saved in the

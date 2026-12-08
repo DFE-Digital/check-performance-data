@@ -124,15 +124,32 @@ the host. Not sent and Failed emails are the ones to look at once the cause is f
 **Resend** sends an email again through the route that first sent it, using that route's
 configuration as it is now (for example the current key, template id and sending switch), not the
 configuration it was first attempted with. The new attempt is a row of its own with its own
-outcome. A page-change email gets fresh links: `IEmailLinkRenewer` mints a new unsubscribe token
-for the page and, where the email had one, a new preferences token. A resend never sends a masked
-link. A resend is refused when:
+outcome.
 
-- the email holds a confirmation link. The person can sign up again to get a new link;
-- the email holds another masked link and is not a page-change email, for example a welcome email;
+Every kind of email can be resent. A resend mints fresh links, by the rules of the first send.
+`IEmailLinkRenewer` makes them after the row is claimed:
+
+- A page-change email gets a new unsubscribe token for the page. Where the email had a preferences
+  link, it also gets a new preferences token.
+- A page follow welcome email gets a new unsubscribe token for the page. The renewer finds the page
+  from the unsubscribe token that the first send minted.
+- A mailing list confirmation or a page follow confirmation gets a new confirm token for the same
+  sign-up, as a repeated sign-up request does. The new token has the full confirmation lifetime and
+  keeps the names that were typed with the request. The earlier link stays live until it expires.
+  The renewer finds the sign-up from the confirm token that the first send minted.
+
+A resend never sends a masked link. A resend is refused when:
+
+- the email is a confirmation, and the address has already confirmed that sign-up;
+- the email is a confirmation, and the sign-up no longer exists. For example, the unconfirmed
+  sign-up was deleted, the list is closed or the page is deleted. The person can sign up again;
+- the email holds another masked link and is not one of the kinds above;
 - the address of a page-change email belongs to more than one follower of the page;
+- the email is a mailing list confirmation that uses the built-in template, and a Notify key saved in the
+  admin settings is in use. The built-in template belongs to the service in the app settings, so it is
+  not sent through a different key. Once the CMS template is published, a resend uses that template instead;
 - the address is suppressed;
-- the email is about a page, and the person no longer follows that page;
+- the email is about a page, and the person no longer follows that page. This includes a welcome email;
 - the admin is over the test-send rate limits, which a resend shares with the two test-send forms;
 - the same row was resent less than one minute ago. This stops a double click sending twice.
 

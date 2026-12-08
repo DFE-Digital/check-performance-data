@@ -3,7 +3,9 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// <summary>
 /// Gives a resend from the email log fresh links. The log keeps no live token: each confirm,
 /// preferences and unsubscribe link is stored with its token masked. A resend that needs such a
-/// link gets a new token from the token service, or it is refused.
+/// link gets a new token by the rules of the first send, or it is refused. A page-change email and
+/// a welcome email get new page and preferences tokens. A confirmation gets a new confirm token for
+/// the same sign-up while that sign-up waits for its click.
 /// </summary>
 public interface IEmailLinkRenewer
 {
@@ -16,6 +18,7 @@ public interface IEmailLinkRenewer
     /// <summary>
     /// The row with a fresh token in each masked link, or the row as it is when it holds none. Null
     /// when fresh links cannot be made, for example because the person stopped following the page.
+    /// Call it only after the row is claimed: it writes the new tokens.
     /// </summary>
     Task<EmailLogEntryView?> RenewAsync(EmailLogEntryView entry, CancellationToken ct = default);
 }

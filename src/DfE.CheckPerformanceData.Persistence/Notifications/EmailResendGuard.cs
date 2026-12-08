@@ -49,8 +49,8 @@ public sealed class EmailResendGuard(
 
     // The page a row is about: the send it came from (a page-change email carries the send id as
     // its client reference). Null for an email about no page. The log masks the token in an
-    // unsubscribe link, so the link cannot name the page. IEmailLinkRenewer refuses the other rows
-    // that hold one, such as a welcome email.
+    // unsubscribe link, so the link cannot name the page. IEmailLinkRenewer finds the page of a
+    // welcome email, and refuses it when the person no longer follows that page.
     private async Task<Guid?> PageOfAsync(EmailLogEntryView entry, CancellationToken ct)
     {
         if (!Guid.TryParse(entry.ClientReference, out var sendId)) return null;

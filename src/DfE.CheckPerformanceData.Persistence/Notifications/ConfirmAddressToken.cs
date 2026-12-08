@@ -1,0 +1,37 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+/// <summary>
+/// The one way to make a confirm link for a sign-up that is not confirmed. A sign-up request and a
+/// resend from the email log both use it, so the two links follow the same rules.
+/// </summary>
+internal static class ConfirmAddressToken
+{
+    /// <summary>
+    /// A new <see cref="SubscriberTokenScope.ConfirmAddress"/> token for the subscriber and the list
+    /// or page. It expires after <paramref name="lifetime"/>. It keeps the names that the person
+    /// typed with the request, so the confirm page can show them. Other confirm tokens stay live.
+    /// </summary>
+    public static async Task<string> MintAsync(
+        IPortalDbContext dbContext, ISubscriberTokenService tokens, TimeSpan lifetime,
+        Guid subscriberId, Guid? mailingListId, Guid? pageNodeId, SubscriberNames names,
+        CancellationToken cancellationToken)
+    {
+        var token = await tokens.MintAsync(
+            subscriberId, SubscriberTokenScope.ConfirmAddress,
+            pageNodeId: pageNodeId, mailingListId: mailingListId, cancellationToken: cancellationToken);
+
+        // Names ride on the token, not the subscriber row, until the click proves the address. See
+        // the comment on the pending columns of the SubscriberToken entity.
+        var hash = SubscriberTokenService.HashForLookup(token)!;
+        var row = await dbContext.SubscriberTokens.SingleAsync(t => t.TokenHash == hash, cancellationToken);
+        row.ExpiresAtUtc = DateTime.UtcNow.Add(lifetime);
+        row.PendingFirstName = names.First;
+        row.PendingLastName = names.Last;
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return token;
+    }
+}

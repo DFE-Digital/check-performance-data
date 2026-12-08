@@ -290,17 +290,9 @@ public sealed class OpenSignupService : IOpenSignupService
         // the one now signing up, with nothing to ever clear it. The fresh token supersedes it.
         await ClearSupersededPendingNamesAsync(subscriber.Id, target, cancellationToken);
 
-        var token = await _tokens.MintAsync(
-            subscriber.Id, SubscriberTokenScope.ConfirmAddress,
-            pageNodeId: target.PageNodeId, mailingListId: target.MailingListId,
-            cancellationToken: cancellationToken);
-
-        await ApplyConfirmationLifetimeAsync(token, cancellationToken);
-
-        if (validatedNames.First is not null || validatedNames.Last is not null)
-        {
-            await ParkPendingNamesAsync(token, validatedNames, cancellationToken);
-        }
+        var token = await ConfirmAddressToken.MintAsync(
+            _dbContext, _tokens, _abuse.ConfirmationLifetime, subscriber.Id,
+            target.MailingListId, target.PageNodeId, validatedNames, cancellationToken);
 
         var sent = await target.SendConfirmationAsync(BuildConfirmUrl(token), cancellationToken);
 
@@ -417,15 +409,6 @@ public sealed class OpenSignupService : IOpenSignupService
         }
     }
 
-    private async Task ApplyConfirmationLifetimeAsync(string token, CancellationToken cancellationToken)
-    {
-        var hash = SubscriberTokenService.HashForLookup(token)!;
-        var row = await _dbContext.SubscriberTokens
-            .SingleAsync(t => t.TokenHash == hash, cancellationToken);
-        row.ExpiresAtUtc = DateTime.UtcNow.Add(_abuse.ConfirmationLifetime);
-        await _dbContext.SaveChangesAsync(cancellationToken);
-    }
-
     // Every earlier ConfirmAddress token for this subscriber and target — live or not — loses
     // whichever name was parked on it. Nothing else ever clears these off a token that goes
     // unused, so without this a stranger's typed name would sit in the database indefinitely.
@@ -448,18 +431,6 @@ public sealed class OpenSignupService : IOpenSignupService
             row.PendingLastName = null;
         }
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
-    }
-
-    // Names ride on the token, not the subscriber row, until the click proves the address —
-    // see the SubscriberToken entity's own comment on the pending columns.
-    private async Task ParkPendingNamesAsync(string token, SubscriberNames names, CancellationToken cancellationToken)
-    {
-        var hash = SubscriberTokenService.HashForLookup(token)!;
-        var row = await _dbContext.SubscriberTokens
-            .SingleAsync(t => t.TokenHash == hash, cancellationToken);
-        row.PendingFirstName = names.First;
-        row.PendingLastName = names.Last;
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 

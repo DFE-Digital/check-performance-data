@@ -94,7 +94,7 @@ public sealed class EmailLogResenderTests
     {
         var entry = StoredGeneric();
         _links.RefuseAsync(entry, Arg.Any<CancellationToken>())
-            .Returns("This email holds a confirmation link. The person can sign up again to get a new link.");
+            .Returns("The sign-up no longer exists. The person can sign up again.");
 
         var result = await _sut.ResendAsync(entry.Id, ResentBy);
 

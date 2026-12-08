@@ -25,9 +25,9 @@ public sealed class NotificationMailer : INotificationMailer
     public const string ListSignupConfirmationSubject = "Mailing list confirmation";
     private const string ListSignupClientReference = EmailLogTemplateKeys.ListSignupConfirmationReference;
     public const string PageFollowConfirmationTemplateKey = EmailLogTemplateKeys.PageFollowConfirmation;
-    public const string PageFollowWelcomeTemplateKey = "PageFollowWelcome";
+    public const string PageFollowWelcomeTemplateKey = EmailLogTemplateKeys.PageFollowWelcome;
     private const string PageFollowClientReference = EmailLogTemplateKeys.PageFollowConfirmationReference;
-    private const string PageFollowWelcomeClientReference = "page-follow-welcome";
+    private const string PageFollowWelcomeClientReference = EmailLogTemplateKeys.PageFollowWelcomeReference;
 
     public NotificationMailer(
         INotifyRuntime runtime,
@@ -124,6 +124,7 @@ public sealed class NotificationMailer : INotificationMailer
         CancellationToken cancellationToken = default)
     {
         // The stored values are what the first attempt rendered with, the links already absolute.
+        // The email log resender has put a fresh token in each link.
         var values = new Dictionary<string, string?>(personalisation);
         var (_, result) = await SendPageFollowWelcomeCoreAsync(email, values, cancellationToken);
         return result;
@@ -172,6 +173,7 @@ public sealed class NotificationMailer : INotificationMailer
         CancellationToken cancellationToken = default)
     {
         // The stored values are what the first attempt rendered with, the confirm url already absolute.
+        // The email log resender has put a fresh token in it.
         var values = new Dictionary<string, string?>(personalisation);
         var (_, result) = await SendPageFollowConfirmationCoreAsync(email, values, cancellationToken);
         return result;
@@ -237,8 +239,8 @@ public sealed class NotificationMailer : INotificationMailer
         IReadOnlyDictionary<string, string?> personalisation,
         CancellationToken cancellationToken = default)
     {
-        // The stored values are exactly what the first attempt handed Notify, the confirm url
-        // already absolute, so they go back as they are.
+        // The stored values are what the first attempt handed Notify, the confirm url already
+        // absolute. The email log resender has put a fresh token in it, so they go back as they are.
         var values = personalisation.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty));
 
         // A resend behaves as a first send would now: once a CMS template is published, it goes

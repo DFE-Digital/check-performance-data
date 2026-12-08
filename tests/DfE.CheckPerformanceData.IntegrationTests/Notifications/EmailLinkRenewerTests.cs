@@ -4,6 +4,9 @@ using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -18,8 +21,12 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     private const string AnyToken = "AbCdEf123_AbCdEf123-AbCdEf123_AbCdEf123xy";
 
     private readonly Guid _pageId = Guid.NewGuid();
+    private readonly Guid _listId = Guid.NewGuid();
+    private readonly string _listKey = $"renew-{Guid.NewGuid():N}";
     private readonly List<Guid> _subscriberIds = [];
     private readonly List<Guid> _sendIds = [];
+    private readonly List<string> _addresses = [];
+    private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
 
     public async Task InitializeAsync()
     {
@@ -30,20 +37,38 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
             Id = _pageId, Segment = slug, Path = $"renew-{slug}", Title = "Renew page",
             PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
         });
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = _listId, Key = _listKey, Name = "News", IsActive = true, CreatedAtUtc = DateTime.UtcNow
+        });
         await ctx.SaveChangesAsync();
+
+        _mailer.SendListConfirmationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(true);
+        _mailer.SendPageFollowConfirmationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(true);
     }
 
     public async Task DisposeAsync()
     {
         await using var ctx = fixture.CreateContext();
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        _subscriberIds.AddRange(await ctx.Subscribers
+            .Where(s => _addresses.Contains(s.EmailNormalised)).Select(s => s.Id).ToListAsync());
+        await ctx.ListSubscriptions.Where(s => s.MailingListId == _listId).ExecuteDeleteAsync();
+        await ctx.PageSubscriptions.Where(s => s.PageNodeId == _pageId).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+        await ctx.MailingLists.IgnoreQueryFilters().Where(l => l.Id == _listId).ExecuteDeleteAsync();
     }
 
-    private static EmailLinkRenewer Sut(PortalDbContext ctx) => new(ctx, new SubscriberTokenService(ctx));
+    private static EmailLinkRenewer Sut(PortalDbContext ctx) =>
+        new(ctx, new SubscriberTokenService(ctx), Options.Create(new NotificationAbuseSettings()));
 
     private static string NewAddress() => $"{Guid.NewGuid():N}@school.test";
 
@@ -182,57 +207,247 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Equal(2, await TokenCountAsync(subscriberId));
     }
 
+    // --- Confirmations: a fresh confirm link for the same pending sign-up ---
+
+    private OpenSignupService Signups(PortalDbContext ctx) =>
+        new(ctx, new SubscriberTokenService(ctx), _mailer, TestRateLimiter.For(ctx),
+            Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
+
+    private string NewSignupAddress()
+    {
+        var address = NewAddress();
+        _addresses.Add(address);
+        return address;
+    }
+
+    // The confirm link the sign-up handed the mailer, made absolute as the mailer makes it.
+    private string CapturedConfirmUrl(string method) =>
+        Host + (string)_mailer.ReceivedCalls().Last(c => c.GetMethodInfo().Name == method).GetArguments()[2]!;
+
+    private async Task<string> RequestListAsync(string email)
+    {
+        await using var ctx = fixture.CreateContext();
+        await Signups(ctx).RequestAsync(email, _listKey, $"client-{Guid.NewGuid():N}");
+        return CapturedConfirmUrl(nameof(INotificationMailer.SendListConfirmationAsync));
+    }
+
+    private async Task<string> RequestPageFollowAsync(string email, SubscriberNames? names = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        await Signups(ctx).RequestPageFollowAsync(
+            email, new OpenPageFollowSource(_pageId, "Renew page", AskName: names is not null),
+            $"client-{Guid.NewGuid():N}", names);
+        return CapturedConfirmUrl(nameof(INotificationMailer.SendPageFollowConfirmationAsync));
+    }
+
+    private static EmailLogEntryView ListConfirmationRow(string email, string confirmUrl, bool fallback) =>
+        fallback
+            ? Stored(email, EmailLogTemplateKeys.ListSignupConfirmationReference, body: "", unsubscribeUrl: null,
+                templateKey: EmailLogTemplateKeys.ListSignupConfirmation,
+                personalisation: new Dictionary<string, string?> { ["list name"] = "News", ["confirm url"] = confirmUrl })
+            : Stored(email, EmailLogTemplateKeys.ListSignupConfirmationReference,
+                $"[Confirm your email address]({confirmUrl})", unsubscribeUrl: null);
+
+    private static EmailLogEntryView PageConfirmationRow(string email, string confirmUrl, bool notSent) =>
+        notSent
+            ? Stored(email, EmailLogTemplateKeys.PageFollowConfirmationReference, body: "", unsubscribeUrl: null,
+                templateKey: EmailLogTemplateKeys.PageFollowConfirmation,
+                personalisation: new Dictionary<string, string?> { ["PageTitle"] = "Renew page", ["ConfirmUrl"] = confirmUrl })
+            : Stored(email, EmailLogTemplateKeys.PageFollowConfirmationReference,
+                $"[Confirm that you want to follow the page]({confirmUrl})", unsubscribeUrl: null);
+
+    private static string ConfirmTokenOf(EmailLogEntryView renewed) =>
+        TokenAfter(
+            renewed.Personalisation.Values.Single(v => v is not null && v.Contains(EmailLinkRedaction.ConfirmPrefix))!,
+            EmailLinkRedaction.ConfirmPrefix);
+
+    private async Task<int> TokenCountAsync(string email)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.SubscriberTokens.CountAsync(t => t.Subscriber.EmailNormalised == email);
+    }
+
     [Theory]
-    [InlineData(EmailLogTemplateKeys.ListSignupConfirmationReference)]
-    [InlineData(EmailLogTemplateKeys.PageFollowConfirmationReference)]
-    public async Task AConfirmationEmail_IsRefused_AndTellsTheAdminWhatToDo(string clientReference)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AListConfirmation_GetsAFreshConfirmLink_ThatJoinsTheList(bool fallback)
     {
-        var email = NewAddress();
-        var subscriberId = await AddSubscriberAsync(email, follows: false);
-        var entry = Stored(email, clientReference,
-            $"[Confirm your email address]({Host}/notifications/confirm/{AnyToken})", unsubscribeUrl: null);
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        var entry = ListConfirmationRow(email, original, fallback);
 
         await using var ctx = fixture.CreateContext();
-        var refusal = await Sut(ctx).RefuseAsync(entry);
+        Assert.Null(await Sut(ctx).RefuseAsync(entry));
+        var renewed = await Sut(ctx).RenewAsync(entry);
 
-        Assert.NotNull(refusal);
-        Assert.Contains("sign up again", refusal);
+        Assert.NotNull(renewed);
+        var fresh = ConfirmTokenOf(renewed);
+        Assert.NotEqual(TokenAfter(original, EmailLinkRedaction.ConfirmPrefix), fresh);
+        var row = await ctx.SubscriberTokens.AsNoTracking()
+            .SingleAsync(t => t.TokenHash == SubscriberTokenService.HashForLookup(fresh));
+        Assert.Equal(nameof(SubscriberTokenScope.ConfirmAddress), row.Scope);
+        Assert.Equal(_listId, row.MailingListId);
+        Assert.NotNull(row.ExpiresAtUtc);
+        Assert.Null(row.UsedAtUtc);
+
+        var outcome = await Signups(ctx).ConfirmAsync(fresh, null, null);
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        Assert.True(await ctx.ListSubscriptions.AnyAsync(
+            s => s.MailingListId == _listId && s.Subscriber.EmailNormalised == email));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APageFollowConfirmation_GetsAFreshConfirmLink_ThatFollowsThePage(bool notSent)
+    {
+        var email = NewSignupAddress();
+        var original = await RequestPageFollowAsync(email);
+        var entry = PageConfirmationRow(email, original, notSent);
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx).RefuseAsync(entry));
+        var renewed = await Sut(ctx).RenewAsync(entry);
+
+        Assert.NotNull(renewed);
+        var fresh = ConfirmTokenOf(renewed);
+        Assert.NotEqual(TokenAfter(original, EmailLinkRedaction.ConfirmPrefix), fresh);
+
+        var outcome = await Signups(ctx).ConfirmAsync(fresh, null, null);
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(
+            s => s.PageNodeId == _pageId && s.Subscriber.EmailNormalised == email));
+    }
+
+    [Fact]
+    public async Task AFreshConfirmLink_CarriesTheNameTypedWithTheSignUp()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestPageFollowAsync(email, new SubscriberNames("Ada", "Lovelace"));
+        var entry = PageConfirmationRow(email, original, notSent: false);
+
+        await using var ctx = fixture.CreateContext();
+        var fresh = ConfirmTokenOf((await Sut(ctx).RenewAsync(entry))!);
+
+        var preview = await Signups(ctx).PreviewConfirmAsync(fresh);
+        Assert.NotNull(preview);
+        Assert.Equal("Ada", preview.FirstName);
+        Assert.Equal("Lovelace", preview.LastName);
+    }
+
+    [Fact]
+    public async Task AConfirmationForAnAddressThatHasConfirmed_IsRefused_AndMakesNoToken()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        await using (var confirmCtx = fixture.CreateContext())
+        {
+            await Signups(confirmCtx).ConfirmAsync(TokenAfter(original, EmailLinkRedaction.ConfirmPrefix), null, null);
+        }
+        var tokensBefore = await TokenCountAsync(email);
+        var entry = ListConfirmationRow(email, original, fallback: false);
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Equal(
+            "This address has already confirmed. There is nothing to resend.", await Sut(ctx).RefuseAsync(entry));
         Assert.Null(await Sut(ctx).RenewAsync(entry));
-        Assert.Equal(0, await TokenCountAsync(subscriberId));
+        Assert.Equal(tokensBefore, await TokenCountAsync(email));
     }
 
     [Fact]
-    public async Task AFallbackListConfirmation_IsRefused()
+    public async Task AConfirmationWhoseSignUpWasDeleted_IsRefused_AndMakesNoToken()
     {
-        var email = NewAddress();
-        var entry = Stored(email, EmailLogTemplateKeys.ListSignupConfirmationReference, body: "", unsubscribeUrl: null,
-            templateKey: EmailLogTemplateKeys.ListSignupConfirmation,
-            personalisation: new Dictionary<string, string?>
-            {
-                ["list name"] = "News", ["confirm url"] = $"{Host}/notifications/confirm/{AnyToken}"
-            });
+        var email = NewSignupAddress();
+        var original = await RequestPageFollowAsync(email);
+        var entry = PageConfirmationRow(email, original, notSent: false);
+        await using (var purgeCtx = fixture.CreateContext())
+        {
+            await purgeCtx.Subscribers.Where(s => s.EmailNormalised == email).ExecuteDeleteAsync();
+        }
 
         await using var ctx = fixture.CreateContext();
 
-        Assert.Contains("sign up again", await Sut(ctx).RefuseAsync(entry));
+        Assert.Equal(
+            "The sign-up no longer exists. The person can sign up again.", await Sut(ctx).RefuseAsync(entry));
+        Assert.Null(await Sut(ctx).RenewAsync(entry));
+        Assert.Equal(0, await TokenCountAsync(email));
     }
 
     [Fact]
-    public async Task AWelcomeEmail_IsRefused()
+    public async Task AListConfirmation_ForAClosedList_IsRefused()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        var entry = ListConfirmationRow(email, original, fallback: true);
+        await using (var closeCtx = fixture.CreateContext())
+        {
+            await closeCtx.MailingLists.Where(l => l.Id == _listId)
+                .ExecuteUpdateAsync(u => u.SetProperty(l => l.IsActive, false));
+        }
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Equal(
+            "The sign-up no longer exists. The person can sign up again.", await Sut(ctx).RefuseAsync(entry));
+    }
+
+    // --- Welcome: fresh links for the page the person started to follow ---
+
+    private static EmailLogEntryView WelcomeRow(string email, string oldToken, bool notSent) =>
+        notSent
+            ? Stored(email, EmailLogTemplateKeys.PageFollowWelcomeReference, body: "",
+                unsubscribeUrl: $"{Host}/notifications/unsubscribe/{oldToken}",
+                templateKey: EmailLogTemplateKeys.PageFollowWelcome,
+                personalisation: new Dictionary<string, string?>
+                {
+                    ["PageTitle"] = "Renew page", ["PageUrl"] = $"{Host}/renew",
+                    ["UnsubscribeUrl"] = $"{Host}/notifications/unsubscribe/{oldToken}"
+                })
+            : Stored(email, EmailLogTemplateKeys.PageFollowWelcomeReference,
+                $"[Stop]({Host}/notifications/unsubscribe/{oldToken})", $"{Host}/notifications/unsubscribe/{oldToken}");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWelcomeEmail_GetsAFreshUnsubscribeLink_ThatIsALiveToken(bool notSent)
     {
         var email = NewAddress();
-        var subscriberId = await AddSubscriberAsync(email);
+        var subscriberId = await AddSubscriberAsync(email, signedIn: true);
         var old = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
-        var entry = Stored(email, "page-follow-welcome",
-            $"[Stop]({Host}/notifications/unsubscribe/{old})", $"{Host}/notifications/unsubscribe/{old}");
+        var entry = WelcomeRow(email, old, notSent);
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx).RefuseAsync(entry));
+        var renewed = await Sut(ctx).RenewAsync(entry);
+
+        Assert.NotNull(renewed);
+        Assert.False(EmailLinkRedaction.HoldsMaskedLink(renewed.UnsubscribeUrl));
+        var fresh = TokenAfter(renewed.UnsubscribeUrl!, EmailLinkRedaction.UnsubscribePrefix);
+        Assert.NotEqual(old, fresh);
+        Assert.All(renewed.Personalisation.Values, v => Assert.False(EmailLinkRedaction.HoldsMaskedLink(v)));
+        await AssertLiveAsync(fresh, subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        Assert.Equal(2, await TokenCountAsync(subscriberId));
+    }
+
+    [Fact]
+    public async Task AWelcomeEmail_ToAPersonWhoStoppedFollowing_IsRefused()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, signedIn: true);
+        var old = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        await using (var unfollowCtx = fixture.CreateContext())
+        {
+            await unfollowCtx.PageSubscriptions.Where(s => s.SubscriberId == subscriberId).ExecuteDeleteAsync();
+        }
+        var entry = WelcomeRow(email, old, notSent: false);
 
         await using var ctx = fixture.CreateContext();
 
-        Assert.NotNull(await Sut(ctx).RefuseAsync(entry));
+        Assert.Contains("no longer follows", await Sut(ctx).RefuseAsync(entry));
         Assert.Null(await Sut(ctx).RenewAsync(entry));
         Assert.Equal(1, await TokenCountAsync(subscriberId));
     }
-
     [Fact]
     public async Task APageChangeEmail_ToAPersonWhoStoppedFollowing_IsRefused()
     {

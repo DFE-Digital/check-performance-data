@@ -3390,6 +3390,8 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasDatabaseName("ux_subscriber_tokens_token_hash");
 
                     b.ToTable("subscriber_tokens", (string)null);
+
+                    b.HasAnnotation("Cpd:ExcludedFromAutoAudit", true);
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.SubscriptionEvent", b =>

@@ -355,6 +355,20 @@ public sealed class NotifySettingsControllerTests
         Assert.Contains("Somebody else changed", sut.TempData["NotifySettingsBannerBody"] as string);
     }
 
+    [Fact]
+    public async Task RemovePost_Success_SetsTheApiKeyRemovedBanner()
+    {
+        _store.RemoveApiKeyAsync(3, "admin-1", Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(NotifySettingsSaveResult.Saved(4));
+
+        var sut = Sut();
+        var result = await sut.RemoveApiKey(3);
+
+        Assert.IsType<RedirectResult>(result);
+        Assert.Equal("API key removed", sut.TempData["NotifySettingsBannerHeading"] as string);
+        Assert.True(sut.TempData["NotifySettingsBannerIsSuccess"] is true);
+    }
+
     // ── IDs ────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -365,6 +379,23 @@ public sealed class NotifySettingsControllerTests
         var model = Assert.IsType<NotifyIdsFormModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.NotNull(model.GenericEmailTemplateIdError);
         Assert.NotNull(model.ReplyToIdError);
+    }
+
+    [Fact]
+    public async Task IdsPost_ConcurrencyConflict_ReRendersWithMessage_AndKeepsTheTypedValues()
+    {
+        var templateId = Guid.NewGuid().ToString();
+        var replyToId = Guid.NewGuid().ToString();
+        _store.SetIdsAsync(templateId, replyToId, 2, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(NotifySettingsSaveResult.Conflict(9));
+
+        var result = await Sut().Ids(2, templateId, replyToId);
+
+        var model = Assert.IsType<NotifyIdsFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(9, model.Version);
+        Assert.Equal(templateId, model.GenericEmailTemplateId);
+        Assert.Equal(replyToId, model.ReplyToId);
+        Assert.Contains("Somebody else changed", model.GenericEmailTemplateIdError);
     }
 
     [Fact]
@@ -436,6 +467,20 @@ public sealed class NotifySettingsControllerTests
 
         var body = (string)sut.TempData["NotifySettingsBannerBody"]!;
         Assert.Contains("will now be sent", body);
+    }
+
+    [Fact]
+    public async Task SendingPost_ConcurrencyConflict_ReRendersWithMessage_AndKeepsTheChoice()
+    {
+        _store.SetSendingAsync(true, 4, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(NotifySettingsSaveResult.Conflict(8));
+
+        var result = await Sut().Sending(4, true);
+
+        var model = Assert.IsType<NotifySendingFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(8, model.Version);
+        Assert.True(model.SendingEnabled);
+        Assert.Contains("Somebody else changed", model.Error);
     }
 
     [Fact]

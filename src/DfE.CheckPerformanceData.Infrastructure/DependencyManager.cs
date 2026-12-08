@@ -154,6 +154,7 @@ public static class DependencyManager
                 "or via environment variables (e.g. DfeSignIn__MetadataAddress).");
         Validator.ValidateObject(settings, new ValidationContext(settings), validateAllProperties: true);
         var idleTimeout = TimeSpan.FromMinutes(settings.IdleTimeoutMinutes);
+        var renewalInterval = TimeSpan.FromMinutes(settings.RenewalIntervalMinutes);
 
         // The auth cookie leaves the pod, so outside Development it must carry Secure. Development
         // keeps SameAsRequest because the local stack runs over plain HTTP and a forced-Secure
@@ -177,6 +178,11 @@ public static class DependencyManager
             {
                 o.ExpireTimeSpan = idleTimeout;
                 o.SlidingExpiration = true;
+                o.Events.OnCheckSlidingExpiration = ctx =>
+                {
+                    ctx.ShouldRenew |= ctx.ElapsedTime >= renewalInterval;
+                    return Task.CompletedTask;
+                };
                 o.Cookie.SecurePolicy = securePolicy;
                 // o.LogoutPath = "/auth/logout";
                 //

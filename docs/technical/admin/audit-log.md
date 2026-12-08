@@ -10,7 +10,9 @@ cumulative filters, 20 rows a page, and a CSV export of the filtered set.
   per tracked entity change: `EntityType` is the CLR type name, `EntityId` the primary key,
   `UserId` the DfE Sign-In subject (`system` outside a request, `rules-engine-worker` in the
   worker). Excluded as telemetry or bulk-derived data: queue metrics, search events and hit rows,
-  organisation logins, the egress learner rows and `EgressRunOutput`. Not excluded: every `AppLog`
+  organisation logins, the egress learner rows, `EgressRunOutput`, the notification send and
+  recipient rows, and `SubscriberToken` rows (each page-change email mints one or two, and the
+  send's own `Queue` row is the record). Not excluded: every `AppLog`
   row the database log sink persists, so "App log / Insert" rows make up most of an unfiltered log
   (about 70% in a dev database). Whether to exclude them is an open product question.
 - **Deliberate rows** written by hand: `ContentBundle/Import`, `DlqMessage/…` (redrive, purge,

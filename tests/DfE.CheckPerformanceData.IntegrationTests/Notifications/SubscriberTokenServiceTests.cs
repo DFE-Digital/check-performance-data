@@ -90,6 +90,23 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         return id;
     }
 
+    // Each page-change email mints one or two tokens. Auditing each mint would add thousands of
+    // audit rows per send, in a table with no retention purge, and the send's own Queue entry is
+    // the record. So a mint writes no automatic audit row.
+    [Fact]
+    public async Task Mint_WritesNoAutomaticAuditRow()
+    {
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        await using var verify = fixture.CreateContext();
+        var ids = await verify.SubscriberTokens.Where(t => t.SubscriberId == _subscriberId)
+            .Select(t => t.Id.ToString()).ToListAsync();
+        Assert.NotEmpty(ids);
+        Assert.False(await verify.AuditEntries.AnyAsync(
+            a => a.EntityType == nameof(SubscriberToken) && ids.Contains(a.EntityId!)));
+    }
+
     // ── Tokens that are not unsubscribe links ───────────────────────────────
 
     // A preferences link or a confirmation link posted to the unsubscribe endpoint is not an

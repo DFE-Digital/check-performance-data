@@ -49,5 +49,10 @@ internal sealed class SubscriberTokenConfiguration : IEntityTypeConfiguration<Su
         // No navigation to PageNode or MailingList: both are nullable targets scoped by Scope, and a
         // token has to survive its target being retired so the link in an existing inbox still
         // answers rather than 500ing.
+
+        // Each page-change email mints one or two tokens, so an automatic audit row per mint would
+        // add thousands of rows per send to a table with no retention purge. The send's own Queue
+        // audit entry is the record, and redeeming a token writes its own ledger rows.
+        builder.ExcludeFromAutoAudit();
     }
 }

@@ -21,6 +21,7 @@ public sealed class SignInCookieRenewalTests
     [Theory]
     [InlineData(14, 16.5)]
     [InlineData(2, 28.5)]
+    [InlineData(0.5, 28.9)]
     public async Task RequestsLessThanTwentyNineMinutesApart_KeepTheUserSignedIn(
         double firstRequestMinutes, double gapMinutes)
     {

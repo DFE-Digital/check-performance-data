@@ -22,6 +22,9 @@ public sealed class DfeSignInCookieRenewalTests
     [InlineData(null, 14, true)]
     [InlineData("5", 4, false)]
     [InlineData("5", 5, true)]
+    [InlineData("1", 1, true)]
+    [InlineData("1440", 1439, false)]
+    [InlineData("1440", 1440, true)]
     public async Task Request_RenewsTheCookie_WhenTheRenewalIntervalHasPassed(
         string? renewalIntervalMinutes, double elapsedMinutes, bool expected)
     {
@@ -42,16 +45,6 @@ public sealed class DfeSignInCookieRenewalTests
         await context.Options.Events.CheckSlidingExpiration(context);
 
         Assert.True(context.ShouldRenew);
-    }
-
-    [Theory]
-    [InlineData("1")]
-    [InlineData("1440")]
-    public void RenewalIntervalAtARangeBound_IsAccepted(string renewalIntervalMinutes)
-    {
-        using var provider = BuildProvider(renewalIntervalMinutes);
-
-        Assert.NotNull(CookieOptions(provider).Events.OnCheckSlidingExpiration);
     }
 
     [Theory]

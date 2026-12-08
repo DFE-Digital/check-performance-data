@@ -78,7 +78,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     // — every existing drain test keeps draining without touching the shared settings row; only
     // the sending-off tests below override it.
     private ServiceProvider BuildServices(
-        string? linkBaseUrl = null, int? sendsPerMinute = null, NotifyMode mode = NotifyMode.Live)
+        string? linkBaseUrl = null, int? sendsPerMinute = null, NotifyMode mode = NotifyMode.Live,
+        IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null)
     {
         var services = new ServiceCollection();
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
@@ -86,7 +87,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.IPortalDbContext>(
             sp => sp.GetRequiredService<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>());
         services.AddScoped<INotificationOutbox, NotificationOutbox>();
-        services.AddScoped<IEmailTemplateService, EmailTemplateService>();
+        if (templates is null) services.AddScoped<IEmailTemplateService, EmailTemplateService>();
+        else services.AddSingleton(templates);
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddSingleton(_mailer);
         services.AddSingleton(_pageNodes);
@@ -98,7 +100,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         // test seeds, so existing tests are unaffected unless they explicitly narrow it.
         services.AddSingleton<ISettingService>(
             new StubSettingService(SettingKeys.NotificationsSendsPerMinute, sendsPerMinute ?? 600));
-        services.AddSingleton<ILogger<NotificationOutboxJob>>(_ => NullLogger<NotificationOutboxJob>.Instance);
+        services.AddSingleton(logger ?? NullLogger<NotificationOutboxJob>.Instance);
 
         var runtime = Substitute.For<INotifyRuntime>();
         runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
@@ -944,5 +946,196 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.Equal(2, seen.Count);
         Assert.All(seen, s => Assert.Equal("editor", s));
         Assert.Null(EmailLogSentByScope.Current);
+    }
+
+    private async Task<NotificationSendRecipient> OnlyRecipientAsync(Guid sendId)
+    {
+        await using var verify = fixture.CreateContext();
+        return await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+    }
+
+    // One poisonous recipient must not stall the rest of the pass: the one that throws is backed
+    // off for another try and the others still go out.
+    [Fact]
+    public async Task ARecipientWhoseSendThrows_IsMarkedRetryable_AndTheOthersStillSend()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+        var calls = 0;
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++calls == 1
+                ? throw new InvalidOperationException("notify exploded")
+                : Task.FromResult(new NotifySendOutcome { Succeeded = true, MessageId = "notify-abc" }));
+        await using var services = BuildServices();
+
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(2, processed);
+        Assert.Equal(2, calls);
+        await using var verify = fixture.CreateContext();
+        var rows = await verify.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).ToListAsync();
+        var sent = Assert.Single(rows, r => r.Status == "Sent");
+        var failed = Assert.Single(rows, r => r.Status == "Pending");
+        Assert.NotEqual(sent.Id, failed.Id);
+        Assert.NotNull(failed.NextAttemptAtUtc);
+        Assert.Contains("notify exploded", failed.LastError);
+    }
+
+    [Fact]
+    public async Task ARecipientWithNoTemplateVersion_IsSkippedAsNoTemplate_AndNothingIsSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSends.Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailTemplateVersionId, (Guid?)null));
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await OnlyRecipientAsync(sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("NoTemplate", row.SkipReason);
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task ARecipientWithNoPageId_IsSkippedAsNoTemplate_AndNothingIsSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSends.Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.PageNodeId, (Guid?)null));
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await OnlyRecipientAsync(sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("NoTemplate", row.SkipReason);
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task APageDeletedAfterQueueing_IsSkippedAsPageRemoved_WithNoTokenMintedAndNothingSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        _pageNodes.GetNodeByIdAsync(_pageId).Returns((PageNodeDto?)null);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await OnlyRecipientAsync(sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("PageRemoved", row.SkipReason);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.SubscriberTokens.AnyAsync(t => _subscriberIds.Contains(t.SubscriberId)));
+    }
+
+    [Fact]
+    public async Task ARenderThatReturnsNothing_IsSkippedAsTemplateMissing_AndNothingIsSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var templates = Substitute.For<IEmailTemplateService>();
+        templates.RenderVersionByIdAsync(
+                Arg.Any<Guid>(), Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns((RenderedTemplate?)null);
+        await using var services = BuildServices(templates: templates);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await OnlyRecipientAsync(sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("TemplateMissing", row.SkipReason);
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task ARenderWithARejectedLink_FailsTheRecipientForGood_NamingTheLink_AndNothingIsSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var templates = Substitute.For<IEmailTemplateService>();
+        templates.RenderVersionByIdAsync(
+                Arg.Any<Guid>(), Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate
+            {
+                Subject = "s", Body = "b", RejectedLinks = ["https://elsewhere.example/page"]
+            });
+        await using var services = BuildServices(templates: templates);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await OnlyRecipientAsync(sendId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Null(row.NextAttemptAtUtc);
+        Assert.Contains("https://elsewhere.example/page", row.LastError);
+        Assert.Empty(_mailer.ReceivedCalls());
+    }
+
+    // The loop must outlive a bad pass: the rows are still in the table, and a dead loop would
+    // silently stop every notification.
+    [Fact]
+    public async Task ExecuteAsync_APassThatThrows_IsLogged_AndTheLoopRunsAnotherPass()
+    {
+        var scopes = Substitute.For<IServiceScopeFactory>();
+        var attempts = 0;
+        scopes.CreateScope().Returns(_ =>
+        {
+            Interlocked.Increment(ref attempts);
+            throw new InvalidOperationException("scope failed");
+        });
+        var logger = new ErrorCountingLogger();
+        var job = new NotificationOutboxJob(scopes, logger, TimeSpan.FromMilliseconds(10));
+
+        using var cts = new CancellationTokenSource();
+        await job.StartAsync(cts.Token);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Volatile.Read(ref attempts) < 2 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await cts.CancelAsync();
+        await job.StopAsync(CancellationToken.None);
+
+        Assert.True(attempts >= 2, "the loop should run another pass after one throws");
+        Assert.True(logger.Errors >= 2);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_CancellationStopsTheLoop_WithoutLoggingAnError()
+    {
+        var scopes = Substitute.For<IServiceScopeFactory>();
+        scopes.CreateScope().Returns(_ => throw new InvalidOperationException("scope failed"));
+        var logger = new ErrorCountingLogger();
+        var job = new NotificationOutboxJob(scopes, logger, TimeSpan.FromHours(1));
+
+        using var cts = new CancellationTokenSource();
+        await job.StartAsync(cts.Token);
+        // The first pass throws and is logged, then the loop sleeps for an hour.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (logger.Errors < 1 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await cts.CancelAsync();
+
+        await job.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(job.ExecuteTask!.IsCompletedSuccessfully);
+        Assert.Equal(1, logger.Errors);
+    }
+
+    private sealed class ErrorCountingLogger : ILogger<NotificationOutboxJob>
+    {
+        private int _errors;
+        public int Errors => Volatile.Read(ref _errors);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Error) Interlocked.Increment(ref _errors);
+        }
     }
 }

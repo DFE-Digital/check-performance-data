@@ -149,7 +149,7 @@ public sealed class SubmittedRequestController(
             ? (result.RequestType is RequestType.Amendment
                 ? $"The amendment request for {result.PupilName} has been deleted"
                 : $"{result.PupilName} has been removed from your saved request")
-            : $"{result.PupilName} (reference number - {referenceNumber}) has been removed from your submitted request.";
+            : $"The submitted amendment request for {result.PupilName} (reference number {referenceNumber}) has been deleted";
         if (allEst)
         {
             return RedirectToAction("Index", "EstablishmentAmendmentRequests");

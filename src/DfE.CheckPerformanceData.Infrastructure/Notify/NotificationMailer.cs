@@ -21,10 +21,10 @@ public sealed class NotificationMailer : INotificationMailer
     // The email log's labels for this mailer's two templates. The list confirmation fallback has no
     // subject of its own (the interim Notify template holds it), so its rows carry this label.
     public const string GenericTemplateKey = "Generic";
-    public const string ListSignupConfirmationTemplateKey = "ListSignupConfirmation";
+    public const string ListSignupConfirmationTemplateKey = EmailLogTemplateKeys.ListSignupConfirmation;
     public const string ListSignupConfirmationSubject = "Mailing list confirmation";
     private const string ListSignupClientReference = "list-signup-confirmation";
-    public const string PageFollowConfirmationTemplateKey = "PageFollowConfirmation";
+    public const string PageFollowConfirmationTemplateKey = EmailLogTemplateKeys.PageFollowConfirmation;
     public const string PageFollowWelcomeTemplateKey = "PageFollowWelcome";
     private const string PageFollowClientReference = "page-follow-confirmation";
     private const string PageFollowWelcomeClientReference = "page-follow-welcome";

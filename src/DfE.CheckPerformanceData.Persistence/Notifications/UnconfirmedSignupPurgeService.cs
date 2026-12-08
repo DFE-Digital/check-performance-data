@@ -15,11 +15,15 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 ///
 /// Everything runs in one transaction. The subscription ledger needs no entry: only rows with no
 /// memberships are deleted, so the ledger triggers never fire. The email log holds the
-/// confirmation email sent to the address, so those rows go too, as they do on an erasure.
+/// confirmation emails sent to the address, so those rows go too. Only those rows: another account
+/// can share the mailbox, and its emails stay in the log.
 /// </summary>
 public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : IUnconfirmedSignupPurgeService
 {
     private const string ConfirmScope = nameof(SubscriberTokenScope.ConfirmAddress);
+
+    private static readonly string[] ConfirmationTemplateKeys =
+        [EmailLogTemplateKeys.ListSignupConfirmation, EmailLogTemplateKeys.PageFollowConfirmation];
 
     public Task<UnconfirmedSignupPurgeResult> PurgeAsync(
         DateTime cutoffUtc, CancellationToken cancellationToken = default) =>
@@ -51,7 +55,7 @@ public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : 
             var emailLogRows = emails.Length == 0
                 ? 0
                 : await dbContext.EmailLogEntries
-                    .Where(e => emails.Contains(e.Recipient.ToLower()))
+                    .Where(e => emails.Contains(e.Recipient) && ConfirmationTemplateKeys.Contains(e.TemplateKey))
                     .ExecuteDeleteAsync(cancellationToken);
 
             // An anonymous person who did confirm once may have asked for a second list and never

@@ -92,13 +92,13 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
         await ctx.SaveChangesAsync();
     }
 
-    private async Task SeedEmailLogAsync(string recipient)
+    private async Task SeedEmailLogAsync(string recipient, string templateKey = "ListSignupConfirmation")
     {
         await using var ctx = fixture.CreateContext();
         ctx.EmailLogEntries.Add(new EmailLogEntry
         {
             Id = Guid.NewGuid(), CreatedAtUtc = Now.AddDays(-9), Source = "Module",
-            TemplateKey = "ListSignupConfirmation", Recipient = recipient, Subject = "Confirm", Outcome = "Sent"
+            TemplateKey = templateKey, Recipient = recipient, Subject = "Confirm", Outcome = "Sent"
         });
         await ctx.SaveChangesAsync();
     }
@@ -130,6 +130,27 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
         await using var ctx = fixture.CreateContext();
         Assert.False(await ctx.EmailLogEntries.AnyAsync(e => e.Recipient == email));
         Assert.Equal(1, result.Subscribers);
+        Assert.Equal(1, result.EmailLogRows);
+    }
+
+    // Another account can share the mailbox, and the school journeys email the same address. The
+    // purge removes the sign-up's confirmation emails only, never that other history.
+    [Fact]
+    public async Task ThePurge_KeepsEveryOtherEmailLoggedForTheAddress()
+    {
+        var email = $"purge-shared-{Guid.NewGuid():N}@example.test";
+        var id = await SeedAsync(Now.AddDays(-9), email: email);
+        await SeedTokenAsync(id, Now.AddDays(-9));
+        await SeedEmailLogAsync(email, "PageFollowConfirmation");
+        await SeedEmailLogAsync(email, "Generic");
+        await SeedEmailLogAsync(email, "PageFollowWelcome");
+
+        var result = await PurgeAsync();
+
+        Assert.False(await SubscriberExistsAsync(id));
+        await using var ctx = fixture.CreateContext();
+        var left = await ctx.EmailLogEntries.Where(e => e.Recipient == email).Select(e => e.TemplateKey).ToListAsync();
+        Assert.Equal(["Generic", "PageFollowWelcome"], left.Order());
         Assert.Equal(1, result.EmailLogRows);
     }
 

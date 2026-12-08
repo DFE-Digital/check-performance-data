@@ -76,6 +76,9 @@ public sealed class SecurityHeadersMiddlewareTests
     [InlineData("/admin/notifications/subscribers")]
     [InlineData("/notifications/confirm/abc123")]
     [InlineData("/notifications/preferences/abc123")]
+    [InlineData("/notifications/unsubscribe/abc123")]
+    [InlineData("/notifications/confirmed")]
+    [InlineData("/admin/pages/3f2b8c1e-5a4d-4e7b-9c10-2d6e8f0a1b3c/edit")]
     public async Task ReferrerPolicy_IsNoReferrer_OnPathsThatSuppressThirdPartyAnalytics(string path)
     {
         var context = await Run(arrange: c => c.Request.Path = path);

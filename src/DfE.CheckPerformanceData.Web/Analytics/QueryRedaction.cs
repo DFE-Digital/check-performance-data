@@ -4,14 +4,20 @@ using Microsoft.AspNetCore.WebUtilities;
 namespace DfE.CheckPerformanceData.Web.Analytics;
 
 /// <summary>
-/// Masks the values of query-string parameters that carry pupil names before
-/// the web_request analytics event is sent (AB#286387 R3). The custom events
-/// already omit the term; this closes the request_query side channel.
+/// Masks the values of query-string parameters that carry pupil names or an
+/// email address before the web_request analytics event is sent (AB#286387 R3),
+/// masks the token segment of the notification token paths, and says which pages
+/// must not run third-party analytics. The custom events already omit the term;
+/// this closes the request_query side channel.
 /// </summary>
 public static class QueryRedaction
 {
     private static readonly HashSet<string> RedactedParams =
-        new(StringComparer.OrdinalIgnoreCase) { "includedSearch", "nonIncludedSearch", "query" };
+        new(StringComparer.OrdinalIgnoreCase) { "includedSearch", "nonIncludedSearch", "query", SubscriberFilterParam };
+
+    // The subscriber filter on the page edit screen (PageTreeAdminController). It can hold an
+    // email address a signed-in admin typed, so it is masked like the pupil-name parameters.
+    private const string SubscriberFilterParam = "fq";
 
     public const string Mask = "[redacted]";
 
@@ -37,28 +43,93 @@ public static class QueryRedaction
     public static bool IsFullyRedactedPath(string? path) =>
         path is not null && path.StartsWith(FullyRedactedPathPrefix, StringComparison.OrdinalIgnoreCase);
 
-    // The one public page carrying a live, single-use token that can complete a mailing-list
-    // sign-up on the address owner's behalf, plus whatever name a stranger typed about them. Its
-    // exposure is the same shape as the admin routes above — nothing third party should see it —
-    // even though it sits outside /admin entirely.
-    private const string ConfirmSignupPathPrefix = "/notifications/confirm/";
+    // Public pages whose path carries a live token. The confirm token completes a mailing-list
+    // sign-up on the address owner's behalf. The preferences and unsubscribe tokens do not expire
+    // and can change or stop every subscription that person has. Nothing third party should see
+    // them, even though these pages sit outside /admin entirely. Trailing slash is part of the
+    // prefix: the page with no token is not a token page.
+    private static readonly string[] TokenPathPrefixes =
+    [
+        "/notifications/confirm/",
+        "/notifications/preferences/",
+        "/notifications/unsubscribe/",
+    ];
 
-    // The preferences page of a subscriber with no DfE Sign-in account. Its token does not expire
-    // and can stop every subscription that person has, so it is kept from third parties and from
-    // the next page's referrer in the same way.
-    private const string TokenPreferencesPathPrefix = "/notifications/preferences/";
+    // The page shown after a sign-up is confirmed. It has no token in its path but it renders the
+    // live preferences link, so it is kept from third parties like the token pages.
+    private const string SignupConfirmedPath = "/notifications/confirmed";
+
+    // The page edit screen lists the subscribers of the page, with their email addresses.
+    private const string AdminPagesPrefix = "/admin/pages/";
+    private const string AdminPageEditSuffix = "/edit";
 
     /// <summary>
     /// Whether third-party analytics (tag manager, session recording) must not run on a request to
     /// <paramref name="path"/>, and the referrer sent when leaving it must be suppressed. True for
-    /// every fully-redacted admin path, the public confirmation-token page and the preferences page
-    /// reached by a token.
+    /// every fully-redacted admin path, the public token pages (confirm, preferences, unsubscribe),
+    /// the sign-up confirmed page and the admin page edit screen (<c>/admin/pages/{guid}/edit</c>).
+    /// Case-insensitive. A trailing slash makes no difference.
     /// </summary>
-    public static bool SuppressesThirdPartyAnalytics(string? path) =>
-        IsFullyRedactedPath(path)
-        || (path is not null
-            && (path.StartsWith(ConfirmSignupPathPrefix, StringComparison.OrdinalIgnoreCase)
-                || path.StartsWith(TokenPreferencesPathPrefix, StringComparison.OrdinalIgnoreCase)));
+    public static bool SuppressesThirdPartyAnalytics(string? path)
+    {
+        if (path is null)
+        {
+            return false;
+        }
+
+        if (IsFullyRedactedPath(path)
+            || TokenPathPrefixes.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var trimmed = path.TrimEnd('/');
+        return trimmed.Equals(SignupConfirmedPath, StringComparison.OrdinalIgnoreCase) || IsAdminPageEditPath(trimmed);
+    }
+
+    private static bool IsAdminPageEditPath(string trimmedPath)
+    {
+        if (!trimmedPath.StartsWith(AdminPagesPrefix, StringComparison.OrdinalIgnoreCase)
+            || !trimmedPath.EndsWith(AdminPageEditSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var id = trimmedPath.AsSpan(
+            AdminPagesPrefix.Length,
+            trimmedPath.Length - AdminPagesPrefix.Length - AdminPageEditSuffix.Length);
+        return Guid.TryParse(id, out _);
+    }
+
+    /// <summary>
+    /// Replaces the token segment of a notification token path (confirm, preferences, unsubscribe)
+    /// with <see cref="Mask"/>, so the token never reaches the request log or the analytics event.
+    /// Returns <paramref name="path"/> unchanged when it is not a token path or has no token.
+    /// Case-insensitive; keeps any segments after the token.
+    /// </summary>
+    public static string? RedactPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return path;
+        }
+
+        foreach (var prefix in TokenPathPrefixes)
+        {
+            if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || path.Length == prefix.Length)
+            {
+                continue;
+            }
+
+            var tokenEnd = path.IndexOf('/', prefix.Length);
+            return string.Concat(
+                path.AsSpan(0, prefix.Length),
+                Mask,
+                tokenEnd < 0 ? ReadOnlySpan<char>.Empty : path.AsSpan(tokenEnd));
+        }
+
+        return path;
+    }
 
     public static string? Redact(string? query, bool maskAll = false)
     {

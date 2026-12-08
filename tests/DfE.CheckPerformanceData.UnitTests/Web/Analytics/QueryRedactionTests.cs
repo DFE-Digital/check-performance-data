@@ -48,11 +48,40 @@ public sealed class QueryRedactionTests
     [InlineData("/notifications/preferences/abc123", true)]
     [InlineData("/Notifications/Preferences/abc123", true)]
     [InlineData("/notifications", false)]
-    [InlineData("/notifications/unsubscribe/abc123", false)]
+    [InlineData("/notifications/unsubscribe/abc123", true)]
+    [InlineData("/Notifications/Unsubscribe/abc123", true)]
+    [InlineData("/notifications/confirmed", true)]
+    [InlineData("/Notifications/Confirmed", true)]
+    [InlineData("/notifications/confirmed/", true)]
+    [InlineData("/notifications/confirmedx", false)]
+    [InlineData("/admin/pages/3f2b8c1e-5a4d-4e7b-9c10-2d6e8f0a1b3c/edit", true)]
+    [InlineData("/Admin/Pages/3F2B8C1E-5A4D-4E7B-9C10-2D6E8F0A1B3C/Edit", true)]
+    [InlineData("/admin/pages/3f2b8c1e-5a4d-4e7b-9c10-2d6e8f0a1b3c/edit/", true)]
+    [InlineData("/admin/pages/not-a-guid/edit", false)]
+    [InlineData("/admin/pages/3f2b8c1e-5a4d-4e7b-9c10-2d6e8f0a1b3c/history", false)]
     [InlineData("/admin/pages", false)]
     [InlineData(null, false)]
     public void SuppressesThirdPartyAnalytics_CoversAdminNotificationsAndTheConfirmPage(string? path, bool expected)
         => Assert.Equal(expected, QueryRedaction.SuppressesThirdPartyAnalytics(path));
+
+    [Theory]
+    [InlineData("fq=a%40b.test", "fq=%5Bredacted%5D")]
+    [InlineData("FQ=a@b.test&tab=x", "FQ=%5Bredacted%5D&tab=x")]
+    public void Redact_masks_the_subscriber_filter_param(string input, string expected)
+        => Assert.Equal(expected, QueryRedaction.Redact(input));
+
+    [Theory]
+    [InlineData("/notifications/confirm/abc123", "/notifications/confirm/[redacted]")]
+    [InlineData("/Notifications/Preferences/abc123", "/Notifications/Preferences/[redacted]")]
+    [InlineData("/notifications/unsubscribe/abc123", "/notifications/unsubscribe/[redacted]")]
+    [InlineData("/notifications/unsubscribe/abc123/", "/notifications/unsubscribe/[redacted]/")]
+    [InlineData("/notifications/confirm/", "/notifications/confirm/")]
+    [InlineData("/notifications/confirmed", "/notifications/confirmed")]
+    [InlineData("/search", "/search")]
+    [InlineData("", "")]
+    [InlineData(null, null)]
+    public void RedactPath_masks_the_token_segment(string? input, string? expected)
+        => Assert.Equal(expected, QueryRedaction.RedactPath(input));
 
     [Fact]
     public void Redact_MaskAll_MasksEveryQueryValue()

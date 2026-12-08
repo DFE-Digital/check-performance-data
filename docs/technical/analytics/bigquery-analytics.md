@@ -153,7 +153,7 @@ See `docs/technical/journeys/results-enquiry.md` for the journey these events de
 
 The `reference_number` is the only identifier currently sent, and only ever as a **hidden** field, pending its DPIA classification. In BigQuery the `hidden_data` column is protected by a policy tag and a SHA256 masking rule, so the raw value is masked at rest while its hash still links the funnel steps. Everything else — free-text reasons, file names, search terms, the pupil's name — is deliberately excluded from events. Counts and lengths (e.g. `evidence_text_length`) are sent in place of the content itself.
 
-The built-in `web_request` event's query string is also redacted: `QueryRedactionEventEnricher` strips the values of pupil-name-bearing query parameters (`includedSearch`, `nonIncludedSearch`, `query`) before the request is sent, so a pupil search term never reaches BigQuery via the request URL.
+The built-in `web_request` event's query string is also redacted: `QueryRedactionEventEnricher` strips the values of pupil-name-bearing query parameters (`includedSearch`, `nonIncludedSearch`, `query`) and the subscriber filter (`fq`, which can hold an email address) before the request is sent, so a pupil search term never reaches BigQuery via the request URL. The same enricher masks the token segment of `/notifications/confirm/`, `/notifications/preferences/` and `/notifications/unsubscribe/` paths in `request_path` and in the `Referer` path, and the request log masks it too. Tag manager and session recording do not run on those pages, on `/notifications/confirmed`, on `/admin/notifications/` or on `/admin/pages/{id}/edit` (`QueryRedaction.SuppressesThirdPartyAnalytics`), and those pages send `Referrer-Policy: no-referrer`.
 
 ---
 

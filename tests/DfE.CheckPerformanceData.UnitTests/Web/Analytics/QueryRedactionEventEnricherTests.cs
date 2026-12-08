@@ -74,6 +74,30 @@ public sealed class QueryRedactionEventEnricherTests
         Assert.Null(@event.RequestQuery);
     }
 
+    [Fact]
+    public async Task Masks_the_token_in_request_path()
+    {
+        var ev = await EnrichAsync(new Dictionary<string, string[]>(), "/notifications/unsubscribe/abc123");
+
+        Assert.Equal("/notifications/unsubscribe/[redacted]", ev.RequestPath);
+    }
+
+    [Fact]
+    public async Task Masks_the_token_in_the_referer_path()
+    {
+        var ev = await EnrichRefererAsync("https://host/notifications/preferences/abc123");
+
+        Assert.Equal("https://host/notifications/preferences/[redacted]", ev.RequestReferer);
+    }
+
+    [Fact]
+    public async Task Masks_the_token_in_the_referer_path_and_keeps_the_query()
+    {
+        var ev = await EnrichRefererAsync("https://host/notifications/confirm/abc123?a=1#top");
+
+        Assert.Equal("https://host/notifications/confirm/[redacted]?a=1#top", ev.RequestReferer);
+    }
+
     private static async Task<Event> EnrichRefererAsync(string? referer)
     {
         var httpContext = new DefaultHttpContext();

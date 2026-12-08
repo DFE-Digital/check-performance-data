@@ -53,11 +53,12 @@
         ViewData["Title"] as string,
         !ViewData.ModelState.IsValid || ViewData["HasError"] is true);
 
-    // The confirmation-link page carries a live, single-use token and, for the first time this
-    // form has existed, a name a stranger typed about the address owner. A tag manager or
-    // session-recording script sees the rendered page and the live URL regardless of what the
-    // server sends analytics, so neither loads here — the same guard the admin notifications
-    // screens use, for the one public page that needs it.
+    // The notification token pages (confirm, preferences, unsubscribe) carry a live token in the
+    // URL, the sign-up confirmed page renders the live preferences link, and the page edit screen
+    // lists subscriber email addresses. A tag manager or session-recording script sees the rendered
+    // page and the live URL regardless of what the server sends analytics, so neither loads on
+    // them. QueryRedaction.SuppressesThirdPartyAnalytics decides which paths; the same list gives
+    // them a no-referrer policy.
     var suppressThirdPartyAnalytics = QueryRedaction.SuppressesThirdPartyAnalytics(Context.Request.Path.Value);
 }
 @* Head content goes through the page template's Head section. Writing a head element here

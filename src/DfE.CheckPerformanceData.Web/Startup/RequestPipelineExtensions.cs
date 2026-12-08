@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Analytics;
 using DfE.CheckPerformanceData.Web.Diagnostics;
 using DfE.CheckPerformanceData.Web.Middleware;
 using GovUk.Frontend.AspNetCore;
@@ -42,7 +43,8 @@ public static class RequestPipelineExtensions
         {
             options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
             {
-                diagnosticContext.Set("RequestPath", httpContext.Request.Path);
+                // Token paths (confirm, preferences, unsubscribe) are masked: the token is a credential.
+                diagnosticContext.Set("RequestPath", QueryRedaction.RedactPath(httpContext.Request.Path.Value));
                 diagnosticContext.Set("StatusCode", httpContext.Response.StatusCode);
                 diagnosticContext.Set("RequestMethod", httpContext.Request.Method);
                 diagnosticContext.Set("UserAgent", httpContext.Request.Headers.UserAgent.ToString());

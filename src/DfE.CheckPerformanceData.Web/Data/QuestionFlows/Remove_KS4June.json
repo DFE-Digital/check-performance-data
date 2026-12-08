@@ -469,7 +469,7 @@
         {
           "id": "country-moved-to",
           "type": "Autocomplete",
-          "title": "What country did {pupilName} move to?",
+          "title": "Which country did {pupilName} move to?",
           "hint": "Type to search for a country",
           "summaryTitle": "Country moved to",
           "validationFailure": "Enter the country {pupilName} moved to",

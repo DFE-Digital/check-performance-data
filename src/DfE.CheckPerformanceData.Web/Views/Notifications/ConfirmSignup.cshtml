@@ -2,6 +2,7 @@
 @using DfE.CheckPerformanceData.Application.Notifications
 @{
     ViewData["Title"] = Model.Valid ? "Confirm your email address" : "This link is no longer valid";
+    ViewData["HasError"] = Model.NameErrors.Count > 0;
     var firstNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "FirstName")?.Message;
     var lastNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "LastName")?.Message;
 }

@@ -6,6 +6,7 @@
     var invalid = Model.Outcome == OpenSignupOutcome.InvalidAddress;
     var limited = Model.Outcome == OpenSignupOutcome.RateLimited;
     var invalidName = Model.Outcome == OpenSignupOutcome.InvalidName;
+    ViewData["HasError"] = invalid || limited || invalidName;
     var firstNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "FirstName")?.Message;
     var lastNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "LastName")?.Message;
 }
@@ -104,10 +105,18 @@
                             Enter an email address in the correct format, like name@@example.com
                         </p>
                     }
+                    else if (limited)
+                    {
+                        @* Deliberately vague about the limit. *@
+                        <p id="email-limit-error" class="govuk-error-message">
+                            <span class="govuk-visually-hidden">Error:</span>
+                            You have tried this too many times. Try again later.
+                        </p>
+                    }
                     <input class="govuk-input @(invalid || limited ? "govuk-input--error" : null)"
                            id="email" name="email" type="email" spellcheck="false"
                            autocomplete="email" value="@Model.Email"
-                           aria-describedby="@(invalid ? "email-error" : null)" />
+                           aria-describedby="@(invalid ? "email-error" : limited ? "email-limit-error" : null)" />
                 </div>
                 <partial name="~/Views/Notifications/_SpamTrap.cshtml" />
                 <div class="govuk-button-group">

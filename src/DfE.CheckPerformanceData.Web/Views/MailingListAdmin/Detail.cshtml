@@ -98,7 +98,7 @@
 <div class="govuk-button-group">
     @if (Model.Summary.IsActive)
     {
-        <a class="govuk-button govuk-button--secondary" data-module="govuk-button" href="@detailPath/close">Close list</a>
+        <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button" href="@detailPath/close">Close list</a>
     }
     else
     {
@@ -256,7 +256,7 @@
     @if (Model.CanExport && Model.Total > 0)
     {
         <div class="govuk-button-group">
-            <a class="govuk-button govuk-button--secondary" data-module="govuk-button" href="@Model.ExportUrl">
+            <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button" href="@Model.ExportUrl">
                 Export @Model.Total members as CSV
             </a>
         </div>

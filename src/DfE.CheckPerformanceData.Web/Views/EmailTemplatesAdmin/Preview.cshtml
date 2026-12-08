@@ -79,7 +79,7 @@ else
 @if (!Model.IsArchived)
 {
     <p class="govuk-body">
-        <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
+        <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button"
            href="/admin/notifications/templates/@Model.Id/versions/@Model.VersionId/test">Send a test email</a>
     </p>
 }

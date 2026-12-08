@@ -15,7 +15,7 @@
             "Publish or schedule another version first, or change this version’s dates so it stops.",
         TemplateVersionDeleteBlock.IsScheduled =>
             $"Version {version.VersionId} cannot be deleted because it is scheduled to start on " +
-            $"{Model.Check.ScheduledFromUtc.ToLondonString(LondonTime.Friendly)} (UK time). Cancel the schedule first.",
+            $"{Model.Check.ScheduledFromUtc.ToUtcString()}. Cancel the schedule first.",
         TemplateVersionDeleteBlock.UsedBySends =>
             $"Version {version.VersionId} cannot be deleted because it was used for {Model.Check.SendCount} " +
             $"email send{(Model.Check.SendCount == 1 ? "" : "s")}. It is kept so the send history shows what was sent.",
@@ -56,7 +56,7 @@
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Last saved</dt>
         <dd class="govuk-summary-list__value">
-            @((version.UpdatedAtUtc ?? version.CreatedAtUtc).ToLondonString(LondonTime.Friendly)) (UK time)
+            @((version.UpdatedAtUtc ?? version.CreatedAtUtc).ToUtcString())
         </dd>
     </div>
     <div class="govuk-summary-list__row">

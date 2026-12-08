@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.EmailTemplates;
 using DfE.CheckPerformanceData.Web.Models.NotifyTestEmail;
 using Microsoft.AspNetCore.Mvc;
@@ -26,8 +27,12 @@ public sealed class EmailTemplateTestSendController(
     private const string BannerIsSuccessKey = "TestSendBannerIsSuccess";
 
     [HttpGet("/admin/notifications/templates/{id:guid}/versions/{version:int}/test")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(Guid id, int version, CancellationToken cancellationToken)
     {
+        // The page shows recipient addresses from earlier test sends, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var context = await testSends.GetContextAsync(id, version, cancellationToken);
         if (context is null) return NotFound();
 

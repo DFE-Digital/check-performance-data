@@ -88,7 +88,7 @@ public sealed class EmailTemplateIndexViewRenderTests
         Assert.Contains($"href=\"/admin/notifications/templates/{archived.Id}\"", html);
         Assert.Contains("Put away", html);
         Assert.Contains("<strong class=\"govuk-tag govuk-tag--grey\">Archived</strong>", html);
-        Assert.Contains("Archived 30 Nov 2026 by ", html);
+        Assert.Contains("Archived 30 Nov 2026 UTC by ", html);
         Assert.Contains("Showing 1 archived template", html);
     }
 

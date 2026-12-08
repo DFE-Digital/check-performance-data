@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -9,6 +10,7 @@ namespace DfE.CheckPerformanceData.Persistence.Seeding;
 // renamed, reopened, closed or undeleted to match. A tester can try those admin flows on a list
 // and have it back on the next start, as the test pages themselves come back. Members are left
 // alone, so a sign-up made while testing survives a restart.
+[ExcludeFromCodeCoverage(Justification = "Development seed data, not product code.")]
 public static class SeedDevelopmentTestingMailingLists
 {
     public static async Task ExecuteSeedAsync(IPortalDbContext db, CancellationToken ct = default)

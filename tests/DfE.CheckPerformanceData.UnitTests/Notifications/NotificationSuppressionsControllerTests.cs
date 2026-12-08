@@ -20,8 +20,9 @@ public sealed class NotificationSuppressionsControllerTests
     {
         _currentUser.UserId.Returns("admin-sub");
         var controller = new NotificationSuppressionsController(_suppressions, _currentUser);
-        controller.TempData = new TempDataDictionary(
-            new Microsoft.AspNetCore.Http.DefaultHttpContext(), Substitute.For<ITempDataProvider>());
+        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = httpContext };
+        controller.TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>());
         return controller;
     }
 

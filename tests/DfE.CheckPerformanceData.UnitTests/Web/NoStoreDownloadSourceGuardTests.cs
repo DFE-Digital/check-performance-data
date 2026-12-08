@@ -41,6 +41,9 @@ public sealed class NoStoreDownloadSourceGuardTests
     private static readonly string[] PersonalDataWithoutFileResponse =
     [
         Describe<StorageAdminController>(nameof(StorageAdminController.Preview)),
+        Describe<NotificationSuppressionsController>(nameof(NotificationSuppressionsController.Index)),
+        Describe<EmailTemplateTestSendController>(nameof(EmailTemplateTestSendController.Index)),
+        Describe<NotificationsController>(nameof(NotificationsController.SignupConfirmed)),
     ];
 
     // Result types that write the response themselves are missed by the File(...) discovery.

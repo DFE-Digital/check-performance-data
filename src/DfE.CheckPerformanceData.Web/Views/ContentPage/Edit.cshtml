@@ -9,6 +9,7 @@
     ViewData["Title"] = $"Edit: {Model.Title}";
     // A refused widget save: the layout adds "Error: " to the page title.
     if (WidgetEditError.Read(TempData) is not null) ViewData["HasError"] = true;
+    if (!string.IsNullOrEmpty(TempData.Peek(DfE.CheckPerformanceData.Web.Controllers.PageFollowerAdminController.ErrorKey) as string)) ViewData["HasError"] = true;
     // The editor previews the draft with each image's current version, and warns about a missing one.
     ViewData[MediaRenderContext.ViewDataKey] = new MediaRenderContext(null, ShowEditorNotices: true);
     await MediaResolver.PrimeAsync(Model.Content, null);
@@ -189,7 +190,7 @@
                                that does something. *@
                             @if (Model.WatcherCount > 0)
                             {
-                                <a class="govuk-button govuk-button--secondary"
+                                <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button"
                                    data-module="govuk-button"
                                    href="/admin/pages/@Model.NodeId/publish-and-notify">
                                     Publish and notify @Model.WatcherCount.ToString("N0")

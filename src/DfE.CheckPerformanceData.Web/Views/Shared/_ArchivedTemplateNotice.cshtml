@@ -6,6 +6,6 @@
     <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
     <strong class="govuk-warning-text__text">
         <span class="govuk-visually-hidden">Warning</span>
-        This template was archived on @Model.ArchivedAtUtc.ToLondonString("d MMM yyyy") by @EmailTemplateVersionsViewModel.DisplayUser(Model.ArchivedBy). Restore it to make changes.
+        This template was archived on @Model.ArchivedAtUtc.ToUtcString("d MMM yyyy") by @EmailTemplateVersionsViewModel.DisplayUser(Model.ArchivedBy). Restore it to make changes.
     </strong>
 </div>

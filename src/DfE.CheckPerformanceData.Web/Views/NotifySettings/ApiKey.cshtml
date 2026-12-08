@@ -2,6 +2,7 @@
 @model NotifyApiKeyFormModel
 @{
     ViewData["Title"] = Model.HasExistingKey ? "Replace the GOV.UK Notify API key" : "Add a GOV.UK Notify API key";
+    ViewData["HasError"] = Model.ApiKeyError is not null;
 }
 
 @section BackLink {

@@ -225,7 +225,7 @@ else
                         }
                         else
                         {
-                            <a class="govuk-link" href="/admin/pages/@followedPage.PageId#subscribers">@followedPage.PageTitle</a>
+                            <a class="govuk-link" href="/admin/pages/@followedPage.PageId/edit#subscribers">@followedPage.PageTitle</a>
                         }
                     </td>
                     <td class="govuk-table__cell">
@@ -296,17 +296,17 @@ else
 <div class="govuk-button-group">
     @if (isSuppressed)
     {
-        <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
+        <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button"
            href="/admin/notifications/subscribers/@Model.Id/turn-on">Turn emails back on</a>
     }
     else
     {
-        <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
+        <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button"
            href="/admin/notifications/subscribers/@Model.Id/turn-off">Turn off emails</a>
     }
     @if (Model.CanErase)
     {
-        <a class="govuk-button govuk-button--warning" data-module="govuk-button"
+        <a class="govuk-button govuk-button--warning" role="button" draggable="false" data-module="govuk-button"
            href="/admin/notifications/subscribers/@Model.Id/erase">Erase this person's data</a>
     }
 </div>

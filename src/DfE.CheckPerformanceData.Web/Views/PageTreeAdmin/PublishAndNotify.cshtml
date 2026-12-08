@@ -8,6 +8,7 @@
     var drifted = Model.Failure is PublishAndNotifyResult.CountDrifted;
     var ruleChanged = Model.Failure is PublishAndNotifyResult.RuleChanged;
     var ceilingRefused = Model.Failure is PublishAndNotifyResult.RecipientCeilingExceeded;
+    ViewData["HasError"] = blocked || drifted || ruleChanged || ceilingRefused;
     var overCeiling = preview.WatcherCount > preview.RecipientCeiling;
 }
 @*

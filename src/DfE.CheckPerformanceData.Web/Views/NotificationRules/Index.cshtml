@@ -4,6 +4,7 @@
 @model NotificationRulesIndexViewModel
 @{
     ViewData["Title"] = "Email rules";
+    ViewData["HasError"] = !string.IsNullOrEmpty(Model.Error);
 }
 
 @section BackLink {
@@ -51,7 +52,7 @@
     and confirms the number of people, every time.
 </div>
 
-<a class="govuk-button" data-module="govuk-button" href="/admin/notifications/rules/new">Add a rule</a>
+<a class="govuk-button" role="button" draggable="false" data-module="govuk-button" href="/admin/notifications/rules/new">Add a rule</a>
 
 @if (Model.Rules.Count == 0)
 {
@@ -88,7 +89,7 @@ else
                                         break;
                                     case NotificationRuleProblem.TemplateNotPublished when rule.TemplateNextScheduledVersion is not null:
                                         @($"{rule.TemplateName} has no version in use yet. Version {rule.TemplateNextScheduledVersion} starts on " +
-                                           $"{rule.TemplateNextScheduledFromUtc.ToLondonString(LondonTime.Friendly)} (UK time).")
+                                           $"{rule.TemplateNextScheduledFromUtc.ToUtcString()}.")
                                         break;
                                     case NotificationRuleProblem.TemplateNotPublished:
                                         @($"The {rule.TemplateName} template has no version in use, so this rule is skipped.")

@@ -142,7 +142,7 @@ public sealed class SubscriberAdminViewRenderTests
     {
         var html = await RenderPersonAsync(PersonWith());
 
-        Assert.Contains($"href=\"/admin/pages/{LivePageId}#subscribers\"", html);
+        Assert.Contains($"href=\"/admin/pages/{LivePageId}/edit#subscribers\"", html);
         Assert.DoesNotContain($"/admin/pages/{DeletedPageId}", html);
     }
 

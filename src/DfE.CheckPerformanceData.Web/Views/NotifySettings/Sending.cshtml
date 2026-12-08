@@ -2,6 +2,7 @@
 @model NotifySendingFormModel
 @{
     ViewData["Title"] = "Email sending";
+    ViewData["HasError"] = Model.Error is not null;
 }
 
 @section BackLink {

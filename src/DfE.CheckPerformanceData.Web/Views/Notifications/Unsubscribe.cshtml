@@ -1,6 +1,8 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.UnsubscribeViewModel
 @{
-    ViewData["Title"] = "Stop these emails";
+    ViewData["Title"] = Model.Target is null ? "This link is no longer valid"
+        : Model.Target.AlreadyUnsubscribed ? "You have already unsubscribed"
+        : "Stop these emails";
 }
 @*
     Reached from the unsubscribe link in an email, by a person. The action itself is a POST: a GET

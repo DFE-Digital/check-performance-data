@@ -185,11 +185,11 @@ public sealed class EmailTemplateViewSourceTests
     }
 
     [Fact]
-    public void VersionHistoryShowsDatesInUkTime()
+    public void VersionHistoryShowsDatesInUtc()
     {
         var view = ReadView("Versions.cshtml");
 
-        Assert.Contains("ToLondonString", view);
+        Assert.Contains("ToUtcString", view);
         Assert.DoesNotContain(".ToString(\"dd MMM", view);
     }
 

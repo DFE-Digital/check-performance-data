@@ -1260,4 +1260,105 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Contains("govuk-back-link", view);
 		Assert.DoesNotContain("onclick", view, StringComparison.OrdinalIgnoreCase);
 	}
+
+	// ── Notification views: title, button link, link target and time rules ─────────────
+
+	private static IEnumerable<(string Name, string Source)> AllViews()
+	{
+		var repoRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(ThisFilePath())!, "..", "..", ".."));
+		var views = Path.Combine(repoRoot, "src", "DfE.CheckPerformanceData.Web", "Views");
+		return Directory.EnumerateFiles(views, "*.cshtml", SearchOption.AllDirectories)
+			.Select(path => (Path.GetRelativePath(views, path).Replace(Path.DirectorySeparatorChar, '/'), File.ReadAllText(path)));
+	}
+
+	[Fact]
+	public void EveryLinkStyledAsAButton_HasTheButtonAttributes()
+	{
+		var anchor = new System.Text.RegularExpressions.Regex(
+			"<a\\b[^>]*govuk-button[^>]*>", System.Text.RegularExpressions.RegexOptions.Singleline);
+		var offenders = AllViews()
+			.Where(view => anchor.Matches(view.Source).Any(m =>
+				!m.Value.Contains("role=\"button\"") || !m.Value.Contains("draggable=\"false\"")
+				|| !m.Value.Contains("data-module=\"govuk-button\"")))
+			.Select(view => view.Name).ToList();
+
+		Assert.True(offenders.Count == 0, "Link buttons without role, draggable and data-module: " + string.Join(", ", offenders));
+	}
+
+	private static readonly string[] NotificationAreas =
+	[
+		"ContentPage/", "DevImpersonationEmail/", "EmailLog/", "EmailTemplateTestSend/", "EmailTemplatesAdmin/", "MailingListAdmin/",
+		"NotificationRules/", "NotificationSends/", "NotificationStats/", "NotificationSuppressions/", "Notifications/",
+		"NotifySettings/", "NotifyTestEmail/", "PageFollowerAdmin/", "PageTreeAdmin/PublishAndNotify", "SubscriberAdmin/",
+	];
+
+	[Fact]
+	public void ViewsThatShowAnErrorSummaryFromTheirModel_TellTheLayoutSoTheTitleGetsItsPrefix()
+	{
+		// An error summary driven by ModelState gets the "Error: " title prefix for free. One driven by a
+		// view model property needs ViewData["HasError"]. Partials share the host page's title.
+		var offenders = AllViews()
+			.Where(view => !Path.GetFileName(view.Name).StartsWith('_')
+				&& NotificationAreas.Any(area => view.Name.StartsWith(area, StringComparison.Ordinal))
+				&& view.Source.Contains("govuk-error-summary")
+				&& !view.Source.Contains("HasError")
+				&& !view.Source.Contains("ModelState"))
+			.Select(view => view.Name).ToList();
+
+		Assert.True(offenders.Count == 0, "Error summary without HasError: " + string.Join(", ", offenders));
+	}
+
+	[Fact]
+	public void NoViewHardCodesTheErrorTitlePrefix()
+	{
+		var offenders = AllViews()
+			.Where(view => System.Text.RegularExpressions.Regex.IsMatch(view.Source, """ViewData\["Title"\][^;]*"Error: """))
+			.Select(view => view.Name).ToList();
+
+		Assert.True(offenders.Count == 0, "The layout adds the prefix; remove it from: " + string.Join(", ", offenders));
+	}
+
+	[Fact]
+	public void Unsubscribe_TitleMatchesTheH1InEveryState()
+	{
+		var view = ReadView("Views", "Notifications", "Unsubscribe.cshtml");
+
+		Assert.DoesNotContain("ViewData[\"Title\"] = \"Stop these emails\";", view);
+		Assert.Contains("Model.Target is null ? \"This link is no longer valid\"", string.Join(" ", view.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+		Assert.Contains("\"You have already unsubscribed\"", view);
+		Assert.Contains("\"Stop these emails\"", view);
+	}
+
+	[Fact]
+	public void SubscriberPerson_FollowedPageLinkGoesToTheEditPageSubscribersTab()
+	{
+		var view = ReadView("Views", "SubscriberAdmin", "Person.cshtml");
+
+		Assert.Contains("href=\"/admin/pages/@followedPage.PageId/edit#subscribers\"", view);
+		Assert.DoesNotContain("/admin/pages/@followedPage.PageId#subscribers", view);
+	}
+
+	[Fact]
+	public void AdminViewsShowUtc_NotLondonTime()
+	{
+		// Admin and operations pages show UTC. The template schedule form takes UK wall-clock input and keeps UK time.
+		var offenders = AllViews()
+			.Where(view => (view.Name.StartsWith("EmailLog/") || view.Name.StartsWith("EmailTemplatesAdmin/")
+					|| view.Name.StartsWith("NotificationRules/") || view.Name.StartsWith("Shared/_ArchivedTemplateNotice")
+					|| view.Name.StartsWith("Shared/_RecentTemplateTestSends"))
+				&& view.Name != "EmailTemplatesAdmin/Schedule.cshtml"
+				&& (view.Source.Contains("ToLondonString") || view.Source.Contains("(UK time)")))
+			.Select(view => view.Name).ToList();
+
+		Assert.True(offenders.Count == 0, "Admin views using UK time: " + string.Join(", ", offenders));
+	}
+
+	[Fact]
+	public void FollowPage_RateLimitedEmailField_HasAnInlineMessageAndDescribedBy()
+	{
+		var view = ReadView("Views", "Notifications", "FollowPage.cshtml");
+
+		Assert.Contains("id=\"email-limit-error\"", view);
+		Assert.Contains("aria-describedby=\"@(invalid ? \"email-error\" : limited ? \"email-limit-error\" : null)\"", view);
+	}
 }

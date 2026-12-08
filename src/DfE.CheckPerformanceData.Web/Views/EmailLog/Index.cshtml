@@ -73,7 +73,7 @@ else
         <tbody class="govuk-table__body">
             @foreach (var entry in Model.Page.Entries)
             {
-                var when = entry.CreatedAtUtc.ToLondonString(LondonTime.Friendly);
+                var when = entry.CreatedAtUtc.ToUtcString();
                 var rowName = $" email to {entry.Recipient} on {when}";
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">@when</td>
@@ -113,7 +113,7 @@ else
                         }
                         @if (entry.ResentAtUtc is not null)
                         {
-                            <div class="govuk-hint govuk-!-font-size-16 govuk-!-margin-bottom-0 govuk-!-margin-top-1">Resent @entry.ResentAtUtc.ToLondonString(LondonTime.Friendly)</div>
+                            <div class="govuk-hint govuk-!-font-size-16 govuk-!-margin-bottom-0 govuk-!-margin-top-1">Resent @entry.ResentAtUtc.ToUtcString()</div>
                         }
                     </td>
                     <td class="govuk-table__cell">@EmailLogDisplay.DeliveryLabel(entry.Outcome, entry.DeliveryStatus)</td>
@@ -148,7 +148,7 @@ else
     </table>
     </div>
 
-    <p class="govuk-hint">Times are UK time.</p>
+    <p class="govuk-hint">Times are UTC.</p>
 
     @await Component.InvokeAsync("Pager", new
     {

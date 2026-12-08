@@ -2,9 +2,8 @@
 @using DfE.CheckPerformanceData.Web.ViewComponents
 @model TemplateTestSendViewModel
 @{
-    ViewData["Title"] = Model.AddressesError is not null || Model.SelfError is not null
-        ? "Error: Send a test email"
-        : "Send a test email";
+    ViewData["Title"] = "Send a test email";
+    ViewData["HasError"] = Model.AddressesError is not null || Model.SelfError is not null;
 }
 
 @section BackLink {

@@ -197,7 +197,7 @@ public sealed class EmailTemplateEditViewRenderTests
     {
         var html = await RenderAsync(Archived());
 
-        Assert.Contains("This template was archived on 3 Dec 2026 by An administrator. Restore it to make changes.", html);
+        Assert.Contains("This template was archived on 3 Dec 2026 UTC by An administrator. Restore it to make changes.", html);
         Assert.Contains("govuk-tag--grey\">Archived", html);
         Assert.DoesNotContain("govuk-tag--green", html);
     }

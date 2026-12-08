@@ -4,6 +4,7 @@
 @model SubscriberSearchViewModel
 @{
     ViewData["Title"] = "Find a subscriber";
+    ViewData["HasError"] = Model.Query.Error is not null;
     var hasError = Model.Query.Error is not null;
     var flash = TempData["SubscriberAdminResult"] as string;
     var totalPages = Model.PageSize > 0 ? (int)Math.Ceiling(Model.Total / (double)Model.PageSize) : 1;

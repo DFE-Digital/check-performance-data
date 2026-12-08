@@ -63,7 +63,7 @@
     }
     else if (Model.PublishedVersion is null && Model.NextScheduledVersion is not null)
     {
-        <strong class="govuk-tag govuk-tag--blue">Scheduled &ndash; version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToLondonString(LondonTime.Friendly)</strong>
+        <strong class="govuk-tag govuk-tag--blue">Scheduled &ndash; version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToUtcString()</strong>
     }
     else if (Model.PublishedVersion is null)
     {
@@ -101,10 +101,10 @@
             }
             else
             {
-                <text>Version @Model.PublishedVersion, since @Model.LiveFromUtc.ToLondonString(LondonTime.Friendly) (UK time)</text>
+                <text>Version @Model.PublishedVersion, since @Model.LiveFromUtc.ToUtcString()</text>
                 @if (Model.LiveToUtc is not null)
                 {
-                    <text> until @Model.LiveToUtc.ToLondonString(LondonTime.Friendly) (UK time)</text>
+                    <text> until @Model.LiveToUtc.ToUtcString()</text>
                 }
                 else
                 {
@@ -118,7 +118,7 @@
         <div class="govuk-summary-list__row">
             <dt class="govuk-summary-list__key">Scheduled</dt>
             <dd class="govuk-summary-list__value">
-                Version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToLondonString(LondonTime.Friendly) (UK time)
+                Version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToUtcString()
             </dd>
         </div>
     }
@@ -153,7 +153,7 @@
 @if (testSendVersion is not null && !Model.IsArchived)
 {
     <p class="govuk-body">
-        <a class="govuk-button govuk-button--secondary" data-module="govuk-button"
+        <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button"
            href="/admin/notifications/templates/@Model.Id/versions/@testSendVersion/test">Send a test email</a>
     </p>
     <p class="govuk-hint">Unsaved changes are not included in the test.</p>

@@ -2,6 +2,7 @@
 @model NotifyUnconfirmedSignupsFormModel
 @{
     ViewData["Title"] = "Unconfirmed sign-ups";
+    ViewData["HasError"] = Model.DaysError is not null;
 }
 
 @section BackLink {

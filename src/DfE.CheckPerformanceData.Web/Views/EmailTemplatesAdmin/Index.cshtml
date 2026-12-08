@@ -35,7 +35,7 @@
     changes for recipients until it is published or its scheduled time comes.
 </p>
 
-<a class="govuk-button govuk-button--secondary" data-module="govuk-button" href="/admin/notifications/templates/new">
+<a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button" href="/admin/notifications/templates/new">
     Create a template
 </a>
 
@@ -94,7 +94,7 @@ else
                         @if (template.IsArchived)
                         {
                             <strong class="govuk-tag govuk-tag--grey">Archived</strong>
-                            <div class="govuk-hint govuk-!-margin-top-1 govuk-!-margin-bottom-0">Archived @template.ArchivedAtUtc.ToLondonString("d MMM yyyy") by @EmailTemplateVersionsViewModel.DisplayUser(template.ArchivedBy)</div>
+                            <div class="govuk-hint govuk-!-margin-top-1 govuk-!-margin-bottom-0">Archived @template.ArchivedAtUtc.ToUtcString("d MMM yyyy") by @EmailTemplateVersionsViewModel.DisplayUser(template.ArchivedBy)</div>
                         }
                         else if (template.PublishedVersion is not null)
                         {
@@ -106,7 +106,7 @@ else
                         }
                         else if (template.NextScheduledVersion is not null)
                         {
-                            <strong class="govuk-tag govuk-tag--blue">Scheduled &ndash; version @template.NextScheduledVersion from @template.NextScheduledFromUtc.ToLondonString(LondonTime.Friendly)</strong>
+                            <strong class="govuk-tag govuk-tag--blue">Scheduled &ndash; version @template.NextScheduledVersion from @template.NextScheduledFromUtc.ToUtcString()</strong>
                         }
                         else
                         {

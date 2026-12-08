@@ -3,6 +3,7 @@
 @model DevImpersonationEmailViewModel
 @{
     ViewData["Title"] = "Impersonation email address";
+    ViewData["HasError"] = Model.ErrorMessage is not null;
     var hasError = Model.ErrorMessage is not null;
 }
 

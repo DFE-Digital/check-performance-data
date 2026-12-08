@@ -27,7 +27,7 @@ else
                     _ => "govuk-tag--red"
                 };
                 <tr class="govuk-table__row">
-                    <td class="govuk-table__cell">@send.SentAtUtc.ToLondonString(LondonTime.Friendly)</td>
+                    <td class="govuk-table__cell">@send.SentAtUtc.ToUtcString()</td>
                     <td class="govuk-table__cell">@send.SentBy</td>
                     <td class="govuk-table__cell">@send.VersionNumber</td>
                     <td class="govuk-table__cell">

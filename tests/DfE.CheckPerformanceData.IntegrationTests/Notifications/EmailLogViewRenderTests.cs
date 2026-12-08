@@ -67,7 +67,7 @@ public sealed class EmailLogViewRenderTests
     }
 
     [Fact]
-    public async Task Index_ShowsATagPerOutcome_InUkTime_WithTheReasonAsHint()
+    public async Task Index_ShowsATagPerOutcome_InUtc_WithTheReasonAsHint()
     {
         var html = await RenderAsync("Index", IndexOf(
             Entry(EmailLogOutcome.Sent), Entry(EmailLogOutcome.NotSent), Entry(EmailLogOutcome.Failed)));
@@ -76,8 +76,8 @@ public sealed class EmailLogViewRenderTests
         Assert.Contains("govuk-tag--grey", html);
         Assert.Contains("govuk-tag--red", html);
         Assert.Contains("Sending emails is switched off.", html);
-        // 12:30 UTC on 1 July is 13:30 in London (British Summer Time).
-        Assert.Contains("1 Jul 2026 13:30", html);
+        // Admin pages show the stored UTC time.
+        Assert.Contains("1 Jul 2026 12:30 UTC", html);
     }
 
     [Fact]
@@ -182,7 +182,7 @@ public sealed class EmailLogViewRenderTests
         var html = await RenderAsync("Index", IndexOf(Entry()));
 
         Assert.Contains(
-            "<span class=\"govuk-visually-hidden\"> email to head@school.test on 1 Jul 2026 13:30</span>", html);
+            "<span class=\"govuk-visually-hidden\"> email to head@school.test on 1 Jul 2026 12:30 UTC</span>", html);
     }
 
     [Fact]
@@ -390,7 +390,7 @@ public sealed class EmailLogViewRenderTests
 
         var href = $"/admin/notifications/email-log/{entry.Id}";
         Assert.Matches(
-            $"<a class=\"govuk-link\" href=\"{href}[^\"]*\">Confirm your email address<span class=\"govuk-visually-hidden\"> email to head@school.test on 1 Jul 2026 13:30</span></a>",
+            $"<a class=\"govuk-link\" href=\"{href}[^\"]*\">Confirm your email address<span class=\"govuk-visually-hidden\"> email to head@school.test on 1 Jul 2026 12:30 UTC</span></a>",
             html);
         Assert.Contains(">View<span class=\"govuk-visually-hidden\">", html);
     }

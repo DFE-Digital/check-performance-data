@@ -4,6 +4,8 @@
 @model PageFollowerDetailViewModel
 @{
     ViewData["Title"] = Model.Page.Title;
+    // The followers partial shows a refused action as an error summary; the layout needs to know.
+    ViewData["HasError"] = !string.IsNullOrEmpty(TempData.Peek(DfE.CheckPerformanceData.Web.Controllers.PageFollowerAdminController.ErrorKey) as string);
 }
 
 @section BackLink {

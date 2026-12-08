@@ -45,7 +45,7 @@
     </div>
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Date</dt>
-        <dd class="govuk-summary-list__value">@entry.CreatedAtUtc.ToLondonString(LondonTime.Friendly) (UK time)</dd>
+        <dd class="govuk-summary-list__value">@entry.CreatedAtUtc.ToUtcString()</dd>
     </div>
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">To</dt>
@@ -106,7 +106,7 @@
             <dd class="govuk-summary-list__value">
                 @if (Model.Original is { } original)
                 {
-                    <a class="govuk-link" href="@($"/admin/notifications/email-log/{original.Id}{Model.ReturnQuery}")">The original email, sent @original.CreatedAtUtc.ToLondonString(LondonTime.Friendly)</a>
+                    <a class="govuk-link" href="@($"/admin/notifications/email-log/{original.Id}{Model.ReturnQuery}")">The original email, sent @original.CreatedAtUtc.ToUtcString()</a>
                 }
                 else
                 {
@@ -128,7 +128,7 @@
             }
             else
             {
-                <text>@entry.ResentAtUtc.ToLondonString(LondonTime.Friendly) by @(entry.ResentBy ?? "unknown")</text>
+                <text>@entry.ResentAtUtc.ToUtcString() by @(entry.ResentBy ?? "unknown")</text>
             }
         </dd>
     </div>
@@ -173,6 +173,6 @@
             </button>
         </form>
     }
-    <a class="govuk-button govuk-button--warning" data-module="govuk-button"
+    <a class="govuk-button govuk-button--warning" role="button" draggable="false" data-module="govuk-button"
        href="@($"/admin/notifications/email-log/{entry.Id}/delete{Model.ReturnQuery}")">Delete this entry</a>
 </div>

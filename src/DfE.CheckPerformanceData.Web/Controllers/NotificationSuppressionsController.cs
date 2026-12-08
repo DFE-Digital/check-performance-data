@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using Microsoft.AspNetCore.Mvc;
 
@@ -19,8 +20,12 @@ public sealed class NotificationSuppressionsController(
     private const string ResultBannerKey = "SuppressionsResult";
 
     [HttpGet("admin/notifications/suppressions")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index([FromQuery] int page, CancellationToken cancellationToken)
     {
+        // The page lists email addresses, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var pageNumber = page < 1 ? 1 : page;
         var totalRows = await suppressions.CountRowsAsync(cancellationToken);
         var addressCount = await suppressions.CountAsync(cancellationToken);

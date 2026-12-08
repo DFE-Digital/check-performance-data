@@ -136,7 +136,7 @@ public sealed class EmailTemplateVersionsViewRenderTests
         var html = await RenderModelAsync(ArchivedModel(
             Version(2, from: null), Version(1, isLive: true, from: new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc), canDelete: true)));
 
-        Assert.Contains("This template was archived on 3 Dec 2026 by An administrator. Restore it to make changes.", html);
+        Assert.Contains("This template was archived on 3 Dec 2026 UTC by An administrator. Restore it to make changes.", html);
         Assert.Contains("/versions/1/preview", html);
         Assert.Contains("/versions/2/preview", html);
         Assert.DoesNotContain("/schedule", html);

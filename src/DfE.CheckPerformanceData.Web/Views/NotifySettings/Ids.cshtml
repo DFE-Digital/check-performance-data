@@ -2,6 +2,7 @@
 @model NotifyIdsFormModel
 @{
     ViewData["Title"] = "GOV.UK Notify IDs";
+    ViewData["HasError"] = Model.GenericEmailTemplateIdError is not null || Model.ReplyToIdError is not null;
     var hasErrors = Model.GenericEmailTemplateIdError is not null || Model.ReplyToIdError is not null;
 }
 

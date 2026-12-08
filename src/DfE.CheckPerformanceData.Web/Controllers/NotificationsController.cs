@@ -649,8 +649,12 @@ public sealed class NotificationsController : Controller
 
     [HttpGet("confirmed")]
     [AllowAnonymous]
+    [RequiresNoStore]
     public IActionResult SignupConfirmed()
     {
+        // The page can show the live preferences link, so it must not stay in a shared cache.
+        Response.NoStore();
+
         // Reached only by the redirect above; TempData carries nothing for a direct visit, which
         // renders the same "no longer valid" state as a spent or unknown token — nobody without a
         // real outcome to show is telling this page apart from any other refused link.

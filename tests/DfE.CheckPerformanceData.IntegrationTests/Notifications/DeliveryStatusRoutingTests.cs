@@ -207,16 +207,18 @@ public sealed class DeliveryStatusRoutingTests(PostgresFixture fixture) : IAsync
         Assert.Null(await new FakeNotifyDeliveryStatusClient(ctx).GetEmailStatusByIdAsync("no-such-id"));
     }
 
+    // A mocked channel means no key is readable. The message id of a row in the email log came from
+    // a real send (a mocked send stores none), so the simulator must never answer for it: that
+    // would stamp "delivered" on a real row for good. The look-up fails and the row stays pending.
     [Fact]
-    public async Task ById_WhenSendingIsMocked_IsResolvedByTheSimulator()
+    public async Task ById_WhenNoKeyIsAvailable_DoesNotUseTheSimulatorAndFailsClosed()
     {
         await using var ctx = fixture.CreateContext();
-        var messageId = await SeedLogAsync(ctx, "perm-fail@simulator.notify");
+        var messageId = await SeedLogAsync(ctx, "someone@school.test");
         var (sut, real) = Sut(ctx, keyAvailable: false);
 
-        var status = await sut.GetEmailStatusByIdAsync(messageId);
+        await Assert.ThrowsAsync<NotifyStatusUnavailableException>(() => sut.GetEmailStatusByIdAsync(messageId));
 
-        Assert.Equal("permanent-failure", status!.Status);
         await real.DidNotReceive().GetEmailStatusByIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 

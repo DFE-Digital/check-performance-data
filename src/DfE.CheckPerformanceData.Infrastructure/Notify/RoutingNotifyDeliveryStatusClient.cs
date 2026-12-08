@@ -59,18 +59,14 @@ public sealed class RoutingNotifyDeliveryStatusClient : INotifyDeliveryStatusCli
             : throw new NotifyStatusUnavailableException();
     }
 
-    // A message id carries no hint of how it was sent, so this goes by the mode in effect now:
-    // the database-backed fake when sending is mocked, otherwise the real client. A message the
-    // other mode sent comes back as "no record" and is written as unknown.
+    // An email-log row only holds a message id when Notify really sent it (a mocked send stores
+    // none). So when no key is available the simulator has nothing of its own to answer for, and
+    // answering would write "delivered" onto a real row for good. Fail closed instead: the
+    // reconciler's per-row catch leaves the row pending until a key is readable again.
     public async Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
         string notifyId, CancellationToken cancellationToken = default)
     {
         var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Status, cancellationToken);
-
-        if (channel.IsMocked)
-        {
-            return await _fake.GetEmailStatusByIdAsync(notifyId, cancellationToken);
-        }
 
         return channel.StatusClient is { } real
             ? await real.GetEmailStatusByIdAsync(notifyId, cancellationToken)

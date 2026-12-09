@@ -1070,14 +1070,30 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
-    public async Task PublishAndNotify_WhenTheVersionWasDeletedAfterTheConfirmPage_ReturnsNoTemplate_AndPublishesNothing()
+    public Task PublishAndNotify_WhenTheVersionWasDeletedAfterTheConfirmPage_ReturnsNoTemplate_AndPublishesNothing() =>
+        AssertNoTemplateWhenChangedInsideTheLockWindowAsync(
+            "UPDATE email_template_versions SET deleted_at_utc = now() WHERE id = @id");
+
+    [Fact]
+    public Task PublishAndNotify_WhenTheTemplateWasArchivedAfterTheConfirmPage_ReturnsNoTemplate_AndPublishesNothing() =>
+        AssertNoTemplateWhenChangedInsideTheLockWindowAsync(
+            "UPDATE email_templates SET archived_at_utc = now() " +
+            "WHERE id = (SELECT email_template_id FROM email_template_versions WHERE id = @id)");
+
+    [Fact]
+    public Task PublishAndNotify_WhenTheVersionExpiredAfterTheConfirmPage_ReturnsNoTemplate_AndPublishesNothing() =>
+        AssertNoTemplateWhenChangedInsideTheLockWindowAsync(
+            "UPDATE email_template_versions SET publish_from_utc = now() - interval '1 hour', " +
+            "publish_to_utc = now() - interval '1 second' WHERE id = @id");
+
+    // Forces the exact race the FOR SHARE check exists for: the version changes (bypassing the
+    // service's own "not while live" guard the same way a genuine concurrent transaction would have
+    // to) in the narrow window inside PublishAndNotifyAsync itself, between it resolving the rule
+    // and it taking the lock. A plain "change it first, then call the notifier" cannot reach this
+    // branch: the rule resolution the notifier redoes from scratch would simply stop seeing the
+    // version at all and refuse earlier, as RuleChanged.
+    private async Task AssertNoTemplateWhenChangedInsideTheLockWindowAsync(string changeSql)
     {
-        // Forces the exact race the FOR SHARE check exists for: the version is deleted (bypassing
-        // the service's own "not while live" guard the same way a genuine concurrent transaction
-        // would have to) in the narrow window inside PublishAndNotifyAsync itself, between it
-        // resolving the rule and it taking the lock. A plain "delete it first, then call the
-        // notifier" cannot reach this branch: the rule resolution the notifier redoes from
-        // scratch would simply stop seeing the version at all and refuse earlier, as RuleChanged.
         await AddWatchersAsync(1);
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
@@ -1106,13 +1122,12 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await WaitUntilBlockedOnSendsTableAsync(notifyTask);
         Assert.False(notifyTask.IsCompleted);
 
-        await using (var deleteConn = new Npgsql.NpgsqlConnection(fixture.ConnectionString))
+        await using (var changeConn = new Npgsql.NpgsqlConnection(fixture.ConnectionString))
         {
-            await deleteConn.OpenAsync();
-            await using var deleteCommand = new Npgsql.NpgsqlCommand(
-                "UPDATE email_template_versions SET deleted_at_utc = now() WHERE id = @id", deleteConn);
-            deleteCommand.Parameters.AddWithValue("id", versionId);
-            await deleteCommand.ExecuteNonQueryAsync();
+            await changeConn.OpenAsync();
+            await using var changeCommand = new Npgsql.NpgsqlCommand(changeSql, changeConn);
+            changeCommand.Parameters.AddWithValue("id", versionId);
+            await changeCommand.ExecuteNonQueryAsync();
         }
 
         await holderTx.CommitAsync();

@@ -205,8 +205,11 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
 
                 var found = await _dbContext.Database
                     .SqlQuery<int>($"""
-                        SELECT 1 AS "Value" FROM email_template_versions
-                        WHERE id = {preview.TemplateVersionId} AND deleted_at_utc IS NULL
+                        SELECT 1 AS "Value" FROM email_template_versions v
+                        JOIN email_templates t ON t.id = v.email_template_id
+                        WHERE v.id = {preview.TemplateVersionId} AND v.deleted_at_utc IS NULL
+                          AND t.archived_at_utc IS NULL
+                          AND (v.publish_to_utc IS NULL OR v.publish_to_utc > now())
                         FOR SHARE
                         """)
                     .SingleOrDefaultAsync(cancellationToken);

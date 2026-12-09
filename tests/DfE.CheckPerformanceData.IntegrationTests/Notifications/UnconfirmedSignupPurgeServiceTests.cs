@@ -2,6 +2,8 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
@@ -261,6 +263,63 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
         Assert.Equal(1, result.PendingRequests);
         await using var ctx = fixture.CreateContext();
         Assert.False(await ctx.SubscriberTokens.AnyAsync(t => t.SubscriberId == id && t.PendingFirstName == "Pat"));
+    }
+
+    [Fact]
+    public async Task Purge_DeletesExpiredUnusedConfirmTokens_OnSignedInSubscribers()
+    {
+        var id = await SeedAsync(Now.AddDays(-60), signedIn: true);
+        await SeedTokenAsync(id, Now.AddDays(-30), pendingFirstName: "Pat");
+        await SeedTokenAsync(id, Now.AddDays(-1), pendingFirstName: "Sam");
+
+        var result = await PurgeAsync();
+
+        Assert.True(await SubscriberExistsAsync(id));
+        Assert.Equal(1, await TokenCountAsync(id));
+        Assert.Equal(1, result.PendingRequests);
+        await using var ctx = fixture.CreateContext();
+        Assert.False(await ctx.SubscriberTokens.AnyAsync(t => t.SubscriberId == id && t.PendingFirstName == "Pat"));
+    }
+
+    // The purge selects, then deletes. Someone who confirms in between must survive.
+    [Fact]
+    public async Task Purge_KeepsASubscriberWhoConfirmsBetweenTheSelectAndTheDelete()
+    {
+        var email = $"purge-race-{Guid.NewGuid():N}@example.test";
+        var id = await SeedAsync(Now.AddDays(-9), email: email);
+        await SeedTokenAsync(id, Now.AddDays(-9));
+        await SeedEmailLogAsync(email);
+        var interceptor = new ConfirmBeforeDeleteInterceptor(fixture, id);
+
+        await using (var ctx = fixture.CreateRetryingContext(interceptor))
+        {
+            await new UnconfirmedSignupPurgeService(ctx).PurgeAsync(Cutoff);
+        }
+
+        Assert.True(interceptor.Fired);
+        Assert.True(await SubscriberExistsAsync(id));
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.EmailLogEntries.AnyAsync(e => e.Recipient == email));
+    }
+
+    private sealed class ConfirmBeforeDeleteInterceptor(PostgresFixture fixture, Guid subscriberId)
+        : DbCommandInterceptor
+    {
+        public bool Fired { get; private set; }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Fired && command.CommandText.Replace("\"", "").Contains("DELETE FROM subscribers", StringComparison.Ordinal))
+            {
+                Fired = true;
+                await using var other = fixture.CreateContext();
+                await other.Subscribers.Where(s => s.Id == subscriberId)
+                    .ExecuteUpdateAsync(set => set.SetProperty(s => s.ConfirmedAtUtc, DateTime.UtcNow), cancellationToken);
+            }
+            return result;
+        }
     }
 
     [Fact]

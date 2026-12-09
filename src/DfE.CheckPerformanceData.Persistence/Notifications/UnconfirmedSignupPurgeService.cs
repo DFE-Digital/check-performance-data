@@ -48,12 +48,24 @@ public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : 
                 .ToListAsync(cancellationToken);
 
             var ids = doomed.Select(d => d.Id).ToArray();
-            var emails = doomed.Select(d => d.EmailNormalised).Distinct().ToArray();
 
-            // Tokens go with the subscriber (cascade).
+            // Tokens go with the subscriber (cascade). The delete repeats the unconfirmed test: a
+            // person who confirms after the select above must not lose their row.
             var subscribers = ids.Length == 0
                 ? 0
-                : await dbContext.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync(cancellationToken);
+                : await dbContext.Subscribers
+                    .Where(s => ids.Contains(s.Id) && s.ConfirmedAtUtc == null)
+                    .ExecuteDeleteAsync(cancellationToken);
+
+            // Rows that survived keep their confirmation emails.
+            var survivorEmails = subscribers == ids.Length
+                ? []
+                : await dbContext.Subscribers
+                    .Where(s => ids.Contains(s.Id))
+                    .Select(s => s.EmailNormalised)
+                    .ToListAsync(cancellationToken);
+            var emails = doomed.Select(d => d.EmailNormalised).Distinct()
+                .Where(e => !survivorEmails.Contains(e)).ToArray();
 
             var emailLogRows = emails.Length == 0
                 ? 0
@@ -63,13 +75,12 @@ public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : 
                             || ConfirmationReferences.Contains(e.ClientReference!)))
                     .ExecuteDeleteAsync(cancellationToken);
 
-            // An anonymous person who did confirm once may have asked for a second list and never
+            // A confirmed or signed-in person may have asked for another list and never
             // clicked. That request is just an unused token, and any name typed with it.
             var pendingRequests = await dbContext.SubscriberTokens
                 .Where(t => t.Scope == ConfirmScope
                     && t.UsedAtUtc == null
-                    && t.CreatedAtUtc < cutoffUtc
-                    && t.Subscriber.UserSub == null)
+                    && t.CreatedAtUtc < cutoffUtc)
                 .ExecuteDeleteAsync(cancellationToken);
 
             var result = new UnconfirmedSignupPurgeResult(subscribers, pendingRequests, emailLogRows);

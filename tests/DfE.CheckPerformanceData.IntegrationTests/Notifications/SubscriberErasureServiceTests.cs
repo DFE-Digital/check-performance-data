@@ -232,6 +232,46 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task Erase_WhenSkippingTheLastOutstandingRecipientOfASend_StampsTheSendCompletedAtUtc()
+    {
+        var (id, _) = await SeedSubscriberAsync();
+        var (otherId, _) = await SeedSubscriberAsync();
+        var drainedSendId = Guid.NewGuid();
+        var openSendId = Guid.NewGuid();
+        _sendIds.Add(drainedSendId);
+        _sendIds.Add(openSendId);
+        await using (var ctx = fixture.CreateContext())
+        {
+            foreach (var sendId in new[] { drainedSendId, openSendId })
+            {
+                ctx.NotificationSends.Add(new NotificationSend
+                {
+                    Id = sendId, Kind = "PageChanged", Subject = "Erasure test", CreatedAtUtc = DateTime.UtcNow
+                });
+                ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+                {
+                    Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = id, Status = "Pending",
+                    CreatedAtUtc = DateTime.UtcNow
+                });
+            }
+            // A second person is still waiting on the open send, so it must not be stamped.
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(), NotificationSendId = openSendId, SubscriberId = otherId, Status = "Pending",
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == drainedSendId)).CompletedAtUtc);
+        Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == openSendId)).CompletedAtUtc);
+    }
+
+    [Fact]
     public async Task Erase_ForgetsTheSignupRateLimit()
     {
         var (id, email) = await SeedSubscriberAsync();

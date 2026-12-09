@@ -65,6 +65,22 @@ public sealed class RequireAdminSectionAttributeTests
         Assert.DoesNotContain("secret", entry.Message);
     }
 
+    // The request in these tests carries "?search=secret". The path is logged, the query is not.
+    [Fact]
+    public async Task TheRefusalLog_CarriesThePathWithoutTheQueryString()
+    {
+        _policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Section).Returns(false);
+        var context = Context(SignedIn());
+
+        await new RequireAdminSectionAttribute(Section).OnAuthorizationAsync(context);
+
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Contains(Path, entry.Message);
+        Assert.DoesNotContain("?", entry.Message);
+        Assert.DoesNotContain("search", entry.Message);
+        Assert.DoesNotContain("secret", entry.Message);
+    }
+
     [Fact]
     public async Task SignedInUserWithTheGrant_IsAllowed_AndNothingIsLogged()
     {

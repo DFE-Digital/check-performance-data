@@ -31,6 +31,7 @@ public sealed class CreateCheckingWindowController(ILogger<CreateCheckingWindowC
     }
     
     [HttpPost("admin/windows/create-checking-window")]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> Post(CancellationToken cancellationToken)
     {
         CheckingWindowDraft? draft = HttpContext.Session.GetObject<CheckingWindowDraft>("CheckingWindowDraft");

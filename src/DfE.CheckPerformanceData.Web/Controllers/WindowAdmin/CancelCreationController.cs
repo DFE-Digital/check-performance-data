@@ -25,6 +25,7 @@ public sealed class CancelCreationController : Controller
     }
     
     [HttpPost("admin/windows/cancel-creation")]
+    [ValidateAntiForgeryToken]
     public IActionResult Submit(string action)
     {
         // Matches the Delete button's value in CheckingWindow.cshtml.

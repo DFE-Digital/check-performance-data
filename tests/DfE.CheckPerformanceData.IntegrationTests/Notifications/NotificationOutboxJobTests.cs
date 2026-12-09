@@ -509,6 +509,49 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.NotNull(row.NextAttemptAtUtc);
     }
 
+    // A token that never reached an inbox stays valid for ever, because tokens do not expire. A
+    // recipient whose sends keep failing for a while must not leave a growing pile of live links.
+    [Fact]
+    public async Task OutboxRetryableFailures_DoNotInflateLiveTokenCount()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = "503", Retryable = true });
+
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+            await using var due = fixture.CreateContext();
+            await due.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.NextAttemptAtUtc, DateTime.UtcNow.AddMinutes(-1)));
+        }
+
+        await using (var afterFailures = fixture.CreateContext())
+        {
+            Assert.Equal(0, await LiveTokensAsync(afterFailures));
+        }
+
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = true, MessageId = "notify-abc" });
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await using var verify = fixture.CreateContext();
+        var live = await verify.SubscriberTokens
+            .Where(t => _subscriberIds.Contains(t.SubscriberId) && t.RevokedAtUtc == null)
+            .GroupBy(t => t.Scope).Select(g => g.Count()).ToListAsync();
+        Assert.NotEmpty(live);
+        Assert.All(live, count => Assert.Equal(1, count));
+    }
+
+    private Task<int> LiveTokensAsync(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) =>
+        ctx.SubscriberTokens.CountAsync(t => _subscriberIds.Contains(t.SubscriberId) && t.RevokedAtUtc == null);
+
     [Fact]
     public async Task ADrainWithAnEmptyOutboxDoesNothing()
     {

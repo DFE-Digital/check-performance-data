@@ -32,4 +32,10 @@ public interface ISubscriberTokenService
     /// end state is the one that was asked for.
     /// </summary>
     Task<bool> RedeemAsync(string token, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Revokes a token that was minted but never reached an inbox, so a send that failed or was
+    /// skipped does not leave a live link behind. A token that is unknown is ignored.
+    /// </summary>
+    Task RevokeAsync(string token, CancellationToken cancellationToken = default);
 }

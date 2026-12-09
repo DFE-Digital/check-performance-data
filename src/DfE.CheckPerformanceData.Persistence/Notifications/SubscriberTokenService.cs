@@ -61,6 +61,16 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         return token;
     }
 
+    public async Task RevokeAsync(string token, CancellationToken cancellationToken = default)
+    {
+        var hash = Hash(token);
+        var now = DateTime.UtcNow;
+
+        await _dbContext.SubscriberTokens
+            .Where(t => t.TokenHash == hash && t.RevokedAtUtc == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, now), cancellationToken);
+    }
+
     public async Task<UnsubscribeTarget?> DescribeAsync(
         string token, CancellationToken cancellationToken = default)
     {

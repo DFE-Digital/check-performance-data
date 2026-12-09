@@ -177,6 +177,14 @@ public sealed class NotificationOutboxJob : BackgroundService
         return claim;
     }
 
+    // The links minted for one attempt. Tokens never expire, and a retry mints new ones, so links
+    // that did not go out in an accepted email are revoked rather than left live for ever.
+    private sealed class MintedLinks
+    {
+        public List<string> Tokens { get; } = [];
+        public bool Delivered { get; set; }
+    }
+
     private static async Task SendOneAsync(
         ClaimedRecipient recipient,
         INotificationOutbox outbox,
@@ -186,6 +194,45 @@ public sealed class NotificationOutboxJob : BackgroundService
         Application.PageTree.IPageNodeService pages,
         IOptions<NotifySettings> notifySettings,
         ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var minted = new MintedLinks();
+        try
+        {
+            await SendOneCoreAsync(
+                recipient, outbox, templates, tokens, mailer, pages, notifySettings, logger, minted, cancellationToken);
+        }
+        finally
+        {
+            if (!minted.Delivered)
+            {
+                foreach (var token in minted.Tokens)
+                {
+                    try
+                    {
+                        await tokens.RevokeAsync(token, CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex,
+                            "Could not revoke an unused unsubscribe token for recipient {RecipientId}",
+                            recipient.RecipientId);
+                    }
+                }
+            }
+        }
+    }
+
+    private static async Task SendOneCoreAsync(
+        ClaimedRecipient recipient,
+        INotificationOutbox outbox,
+        IEmailTemplateService templates,
+        ISubscriberTokenService tokens,
+        INotificationMailer mailer,
+        Application.PageTree.IPageNodeService pages,
+        IOptions<NotifySettings> notifySettings,
+        ILogger logger,
+        MintedLinks minted,
         CancellationToken cancellationToken)
     {
         // A bounce recorded against an earlier send can land in the gap between the rows for this
@@ -219,6 +266,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         var token = await tokens.MintAsync(
             recipient.SubscriberId, SubscriberTokenScope.UnsubscribePage,
             pageNodeId: recipient.PageNodeId, cancellationToken: cancellationToken);
+        minted.Tokens.Add(token);
         var unsubscribeUrl = $"/notifications/unsubscribe/{token}";
 
         // A follower with no DfE Sign-in account cannot open the signed-in settings page, so their
@@ -228,6 +276,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         {
             var manageToken = await tokens.MintAsync(
                 recipient.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken);
+            minted.Tokens.Add(manageToken);
             managePath = $"/notifications/preferences/{manageToken}";
         }
 
@@ -270,6 +319,7 @@ public sealed class NotificationOutboxJob : BackgroundService
 
         if (outcome.Succeeded)
         {
+            minted.Delivered = true;
             await RecordSentAsync(recipient, outbox, outcome, logger);
             return;
         }

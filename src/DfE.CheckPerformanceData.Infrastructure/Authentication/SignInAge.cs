@@ -6,7 +6,7 @@ namespace DfE.CheckPerformanceData.Infrastructure.Authentication;
 /// <summary>
 /// Reads the auth_time claim of an ID token and compares its age with the limit.
 /// <see cref="IsRefused"/> decides which results stop the sign-in.
-///</summary>
+/// </summary>
 internal static class SignInAge
 {
     private static readonly long MaxUnixSeconds = DateTimeOffset.MaxValue.ToUnixTimeSeconds();

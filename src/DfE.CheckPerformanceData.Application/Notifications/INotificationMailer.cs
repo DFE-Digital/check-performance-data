@@ -109,6 +109,10 @@ public sealed record NotifySendOutcome
     /// </summary>
     public bool Retryable { get; init; }
 
+    /// <summary>True only when Notify answered with a 4xx rejection, so the email certainly did not
+    /// go out. False for a 5xx, a timeout or a network error, where it may have.</summary>
+    public bool NotSent { get; init; }
+
     /// <summary>True when this send was logged by the console fake rather than sent for real —
     /// carried alongside <see cref="Succeeded"/> so a mocked send is never mistaken for a live
     /// delivery by anything reading the outcome.</summary>

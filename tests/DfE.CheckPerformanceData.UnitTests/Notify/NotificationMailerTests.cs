@@ -220,6 +220,40 @@ public sealed class NotificationMailerTests
         Assert.Equal(retryable, outcome.Retryable);
     }
 
+
+    // NotSent is true only when Notify answered with a 4xx, so the caller may revoke the links it
+    // minted. A 5xx, an unexpected exception or a message with no code may have sent the email.
+    [Theory]
+    [InlineData("Status code 400. ValidationError: bad", true)]
+    [InlineData("Status code 403. AuthError: Invalid token", true)]
+    [InlineData("Status code 429. RateLimitError: Exceeded rate limit", true)]
+    [InlineData("Status code 500. Exception: request 4003 failed", false)]
+    [InlineData("Status code 503. Exception: retry after 400 ms", false)]
+    [InlineData("Something went wrong (code 400)", false)]
+    public async Task SendRenderedAsync_MarksOnlyA4xxAnswerAsNotSent(string message, bool notSent)
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new global::Notify.Exceptions.NotifyClientException(message));
+
+        var outcome = await Sut(RealSettings()).SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.Equal(notSent, outcome.NotSent);
+    }
+
+    [Fact]
+    public async Task SendRenderedAsync_UnexpectedException_IsNotMarkedNotSent()
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new TimeoutException("timed out"));
+
+        var outcome = await Sut(RealSettings()).SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.False(outcome.NotSent);
+    }
     [Fact]
     public async Task SendRenderedAsync_UnexpectedException_IsRetryable()
     {

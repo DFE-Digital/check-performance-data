@@ -509,15 +509,15 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.NotNull(row.NextAttemptAtUtc);
     }
 
-    // A token that never reached an inbox stays valid for ever, because tokens do not expire. A
-    // recipient whose sends keep failing for a while must not leave a growing pile of live links.
+    // A token that never reached an inbox stays valid for ever, because tokens do not expire. When
+    // Notify answered with a 4xx the email certainly did not go out, so its links are revoked.
     [Fact]
     public async Task OutboxRetryableFailures_DoNotInflateLiveTokenCount()
     {
         _mailer.SendRenderedAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
                 Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-            .Returns(new NotifySendOutcome { Succeeded = false, Error = "503", Retryable = true });
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = "Status code 429", Retryable = true, NotSent = true });
 
         var sendId = await SeedSendAsync(watchers: 1);
         await using var services = BuildServices();
@@ -547,6 +547,43 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             .GroupBy(t => t.Scope).Select(g => g.Count()).ToListAsync();
         Assert.NotEmpty(live);
         Assert.All(live, count => Assert.Equal(1, count));
+    }
+
+    // A 5xx or a timeout does not say whether Notify sent the email. A dead unsubscribe link in a
+    // delivered email is worse than a spare live one, so these attempts keep their tokens.
+    [Fact]
+    public async Task OutboxAmbiguousFailures_KeepTheirTokensLive()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+.Returns(                _ => Task.FromResult(new NotifySendOutcome { Succeeded = false, Error = "Status code 503", Retryable = true }),                _ => Task.FromException<NotifySendOutcome>(new TimeoutException("timed out")));
+
+        await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await using (var afterFiveHundred = fixture.CreateContext())
+        {
+            Assert.True(await LiveTokensAsync(afterFiveHundred) > 0);
+        }
+
+        await using (var make = fixture.CreateContext())
+        {
+            await make.NotificationSendRecipients.ExecuteUpdateAsync(
+                s => s.SetProperty(r => r.NextAttemptAtUtc, DateTime.UtcNow.AddMinutes(-1)));
+        }
+
+        var before = await CountLiveAsync();
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        Assert.True(await CountLiveAsync() >= before);
+        Assert.True(before > 0);
+    }
+
+    private async Task<int> CountLiveAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        return await LiveTokensAsync(ctx);
     }
 
     private Task<int> LiveTokensAsync(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) =>

@@ -432,7 +432,11 @@ public sealed class NotificationMailer : INotificationMailer
 
             _logger.LogError(ex, "GOV.UK Notify rejected a notification send.");
             await Record(EmailLogOutcome.Failed, EmailLogRecording.DescribeNotifyError(message), messageId: null);
-            return new NotifySendOutcome { Succeeded = false, Error = message, Retryable = !permanent };
+            var code = EmailLogRecording.StatusCodeOf(message);
+            return new NotifySendOutcome
+            {
+                Succeeded = false, Error = message, Retryable = !permanent, NotSent = code is >= 400 and < 500
+            };
         }
         // A rejected key fails identically on every retry until it's re-entered, so this is
         // permanent rather than falling through to the generic, retryable case below.
@@ -442,7 +446,7 @@ public sealed class NotificationMailer : INotificationMailer
             await Record(EmailLogOutcome.Failed, EmailLogRecording.RejectedKeyDetail, messageId: null);
             return new NotifySendOutcome
             {
-                Succeeded = false, Error = EmailLogRecording.RejectedKeyDetail, Retryable = false
+                Succeeded = false, Error = EmailLogRecording.RejectedKeyDetail, Retryable = false, NotSent = true
             };
         }
         catch (Exception ex)

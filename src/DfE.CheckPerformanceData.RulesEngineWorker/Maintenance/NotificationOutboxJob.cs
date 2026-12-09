@@ -178,11 +178,13 @@ public sealed class NotificationOutboxJob : BackgroundService
     }
 
     // The links minted for one attempt. Tokens never expire, and a retry mints new ones, so links
-    // that did not go out in an accepted email are revoked rather than left live for ever.
+    // are revoked when the email certainly did not go out: a skip before Notify is called, or a 4xx
+    // rejection. After a 5xx, a timeout or a network error Notify may have sent it, so a dead link
+    // in a delivered email is the worse outcome and the links stay live.
     private sealed class MintedLinks
     {
         public List<string> Tokens { get; } = [];
-        public bool Delivered { get; set; }
+        public bool MayHaveGone { get; set; }
     }
 
     private static async Task SendOneAsync(
@@ -204,7 +206,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         }
         finally
         {
-            if (!minted.Delivered)
+            if (!minted.MayHaveGone)
             {
                 foreach (var token in minted.Tokens)
                 {
@@ -302,6 +304,8 @@ public sealed class NotificationOutboxJob : BackgroundService
             return;
         }
 
+        minted.MayHaveGone = true;
+
         // The email log names whoever started the send, not the worker that drains it.
         NotifySendOutcome outcome;
         using (EmailLogSentByScope.Begin(recipient.SentBy))
@@ -317,9 +321,11 @@ public sealed class NotificationOutboxJob : BackgroundService
                 cancellationToken);
         }
 
+        // A 4xx means Notify refused the email, so nothing reached an inbox.
+        if (outcome is { Succeeded: false, NotSent: true }) minted.MayHaveGone = false;
+
         if (outcome.Succeeded)
         {
-            minted.Delivered = true;
             await RecordSentAsync(recipient, outbox, outcome, logger);
             return;
         }

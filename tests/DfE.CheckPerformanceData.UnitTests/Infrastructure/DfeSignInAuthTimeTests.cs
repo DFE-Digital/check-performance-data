@@ -29,6 +29,8 @@ public sealed partial class DfeSignInAuthTimeTests
     private const string ToleranceKey = "DfeSignIn:SignInAgeToleranceMinutes";
     private const string RequireAuthTimeKey = "DfeSignIn:RequireAuthTime";
     private const string SignInAgainLocation = "/Account/SignInAgain";
+    private const string AcceptedWithoutAuthTimeMessage =
+        "Accepted a DfE Sign-in whose ID token has no usable auth_time claim, because DfeSignIn:RequireAuthTime is false.";
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan Tolerance = TimeSpan.FromMinutes(5);
@@ -137,6 +139,7 @@ public sealed partial class DfeSignInAuthTimeTests
         Assert.Null(context.Result);
         await enrichment.Received(1).EnrichAsync(Arg.Any<ClaimsPrincipal>());
         Assert.DoesNotContain(logs.Logger.Entries, e => e.Level == LogLevel.Warning);
+        AssertOneAcceptedWithoutAuthTimeLine(logs);
     }
 
     [Fact]
@@ -152,6 +155,22 @@ public sealed partial class DfeSignInAuthTimeTests
         Assert.Null(context.Result);
         await enrichment.Received(1).EnrichAsync(Arg.Any<ClaimsPrincipal>());
         Assert.DoesNotContain(logs.Logger.Entries, e => e.Level == LogLevel.Warning);
+        AssertOneAcceptedWithoutAuthTimeLine(logs);
+        Assert.DoesNotContain(logs.Logger.Entries, e => e.Message.Contains("test.user@example.invalid"));
+        Assert.DoesNotContain(logs.Logger.Entries, e => e.Message.Contains("00000000-0000-0000-0000-000000000000"));
+    }
+
+    [Fact]
+    public async Task TokenValidated_DoesNotLogAnAcceptedSignInWithAnAuthTimeWithinTheLimit()
+    {
+        var logs = new RecordingLoggerProvider();
+        using var provider = BuildProvider(EnrichmentThatReturnsAnIdentity(), logs: logs);
+        var context = TokenValidatedContextFor(provider, AuthTimeMinutesAgo(1));
+
+        await context.Options.Events.TokenValidated(context);
+
+        Assert.Null(context.Result);
+        Assert.DoesNotContain(logs.Logger.Entries, e => e.Message == AcceptedWithoutAuthTimeMessage);
     }
 
     [Theory]
@@ -258,6 +277,7 @@ public sealed partial class DfeSignInAuthTimeTests
         Assert.Contains(nameof(SignInAgeResult.NoUsableAuthTime), entry.Message);
         Assert.Contains("no usable auth_time claim", entry.Message);
         Assert.DoesNotContain("null", entry.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(logs.Logger.Entries, e => e.Message == AcceptedWithoutAuthTimeMessage);
     }
 
     [Fact]
@@ -289,6 +309,12 @@ public sealed partial class DfeSignInAuthTimeTests
 
     [GeneratedRegex(@"id_token\\?"":\s*\\?""(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)")]
     private static partial Regex IdTokenPattern();
+
+    private static void AssertOneAcceptedWithoutAuthTimeLine(RecordingLoggerProvider logs)
+    {
+        var entry = Assert.Single(logs.Logger.Entries, e => e.Message == AcceptedWithoutAuthTimeMessage);
+        Assert.Equal(LogLevel.Information, entry.Level);
+    }
 
     private static void AssertSentToSignInAgain(TokenValidatedContext context)
     {

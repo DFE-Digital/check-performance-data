@@ -52,6 +52,9 @@ public static class EmailLinkGuard
             if (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp) return false;
             if (!Uri.TryCreate(value, UriKind.Absolute, out var candidate)) return false;
 
+            // User info ("name:pass@host") can make a link look like it points somewhere else.
+            if (candidate.UserInfo.Length > 0) return false;
+
             var matches =
                 string.Equals(candidate.Scheme, baseUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(candidate.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase) &&

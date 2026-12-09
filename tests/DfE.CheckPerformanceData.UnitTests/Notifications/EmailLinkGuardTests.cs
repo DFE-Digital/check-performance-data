@@ -57,4 +57,15 @@ public sealed class EmailLinkGuardTests
 
         Assert.Equal(expectedAllowed, allowed);
     }
+
+    // "https://user:pass@host/" has the right scheme, host and port, but a mail client may show the
+    // part before the "@" as if it were the site, so a link with user info is never allowed.
+    [Theory]
+    [InlineData("https://cpd.example.gov.uk@cpd.example.gov.uk/x")]
+    [InlineData("https://user:secret@cpd.example.gov.uk/x")]
+    [InlineData("https://www.gov.uk:login@cpd.example.gov.uk/x")]
+    public void TryCheck_RejectsAUriCarryingUserInfo_EvenWhenSchemeHostAndPortMatch(string value)
+    {
+        Assert.False(EmailLinkGuard.TryCheck(value, "https://cpd.example.gov.uk/", out _));
+    }
 }

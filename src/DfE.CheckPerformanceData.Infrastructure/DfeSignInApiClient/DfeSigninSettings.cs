@@ -55,6 +55,7 @@ public sealed class DfeSigninSettings : IValidatableObject
     /// When true, a DfE Sign-in whose ID token has no usable auth_time claim is refused. Leave it
     /// false until DfE Sign-in sends auth_time. An auth_time that is too old is always refused.
     /// Without auth_time, the service cannot prove a new sign-in.
+    /// A browser can remove max_age, and the service does not detect it.
     /// </summary>
     public bool RequireAuthTime { get; init; } = DefaultRequireAuthTime;
 

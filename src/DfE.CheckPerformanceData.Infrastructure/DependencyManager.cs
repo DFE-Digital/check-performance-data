@@ -372,7 +372,7 @@ public static class DependencyManager
 
     private static void LogAcceptedWithoutAuthTime(ILogger logger) =>
         logger.LogInformation(
-            "Accepted a DfE Sign-in whose ID token has no usable auth_time claim, because DfeSignIn:RequireAuthTime is false.");
+            "Accepted an ID token with no usable auth_time claim, because DfeSignIn:RequireAuthTime is false.");
 
     public static IServiceCollection AddDfeApiClient(this IServiceCollection services, IConfiguration config)
     {

@@ -30,7 +30,7 @@ public sealed partial class DfeSignInAuthTimeTests
     private const string RequireAuthTimeKey = "DfeSignIn:RequireAuthTime";
     private const string SignInAgainLocation = "/Account/SignInAgain";
     private const string AcceptedWithoutAuthTimeMessage =
-        "Accepted a DfE Sign-in whose ID token has no usable auth_time claim, because DfeSignIn:RequireAuthTime is false.";
+        "Accepted an ID token with no usable auth_time claim, because DfeSignIn:RequireAuthTime is false.";
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan Tolerance = TimeSpan.FromMinutes(5);
@@ -292,6 +292,7 @@ public sealed partial class DfeSignInAuthTimeTests
         var entry = Assert.Single(logs.Logger.Entries, e => e.Level == LogLevel.Warning);
         Assert.Contains(nameof(SignInAgeResult.TooOld), entry.Message);
         Assert.Contains("600 minutes old", entry.Message);
+        Assert.DoesNotContain(logs.Logger.Entries, e => e.Message == AcceptedWithoutAuthTimeMessage);
     }
 
     [Theory]

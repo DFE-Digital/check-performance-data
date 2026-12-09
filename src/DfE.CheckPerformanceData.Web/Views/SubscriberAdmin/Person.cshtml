@@ -275,7 +275,7 @@ else
                     <td class="govuk-table__cell">
                         @if (Model.CanSeeEmailLog)
                         {
-                            <a class="govuk-link" href="/admin/notifications/email-log/@email.Id">@email.Subject</a>
+                            <a class="govuk-link" href="/admin/notifications/email-log/@email.Id">@email.Subject<span class="govuk-visually-hidden"> sent @email.CreatedAtUtc.ToString("d MMMM yyyy HH:mm") UTC</span></a>
                         }
                         else
                         {

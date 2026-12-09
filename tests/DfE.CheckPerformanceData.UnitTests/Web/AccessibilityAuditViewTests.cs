@@ -1339,6 +1339,19 @@ public sealed class AccessibilityAuditViewTests
 	}
 
 	[Fact]
+	public void Person_EmailsSection_WithTwoEmailsSharingASubject_GivesEachLinkADistinctAccessibleName()
+	{
+		// Two emails can carry the same subject, so the subject alone makes two links with one name.
+		// A visually hidden suffix with the send time tells them apart for a screen reader.
+		var view = ReadView("Views", "SubscriberAdmin", "Person.cshtml");
+		var link = view.Split('\n').Single(l => l.Contains("/admin/notifications/email-log/@email.Id"));
+
+		Assert.Contains("@email.Subject<span class=\"govuk-visually-hidden\">", link);
+		Assert.Contains("@email.CreatedAtUtc", link);
+		Assert.Contains("</span></a>", link);
+	}
+
+	[Fact]
 	public void AdminViewsShowUtc_NotLondonTime()
 	{
 		// Admin and operations pages show UTC. No view may format an instant as London time, except

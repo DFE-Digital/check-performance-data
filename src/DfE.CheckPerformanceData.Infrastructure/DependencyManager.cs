@@ -158,6 +158,7 @@ public static class DependencyManager
         var idleTimeout = TimeSpan.FromMinutes(settings.IdleTimeoutMinutes);
         var renewalInterval = TimeSpan.FromMinutes(settings.RenewalIntervalMinutes);
         var signInAgeTolerance = TimeSpan.FromMinutes(settings.SignInAgeToleranceMinutes);
+        var requireAuthTime = settings.RequireAuthTime;
 
         // The auth cookie leaves the pod, so outside Development it must carry Secure. Development
         // keeps SameAsRequest because the local stack runs over plain HTTP and a forced-Secure
@@ -272,7 +273,7 @@ public static class DependencyManager
                 {
                     var now = (ctx.Options.TimeProvider ?? TimeProvider.System).GetUtcNow();
                     var signInAge = SignInAge.Check(ctx.SecurityToken, idleTimeout, signInAgeTolerance, now);
-                    if (signInAge.Result != SignInAgeResult.WithinLimit)
+                    if (SignInAge.IsRefused(signInAge.Result, requireAuthTime))
                     {
                         LogRefusedSignIn(
                             ctx.HttpContext.RequestServices

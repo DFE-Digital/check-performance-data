@@ -11,6 +11,10 @@ internal static class SignInAge
 {
     private static readonly long MaxUnixSeconds = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
+    public static bool IsRefused(SignInAgeResult result, bool requireAuthTime) =>
+        result == SignInAgeResult.TooOld
+        || (result == SignInAgeResult.NoUsableAuthTime && requireAuthTime);
+
     public static SignInAgeCheck Check(
         JwtSecurityToken? idToken, TimeSpan limit, TimeSpan tolerance, DateTimeOffset now)
     {

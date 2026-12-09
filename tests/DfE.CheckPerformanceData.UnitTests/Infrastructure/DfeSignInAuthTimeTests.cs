@@ -27,6 +27,7 @@ public sealed partial class DfeSignInAuthTimeTests
 {
     private const string IdleTimeoutKey = "DfeSignIn:IdleTimeoutMinutes";
     private const string ToleranceKey = "DfeSignIn:SignInAgeToleranceMinutes";
+    private const string RequireAuthTimeKey = "DfeSignIn:RequireAuthTime";
     private const string SignInAgainLocation = "/Account/SignInAgain";
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(30);
@@ -109,16 +110,74 @@ public sealed partial class DfeSignInAuthTimeTests
     }
 
     [Fact]
-    public async Task TokenValidated_RefusesASignInWithNoAuthTime()
+    public async Task TokenValidated_RefusesASignInWithNoAuthTimeWhenRequired()
     {
         var enrichment = EnrichmentThatReturnsAnIdentity();
-        using var provider = BuildProvider(enrichment);
+        using var provider = BuildProvider(enrichment, requireAuthTime: "true");
         var context = TokenValidatedContextFor(provider, authTime: null);
 
         await context.Options.Events.TokenValidated(context);
 
         AssertSentToSignInAgain(context);
         await enrichment.DidNotReceive().EnrichAsync(Arg.Any<ClaimsPrincipal>());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    public async Task TokenValidated_AcceptsASignInWithNoAuthTimeWhenNotRequired(string? requireAuthTime)
+    {
+        var enrichment = EnrichmentThatReturnsAnIdentity();
+        var logs = new RecordingLoggerProvider();
+        using var provider = BuildProvider(enrichment, requireAuthTime: requireAuthTime, logs: logs);
+        var context = TokenValidatedContextFor(provider, authTime: null);
+
+        await context.Options.Events.TokenValidated(context);
+
+        Assert.Null(context.Result);
+        await enrichment.Received(1).EnrichAsync(Arg.Any<ClaimsPrincipal>());
+        Assert.DoesNotContain(logs.Logger.Entries, e => e.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task TokenValidated_AcceptsTheClaimsDfeSignInTestReturnedOn9December2026()
+    {
+        var enrichment = EnrichmentThatReturnsAnIdentity();
+        using var provider = BuildProvider(enrichment);
+        var context = TokenValidatedContextFor(provider, DfeSignInTestIdToken());
+
+        await context.Options.Events.TokenValidated(context);
+
+        Assert.Null(context.Result);
+        await enrichment.Received(1).EnrichAsync(Arg.Any<ClaimsPrincipal>());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    public async Task TokenValidated_RefusesAnOldSignInWhenNotRequired(string? requireAuthTime)
+    {
+        var enrichment = EnrichmentThatReturnsAnIdentity();
+        using var provider = BuildProvider(enrichment, requireAuthTime: requireAuthTime);
+        var context = TokenValidatedContextFor(provider, AuthTimeMinutesAgo(600));
+
+        await context.Options.Events.TokenValidated(context);
+
+        AssertSentToSignInAgain(context);
+        await enrichment.DidNotReceive().EnrichAsync(Arg.Any<ClaimsPrincipal>());
+    }
+
+    [Theory]
+    [InlineData(nameof(SignInAgeResult.WithinLimit), false, false)]
+    [InlineData(nameof(SignInAgeResult.WithinLimit), true, false)]
+    [InlineData(nameof(SignInAgeResult.TooOld), false, true)]
+    [InlineData(nameof(SignInAgeResult.TooOld), true, true)]
+    [InlineData(nameof(SignInAgeResult.NoUsableAuthTime), false, false)]
+    [InlineData(nameof(SignInAgeResult.NoUsableAuthTime), true, true)]
+    public void IsRefused_RefusesAMissingAuthTimeOnlyWhenRequired(
+        string resultName, bool requireAuthTime, bool expected)
+    {
+        Assert.Equal(expected, SignInAge.IsRefused(Enum.Parse<SignInAgeResult>(resultName), requireAuthTime));
     }
 
     [Fact]
@@ -188,7 +247,7 @@ public sealed partial class DfeSignInAuthTimeTests
     public async Task TokenValidated_LogsWhyASignInWithNoAuthTimeIsRefused()
     {
         var logs = new RecordingLoggerProvider();
-        using var provider = BuildProvider(EnrichmentThatReturnsAnIdentity(), logs: logs);
+        using var provider = BuildProvider(EnrichmentThatReturnsAnIdentity(), requireAuthTime: "true", logs: logs);
         var context = TokenValidatedContextFor(provider, authTime: null);
 
         await context.Options.Events.TokenValidated(context);
@@ -251,7 +310,26 @@ public sealed partial class DfeSignInAuthTimeTests
         return enrichment;
     }
 
-    private static TokenValidatedContext TokenValidatedContextFor(IServiceProvider provider, string? authTime)
+    private static JwtSecurityToken DfeSignInTestIdToken() =>
+        new(claims:
+        [
+            new Claim("email", "test.user@example.invalid"),
+            new Claim("sub", "00000000-0000-0000-0000-000000000000"),
+            new Claim("given_name", "Test"),
+            new Claim("family_name", "User"),
+            new Claim("organisation", "{\"id\":\"00000000-0000-0000-0000-000000000001\"}"),
+            new Claim("sid", "fake-session-id"),
+            new Claim("at_hash", "fake-access-token-hash"),
+            new Claim("aud", "signin.education.gov.uk"),
+            new Claim("exp", Now.AddMinutes(5).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
+            new Claim("iat", Now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
+            new Claim("iss", "https://oidc.signin.example"),
+        ]);
+
+    private static TokenValidatedContext TokenValidatedContextFor(IServiceProvider provider, string? authTime) =>
+        TokenValidatedContextFor(provider, TokenWithAuthTime(authTime));
+
+    private static TokenValidatedContext TokenValidatedContextFor(IServiceProvider provider, JwtSecurityToken idToken)
     {
         var options = provider.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>()
             .Get(OpenIdConnectDefaults.AuthenticationScheme);
@@ -262,7 +340,7 @@ public sealed partial class DfeSignInAuthTimeTests
             new DefaultHttpContext { RequestServices = provider }, scheme, options,
             new ClaimsPrincipal(new ClaimsIdentity()), new AuthenticationProperties())
         {
-            SecurityToken = TokenWithAuthTime(authTime),
+            SecurityToken = idToken,
         };
     }
 
@@ -281,6 +359,7 @@ public sealed partial class DfeSignInAuthTimeTests
         IClaimsEnrichmentService enrichment,
         string? idleTimeoutMinutes = null,
         string? toleranceMinutes = null,
+        string? requireAuthTime = null,
         ILoggerProvider? logs = null)
     {
         var values = new Dictionary<string, string?>
@@ -299,6 +378,11 @@ public sealed partial class DfeSignInAuthTimeTests
         if (toleranceMinutes is not null)
         {
             values[ToleranceKey] = toleranceMinutes;
+        }
+
+        if (requireAuthTime is not null)
+        {
+            values[RequireAuthTimeKey] = requireAuthTime;
         }
 
         var services = new ServiceCollection();

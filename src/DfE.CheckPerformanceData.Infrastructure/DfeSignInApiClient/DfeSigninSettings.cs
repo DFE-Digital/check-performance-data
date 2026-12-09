@@ -50,6 +50,12 @@ public sealed class DfeSigninSettings : IValidatableObject
         ErrorMessage = SectionName + ":" + nameof(SignInAgeToleranceMinutes) + " must be between {1} and {2}.")]
     public int SignInAgeToleranceMinutes { get; init; } = DefaultSignInAgeToleranceMinutes;
 
+    /// <summary>
+    /// When true, a DfE Sign-in whose ID token has no usable auth_time claim is refused. Leave it
+    /// false until DfE Sign-in sends auth_time. An auth_time that is too old is always refused.
+    /// </summary>
+    public bool RequireAuthTime { get; init; }
+
     /// <inheritdoc cref="IValidatableObject.Validate(ValidationContext)" />
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {

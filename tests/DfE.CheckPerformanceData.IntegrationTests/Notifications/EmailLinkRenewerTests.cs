@@ -623,6 +623,36 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         await AssertLiveAsync(fresh, subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AResentConfirmationEmail_ResentAfterTheWindow_StillRenewsItsLink(bool forList)
+    {
+        var email = NewSignupAddress();
+        var confirmUrl = forList ? await RequestListAsync(email) : await RequestPageFollowAsync(email);
+        var firstSent = DateTime.UtcNow - TimeSpan.FromHours(5);
+        await using (var backdate = fixture.CreateContext())
+        {
+            await backdate.SubscriberTokens.Where(t => t.Subscriber.EmailNormalised == email)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.CreatedAtUtc, firstSent));
+        }
+        var original = await StoreAsync((forList
+            ? ListConfirmationRow(email, confirmUrl, fallback: false)
+            : PageConfirmationRow(email, confirmUrl, notSent: false)) with { CreatedAtUtc = firstSent });
+        var resend = await StoreAsync(
+            forList
+                ? ListConfirmationRow(email, confirmUrl, fallback: false)
+                : PageConfirmationRow(email, confirmUrl, notSent: false),
+            original.Id);
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx).RefuseAsync(resend));
+        var renewed = await Sut(ctx).RenewAsync(resend);
+
+        Assert.NotNull(renewed);
+        Assert.False(EmailLinkRedaction.HoldsMaskedLink(ConfirmTokenOf(renewed)));
+    }
+
     [Fact]
     public async Task AResentWelcomeEmail_WhoseOriginalWasDeleted_IsStillRefusedWhenTheFollowIsOld()
     {

@@ -156,7 +156,7 @@ public sealed class EmailLinkRenewer(
     private async Task<Plan> PlanConfirmationAsync(
         EmailLogEntryView entry, string address, bool forList, CancellationToken ct)
     {
-        var loggedAt = entry.CreatedAtUtc;
+        var loggedAt = await FirstSendTimeAsync(entry, ct);
         var earliest = loggedAt - MintToLogAllowance;
         var candidates = dbContext.SubscriberTokens.AsNoTracking()
             .Where(t => t.Scope == ConfirmScope

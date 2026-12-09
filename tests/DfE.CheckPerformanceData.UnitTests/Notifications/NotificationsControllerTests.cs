@@ -462,6 +462,26 @@ public class NotificationsControllerTests
         Assert.NotEmpty(model.NameErrors);
     }
 
+    [Fact]
+    public async Task RequestJoinList_InvalidName_SetsNoStoreOnTheReRender()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+        _openSignup.RequestAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.InvalidName);
+
+        AllowOpenSignupFromTheSourcePage();
+        var sut = Sut(signedIn: false);
+
+        await sut.RequestJoinList("ks4", "someone@example.test", null, null, CancellationToken.None, SourcePage);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
     [Theory]
     [InlineData(OpenSignupOutcome.InvalidAddress)]
     [InlineData(OpenSignupOutcome.RateLimited)]

@@ -46,6 +46,7 @@ public sealed class NoStoreDownloadSourceGuardTests
         Describe<NotificationsController>(nameof(NotificationsController.SignupConfirmed)),
         Describe<NotificationsController>(nameof(NotificationsController.ConfirmSignup)),
         Describe<NotificationsController>(nameof(NotificationsController.DoConfirmSignup)),
+        Describe<NotificationsController>(nameof(NotificationsController.RequestJoinList)),
         Describe<NotificationSuppressionsController>(nameof(NotificationSuppressionsController.ConfirmLift)),
         Describe<EmailTemplateTestSendController>(nameof(EmailTemplateTestSendController.SendToMe)),
         Describe<EmailTemplateTestSendController>(nameof(EmailTemplateTestSendController.SendToAddresses)),

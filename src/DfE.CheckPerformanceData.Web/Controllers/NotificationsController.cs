@@ -476,10 +476,14 @@ public sealed class NotificationsController : Controller
     [HttpPost("lists/{listKey}/join")]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> RequestJoinList(
         string listKey, string? email, string? firstName = null, string? lastName = null,
         CancellationToken cancellationToken = default, Guid? from = null, string? website = null)
     {
+        // The invalid-name and invalid-address re-render shows the typed address back.
+        Response.NoStore();
+
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
 
         // Checked again on the POST: the form can be posted without the GET. The answer depends

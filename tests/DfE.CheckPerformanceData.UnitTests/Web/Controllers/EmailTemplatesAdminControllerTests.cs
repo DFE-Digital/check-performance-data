@@ -34,15 +34,14 @@ public sealed class EmailTemplatesAdminControllerTests
             .Returns(new TemplateArchiveOutcome { Status = TemplateArchiveStatus.Allowed });
     }
 
-    private EmailTemplatesAdminController Sut(bool canPublish = true, TimeProvider? clock = null)
+    private EmailTemplatesAdminController Sut(bool canPublish = true)
     {
         _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationTemplatePublish)
             .Returns(canPublish);
 
         var controller = new EmailTemplatesAdminController(
             _templates, _previews, _adminAccess, _currentUser,
-            Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() }),
-            clock);
+            Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() }));
 
         var httpContext = new DefaultHttpContext
         {
@@ -752,21 +751,6 @@ public sealed class EmailTemplatesAdminControllerTests
 
         var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Null(model.Form.StartOption);
-    }
-
-    [Fact]
-    public async Task Schedule_UsesTheInjectedClock_ToDecideWhetherAScheduledStartCanStillBeCancelled()
-    {
-        var id = Guid.NewGuid();
-        var draft = Draft(versionId: 1) with { PublishFromUtc = new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc) };
-        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(draft);
-        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 5, 1, 0, 0, 0, TimeSpan.Zero));
-
-        var result = await Sut(clock: clock).Schedule(id, 1, CancellationToken.None);
-
-        var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.True(model.CanCancel);
     }
 
     [Fact]

@@ -20,8 +20,7 @@ public sealed class EmailTemplatesAdminController(
     IEmailTemplatePreviewService previews,
     IAdminAccessPolicy adminAccess,
     ICurrentUserService currentUser,
-    IOptions<NotifySettings> notifySettings,
-    TimeProvider? clock = null) : Controller
+    IOptions<NotifySettings> notifySettings) : Controller
 {
     private const string ResultBannerKey = "EmailTemplateResult";
 
@@ -580,7 +579,7 @@ public sealed class EmailTemplatesAdminController(
         string templateName, Guid id, EmailTemplateVersionDto versionDto, CancellationToken cancellationToken,
         EmailTemplateScheduleForm? form = null, IReadOnlyList<TemplateValidationError>? errors = null)
     {
-        var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var now = DateTime.UtcNow;
         var status = PageVersionStatus.Of(versionDto.IsLive, versionDto.PublishFromUtc, now);
         var canCancel = !versionDto.IsLive && versionDto.PublishFromUtc is { } from && from > now;
 

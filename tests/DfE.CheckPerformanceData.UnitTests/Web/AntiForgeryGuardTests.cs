@@ -22,6 +22,10 @@ public sealed class AntiForgeryGuardTests
         // cookie or a token. The unguessable token in the URL is the capability.
         ["NotificationsController.Unsubscribe"] =
             "one-click unsubscribe posted by a mail client; the URL token is the capability",
+        // The confirm-correct form sets its action attribute directly, so the form tag helper
+        // emits no token. Adding the attribute alone would refuse every school's confirmation;
+        // the form and the action need to change together.
+        ["ConfirmCorrectController.Confirm"] = "form posts without a token; form and action must change together",
         // Development tools. Each is switched off by Dev:ToolsEnabled and refuses in production,
         // and the E2E and UAT scripts post to them without a page.
         ["DevEgressController.Cleanup"] = "development tool, off in production",

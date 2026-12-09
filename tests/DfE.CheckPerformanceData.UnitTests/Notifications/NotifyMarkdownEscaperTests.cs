@@ -125,4 +125,38 @@ public class NotifyMarkdownEscaperTests
     {
         Assert.Equal(string.Empty, NotifyMarkdownEscaper.Flatten(value));
     }
+
+    // Control characters and bidi marks are invisible but change what a reader sees: a right-to-left
+    // override can make a link label read backwards, and a C1 control can hide text in some clients.
+    // Written as escapes so the characters stay visible in source.
+    [Theory]
+    [InlineData("a\u0000b", "ab")]
+    [InlineData("a\u0007b", "ab")]
+    [InlineData("a\tb", "ab")]
+    [InlineData("a\u007Fb", "ab")]
+    [InlineData("a\u0085b", "ab")]
+    [InlineData("a\u009Fb", "ab")]
+    [InlineData("a\u202Eb", "ab")]
+    [InlineData("a\u202Ab\u202Bc\u202Cd\u202De", "abcde")]
+    [InlineData("a\u2066b\u2067c\u2068d\u2069e", "abcde")]
+    [InlineData("a\u200Eb\u200Fc", "abc")]
+    public void Escape_RemovesControlAndBidiCharacters(string value, string expected)
+    {
+        Assert.Equal(expected, NotifyMarkdownEscaper.Escape(value));
+    }
+
+    [Fact]
+    public void Escape_StillFlattensLineBreaksToASpace()
+    {
+        Assert.Equal("one two", NotifyMarkdownEscaper.Escape("one\r\ntwo"));
+    }
+
+    [Theory]
+    [InlineData("a\u202Eb", "ab")]
+    [InlineData("a\u2066b\u2069c", "abc")]
+    [InlineData("a\u200Eb\u200Fc", "abc")]
+    public void Flatten_RemovesBidiCharacters(string value, string expected)
+    {
+        Assert.Equal(expected, NotifyMarkdownEscaper.Flatten(value));
+    }
 }

@@ -32,6 +32,13 @@ public static class NotifyMarkdownEscaper
     // interpolated value must not be able to start one. "<" opens an HTML tag or an autolink.
     private const string Significant = @"\`*_{}[]()#+-.!|<>~^";
 
+    // Control characters (C0, DEL and C1) and the bidirectional marks, overrides and isolates are
+    // invisible in an email but change what a reader sees: an override can make a link label read
+    // backwards. Line breaks are handled by the callers before this is asked.
+    private static bool IsHidden(char ch) =>
+        char.IsControl(ch) ||
+        ch is '\u200E' or '\u200F' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
+
     /// <summary>
     /// Returns <paramref name="value"/> with every Markdown-significant character escaped, and
     /// with line breaks flattened.
@@ -52,6 +59,8 @@ public static class NotifyMarkdownEscaper
                 if (builder.Length > 0 && builder[^1] != ' ') builder.Append(' ');
                 continue;
             }
+
+            if (IsHidden(ch)) continue;
 
             if (Significant.Contains(ch)) builder.Append('\\');
             builder.Append(ch);
@@ -80,7 +89,7 @@ public static class NotifyMarkdownEscaper
                 continue;
             }
 
-            if (char.IsControl(ch)) continue;
+            if (IsHidden(ch)) continue;
 
             builder.Append(ch);
         }

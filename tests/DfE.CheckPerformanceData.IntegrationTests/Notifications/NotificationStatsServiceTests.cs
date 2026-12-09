@@ -1,9 +1,11 @@
 using DfE.CheckPerformanceData.Application.Analytics;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -486,6 +488,55 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
         Assert.Equal(4, row.Recipients);
         Assert.Equal(1, row.Unsubscribed);
         Assert.True(Math.Abs(row.RatePercent - 25d) < 0.01);
+    }
+
+    [Fact]
+    public async Task UnsubscribeRate_CountsAnAnonymousUnsubscribe_EvenAfterTheSubscriberSignsInAndMerges()
+    {
+        var now = DateTime.UtcNow;
+        var sentAt = now.AddDays(-10);
+        var email = $"merge-{Guid.NewGuid():N}@school.test";
+        var userSub = $"dsi-{Guid.NewGuid():N}";
+        var anonId = Guid.NewGuid();
+
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, sentAt);
+
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = anonId, UserSub = null, EmailNormalised = email, Origin = "Anonymous",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = Guid.NewGuid(), UserSub = userSub, EmailNormalised = email, Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        await RecipientAsync(ctx, send, anonId, "Sent", "delivered", sentAt);
+        await RawEventAsync(ctx, "Removed", "Page", anonId, page, "user", sentAt.AddHours(2));
+
+        // The same person now signs in with that address: the anonymous row is merged away.
+        await using (var merge = fixture.CreateContext())
+        {
+            await new SubscriberReconciler(merge, NullLogger<SubscriberReconciler>.Instance)
+                .ReconcileAsync(new SubscriberIdentity
+                {
+                    UserSub = userSub, Email = email, DisplayName = "Head Teacher",
+                    OrganisationName = "Test School", Ukprn = "10001234"
+                });
+        }
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.Id == anonId));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rates = await Sut(verify, now).GetUnsubscribeRatesAsync(window, 50);
+
+        var row = Assert.Single(rates);
+        Assert.Equal(1, row.Recipients);
+        Assert.Equal(1, row.Unsubscribed);
     }
 
     [Fact]

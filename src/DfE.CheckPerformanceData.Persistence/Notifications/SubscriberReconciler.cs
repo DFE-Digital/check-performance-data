@@ -333,6 +333,15 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             }
         }
 
+        // The ledger of joins and leaves is re-pointed as well. It has no foreign key, so the row
+        // delete below would leave it silently orphaned, and the unsubscribe-rate statistics join
+        // events to send recipients on subscriber id: an unsubscribe made anonymously would stop
+        // counting against the sends that person received once they signed in.
+        await _dbContext.SubscriptionEvents
+            .Where(e => e.SubscriberId == absorbed.Id)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(e => e.SubscriberId, survivor.Id), cancellationToken);
+
         // Suppression is kept if either side had it. Someone whose address hard-bounced must not
         // become mailable again by signing in. Audited explicitly — this can run straight after
         // Refresh lifted the survivor's own suppression in the same transaction (its old address

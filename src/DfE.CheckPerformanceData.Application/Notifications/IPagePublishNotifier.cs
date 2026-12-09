@@ -131,7 +131,10 @@ public interface IPagePublishNotifier
     /// data. Publishes nothing and queues nothing. The cheapest possible moment to notice a broken
     /// template is before a thousand people see it. <paramref name="sentBy"/> is the editor's
     /// identity, recorded on the email log row.
+    /// Counted against the same test-send limits as the other test sends, keyed by
+    /// <paramref name="userId"/> (or the address when none is given). Returns false when a limit refuses.
     /// </summary>
     Task<bool> SendMeACopyAsync(
-        Guid pageNodeId, string email, string? sentBy = null, CancellationToken cancellationToken = default);
+        Guid pageNodeId, string email, string? sentBy = null, string? userId = null,
+        CancellationToken cancellationToken = default);
 }

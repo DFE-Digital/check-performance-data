@@ -28,12 +28,18 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     private readonly List<Guid> _scopedTemplateIds = [];
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
+    private readonly IRateLimiter _rateLimiter = Substitute.For<IRateLimiter>();
+
+    private TestSendRateLimits TestSendLimits => new(
+        _rateLimiter, new NotificationAbuseSettings(), new NotificationHostEnvironment("test-env", false));
     private List<Guid> _disabledRuleIds = [];
 
     private string PagePath => $"notify-{_pageNodeSlug}";
 
     public async Task InitializeAsync()
     {
+        _rateLimiter.AcquireAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(new RateLimitDecision(true, 1, DateTime.UtcNow, DateTime.UtcNow.AddHours(1)));
         await using var ctx = fixture.CreateContext();
         ctx.PageNodes.Add(new PageNode
         {
@@ -105,7 +111,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     {
         var templates = new EmailTemplateService(ctx);
         return new(ctx, _pageNodes, templates, new NotificationOutbox(ctx), _mailer, NoLinkBase,
-            new NotificationRuleService(ctx, templates));
+            new NotificationRuleService(ctx, templates), TestSendLimits);
     }
 
     private PagePublishNotifier Sut(
@@ -114,7 +120,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     {
         var templates = new EmailTemplateService(ctx);
         return new(ctx, _pageNodes, templates, new NotificationOutbox(ctx), _mailer, NoLinkBase,
-            new NotificationRuleService(ctx, templates), settings, logger);
+            new NotificationRuleService(ctx, templates), TestSendLimits, settings, logger);
     }
 
     // Captures warning-level messages so the volume guard's logging can be asserted rather than
@@ -948,6 +954,28 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
     }
 
     // ── Send me a copy ──────────────────────────────────────────────────────
+
+    // A page's "send me a copy" mails an address on demand, so it shares the allowance of the other
+    // test sends instead of having none: one user cannot get past the hourly limit by using it.
+    [Fact]
+    public async Task SendMeACopy_EnforcesTheTestSendRateLimits()
+    {
+        await AddWatchersAsync(1);
+        await PublishTemplateAsync();
+        _rateLimiter.AcquireAsync(
+                Arg.Is<string>(k => k.StartsWith("test-send:user-hour:")), Arg.Any<int>(),
+                Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(new RateLimitDecision(false, 21, DateTime.UtcNow, DateTime.UtcNow.AddMinutes(30)));
+        await using var ctx = fixture.CreateContext();
+
+        var sent = await Sut(ctx).SendMeACopyAsync(_pageId, "editor@school.test", "editor", "editor-user-id");
+
+        Assert.False(sent);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default, default);
+        await _rateLimiter.Received().AcquireAsync(
+            "test-send:user-hour:editor-user-id", Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
+    }
 
     [Fact]
     public async Task SendMeACopy_SendsExactlyOneEmail_AndPublishesNothing()

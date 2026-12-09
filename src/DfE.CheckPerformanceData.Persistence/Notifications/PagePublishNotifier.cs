@@ -35,6 +35,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     private readonly INotificationOutbox _outbox;
     private readonly INotificationMailer _mailer;
     private readonly INotificationRuleService _rules;
+    private readonly TestSendRateLimits _testSendRateLimits;
     private readonly string? _linkBaseUrl;
     private readonly ISettingService? _settings;
     private readonly ILogger<PagePublishNotifier> _logger;
@@ -47,6 +48,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         INotificationMailer mailer,
         IOptions<NotifySettings> notifySettings,
         INotificationRuleService rules,
+        TestSendRateLimits testSendRateLimits,
         ISettingService? settings = null,
         ILogger<PagePublishNotifier>? logger = null)
     {
@@ -56,6 +58,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         _outbox = outbox;
         _mailer = mailer;
         _rules = rules;
+        _testSendRateLimits = testSendRateLimits;
         _linkBaseUrl = notifySettings.Value.LinkBaseUrl;
         _settings = settings;
         _logger = logger ?? NullLogger<PagePublishNotifier>.Instance;
@@ -249,12 +252,24 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     }
 
     public async Task<bool> SendMeACopyAsync(
-        Guid pageNodeId, string email, string? sentBy = null, CancellationToken cancellationToken = default)
+        Guid pageNodeId, string email, string? sentBy = null, string? userId = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(email)) return false;
 
         var preview = await PreviewAsync(pageNodeId, cancellationToken);
         if (preview?.Subject is null || preview.Body is null) return false;
+
+        // The same allowance as the other test sends (isSelf: the address is the editor's own, so
+        // the per-address limit does not apply). Checked after the preview, so a page with nothing
+        // to send does not spend any of it.
+        var limitKey = string.IsNullOrWhiteSpace(userId) ? email : userId;
+        if (await _testSendRateLimits.CheckAsync(limitKey, isSelf: true, addressHash: null, cancellationToken) is { } refusal)
+        {
+            _logger.LogWarning(
+                "Preview email for page {PageNodeId} refused by the {Limit} limit", pageNodeId, refusal.Limit);
+            return false;
+        }
 
         // No unsubscribe link: this is not a subscription email, it is a proof to the person who is
         // about to authorise one. Giving it a working unsubscribe link would let an editor

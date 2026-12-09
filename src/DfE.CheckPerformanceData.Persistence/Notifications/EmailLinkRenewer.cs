@@ -32,6 +32,8 @@ public sealed class EmailLinkRenewer(
     // with a wide margin. Anything older belongs to an earlier request.
     private static readonly TimeSpan MintToLogAllowance = TimeSpan.FromHours(1);
 
+    private const int MaxResendChain = 20;
+
     private const string SettingsPath = "/notifications";
 
     private const string ConfirmScope = nameof(SubscriberTokenScope.ConfirmAddress);
@@ -212,15 +214,23 @@ public sealed class EmailLinkRenewer(
     // A page-change email to an older follow starts no follow, so it cannot match.
     private async Task<Plan> PlanWelcomeAsync(EmailLogEntryView entry, string address, CancellationToken ct)
     {
-        var loggedAt = entry.CreatedAtUtc;
+        // A resend row is logged long after the follow started, so the window is anchored on the
+        // first send.
+        var loggedAt = await FirstSendTimeAsync(entry, ct);
         var earliest = loggedAt - MintToLogAllowance;
         var follows = dbContext.PageSubscriptions.AsNoTracking()
             .Where(s => s.Subscriber.EmailNormalised == address
                 && s.CreatedAtUtc <= loggedAt
                 && s.CreatedAtUtc >= earliest);
-        if (entry.Personalisation.GetValueOrDefault("PageTitle") is { } pageTitle)
+
+        // A row that was not sent through a published template keeps the page title and the page
+        // address. The address survives a new title, and the title survives a new address.
+        var pageTitle = entry.Personalisation.GetValueOrDefault("PageTitle");
+        var pagePath = PagePathOf(entry.Personalisation.GetValueOrDefault("PageUrl"));
+        if (pageTitle is not null || pagePath is not null)
         {
-            follows = follows.Where(s => dbContext.PageNodes.Any(p => p.Id == s.PageNodeId && p.Title == pageTitle));
+            follows = follows.Where(s => dbContext.PageNodes.Any(p => p.Id == s.PageNodeId
+                && ((pageTitle != null && p.Title == pageTitle) || (pagePath != null && p.Path == pagePath))));
         }
 
         var started = await follows
@@ -236,6 +246,31 @@ public sealed class EmailLinkRenewer(
             _ => new Plan(TwoFollowsRefusal)
         };
     }
+
+    // The time of the first send of this email: a resend row names the row it resent, and that row
+    // can be a resend too. A deleted original ends the chain, and the row's own time stands.
+    private async Task<DateTime> FirstSendTimeAsync(EmailLogEntryView entry, CancellationToken ct)
+    {
+        var at = entry.CreatedAtUtc;
+        var next = entry.ResendOfId;
+        for (var hops = 0; next is { } id && hops < MaxResendChain; hops++)
+        {
+            var original = await dbContext.EmailLogEntries.AsNoTracking()
+                .Where(e => e.Id == id)
+                .Select(e => new { e.CreatedAtUtc, e.ResendOfId })
+                .FirstOrDefaultAsync(ct);
+            if (original is null) break;
+            at = original.CreatedAtUtc;
+            next = original.ResendOfId;
+        }
+
+        return at;
+    }
+
+    private static string? PagePathOf(string? pageUrl) =>
+        Uri.TryCreate(pageUrl, UriKind.Absolute, out var uri) && uri.AbsolutePath.Trim('/') is { Length: > 0 } path
+            ? path
+            : null;
 
     private async Task<Plan> PlanPageChangeAsync(EmailLogEntryView entry, string address, CancellationToken ct)
     {

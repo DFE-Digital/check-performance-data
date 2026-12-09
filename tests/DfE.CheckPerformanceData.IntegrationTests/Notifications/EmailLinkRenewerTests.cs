@@ -67,6 +67,7 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     public async Task DisposeAsync()
     {
         await using var ctx = fixture.CreateContext();
+        await ctx.EmailLogEntries.Where(e => _logIds.Contains(e.Id)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         _subscriberIds.AddRange(await ctx.Subscribers
             .Where(s => _addresses.Contains(s.EmailNormalised)).Select(s => s.Id).ToListAsync());
@@ -570,6 +571,113 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Contains("more than one", await Sut(ctx).RefuseAsync(entry));
         Assert.Null(await Sut(ctx).RenewAsync(entry));
         Assert.Equal(1, await TokenCountAsync(subscriberId));
+    }
+
+    private readonly List<Guid> _logIds = [];
+
+    private async Task BackdateFollowAsync(Guid subscriberId, TimeSpan age)
+    {
+        await using var ctx = fixture.CreateContext();
+        var at = DateTime.UtcNow - age;
+        await ctx.PageSubscriptions.Where(s => s.SubscriberId == subscriberId)
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.CreatedAtUtc, at));
+    }
+
+    // Stores a row as the log would, so a resend row can name it as its original.
+    private async Task<EmailLogEntryView> StoreAsync(EmailLogEntryView row, Guid? resendOfId = null)
+    {
+        _logIds.Add(row.Id);
+        await using var ctx = fixture.CreateContext();
+        ctx.EmailLogEntries.Add(new EmailLogEntry
+        {
+            Id = row.Id, CreatedAtUtc = row.CreatedAtUtc, Source = row.Source.ToString(),
+            TemplateKey = row.TemplateKey, Recipient = row.Recipient, Subject = row.Subject,
+            ClientReference = row.ClientReference, Outcome = row.Outcome.ToString(), ResendOfId = resendOfId
+        });
+        await ctx.SaveChangesAsync();
+        return row with { ResendOfId = resendOfId };
+    }
+
+    [Fact]
+    public async Task AResentWelcomeEmail_ResentAfterAnHour_StillRenewsItsLinks()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, signedIn: true);
+        var old = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        await BackdateFollowAsync(subscriberId, TimeSpan.FromHours(5));
+        var original = await StoreAsync(WelcomeRow(email, old, notSent: false) with
+        {
+            CreatedAtUtc = DateTime.UtcNow - TimeSpan.FromHours(5)
+        });
+        var firstResend = await StoreAsync(
+            WelcomeRow(email, old, notSent: false) with { CreatedAtUtc = DateTime.UtcNow - TimeSpan.FromHours(3) },
+            original.Id);
+        var secondResend = await StoreAsync(WelcomeRow(email, old, notSent: false), firstResend.Id);
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx).RefuseAsync(secondResend));
+        var renewed = await Sut(ctx).RenewAsync(secondResend);
+
+        Assert.NotNull(renewed);
+        var fresh = TokenAfter(renewed.UnsubscribeUrl!, EmailLinkRedaction.UnsubscribePrefix);
+        await AssertLiveAsync(fresh, subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+    }
+
+    [Fact]
+    public async Task AResentWelcomeEmail_WhoseOriginalWasDeleted_IsStillRefusedWhenTheFollowIsOld()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, signedIn: true);
+        var old = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        await BackdateFollowAsync(subscriberId, TimeSpan.FromHours(5));
+        var resend = WelcomeRow(email, old, notSent: false) with { ResendOfId = null };
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Contains("no longer follows", await Sut(ctx).RefuseAsync(resend));
+        Assert.Null(await Sut(ctx).RenewAsync(resend));
+    }
+
+    [Fact]
+    public async Task AFallbackWelcomeEmail_ForAPageRetitledSinceTheSend_IsMatchedByItsPageAddress()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, signedIn: true);
+        var old = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        string path;
+        await using (var lookup = fixture.CreateContext())
+        {
+            path = await lookup.PageNodes.Where(p => p.Id == _pageId).Select(p => p.Path).SingleAsync();
+        }
+        var entry = Stored(email, EmailLogTemplateKeys.PageFollowWelcomeReference, body: "",
+            unsubscribeUrl: $"{Host}/notifications/unsubscribe/{old}",
+            templateKey: EmailLogTemplateKeys.PageFollowWelcome,
+            personalisation: new Dictionary<string, string?>
+            {
+                ["PageTitle"] = "Title before the rename", ["PageUrl"] = $"{Host}/{path}",
+                ["UnsubscribeUrl"] = $"{Host}/notifications/unsubscribe/{old}"
+            });
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx).RefuseAsync(entry));
+        var renewed = await Sut(ctx).RenewAsync(entry);
+
+        Assert.NotNull(renewed);
+        var fresh = TokenAfter(renewed.UnsubscribeUrl!, EmailLinkRedaction.UnsubscribePrefix);
+        await AssertLiveAsync(fresh, subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+    }
+
+    [Fact]
+    public async Task AFallbackListConfirmation_ForAListRenamedSinceTheSend_IsRefused_BecauseTheRowStoresNoListId()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        var entry = ListConfirmationRow(email, original, fallback: true, listName: "Name before the rename");
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.NotNull(await Sut(ctx).RefuseAsync(entry));
+        Assert.Null(await Sut(ctx).RenewAsync(entry));
     }
 
     [Fact]

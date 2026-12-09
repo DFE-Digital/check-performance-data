@@ -4,18 +4,19 @@
 
 <div class="govuk-grid-row">
     <div class="govuk-grid-column-two-thirds">
-        
+
+        @* A new key makes EnsureAsync write this default text: it writes only when no block exists. *@
         @await Component.InvokeAsync("EditableContent", new {
-            key = "accessibility",
-            defaultHtml = @" <h1 class=""govuk-heading-xl"">Accessibility statement for Check Performance Data</h1>
+            key = "accessibility-v2",
+            defaultHtml = @"<h1 class=""govuk-heading-xl"">Accessibility statement for Check Performance Data</h1>
 
         <p class=""govuk-body"">
-            This service is part of the wider GOV.UK website. There's a separate accessibility
-            statement for the main GOV.UK website.
+            This accessibility statement applies to the Check Performance Data service at
+            <a class=""govuk-link"" href=""https://check-performance-data.education.gov.uk"">https://check-performance-data.education.gov.uk</a>.
         </p>
         <p class=""govuk-body"">
-            This page only contains information about the Check Performance Data service, available at
-            <a class=""govuk-link"" href=""https://check-performance-data.education.gov.uk"">https://check-performance-data.education.gov.uk</a>
+            This service is part of the wider GOV.UK website. There is a separate
+            <a class=""govuk-link"" href=""https://www.gov.uk/help/accessibility-statement"">accessibility statement for the main GOV.UK website</a>.
         </p>
 
         <h2 class=""govuk-heading-m"">Using this service</h2>
@@ -28,54 +29,57 @@
             <li>zoom in up to 300% without any problems</li>
             <li>navigate the service using just a keyboard</li>
             <li>navigate the service using speech recognition software</li>
-            <li>listen to the service using a screen reader (including the most recent versions of JAWS, Windows Narrator, VoiceOver, Dragon Naturally Speaking and Fusion).</li>
+            <li>listen to the service using a screen reader (including the most recent versions of JAWS, VoiceOver and TalkBack)</li>
         </ul>
         <p class=""govuk-body"">
-            We've also made the text in the service as simple as possible to understand.
+            We have also made the text in the service as simple as possible to understand.
         </p>
         <p class=""govuk-body"">
-            AbilityNet has advice on making your device easier to use if you have a disability.
+            <a class=""govuk-link"" href=""https://mcmw.abilitynet.org.uk/"">AbilityNet</a> has advice on making your device
+            easier to use if you have a disability.
         </p>
 
         <h2 class=""govuk-heading-m"">How accessible this service is</h2>
-        <h3 class=""govuk-heading-s"">This section to be updated</h3>
-        
-        <h2 class=""govuk-heading-m"">What to do if you have difficulty using this service</h2>
+        <p class=""govuk-body"">We know some parts of this service are not fully accessible:</p>
+        <ul class=""govuk-list govuk-list--bullet"">
+            <li>on the guidance page, groups of related links are not marked up as navigation, so a screen reader may not tell you that the links are related</li>
+            <li>on some guidance pages, text that looks like a heading is not marked up as a heading, so a screen reader does not list it as a heading</li>
+            <li>on some guidance pages, list items contain dashes that the VoiceOver and TalkBack screen readers read out</li>
+            <li>some pages where you search for a pupil or choose a country do not work without JavaScript</li>
+        </ul>
         <p class=""govuk-body"">
-            If you have difficulty using this service, contact us by clicking on the contact link in
-            the page footer.
+            An accessibility test in August 2026 found the problems below. We have changed the service
+            to fix them, but a retest has not yet confirmed the fixes:
         </p>
-        <p class=""govuk-body"">
-            As part of providing this service, we may need to send you messages or documents. We'll ask
-            you how you want us to send messages or documents to you, but contact us if you need them
-            in a different format.
-        </p>
+        <ul class=""govuk-list govuk-list--bullet"">
+            <li>the TalkBack screen reader on Android did not announce radio buttons</li>
+            <li>people could not upload a file using Dragon speech recognition software</li>
+            <li>on the page where you upload evidence, the JAWS screen reader directed people to hidden instructions that repeated text on the page</li>
+        </ul>
 
-        <h2 class=""govuk-heading-m"">Reporting accessibility problems with this service</h2>
+        <h2 class=""govuk-heading-m"">Feedback and contact information</h2>
         <p class=""govuk-body"">
-            We're always looking to improve the accessibility of this service. If you find any problems
-            that aren't listed on this page or think we're not meeting accessibility requirements please
-            contact us using the contact link in the page footer.
+            If you have difficulty using this service, or you need information from this service in a
+            different format, call us on 0300 131 2762.
+        </p>
+        <h3 class=""govuk-heading-s"">Reporting accessibility problems with this service</h3>
+        <p class=""govuk-body"">
+            We are always looking to improve the accessibility of this service. If you find any problems
+            that are not listed on this page, or you think we are not meeting accessibility requirements,
+            call us on 0300 131 2762.
+        </p>
+        <p class=""govuk-body"">
+            You can find other ways to
+            <a class=""govuk-link"" href=""https://www.gov.uk/contact-dfe"">contact the Department for Education</a>
+            on GOV.UK.
         </p>
 
         <h2 class=""govuk-heading-m"">Enforcement procedure</h2>
         <p class=""govuk-body"">
             The Equality and Human Rights Commission (EHRC) is responsible for enforcing the Public
             Sector Bodies (Websites and Mobile Applications) (No. 2) Accessibility Regulations 2018
-            (the 'accessibility regulations'). If you're not happy with how we respond to
-            your complaint, contact the Equality Advisory and Support Service (EASS).
-        </p>
-
-        <h2 class=""govuk-heading-m"">Contacting us</h2>
-        <p class=""govuk-body"">
-            You can contact us about this service using the contact link in the page footer.
-        </p>
-        <p class=""govuk-body"">
-            If your query is about anything else or you need to contact us by phone, you can find out
-            how to contact us at
-            <a class=""govuk-link"" href=""https://www.gov.uk/contact-dfe"" target=""_blank"" rel=""noreferrer noopener"">
-                www.gov.uk/contact-dfe (opens in new tab)
-            </a>
+            (the 'accessibility regulations'). If you are not happy with how we respond to your complaint,
+            <a class=""govuk-link"" href=""https://www.equalityadvisoryservice.com/"">contact the Equality Advisory and Support Service (EASS)</a>.
         </p>
 
         <h2 class=""govuk-heading-m"">Technical information about this service's accessibility</h2>
@@ -84,20 +88,84 @@
             with the Public Sector Bodies (Websites and Mobile Applications) (No. 2) Accessibility
             Regulations 2018.
         </p>
-        <h3 class=""govuk-heading-s"">WCAG 2.1 AA conformance to be confirmed</h3>
+
+        <h3 class=""govuk-heading-s"">Compliance status</h3>
+        <p class=""govuk-body"">
+            This service is partially compliant with the Web Content Accessibility Guidelines version 2.2 AA standard,
+            due to the non-compliances listed below.
+        </p>
+
+        <h3 class=""govuk-heading-s"">Non-accessible content</h3>
+        <p class=""govuk-body"">The content listed below is non-accessible for the following reasons.</p>
+
+        <h4 class=""govuk-heading-s"">Non-compliance with the accessibility regulations</h4>
+        <ul class=""govuk-list govuk-list--bullet"">
+            <li>
+                On the guidance page, groups of related links are not marked up as navigation. A screen
+                reader may not tell you that the links are related. This fails WCAG 2.2 success criterion
+                1.3.1 (info and relationships). We plan to fix this.
+            </li>
+            <li>
+                On some guidance pages, text that looks like a heading is not marked up as a heading.
+                A screen reader does not list it as a heading. This fails WCAG 2.2 success criterion
+                1.3.1 (info and relationships). We plan to fix this.
+            </li>
+            <li>
+                On some guidance pages, list items contain dashes. The VoiceOver and TalkBack screen
+                readers read the dashes out. This fails WCAG 2.2 success criterion 4.1.2 (name, role,
+                value). We plan to fix this.
+            </li>
+            <li>
+                A test found that the TalkBack screen reader on Android did not announce radio buttons.
+                This fails WCAG 2.2 success criterion 1.1.1 (non-text content). We changed the radio
+                buttons in September 2026. A retest has not yet confirmed the fix.
+            </li>
+            <li>
+                A test found that people could not upload a file using Dragon speech recognition software.
+                This fails WCAG 2.2 success criterion 4.1.2 (name, role, value). We changed the file upload
+                in October 2026. A retest has not yet confirmed the fix.
+            </li>
+            <li>
+                A test found that, on the page where you upload evidence, the JAWS screen reader directed
+                people to hidden instructions that repeated text on the page. This fails WCAG 2.2 success
+                criterion 4.1.2 (name, role, value). We changed the page in October 2026. A retest has not
+                yet confirmed the fix.
+            </li>
+        </ul>
 
         <h2 class=""govuk-heading-m"">How we tested this service</h2>
-        <h3 class=""govuk-heading-s"">To be updated following Accessibility testing</h3>
+        <p class=""govuk-body"">
+            Zoonou, an independent testing company, tested this service against the Web Content
+            Accessibility Guidelines version 2.2 in August 2026.
+        </p>
+        <p class=""govuk-body"">Zoonou tested the service with:</p>
+        <ul class=""govuk-list govuk-list--bullet"">
+            <li>the Chrome browser on Windows 11</li>
+            <li>the JAWS screen reader</li>
+            <li>Dragon speech recognition software</li>
+            <li>the VoiceOver screen reader on an iPhone</li>
+            <li>the TalkBack screen reader on an Android phone</li>
+        </ul>
+        <p class=""govuk-body"">
+            The test found 14 problems. We reviewed each problem and changed the service to fix most
+            of them. Zoonou has not yet retested the service.
+        </p>
+        <p class=""govuk-body"">
+            We also run automated accessibility checks when we test changes to the service.
+        </p>
 
         <h2 class=""govuk-heading-m"">What we're doing to improve accessibility</h2>
         <p class=""govuk-body"">
-            We continually review and test our service with users including users of assistive
-            technology. When accessibility issues are found we will always prioritise this within our
-            work plans.
+            We plan to fix the guidance pages and to have the service retested.
+            When we find an accessibility problem, we give it priority in our work plans.
         </p>
 
+        <h2 class=""govuk-heading-m"">Preparation of this accessibility statement</h2>
         <p class=""govuk-body"">
-            This page was prepared on 5 August 2026. It was last updated on 5 August 2026.
+            This statement was prepared on 8 December 2026. It was last reviewed on 8 December 2026.
+        </p>
+        <p class=""govuk-body"">
+            This statement is based on the test that Zoonou did in August 2026.
         </p>"
         })
     </div>

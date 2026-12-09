@@ -260,13 +260,33 @@ public class SubmittedRequestControllerTests
     }
 
     [Fact]
-    public async Task Delete_WhenWithdrawn_SetsSubmittedConfirmationMessage()
+    public async Task Delete_WhenWithdrawnAmendment_SetsSubmittedAmendmentMessage()
     {
         _requestService.DeleteAsync(WindowId, Reference).Returns(new RequestDeletionResult(false, "Jane Smith", RequestType.Amendment));
 
         await _sut.Delete(WindowId, Reference);
 
+        Assert.Equal($"The submitted amendment request for Jane Smith (reference number {Reference}) has been deleted", _sut.TempData["DeletedMessage"]);
+    }
+
+    [Fact]
+    public async Task Delete_WhenWithdrawnConfirmation_KeepsSubmittedRequestMessage()
+    {
+        _requestService.DeleteAsync(WindowId, Reference).Returns(new RequestDeletionResult(false, "Jane Smith", RequestType.ConfirmCorrect));
+
+        await _sut.Delete(WindowId, Reference);
+
         Assert.Equal($"Jane Smith (reference number - {Reference}) has been removed from your submitted request.", _sut.TempData["DeletedMessage"]);
+    }
+
+    [Fact]
+    public async Task Delete_WhenNoRequestFound_SetsNoMessage()
+    {
+        _requestService.DeleteAsync(WindowId, Reference).Returns(new RequestDeletionResult(false, string.Empty, null));
+
+        await _sut.Delete(WindowId, Reference);
+
+        Assert.False(_sut.TempData.ContainsKey("DeletedMessage"));
     }
 
     [Fact]

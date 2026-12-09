@@ -32,6 +32,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
 
             var templateId = await FindMailingListConfirmationTemplateIdAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
+            await AxeChecks.ExpectNoViolationsAsync(Page, "/admin/notifications/templates/{id}/versions/{n}/test");
             await Page.Locator("#send-to-me").ClickAsync();
             // A faked Notify logs the test and reports it in a banner. A real one in trial mode
             // refuses the synthetic address, which the page reports as an error. Either way the

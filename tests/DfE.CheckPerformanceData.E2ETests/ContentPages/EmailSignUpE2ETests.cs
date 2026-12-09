@@ -209,6 +209,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
         await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Get emails about Development testing list");
         await Assertions.Expect(visitor.Locator("label[for=email]")).ToHaveTextAsync("Email address");
         await Assertions.Expect(visitor.Locator("form input[type=hidden][name=from]")).ToHaveCountAsync(1);
+        await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/lists/{key}/join?from={page}");
         await Assertions.Expect(visitor.GetByRole(AriaRole.Link, new() { Name = "Sign in instead" }))
             .ToHaveAttributeAsync("href", "/notifications/lists/development-testing/sign-in");
     }
@@ -249,11 +250,13 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Stop these emails");
             await Assertions.Expect(visitor.Locator("main")).ToContainTextAsync(seeded.Title);
+            await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/unsubscribe/{token}");
             Assert.Equal(1, await FollowCountAsync(conn, seeded.PageId));
 
             await visitor.GetByRole(AriaRole.Button, new() { Name = "Unsubscribe" }).ClickAsync();
 
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("You have unsubscribed");
+            await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/unsubscribe/{token} (done)");
             Assert.Equal(0, await FollowCountAsync(conn, seeded.PageId));
 
             // The link has been used, so opening it again says so rather than asking again.

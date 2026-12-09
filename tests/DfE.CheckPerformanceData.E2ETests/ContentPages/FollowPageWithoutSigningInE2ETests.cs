@@ -45,11 +45,13 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
             await Assertions.Expect(visitor.GetByRole(AriaRole.Link, new() { Name = "Sign in instead" }))
                 .ToHaveAttributeAsync("href", $"/notifications/sign-in?page={TestPageId}");
             await Assertions.Expect(visitor.Locator("#firstName")).ToHaveCountAsync(0);
+            await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/pages/{id}/follow");
 
             await visitor.Locator("#email").FillAsync(address);
             await visitor.GetByRole(AriaRole.Button, new() { Name = "Submit" }).ClickAsync();
 
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Check your email");
+            await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/pages/{id}/follow (check your email)");
             Assert.Equal(0, await FollowCountAsync(conn, address));
         }
         finally
@@ -116,6 +118,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
 
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Confirm your email address");
             await Assertions.Expect(visitor.Locator("main")).ToContainTextAsync(TestPageTitle);
+            await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/confirm/{token}");
             Assert.Equal(0, await FollowCountAsync(conn, address));
 
             await visitor.GetByRole(AriaRole.Button, new() { Name = "Confirm" }).ClickAsync();
@@ -130,6 +133,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
             await visitor.GetByRole(AriaRole.Link, new() { Name = "your email notifications page" }).ClickAsync();
             await Assertions.Expect(visitor).ToHaveURLAsync(new Regex("/notifications/preferences/[A-Za-z0-9_-]+$"));
             await Assertions.Expect(visitor.Locator("main table")).ToContainTextAsync(TestPageTitle);
+            await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/preferences/{token}");
             var preferencesUrl = visitor.Url;
 
             await visitor.GetByRole(AriaRole.Button, new() { Name = $"Stop getting emails about {TestPageTitle}" }).ClickAsync();

@@ -193,6 +193,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
 
             // The confirm screen: the audience, the rule and template, the subject and a preview.
             await Expect(Page.Locator("h1")).ToHaveTextAsync("Publish and notify subscribers");
+            await AxeChecks.ExpectNoViolationsAsync(Page, "/admin/pages/{id}/publish-and-notify");
             await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "People to email" }))
                 .ToContainTextAsync("2");
             await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "Email rule" }))

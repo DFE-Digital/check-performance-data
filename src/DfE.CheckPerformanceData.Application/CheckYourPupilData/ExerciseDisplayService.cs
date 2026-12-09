@@ -68,24 +68,31 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
     /// group that declares sub-groups is split into one sub-section per sub-group, in the schema's
     /// sub-group order. A group or sub-group with no field is left out.</remarks>
     /// <remarks>When <paramref name="summaryCsv"/> names a summary CSV, only the fields it
-    /// declares, and the fields that declare no summary CSVs, are shown and exported. A null
-    /// summary CSV keeps every field.</remarks>
+    /// declares, and the fields that declare no summary CSVs, are shown and exported.
+    /// <see cref="SummaryCsv.None"/> shows and exports no field. A null summary CSV keeps every
+    /// field.</remarks>
     public VerticalExerciseView BuildVertical(IReadOnlyList<Dictionary<string, string>> rows,
         ExerciseDataset definition, string? summaryCsv = null)
     {
         // A summary CSV key keeps the fields the summary CSV declares, and the fields that declare
         // no summary CSVs. No key is no filter, so a schema without x-summary-csv shows every
-        // field for every key, and the CSV loses exactly the fields the page loses.
+        // field for every key, and the CSV loses exactly the fields the page loses. The None key
+        // fails closed: no report type means no fields, even for a field that declares no CSVs.
+        var noReport = summaryCsv == SummaryCsv.None;
         var columns = summaryCsv is null
             ? definition.Columns.ToList()
-            : definition.Columns.Where(c => c.SummaryCsvs is null || c.SummaryCsvs.Contains(summaryCsv)).ToList();
+            : noReport
+                ? []
+                : definition.Columns.Where(c => c.SummaryCsvs is null || c.SummaryCsvs.Contains(summaryCsv)).ToList();
         // The download keeps a field when the summary CSV declares it, or the schema declares
         // nothing.
         var csvColumns = summaryCsv is null
             ? definition.CsvColumns
-            : definition.CsvColumns.Where(c =>
-                !definition.FieldSummaryCsvs.TryGetValue(c.Field, out var declared) ||
-                declared.Contains(summaryCsv)).ToList();
+            : noReport
+                ? []
+                : definition.CsvColumns.Where(c =>
+                    !definition.FieldSummaryCsvs.TryGetValue(c.Field, out var declared) ||
+                    declared.Contains(summaryCsv)).ToList();
         var dataset = definition with
         {
             Rows = rows,

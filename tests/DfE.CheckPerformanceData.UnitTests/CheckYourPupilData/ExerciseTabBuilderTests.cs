@@ -544,4 +544,91 @@ public sealed class ExerciseTabBuilderTests
         using var json = System.Text.Json.JsonDocument.Parse(raw!);
         Assert.Equal("1", json.RootElement.GetProperty("a")[0].GetProperty("ULN").GetString());
     }
+
+    [Fact]
+    public async Task TheRawDownloadOfASummaryTab_KeepsOnlyTheFieldsTheTabShows()
+    {
+        // The raw download must not hand back a wider report than the page.
+        var exercise = Exercise(layout: ExerciseLayout.Vertical);
+        exercise.Datasets =
+        [
+            new CheckingWindowDatasetDto
+            {
+                Name = "summary", IngressFile = "s.csv", IngressFileChecksum = "1",
+                SchemaFile = "s.json", SchemaFileChecksum = "2"
+            }
+        ];
+        _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1","SCORE":"2"}]"""));
+        _reader.ReadSchemaAsync(Arg.Any<Guid>(), "s.json", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""
+                {"properties":{"ULN":{"x-display":{"label":"DfE number","order":0}},
+                                "SCORE":{"x-display":{"label":"Score","order":1},"x-summary-csv":["state"]}}}
+                """));
+
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", "independent", null, null, null, 0, 10, default));
+
+        var raw = await Builder().ReadRawAsync(tab, "933/4290", default);
+
+        using var json = System.Text.Json.JsonDocument.Parse(raw!);
+        var record = json.RootElement[0];
+        Assert.True(record.TryGetProperty("ULN", out _));
+        Assert.False(record.TryGetProperty("SCORE", out _));
+    }
+
+    [Fact]
+    public async Task TheRawDownloadOfATabWithNoReport_IsNotOffered()
+    {
+        var exercise = Exercise(layout: ExerciseLayout.Vertical);
+        exercise.Datasets =
+        [
+            new CheckingWindowDatasetDto
+            {
+                Name = "summary", IngressFile = "s.csv", IngressFileChecksum = "1",
+                SchemaFile = "s.json", SchemaFileChecksum = "2"
+            }
+        ];
+        _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1","SCORE":"2"}]"""));
+        _reader.ReadSchemaAsync(Arg.Any<Guid>(), "s.json", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""
+                {"properties":{"ULN":{"x-display":{"label":"DfE number","order":0}},
+                                "SCORE":{"x-display":{"label":"Score","order":1},"x-summary-csv":["state"]}}}
+                """));
+
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", SummaryCsv.None, null, null, null, 0, 10, default));
+
+        Assert.Null(await Builder().ReadRawAsync(tab, "933/4290", default));
+    }
+
+    [Fact]
+    public async Task TheRawDownloadOfASchemaWithoutSummaryCsvs_IsUnfiltered()
+    {
+        // No summary CSV declaration means every field is the report.
+        var exercise = Exercise(layout: ExerciseLayout.Vertical);
+        exercise.Datasets =
+        [
+            new CheckingWindowDatasetDto
+            {
+                Name = "summary", IngressFile = "s.csv", IngressFileChecksum = "1",
+                SchemaFile = "s.json", SchemaFileChecksum = "2"
+            }
+        ];
+        _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1","SCORE":"2"}]"""));
+        _reader.ReadSchemaAsync(Arg.Any<Guid>(), "s.json", Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("""
+                {"properties":{"ULN":{"x-display":{"label":"DfE number","order":0}},
+                                "SCORE":{"x-display":{"label":"Score","order":1}}}}
+                """));
+
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", "state", null, null, null, 0, 10, default));
+
+        var raw = await Builder().ReadRawAsync(tab, "933/4290", default);
+
+        using var json = System.Text.Json.JsonDocument.Parse(raw!);
+        var record = json.RootElement[0];
+        Assert.True(record.TryGetProperty("ULN", out _));
+        Assert.True(record.TryGetProperty("SCORE", out _));
+    }
 }

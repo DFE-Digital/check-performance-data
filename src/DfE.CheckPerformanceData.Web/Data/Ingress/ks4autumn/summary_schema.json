@@ -1721,7 +1721,7 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Also in the summary CSV for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BT"
@@ -1744,7 +1744,7 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Also in the summary CSV for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BU"
@@ -2181,7 +2181,7 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CN"
@@ -2189,7 +2189,8 @@
         "heading": "% of disadvantaged pupils achieving grade 7 or above in English and maths"
       },
       "x-summary-csv": [
-        "state"
+        "state",
+        "fe-college"
       ],
       "x-display": {
         "label": "% of disadvantaged pupils achieving grade 7 or above in English and maths",

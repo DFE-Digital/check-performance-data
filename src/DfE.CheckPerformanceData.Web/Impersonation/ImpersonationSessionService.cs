@@ -24,6 +24,7 @@ public sealed class ImpersonationSessionService(
     public string OrganisationUrn => State?.Selection?.Urn ?? original.OrganisationUrn;
     public int? LowestAge => State?.Selection?.LowestAge;
     public int? HighestAge => State?.Selection?.HighestAge;
+    public string? ReportType => State?.Selection?.ReportType;
     public bool IsInitialised => Binding is not null;
 
     public string? ResolveBinding(HttpContext context)

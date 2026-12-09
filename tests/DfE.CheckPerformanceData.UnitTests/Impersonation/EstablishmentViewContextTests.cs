@@ -39,10 +39,11 @@ public sealed class EstablishmentViewContextTests
         var view = Create();
         await view.InitialiseAsync("session-a", default);
         Assert.Equal("1234567", view.OrganisationLaestab);
-        await view.SetSelectionAsync(new("7654321", "100002", 11, 18), default);
+        await view.SetSelectionAsync(new("7654321", "100002", 11, 18, SummaryCsv.Independent), default);
         Assert.True(view.IsImpersonating);
         Assert.Equal("7654321", view.OrganisationLaestab);
         Assert.Equal("100002", view.OrganisationUrn);
+        Assert.Equal(SummaryCsv.Independent, view.ReportType);
         Assert.Equal(11, view.LowestAge);
         Assert.Equal("1234567", _original.OrganisationLaestab);
         Assert.Equal("100001", _original.OrganisationUrn);

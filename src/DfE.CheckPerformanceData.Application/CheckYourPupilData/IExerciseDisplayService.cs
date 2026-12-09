@@ -26,8 +26,8 @@ public interface IExerciseDisplayService
     /// <summary>The one-record view, pivoted to label/value rows.</summary>
     /// <param name="summaryCsv">The summary CSV key, <c>state</c>, <c>independent</c>,
     /// <c>fe-college</c> or <c>non-maintained-special</c>. When set, only the fields the summary CSV
-    /// declares, and the fields that declare no summary CSVs, are shown and exported. Null keeps
-    /// every field.</param>
+    /// declares, and the fields that declare no summary CSVs, are shown and exported.
+    /// <c>none</c> shows and exports no field. Null keeps every field.</param>
     VerticalExerciseView BuildVertical(IReadOnlyList<Dictionary<string, string>> rows,
         ExerciseDataset definition, string? summaryCsv = null);
 

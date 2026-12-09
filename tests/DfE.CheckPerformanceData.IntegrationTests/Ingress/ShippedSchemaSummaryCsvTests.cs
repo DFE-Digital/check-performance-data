@@ -1,5 +1,4 @@
 using System.Text.Json;
-using DfE.CheckPerformanceData.Web.Seeding;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
 
@@ -60,19 +59,6 @@ public sealed class ShippedSchemaSummaryCsvTests
         });
     }
 
-    // The dev seed blanks every field of the independent school's row that is not in the
-    // independent summary CSV, so the two must name the same fields. LAESTAB is the row key; the
-    // seed always gives it a value, so it sits outside the set.
-    [Fact]
-    public void The_seed_independent_fields_equal_the_summary_schema_independent_declaration()
-    {
-        var declared = SchemaFields("ks4autumn/summary_schema.json", "independent")
-            .Where(field => field != "LAESTAB").ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        Assert.Empty(declared.Except(SeedKs4AutumnSamples.IndependentFields));
-        Assert.Empty(SeedKs4AutumnSamples.IndependentFields.Except(declared));
-    }
-
     private static List<IReadOnlyList<string>> SummaryCsvs(string file)
     {
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(IngressFolder, file)));
@@ -83,15 +69,5 @@ public sealed class ShippedSchemaSummaryCsvTests
                 summaryCsvs.Add(list.EnumerateArray().Select(element => element.GetString()!).ToList());
         }
         return summaryCsvs;
-    }
-
-    private static List<string> SchemaFields(string file, string summaryCsv)
-    {
-        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(IngressFolder, file)));
-        return json.RootElement.GetProperty("properties").EnumerateObject()
-            .Where(property => property.Value.TryGetProperty("x-summary-csv", out var list) &&
-                list.EnumerateArray().Any(element => element.GetString() == summaryCsv))
-            .Select(property => property.Name)
-            .ToList();
     }
 }

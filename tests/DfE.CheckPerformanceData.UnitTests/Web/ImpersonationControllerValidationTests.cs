@@ -38,6 +38,7 @@ public sealed class ImpersonationControllerValidationTests
             Assert.Equal("999999", session.PendingSelection?.Urn);
             Assert.Equal(3, session.PendingSelection?.LowestAge);
             Assert.Equal(19, session.PendingSelection?.HighestAge);
+            Assert.Equal(SummaryCsv.None, session.PendingSelection?.ReportType);
             await audit.DidNotReceive().RecordAsync(Arg.Any<ImpersonationAuditRecord>(), Arg.Any<CancellationToken>());
         }
         finally { Directory.Delete(contentRoot, recursive: true); }
@@ -53,13 +54,15 @@ public sealed class ImpersonationControllerValidationTests
             var (controller, session, _) = await CreateController(directory);
             var result = await controller.Start(new ImpersonationViewModel
             {
-                Laestab = "1230456", Urn = "876543", LowestAge = 100, HighestAge = 101
+                Laestab = "1230456", Urn = "876543", LowestAge = 100, HighestAge = 101,
+                ReportType = SummaryCsv.FeCollege
             });
 
             Assert.IsType<RedirectToActionResult>(result);
             Assert.False(session.IsImpersonating);
             Assert.Equal(100, session.PendingSelection?.LowestAge);
             Assert.Equal(101, session.PendingSelection?.HighestAge);
+            Assert.Equal(SummaryCsv.FeCollege, session.PendingSelection?.ReportType);
         }
         finally { Directory.Delete(contentRoot, recursive: true); }
     }

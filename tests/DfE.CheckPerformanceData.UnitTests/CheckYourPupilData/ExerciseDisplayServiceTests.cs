@@ -533,6 +533,19 @@ public class ExerciseDisplayServiceTests
     }
 
     [Fact]
+    public void Vertical_view_shows_no_field_and_exports_no_column_for_no_summary_csv()
+    {
+        // Fail closed: an unknown establishment type, or an impersonated establishment with no
+        // report type, must not fall back to the full report.
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), SummaryCsv.None);
+
+        Assert.Empty(view.Fields);
+        Assert.Empty(view.Sections);
+        Assert.Empty(view.Dataset.Columns);
+        Assert.Empty(view.Dataset.CsvColumns);
+    }
+
+    [Fact]
     public void Vertical_view_dropped_summary_csv_fields_leave_their_group_fields_in_order()
     {
         var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), "independent");

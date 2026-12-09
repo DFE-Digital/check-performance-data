@@ -222,11 +222,15 @@ Session readiness for the journey requires only `SelectedWhatToChange` and `Chec
   summary CSV keys). A field with no key is in every summary CSV, so the schema names the subset
   summary CSVs only. The four summary CSVs are `state` (every field, the superset),
   `independent`, `fe-college` and `non-maintained-special`. `SummaryCsv.For` picks the school's
-  summary CSV from the sign-in `organisation_type_id` claim: GIAS 10 and 11 give `independent`,
-  18 gives `fe-college`, 8 gives `non-maintained-special`. Any other, missing or non-numeric id
-  gives `state`, so a new GIAS type cannot hide data. `ExerciseDisplayService.BuildVertical`
-  filters the fields and the download once, so the tab and the CSV always agree. A group whose
-  fields all leave the summary CSV is left out, as for a field missing from the file.
+  summary CSV from the sign-in `organisation_type_id` claim: GIAS 1, 2, 3, 5, 6, 7, 12, 28, 33,
+  34, 35, 36, 40, 41 and 44 give `state`; 10 and 11 give `independent`; 18 gives `fe-college`;
+  8 gives `non-maintained-special`. Any other, missing or non-numeric id gives
+  `SummaryCsv.None`, and the school sees no field: an unknown type fails closed. An impersonated
+  establishment has no type in its session, so an admin chooses the report type on the
+  impersonation form. `ExerciseDisplayService.BuildVertical` filters the fields and the download
+  once, so the tab and the CSV always agree. `ExerciseTabBuilder.ReadRawAsync` applies the same
+  field set to the raw JSON download, so it cannot show a wider report than the page. A group
+  whose fields all leave the summary CSV is left out, as for a field missing from the file.
 - `ExerciseDisplayService.DatasetFor` resolves which dataset a row belongs to by `DATASET`, then
   then `INCLUDED`, then best field match — and **refuses to guess on a tie**. Picking
   the first would show a school another dataset's records; a test pins the refusal. It names no

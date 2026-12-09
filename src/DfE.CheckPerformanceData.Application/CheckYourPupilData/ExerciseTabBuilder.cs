@@ -9,8 +9,8 @@ public interface IExerciseTabBuilder
     /// <param name="summaryCsv">
     /// The key of the summary CSV for the school's establishment type, from
     /// <see cref="SummaryCsv.For"/>. A vertical tab shows only the fields of that summary CSV, and
-    /// its download follows. Null keeps every field. A table tab ignores it: a summary CSV shapes a
-    /// school's summary, not a list of pupils.
+    /// its download follows. <see cref="SummaryCsv.None"/> shows no field. Null keeps every field.
+    /// A table tab ignores it: a summary CSV shapes a school's summary, not a list of pupils.
     /// </param>
     /// <param name="activeTab">
     /// The <see cref="ExerciseTab.Key"/> the dataset, search and page belong to. Every other tab
@@ -25,7 +25,9 @@ public interface IExerciseTabBuilder
     /// The raw JSON a school may download for one tab, unshaped by any schema. With no release it is
     /// the exercise's one output file, byte for byte. With a release it is one JSON object with a
     /// property per dataset (named by the dataset), each holding that dataset's file as written.
-    /// Null when the school has no data in the exercise.
+    /// A summary tab whose schema declares summary CSVs keeps only the fields the tab shows, so
+    /// the download cannot show a wider report than the page. Null when the school has no data in
+    /// the exercise, or when its report shows no field.
     /// </summary>
     Task<byte[]?> ReadRawAsync(ExerciseTab tab, string laestab, CancellationToken cancellationToken);
 }
@@ -215,8 +217,16 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
 
     public async Task<byte[]?> ReadRawAsync(ExerciseTab tab, string laestab, CancellationToken cancellationToken)
     {
+        // A summary CSV chooses which fields a school may see. The raw download follows the same
+        // choice, so it cannot hand back the wider supplier file. No field means no download.
+        var fields = RawFieldFilter(tab);
+        if (fields is { Count: 0 }) return null;
+
         if (!HasDatasetFiles(tab.Exercise, tab.PublishedDatasets))
-            return await reader.ReadAsync(tab.Exercise, laestab, cancellationToken);
+        {
+            var bytes = await reader.ReadAsync(tab.Exercise, laestab, cancellationToken);
+            return bytes is null || fields is null ? bytes : Filter(bytes, fields);
+        }
 
         // Each dataset's file is copied in as written, under the dataset's name.
         using var output = new MemoryStream();
@@ -230,13 +240,93 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
                 if (bytes is not { Length: > 0 }) continue;
                 using var json = JsonDocument.Parse(bytes);
                 writer.WritePropertyName(dataset.Name);
-                json.RootElement.WriteTo(writer);
+                WriteElement(json.RootElement, writer, fields);
                 any = true;
             }
             writer.WriteEndObject();
             if (!any) return null;
         }
         return output.ToArray();
+    }
+
+    // Only a summary schema declares x-summary-csv. The tab's visible columns are already
+    // filtered, so they are the allowed fields. No summary schema means no filter.
+    private static IReadOnlySet<string>? RawFieldFilter(ExerciseTab tab) =>
+        tab.Vertical is { Dataset.FieldSummaryCsvs.Count: > 0 } vertical
+            ? vertical.Dataset.Columns.Select(c => c.Field).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+
+    private static byte[] Filter(byte[] bytes, IReadOnlySet<string> fields)
+    {
+        using var json = JsonDocument.Parse(bytes);
+        using var output = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = true }))
+            WriteElement(json.RootElement, writer, fields);
+        return output.ToArray();
+    }
+
+    // A record drops the fields outside the report. An array keeps an empty record, and a grouped
+    // envelope keeps its collections, so the shape does not change. No field set gives empty
+    // records. The raw file is a flat array or a grouped envelope, as ReadRows reads it.
+    private static void WriteElement(JsonElement element, Utf8JsonWriter writer, IReadOnlySet<string>? fields)
+    {
+        if (fields is null)
+        {
+            element.WriteTo(writer);
+            return;
+        }
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            WriteRecords(element, writer, fields);
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            element.WriteTo(writer);
+            return;
+        }
+
+        // A grouped envelope: each array-valued property holds one dataset's records.
+        writer.WriteStartObject();
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.Array)
+            {
+                writer.WritePropertyName(property.Name);
+                WriteRecords(property.Value, writer, fields);
+            }
+            else if (fields.Contains(property.Name))
+            {
+                writer.WritePropertyName(property.Name);
+                property.Value.WriteTo(writer);
+            }
+        }
+        writer.WriteEndObject();
+    }
+
+    private static void WriteRecords(JsonElement array, Utf8JsonWriter writer, IReadOnlySet<string> fields)
+    {
+        writer.WriteStartArray();
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                item.WriteTo(writer);
+                continue;
+            }
+
+            writer.WriteStartObject();
+            foreach (var property in item.EnumerateObject())
+            {
+                if (!fields.Contains(property.Name)) continue;
+                writer.WritePropertyName(property.Name);
+                property.Value.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
     }
 
     // Per-dataset files exist only in a release, and only in one published since they were

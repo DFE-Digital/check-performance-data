@@ -30,11 +30,14 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
     private const int PageSize = 10;
     private string EstablishmentLaestab => viewContext?.OrganisationLaestab ?? currentUserService.OrganisationLaestab;
     private string EstablishmentUrn => viewContext?.OrganisationUrn ?? currentUserService.OrganisationUrn;
-    // The signed-in school's summary CSV (state, independent, fe-college or
-    // non-maintained-special), which the tab builder uses to filter the Summary tab and
-    // its CSV. Null while impersonating, so an impersonated view shows every field.
-    private string? EstablishmentSummaryCsv =>
-        viewContext?.IsImpersonating == true ? null : SummaryCsv.For(currentUserService.OrganisationTypeId);
+    // The school's summary CSV (state, independent, fe-college, non-maintained-special or none),
+    // which the tab builder uses to filter the Summary tab, its CSV and its raw JSON. An
+    // impersonated establishment has no sign-in type, so it uses the report type the admin chose.
+    // A missing or unknown choice gives none, so the page shows no fields.
+    private string EstablishmentSummaryCsv =>
+        viewContext?.IsImpersonating == true
+            ? SummaryCsv.IsKey(viewContext.ReportType) ? viewContext.ReportType! : SummaryCsv.None
+            : SummaryCsv.For(currentUserService.OrganisationTypeId);
     private const int MaxSearchLength = 100;
 
     [Route("CheckYourPupilData/{windowId}")]

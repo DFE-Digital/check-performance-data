@@ -13,6 +13,23 @@
     <govuk-input for="Urn"><govuk-input-label>URN</govuk-input-label></govuk-input>
     <govuk-input for="LowestAge" inputmode="numeric"><govuk-input-label>Lowest age</govuk-input-label></govuk-input>
     <govuk-input for="HighestAge" inputmode="numeric"><govuk-input-label>Highest age</govuk-input-label></govuk-input>
+    <div class="govuk-form-group @(ViewData.ModelState["ReportType"]?.Errors.Count > 0 ? "govuk-form-group--error" : "")">
+        <fieldset class="govuk-fieldset" aria-describedby="ReportType-hint">
+            <legend class="govuk-fieldset__legend govuk-fieldset__legend--m">Summary report type</legend>
+            <div class="govuk-hint" id="ReportType-hint">Choose the report the supplier made for this establishment. The Summary tab shows only these fields. Choose no report if you do not know the type.</div>
+            <span class="govuk-error-message" id="ReportType-error" asp-validation-for="ReportType"></span>
+            <div class="govuk-radios" data-module="govuk-radios">
+                @foreach (var option in DfE.CheckPerformanceData.Web.Impersonation.ImpersonationReportTypes.All)
+                {
+                    <div class="govuk-radios__item">
+                        <input class="govuk-radios__input" id="ReportType-@option.Value" name="ReportType" type="radio" value="@option.Value" checked="@(Model.ReportType == option.Value)" aria-describedby="ReportType-@option.Value-hint" />
+                        <label class="govuk-label govuk-radios__label" for="ReportType-@option.Value">@option.Label</label>
+                        <div class="govuk-hint govuk-radios__hint" id="ReportType-@option.Value-hint">@option.Hint</div>
+                    </div>
+                }
+            </div>
+        </fieldset>
+    </div>
     <button class="govuk-button" type="submit">Continue to choose where to start</button>
 </form>
 

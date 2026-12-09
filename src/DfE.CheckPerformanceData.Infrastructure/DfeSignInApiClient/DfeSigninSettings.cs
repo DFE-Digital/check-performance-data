@@ -14,6 +14,7 @@ public sealed class DfeSigninSettings : IValidatableObject
     public const int DefaultSignInAgeToleranceMinutes = 5;
     public const int MinSignInAgeToleranceMinutes = 0;
     public const int MaxSignInAgeToleranceMinutes = 60;
+    public const bool DefaultRequireAuthTime = false;
 
     public string BaseUrl { get; init; } = string.Empty;
     public required string ApiClientSecret { get; init; }
@@ -53,8 +54,9 @@ public sealed class DfeSigninSettings : IValidatableObject
     /// <summary>
     /// When true, a DfE Sign-in whose ID token has no usable auth_time claim is refused. Leave it
     /// false until DfE Sign-in sends auth_time. An auth_time that is too old is always refused.
+    /// Without auth_time, the service cannot prove a new sign-in.
     /// </summary>
-    public bool RequireAuthTime { get; init; }
+    public bool RequireAuthTime { get; init; } = DefaultRequireAuthTime;
 
     /// <inheritdoc cref="IValidatableObject.Validate(ValidationContext)" />
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)

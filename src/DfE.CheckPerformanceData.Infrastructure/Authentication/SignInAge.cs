@@ -4,9 +4,9 @@ using System.IdentityModel.Tokens.Jwt;
 namespace DfE.CheckPerformanceData.Infrastructure.Authentication;
 
 /// <summary>
-/// The OpenID Connect check that a relying party makes when it sends max_age: the ID token has
-/// an auth_time claim, and that time is not older than the limit.
-/// </summary>
+/// Reads the auth_time claim of an ID token and compares its age with the limit.
+/// <see cref="IsRefused"/> decides which results stop the sign-in.
+///</summary>
 internal static class SignInAge
 {
     private static readonly long MaxUnixSeconds = DateTimeOffset.MaxValue.ToUnixTimeSeconds();

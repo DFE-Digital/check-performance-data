@@ -143,13 +143,15 @@ public sealed partial class DfeSignInAuthTimeTests
     public async Task TokenValidated_AcceptsTheClaimsDfeSignInTestReturnedOn9December2026()
     {
         var enrichment = EnrichmentThatReturnsAnIdentity();
-        using var provider = BuildProvider(enrichment);
+        var logs = new RecordingLoggerProvider();
+        using var provider = BuildProvider(enrichment, logs: logs);
         var context = TokenValidatedContextFor(provider, DfeSignInTestIdToken());
 
         await context.Options.Events.TokenValidated(context);
 
         Assert.Null(context.Result);
         await enrichment.Received(1).EnrichAsync(Arg.Any<ClaimsPrincipal>());
+        Assert.DoesNotContain(logs.Logger.Entries, e => e.Level == LogLevel.Warning);
     }
 
     [Theory]

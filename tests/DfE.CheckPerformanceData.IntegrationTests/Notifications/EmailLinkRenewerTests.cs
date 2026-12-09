@@ -223,6 +223,31 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Equal(2, await TokenCountAsync(subscriberId));
     }
 
+    [Fact]
+    public async Task APageChangeEmail_SentBeforeTheFollowerSignedIn_DoesNotMintADeadPreferencesLinkOnResend()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, signedIn: true);
+        var sendId = await AddSendAsync();
+        var oldUnsubscribe = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        var oldManage = await MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+        var entry = Stored(email, sendId.ToString(),
+            $"[Manage]({Host}/notifications/preferences/{oldManage}) or [stop]({Host}/notifications/unsubscribe/{oldUnsubscribe}).",
+            $"{Host}/notifications/unsubscribe/{oldUnsubscribe}");
+
+        await using var ctx = fixture.CreateContext();
+        var renewed = await Sut(ctx).RenewAsync(entry);
+
+        Assert.NotNull(renewed);
+        var body = renewed.Personalisation["body"]!;
+        Assert.False(EmailLinkRedaction.HoldsMaskedLink(body));
+        Assert.Contains($"[Manage]({Host}/notifications)", body);
+        Assert.DoesNotContain(EmailLinkRedaction.PreferencesPrefix, body);
+        Assert.Equal(3, await TokenCountAsync(subscriberId));
+        Assert.Equal(1, await ctx.SubscriberTokens.CountAsync(
+            t => t.SubscriberId == subscriberId && t.Scope == nameof(SubscriberTokenScope.ManagePreferences)));
+    }
+
     // --- Confirmations: a fresh confirm link for the same pending sign-up ---
 
     private OpenSignupService Signups(PortalDbContext ctx) =>

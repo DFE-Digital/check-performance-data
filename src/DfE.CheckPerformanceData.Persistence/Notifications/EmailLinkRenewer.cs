@@ -32,6 +32,8 @@ public sealed class EmailLinkRenewer(
     // with a wide margin. Anything older belongs to an earlier request.
     private static readonly TimeSpan MintToLogAllowance = TimeSpan.FromHours(1);
 
+    private const string SettingsPath = "/notifications";
+
     private const string ConfirmScope = nameof(SubscriberTokenScope.ConfirmAddress);
 
     private const string AlreadyConfirmedRefusal = "This address has already confirmed. There is nothing to resend.";
@@ -65,6 +67,7 @@ public sealed class EmailLinkRenewer(
 
         var texts = TextsOf(entry).ToList();
         var replacements = new List<(string Prefix, string Token)>();
+        var settingsLink = false;
 
         if (plan.Signup is { } signup && texts.Any(t => Holds(t, EmailLinkRedaction.ConfirmPrefix)))
         {
@@ -82,17 +85,36 @@ public sealed class EmailLinkRenewer(
 
             if (texts.Any(t => Holds(t, EmailLinkRedaction.PreferencesPrefix)))
             {
-                replacements.Add((EmailLinkRedaction.PreferencesPrefix, await tokens.MintAsync(
-                    follower.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: ct)));
+                // A signed-in subscriber manages emails on the settings page, and the preferences
+                // token service rejects such a token. The email goes to the settings page instead.
+                var signedIn = await dbContext.Subscribers.AsNoTracking()
+                    .AnyAsync(s => s.Id == follower.SubscriberId && s.UserSub != null, ct);
+                if (signedIn)
+                {
+                    settingsLink = true;
+                }
+                else
+                {
+                    replacements.Add((EmailLinkRedaction.PreferencesPrefix, await tokens.MintAsync(
+                        follower.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: ct)));
+                }
             }
         }
 
-        if (replacements.Count == 0) return entry;
+        if (replacements.Count == 0 && !settingsLink) return entry;
 
-        string? Fill(string? text) =>
-            text is null
-                ? null
-                : replacements.Aggregate(text, (filled, r) => EmailLinkRedaction.Fill(filled, r.Prefix, r.Token));
+        string? Fill(string? text)
+        {
+            if (text is null) return null;
+            if (settingsLink)
+            {
+                text = text.Replace(
+                    EmailLinkRedaction.PreferencesPrefix + EmailLinkRedaction.Marker, SettingsPath,
+                    StringComparison.OrdinalIgnoreCase);
+            }
+
+            return replacements.Aggregate(text, (filled, r) => EmailLinkRedaction.Fill(filled, r.Prefix, r.Token));
+        }
 
         return entry with
         {

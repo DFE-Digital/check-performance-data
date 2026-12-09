@@ -42,7 +42,29 @@ public static class QueryRedaction
     /// regardless of parameter name. Case-insensitive; matches the prefix and anything under it.
     /// </summary>
     public static bool IsFullyRedactedPath(string? path) =>
-        path is not null && path.StartsWith(FullyRedactedPathPrefix, StringComparison.OrdinalIgnoreCase);
+        path is not null && CollapseSlashes(path).StartsWith(FullyRedactedPathPrefix, StringComparison.OrdinalIgnoreCase);
+
+    // The router does not match a path with a repeated slash, so a mangled link ("//notifications/...")
+    // is a 404, but the request log still records it and the token in it is live. Every path test
+    // here looks at the path with repeated slashes collapsed, so it cannot be dodged that way.
+    private static string CollapseSlashes(string path)
+    {
+        if (!path.Contains("//", StringComparison.Ordinal))
+        {
+            return path;
+        }
+
+        var builder = new System.Text.StringBuilder(path.Length);
+        foreach (var c in path)
+        {
+            if (c != '/' || builder.Length == 0 || builder[^1] != '/')
+            {
+                builder.Append(c);
+            }
+        }
+
+        return builder.ToString();
+    }
 
     // Public pages whose path carries a live token. The confirm token completes a mailing-list
     // sign-up on the address owner's behalf. The preferences and unsubscribe tokens do not expire
@@ -73,6 +95,7 @@ public static class QueryRedaction
             return false;
         }
 
+        path = CollapseSlashes(path);
         if (IsFullyRedactedPath(path)
             || TokenPathPrefixes.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
         {
@@ -110,18 +133,19 @@ public static class QueryRedaction
             return path;
         }
 
+        var normalised = CollapseSlashes(path);
         foreach (var prefix in TokenPathPrefixes)
         {
-            if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || path.Length == prefix.Length)
+            if (!normalised.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || normalised.Length == prefix.Length)
             {
                 continue;
             }
 
-            var tokenEnd = path.IndexOf('/', prefix.Length);
+            var tokenEnd = normalised.IndexOf('/', prefix.Length);
             return string.Concat(
-                path.AsSpan(0, prefix.Length),
+                normalised.AsSpan(0, prefix.Length),
                 Mask,
-                tokenEnd < 0 ? ReadOnlySpan<char>.Empty : path.AsSpan(tokenEnd));
+                tokenEnd < 0 ? ReadOnlySpan<char>.Empty : normalised.AsSpan(tokenEnd));
         }
 
         return path;

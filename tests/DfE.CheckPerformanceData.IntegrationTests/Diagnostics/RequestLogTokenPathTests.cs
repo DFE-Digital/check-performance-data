@@ -1,11 +1,14 @@
 using DfE.CheckPerformanceData.Web.Diagnostics;
+using DfE.CheckPerformanceData.Web.Analytics;
 using DfE.CheckPerformanceData.Web.Logging;
+using DfE.CheckPerformanceData.Web.Middleware;
 using DfE.CheckPerformanceData.Web.Startup;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serilog;
@@ -121,6 +124,69 @@ public sealed class RequestLogTokenPathTests
             var text = e.RenderMessage() + " " + string.Join(" ", e.Properties.Select(p => p.Value.ToString()));
             Assert.DoesNotContain("SECRET-TOKEN-VALUE", text);
         }
+    }
+
+    // A mangled link (a mail client or proxy that doubles a slash) still carries the live token. The
+    // request log, the application log context, the analytics gate and the referrer policy must all
+    // treat it like the clean path, whether or not the route matches it. The request is built on the
+    // server because an HTTP client reads a leading double slash as a host name.
+    [Theory]
+    [InlineData("//notifications/preferences/SECRET-TOKEN-VALUE", false)]
+    [InlineData("/notifications//preferences/SECRET-TOKEN-VALUE", false)]
+    [InlineData("/Notifications/Preferences/SECRET-TOKEN-VALUE", true)]
+    [InlineData("///notifications///confirm///SECRET-TOKEN-VALUE", false)]
+    public async Task RequestLog_AndAnalyticsSuppression_MaskLiveTokensEvenWhenTheRequestPathHasRepeatedSlashes(
+        string path, bool routes)
+    {
+        var sink = new CollectingSink();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<ILogEventSink>(sink);
+        builder.Services.AddHttpContextAccessor();
+        builder.UseCpdSerilog();
+        await using var app = builder.Build();
+        app.UseSerilogRequestLogging(RequestPipelineExtensions.ConfigureRequestLogging);
+        app.UseMiddleware<SecurityHeadersMiddleware>();
+        app.UseRouting();
+        app.UseEndpoints(e =>
+        {
+            e.MapGet("/notifications/preferences/{token}", (ILogger<RequestLogTokenPathTests> log) =>
+            {
+                log.LogWarning("Inside the request");
+                return "ok";
+            });
+            e.MapGet("/notifications/confirm/{token}", () => "ok");
+        });
+        await app.StartAsync();
+
+        var context = await app.GetTestServer().SendAsync(ctx =>
+        {
+            ctx.Request.Method = "GET";
+            ctx.Request.Path = path;
+        });
+
+        Assert.Equal(routes ? 200 : 404, context.Response.StatusCode);
+
+        // The request log is written as the request finishes, which can be just after the response.
+        for (var i = 0; i < 100 && !sink.Events.Any(e => e.Properties.ContainsKey("Elapsed")); i++)
+        {
+            await Task.Delay(20);
+        }
+
+        foreach (var e in sink.Events)
+        {
+            var text = e.RenderMessage() + " " + string.Join(" ", e.Properties.Select(p => p.Value.ToString()));
+            Assert.DoesNotContain("SECRET-TOKEN-VALUE", text);
+        }
+
+        var requestEvent = Assert.Single(sink.Events, e => e.Properties.ContainsKey("Elapsed"));
+        Assert.Contains("[redacted]", requestEvent.Properties["RequestPath"].ToString());
+
+        var appLogPath = new HttpLogRequestContext(new HttpContextAccessor { HttpContext = context }).RequestPath;
+        Assert.DoesNotContain("SECRET-TOKEN-VALUE", appLogPath);
+
+        Assert.True(QueryRedaction.SuppressesThirdPartyAnalytics(path));
+        Assert.Equal("no-referrer", context.Response.Headers["Referrer-Policy"].ToString());
     }
 
     [Fact]

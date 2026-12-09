@@ -94,4 +94,19 @@ public sealed class QueryRedactionTests
         => Assert.Equal(
             "q=&page=%5Bredacted%5D",
             QueryRedaction.Redact("q=&page=2", maskAll: true));
+
+    [Theory]
+    [InlineData("//notifications/preferences/TOK", "/notifications/preferences/[redacted]")]
+    [InlineData("/notifications//unsubscribe//TOK/extra", "/notifications/unsubscribe/[redacted]/extra")]
+    [InlineData("///Notifications///Confirm///TOK", "/Notifications/Confirm/[redacted]")]
+    public void RedactPath_MasksTheTokenWhenThePathHasRepeatedSlashes(string path, string expected) =>
+        Assert.Equal(expected, QueryRedaction.RedactPath(path));
+
+    [Theory]
+    [InlineData("//notifications/preferences/TOK")]
+    [InlineData("/notifications//confirm/TOK")]
+    [InlineData("//admin//notifications/lists")]
+    [InlineData("//notifications//confirmed")]
+    public void SuppressesThirdPartyAnalytics_IgnoresRepeatedSlashes(string path) =>
+        Assert.True(QueryRedaction.SuppressesThirdPartyAnalytics(path));
 }

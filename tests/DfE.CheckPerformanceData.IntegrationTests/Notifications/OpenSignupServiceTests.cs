@@ -161,6 +161,55 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var token = TokenFrom(CapturedUrl(_mailer));
         var subscriberId = (await seed.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
 
+        var (outcomeA, outcomeB) = await ConfirmAtTheSameTimeAsync(subscriberId, token, token);
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcomeA.Result);
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcomeB.Result);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.ListSubscriptions.CountAsync(s => s.SubscriberId == subscriberId));
+        Assert.All(
+            await verify.SubscriberTokens
+                .Where(t => t.SubscriberId == subscriberId && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress))
+                .ToListAsync(),
+            t => Assert.NotNull(t.UsedAtUtc));
+    }
+
+    [Fact]
+    public async Task Confirm_TwoDifferentLinksSubmittedAtOnce_BothReportConfirmed_ButOnlyOneMembershipRow()
+    {
+        // Two sign-up requests for one address mail two links. A person who opens both at once makes
+        // two confirmations with different tokens: neither can fail, and only one membership row can
+        // exist.
+        var address = NewAddress();
+        await using var seed = fixture.CreateContext();
+        var seedSut = Sut(seed);
+        await seedSut.RequestAsync(address, _listKey, NewClient());
+        var tokenA = TokenFrom(CapturedUrl(_mailer));
+        await seedSut.RequestAsync(address, _listKey, NewClient());
+        var tokenB = TokenFrom(CapturedUrl(_mailer));
+        Assert.NotEqual(tokenA, tokenB);
+        var subscriberId = (await seed.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
+
+        var (outcomeA, outcomeB) = await ConfirmAtTheSameTimeAsync(subscriberId, tokenA, tokenB);
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcomeA.Result);
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcomeB.Result);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.ListSubscriptions.CountAsync(s => s.SubscriberId == subscriberId));
+        // The link that won is used up. The other stays live until it is used or expires, which is
+        // how an older link behaves on purpose, so only one used link is required here.
+        Assert.Contains(
+            await verify.SubscriberTokens
+                .Where(t => t.SubscriberId == subscriberId && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress))
+                .ToListAsync(),
+            t => t.UsedAtUtc != null);
+    }
+
+    private async Task<(ConfirmSignupOutcome A, ConfirmSignupOutcome B)> ConfirmAtTheSameTimeAsync(
+        Guid subscriberId, string tokenA, string tokenB)
+    {
         // Holding FOR UPDATE on the subscriber row forces both calls' SaveChangesAsync to queue
         // behind this connection before either commits — the membership insert's foreign-key check
         // needs a share lock on the same row — proven by polling for two blocked backends, not
@@ -177,8 +226,8 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
 
         await using var ctxA = fixture.CreateContext();
         await using var ctxB = fixture.CreateContext();
-        var taskA = Sut(ctxA).ConfirmAsync(token, null, null);
-        var taskB = Sut(ctxB).ConfirmAsync(token, null, null);
+        var taskA = Sut(ctxA).ConfirmAsync(tokenA, null, null);
+        var taskB = Sut(ctxB).ConfirmAsync(tokenB, null, null);
 
         // Whatever happens below, the lock must be released and both calls drained before ctxA/ctxB
         // are disposed — disposing a context while its own in-flight query is still blocked on this
@@ -201,11 +250,8 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var outcomeA = await taskA;
         var outcomeB = await taskB;
 
-        Assert.Equal(ConfirmSignupResult.Confirmed, outcomeA.Result);
-        Assert.Equal(ConfirmSignupResult.Confirmed, outcomeB.Result);
 
-        await using var verify = fixture.CreateContext();
-        Assert.Equal(1, await verify.ListSubscriptions.CountAsync(s => s.SubscriberId == subscriberId));
+        return (outcomeA, outcomeB);
     }
 
     // Counts every blocked backend in this database, whichever statement each is on and whoever it

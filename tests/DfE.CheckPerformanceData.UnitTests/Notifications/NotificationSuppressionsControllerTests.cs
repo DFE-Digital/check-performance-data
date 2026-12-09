@@ -163,4 +163,16 @@ public sealed class NotificationSuppressionsControllerTests
     {
         Assert.Equal(expected, SuppressionReasonText.For(reason));
     }
+
+    [Fact]
+    public async Task ConfirmLift_SetsNoStoreOnTheResponse()
+    {
+        var id = Guid.NewGuid();
+        _suppressions.GetAsync(id, Arg.Any<CancellationToken>()).Returns(Row(id));
+        var sut = Sut();
+
+        await sut.ConfirmLift(id, CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
 }

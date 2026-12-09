@@ -1286,4 +1286,33 @@ public class NotificationsControllerTests
             Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
         Assert.Empty(_logger.Entries);
     }
+
+    // The confirm page renders the live sign-up token in its form action and the typed names, so the
+    // real response header must forbid storing it. These read the header the action itself writes.
+    [Fact]
+    public async Task ConfirmSignup_Get_SetsNoStoreOnTheResponse()
+    {
+        _openSignup.PreviewConfirmAsync("tok", Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupPreview("ks4", "KS4 updates", NameCollection.Optional, "Zebedee", "Quennell"));
+        var sut = Sut(signedIn: false);
+
+        await sut.ConfirmSignup("tok", CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task DoConfirmSignup_Post_WithAnInvalidName_SetsNoStoreOnTheReRender()
+    {
+        var errors = new List<NameFieldError> { new("FirstName", "First name must only include letters") };
+        _openSignup.ConfirmAsync("tok", "<script>", null, Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupOutcome(ConfirmSignupResult.InvalidName, null, errors));
+        _openSignup.PreviewConfirmAsync("tok", Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupPreview("ks4", "KS4 updates", NameCollection.Optional, "Zebedee", "Quennell"));
+        var sut = Sut(signedIn: false);
+
+        await sut.DoConfirmSignup("tok", "<script>", null, CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
 }

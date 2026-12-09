@@ -379,4 +379,38 @@ public sealed class EmailTemplateTestSendControllerTests
             Assert.DoesNotContain("someone@example.com", value?.ToString() ?? string.Empty);
         }
     }
+
+    [Fact]
+    public async Task SendToMe_ReRender_SetsNoStoreOnTheResponse()
+    {
+        _testSends.SendToSelfAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendResult
+            {
+                Status = TemplateTestSendStatus.RateLimited, Limit = TemplateTestLimit.UserHour, LimitValue = 20,
+                ResetsAtUtc = DateTime.UtcNow.AddMinutes(45)
+            });
+        var sut = Sut();
+
+        var result = await sut.SendToMe(_templateId, 2, CancellationToken.None);
+
+        Assert.IsType<ViewResult>(result);
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task SendToAddresses_ReRender_SetsNoStoreOnTheResponse()
+    {
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "not-an-address", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.InvalidAddress,
+                AddressListError = "Enter email addresses in the correct format"
+            });
+        var sut = Sut();
+
+        var result = await sut.SendToAddresses(_templateId, 2, "not-an-address", CancellationToken.None);
+
+        Assert.IsType<ViewResult>(result);
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
 }

@@ -44,6 +44,15 @@ public sealed class NoStoreDownloadSourceGuardTests
         Describe<NotificationSuppressionsController>(nameof(NotificationSuppressionsController.Index)),
         Describe<EmailTemplateTestSendController>(nameof(EmailTemplateTestSendController.Index)),
         Describe<NotificationsController>(nameof(NotificationsController.SignupConfirmed)),
+        Describe<NotificationsController>(nameof(NotificationsController.ConfirmSignup)),
+        Describe<NotificationsController>(nameof(NotificationsController.DoConfirmSignup)),
+        Describe<NotificationSuppressionsController>(nameof(NotificationSuppressionsController.ConfirmLift)),
+        Describe<EmailTemplateTestSendController>(nameof(EmailTemplateTestSendController.SendToMe)),
+        Describe<EmailTemplateTestSendController>(nameof(EmailTemplateTestSendController.SendToAddresses)),
+        Describe<DevImpersonationEmailController>(nameof(DevImpersonationEmailController.Index)),
+        Describe<DevImpersonationEmailController>(nameof(DevImpersonationEmailController.Save)),
+        Describe<PageTreeAdminController>(nameof(PageTreeAdminController.ConfirmPublishAndNotify)),
+        Describe<PageTreeAdminController>(nameof(PageTreeAdminController.PublishAndNotify)),
     ];
 
     // Result types that write the response themselves are missed by the File(...) discovery.

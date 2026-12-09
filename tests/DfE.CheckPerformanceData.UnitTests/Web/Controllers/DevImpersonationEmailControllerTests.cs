@@ -216,4 +216,25 @@ public sealed class DevImpersonationEmailControllerTests
             Arg.Is<SubscriberIdentity>(i => i.Email == "dev-impersonation-admin@education.gov.uk"),
             Arg.Any<CancellationToken>());
     }
+
+    // The form shows the address a developer typed, so neither render may be stored.
+    [Fact]
+    public void Index_SetsNoStoreOnTheResponse()
+    {
+        var sut = Sut(cookieEmail: "jo@example.org");
+
+        sut.Index();
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task Save_AnUnusableAddress_SetsNoStoreOnTheReRender()
+    {
+        var sut = Sut();
+
+        await sut.Save("not-an-email", CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
 }

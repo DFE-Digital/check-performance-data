@@ -44,8 +44,12 @@ public sealed class NotificationSuppressionsController(
     }
 
     [HttpGet("admin/notifications/suppressions/{subscriberId:guid}/lift")]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmLift(Guid subscriberId, CancellationToken cancellationToken)
     {
+        // The page shows the subscriber's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var row = await suppressions.GetAsync(subscriberId, cancellationToken);
         if (row is null) return NotFound();
 

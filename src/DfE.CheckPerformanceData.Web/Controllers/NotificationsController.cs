@@ -585,8 +585,12 @@ public sealed class NotificationsController : Controller
     /// </summary>
     [HttpGet("confirm/{token}")]
     [AllowAnonymous]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmSignup(string token, CancellationToken cancellationToken)
     {
+        // The page carries the live sign-up token in its form and any names typed at signup.
+        Response.NoStore();
+
         var preview = await _openSignup.PreviewConfirmAsync(token, cancellationToken);
 
         return View("~/Views/Notifications/ConfirmSignup.cshtml", new ConfirmSignupViewModel
@@ -604,9 +608,13 @@ public sealed class NotificationsController : Controller
     [HttpPost("confirm/{token}")]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> DoConfirmSignup(
         string token, string? firstName, string? lastName, CancellationToken cancellationToken)
     {
+        // The invalid-name re-render shows the token again with the names just typed.
+        Response.NoStore();
+
         var outcome = await _openSignup.ConfirmAsync(token, firstName, lastName, cancellationToken);
 
         if (outcome.Result == ConfirmSignupResult.InvalidName)

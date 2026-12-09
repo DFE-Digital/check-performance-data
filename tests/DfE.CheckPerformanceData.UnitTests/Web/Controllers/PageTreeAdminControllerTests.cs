@@ -2502,4 +2502,39 @@ public sealed class PageTreeAdminControllerTests
 
         Assert.Equal(0, TabOf(await Sut().Edit(id)).Count);
     }
+
+    // The interstitial shows the editor's own address and the live recipient figures.
+    [Fact]
+    public async Task ConfirmPublishAndNotify_SetsNoStoreOnTheResponse()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 3, RecipientCeiling = 5000
+        });
+        var sut = Sut();
+
+        await sut.ConfirmPublishAndNotify(id, CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_ReRender_SetsNoStoreOnTheResponse()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, 5000, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.RecipientCeilingExceeded);
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 5000, RecipientCeiling = 100
+        });
+        var sut = Sut();
+
+        await sut.PublishAndNotify(id, 5000, "page-change", versionId, false, CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
 }

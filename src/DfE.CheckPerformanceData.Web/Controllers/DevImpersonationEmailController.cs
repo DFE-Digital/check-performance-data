@@ -3,6 +3,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Authentication;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.NotifySettings;
 using Microsoft.AspNetCore.Mvc;
 
@@ -36,8 +37,12 @@ public sealed class DevImpersonationEmailController(
             : null;
 
     [HttpGet(FormPath)]
+    [RequiresNoStore]
     public IActionResult Index()
     {
+        // The form shows the replacement email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         if (!IsAvailable) return NotFound();
 
         var replacement = ReadReplacement(Request);
@@ -46,8 +51,12 @@ public sealed class DevImpersonationEmailController(
 
     [HttpPost(FormPath)]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Save(string? email, CancellationToken cancellationToken)
     {
+        // The re-render after a bad address shows what was typed.
+        Response.NoStore();
+
         if (!IsAvailable) return NotFound();
 
         if (!EmailAddressNormaliser.TryNormalise(email, out var normalised))

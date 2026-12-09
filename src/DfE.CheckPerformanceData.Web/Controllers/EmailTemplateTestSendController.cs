@@ -41,8 +41,12 @@ public sealed class EmailTemplateTestSendController(
 
     [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/test/me")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> SendToMe(Guid id, int version, CancellationToken cancellationToken)
     {
+        // A re-render shows the sender's own address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var result = await testSends.SendToSelfAsync(id, version, CurrentSender(), cancellationToken);
         return await AfterSendAsync(id, version, result, address: null, cancellationToken);
     }
@@ -50,8 +54,12 @@ public sealed class EmailTemplateTestSendController(
     [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/test/addresses")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplateTestSend)]
+    [RequiresNoStore]
     public async Task<IActionResult> SendToAddresses(Guid id, int version, string? addresses, CancellationToken cancellationToken)
     {
+        // The re-render lists the typed recipient addresses, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var batch = await testSends.SendToAddressesAsync(id, version, CurrentSender(), addresses, cancellationToken);
 
         if (batch.Status == TemplateTestSendStatus.NoSuchVersion) return NotFound();

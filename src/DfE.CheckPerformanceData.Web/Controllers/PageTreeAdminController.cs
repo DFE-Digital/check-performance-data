@@ -247,8 +247,12 @@ public sealed class PageTreeAdminController(
 
     [HttpGet("/admin/pages/{id:guid}/publish-and-notify")]
     [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmPublishAndNotify(Guid id, CancellationToken cancellationToken)
     {
+        // The page shows the editor's own address and the live recipient figures.
+        Response.NoStore();
+
         var preview = await publishNotifier.PreviewAsync(id, cancellationToken);
         if (preview is null) return NotFound();
 
@@ -270,10 +274,14 @@ public sealed class PageTreeAdminController(
     [HttpPost("/admin/pages/{id:guid}/publish-and-notify")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    [RequiresNoStore]
     public async Task<IActionResult> PublishAndNotify(
         Guid id, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
         bool overrideCeiling, CancellationToken cancellationToken)
     {
+        // A refusal re-renders the interstitial with the editor's address and the live figures.
+        Response.NoStore();
+
         var user = User;
         var result = await publishNotifier.PublishAndNotifyAsync(
             id, approvedCount, approvedRuleKey, approvedTemplateVersionId, user?.Identity?.Name,

@@ -13,7 +13,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 // added later without a matching seeder entry fails here rather than in production.
 public class NotificationPermissionKeyTests
 {
-    // The fourteen grantable keys. The container is deliberately excluded — see below.
+    // The grantable keys. The container is deliberately excluded — see below.
     private static readonly string[] Keys =
     [
         AdminNavKeys.NotificationTemplates,
@@ -66,6 +66,9 @@ public class NotificationPermissionKeyTests
             .Where(f => f is { IsLiteral: true, IsInitOnly: false } && f.FieldType == typeof(string))
             .Select(f => (string)f.GetRawConstantValue()!)
             .Where(v => v.StartsWith("notification", StringComparison.Ordinal)
+                     || v.StartsWith("subscriber", StringComparison.Ordinal)
+                     || v.StartsWith("page-followers", StringComparison.Ordinal)
+                     || v.StartsWith("email-log", StringComparison.Ordinal)
                      || v.StartsWith("mailing-list", StringComparison.Ordinal))
             .ToList();
 

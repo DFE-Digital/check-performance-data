@@ -51,6 +51,27 @@ public sealed class EmailTemplateScheduleFormTests
     }
 
     [Fact]
+    public void ParsesABritishSummerTimeValue_AsOneHourBeforeInUtc()
+    {
+        var ok = EmailTemplateScheduleForm.TryParseLondon("2026-07-01T13:00", out var utc, out var error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Equal(new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Utc), utc);
+    }
+
+    [Fact]
+    public void ParsesATimeInTheRepeatedAutumnHour_AsItsFirstOccurrence()
+    {
+        // The clocks go back at 02:00 BST on 25 October 2026, so 01:30 happens twice. The first one is BST.
+        var ok = EmailTemplateScheduleForm.TryParseLondon("2026-10-25T01:30", out var utc, out var error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Equal(new DateTime(2026, 10, 25, 0, 30, 0, DateTimeKind.Utc), utc);
+    }
+
+    [Fact]
     public void RejectsText_WithTheExampleMessage()
     {
         var ok = EmailTemplateScheduleForm.TryParseLondon("not a date", out _, out var error);

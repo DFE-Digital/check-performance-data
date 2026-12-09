@@ -540,6 +540,25 @@ public sealed class NotifySettingsControllerTests
     }
 
     [Fact]
+    public async Task VerifyKey_RateLimitedDuringBritishSummerTime_ShowsTheResetTimeInUtc()
+    {
+        // 12:30 UTC is 1:30pm in London in July. Admin pages show UTC.
+        _keyVerifier.VerifyAsync("admin-1", Arg.Any<CancellationToken>())
+            .Returns(new NotifyVerifyResult
+            {
+                Status = NotifyVerifyStatus.RateLimited, LimitValue = 20,
+                ResetsAtUtc = new DateTime(2026, 7, 1, 12, 30, 0, DateTimeKind.Utc)
+            });
+
+        var sut = Sut();
+        await sut.Verify(CancellationToken.None);
+
+        var body = (string)sut.TempData["NotifySettingsBannerBody"]!;
+        Assert.Contains("12:30pm UTC", body);
+        Assert.DoesNotContain("1:30pm", body);
+    }
+
+    [Fact]
     public async Task VerifyPost_UsesTheCurrentUserId()
     {
         _keyVerifier.VerifyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())

@@ -344,9 +344,7 @@ public sealed class NotifySettingsController(
     private static string RateLimitedBody(NotifyVerifyResult result)
     {
         var resets = result.ResetsAtUtc ?? DateTime.UtcNow;
-        var london = TimeZoneInfo.ConvertTimeFromUtc(
-            DateTime.SpecifyKind(resets, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Europe/London"));
-        var time = london.ToString("h:mmtt", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
-        return $"You have checked the API key {result.LimitValue} times in the last hour. Try again after {time}.";
+        var time = DateTime.SpecifyKind(resets, DateTimeKind.Utc).ToString("h:mmtt", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
+        return $"You have checked the API key {result.LimitValue} times in the last hour. Try again after {time} UTC.";
     }
 }

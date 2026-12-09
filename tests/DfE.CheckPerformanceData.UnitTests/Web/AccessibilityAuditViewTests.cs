@@ -1341,16 +1341,25 @@ public sealed class AccessibilityAuditViewTests
 	[Fact]
 	public void AdminViewsShowUtc_NotLondonTime()
 	{
-		// Admin and operations pages show UTC. The template schedule form takes UK wall-clock input and keeps UK time.
+		// Admin and operations pages show UTC. No view may format an instant as London time, except
+		// the views below. The template schedule form takes UK wall-clock input and keeps UK time.
+		// The home banner pages and the page version history table are older views that edit and
+		// show UK wall-clock publish windows. They are exempt until their owners change them.
+		var exempt = new HashSet<string>
+		{
+			"EmailTemplatesAdmin/Schedule.cshtml",
+			"HomeBanners/Edit.cshtml",
+			"HomeBanners/Index.cshtml",
+			"HomeBanners/Versions.cshtml",
+			"PageTreeAdmin/_VersionHistoryList.cshtml"
+		};
+
 		var offenders = AllViews()
-			.Where(view => (view.Name.StartsWith("EmailLog/") || view.Name.StartsWith("EmailTemplatesAdmin/")
-					|| view.Name.StartsWith("NotificationRules/") || view.Name.StartsWith("Shared/_ArchivedTemplateNotice")
-					|| view.Name.StartsWith("Shared/_RecentTemplateTestSends"))
-				&& view.Name != "EmailTemplatesAdmin/Schedule.cshtml"
+			.Where(view => !exempt.Contains(view.Name)
 				&& (view.Source.Contains("ToLondonString") || view.Source.Contains("(UK time)")))
 			.Select(view => view.Name).ToList();
 
-		Assert.True(offenders.Count == 0, "Admin views using UK time: " + string.Join(", ", offenders));
+		Assert.True(offenders.Count == 0, "Views using UK time: " + string.Join(", ", offenders));
 	}
 
 	[Fact]

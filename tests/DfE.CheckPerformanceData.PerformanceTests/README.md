@@ -602,7 +602,7 @@ Handles antiforgery-token extraction used by forms.
 
 Handles test authentication.
 
-Authentication is performed for each iteration because k6 can clear its cookie jar between iterations.
+Impersonation authentication runs for each iteration because k6 clears the VU cookie jar between iterations. Cookie mode reapplies the existing cookie for each iteration and validates the protected page once in setup.
 
 The test environment uses either the application's development impersonation endpoint or an externally obtained application cookie.
 
@@ -1119,7 +1119,7 @@ The business metrics section shows:
 
 A measure with no samples shows "not recorded". A measure for a kind or type of iteration that the run does not do shows "n/a". A ZIP-only run shows "n/a" for the CSV duration row. For example, a download-only run shows "n/a" for the journey figures.
 
-`SETUP_TIMEOUT` controls the default 60-second k6 setup limit. Increase it when setup downloads or scans several windows. Use `-e SETUP_TIMEOUT=10m` to allow ten minutes.
+`SETUP_TIMEOUT` controls the k6 setup timeout. The default is `5m`. Increase it when setup downloads or scans several windows. Use `-e SETUP_TIMEOUT=10m` to allow ten minutes.
 
 The console prints the result and the two paths. 
 
@@ -1179,27 +1179,31 @@ Set no authentication variables for local execution. This keeps the existing beh
 
 ## External cookie mode
 
-Set `AUTH_MODE=cookie` to reuse an application cookie obtained from an external DEV sign-in.
+Set `AUTH_MODE=cookie` to reuse an application cookie obtained from an external environment sign-in. The host must identify `development`, `qa` or `preproduction`. The service rejects production or unknown targets.
 
 ```bash
-k6 run -e AUTH_MODE=cookie -e AUTH_COOKIE_NAME=.AspNetCore.Cookies -e AUTH_COOKIE_FILE=/secure/dev-cookie.txt -e BASE_URL=https://dev.example.gov.uk -e PROFILE=smoke tests/journey.ts
+k6 run -e AUTH_MODE=cookie -e AUTH_COOKIE_NAME=.AspNetCore.Cookies -e AUTH_COOKIE_FILE=/secure/dev-cookie.txt -e BASE_URL=<development-host> -e PROFILE=smoke tests/journey.ts
 ```
 
-`AUTH_COOKIE_FILE` is preferred. It must contain only the opaque cookie value. `AUTH_COOKIE_VALUE` is also supported for controlled environments. Never commit or print the value.
+`AUTH_COOKIE_FILE` is preferred. Relative paths resolve from the k6 entry script location. For example, `AUTH_COOKIE_FILE=c:/Temp/cookie.txt` is an absolute Windows path. A relative path such as `../cookie.txt` resolves beside `tests/journey.ts` or `tests/downloads.ts`, not beside the shell working directory. It must contain only the opaque cookie value. `AUTH_COOKIE_VALUE` is also supported for controlled environments. Never commit or print the value.
 
 Cookie mode requires:
+
 
 - An HTTPS `BASE_URL`.
 - `AUTH_COOKIE_NAME` is optional and defaults to `.AspNetCore.Cookies`.
 - `AUTH_COOKIE_VALUE` or `AUTH_COOKIE_FILE`.
 - A cookie from the same host that `BASE_URL` names.
 - A cookie name with no whitespace, semicolons or control characters.
+- The signed-in cookie account must have the `storage-browser` admin section grant.
 
-Setup validates the cookie against a protected Check Your Pupil Data page. Cookie mode applies the cookie once for setup and once per k6 execution context. It does not reapply or validate the cookie on every journey iteration.
+Setup validates the cookie against a protected Check Your Pupil Data page and validates `/admin/storage` before pupil or results blob lookup. Authentication failures name the status and sanitized redirect. Cookie failures explain whether the cookie was not accepted, expired or the target failed. Impersonation failures do not tell the user to refresh or replace an authentication cookie. The `/admin/storage` check requires the `storage-browser` admin section grant. It fails setup on `404`, `403` or an authentication redirect.
+
+Cookie mode reapplies the cookie in setup and on each journey/download iteration. It validates protected pages only during setup. For download runs, setup validates the first selected window and `/admin/storage`.
 
 Every journey POST reads the establishment-context stamp from that page and sends it as `EstablishmentContext`. The browser obtains this stamp through `_EstablishmentContextScript.cshtml` and JavaScript. k6 does not execute that JavaScript, so the performance helpers read and send the stamp directly.
 
-Impersonation mode authenticates each journey iteration. Cookie mode does not repeat authentication after setup validates the external session.
+Impersonation mode authenticates each journey iteration. Cookie mode reapplies the existing cookie but does not repeat protected-page validation after setup.
 
 The externally obtained cookie belongs to one DEV organisation and user. It is a session credential. Revoke it after testing and refresh it if the session expires or the DEV environment redeploys.
 
@@ -1217,7 +1221,7 @@ The expected cleanup behaviour depends on journey type.
 | Add Pupil | Cleaned up after submission. The request is withdrawn, which sends a Notify email. The generated pupil record is not removed |
 | Results Enquiry | Cleaned up after submission. The request is withdrawn. No email is sent |
 
-Use appropriate non-production environments for executions that write test data.
+Use appropriate non-production environments for executions that write test data. Use an account with the `storage-browser` admin section grant because setup reads pupil and results blobs through the admin storage browser.
 
 ---
 

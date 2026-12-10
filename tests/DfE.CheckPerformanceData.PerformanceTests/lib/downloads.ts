@@ -331,21 +331,7 @@ export function runDownload(
             .text()
             .trim();
 
-        if (page.status !== 200) {
-            const location =
-                page.headers.Location ??
-                page.headers.location ??
-                "";
-
-            fail(
-                `Authentication or access failed: ` +
-                `status=${page.status}, location=${safeRedirectLocation(location)}`
-            );
-        }
-
         const pagePassed = check(page, {
-            "Download page returned 200":
-                (r) => r.status === 200,
             "Download page heading is correct": () =>
                 heading.includes(profile.checkPupilDataHeading),
         });

@@ -32,10 +32,10 @@ import type {
 } from "../types/window.ts";
 
 import {
-    applyExternalCookie,
+    authentication,
     authenticate,
-    resolveAuthentication,
     validateAuthentication,
+    validateStorageBrowserGrant,
 } from "../lib/auth.ts";
 
 import {
@@ -88,8 +88,6 @@ import type {
  */
 const EVIDENCE_FILE_PATH: string =
     __ENV.EVIDENCE_FILE ?? "../data/evidence-upload.pdf";
-
-const authentication = resolveAuthentication();
 
 const evidenceFile = {
     name:
@@ -181,6 +179,8 @@ export function setup(): TestData {
         authentication
     );
 
+    validateStorageBrowserGrant(BASE_URL);
+
     const pupilsByWindow: Partial<Record<WindowKey, Pupil[]>> = {};
 
     /*
@@ -264,15 +264,11 @@ export default function (
          * journey VUs. Each VU establishes its own editor
          * session before making journey requests.
          */
-        if (authentication.mode === "impersonate") {
-            authenticate(
-                BASE_URL,
-                "editor",
-                authentication
-            );
-        } else {
-            applyExternalCookie(BASE_URL, authentication);
-        }
+        authenticate(
+            BASE_URL,
+            "editor",
+            authentication
+        );
 
         const profile =
             windowProfileFor(

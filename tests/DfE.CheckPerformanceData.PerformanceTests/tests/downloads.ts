@@ -21,7 +21,8 @@ import type {
 } from "../lib/report.ts";
 
 import {
-    resolveAuthentication,
+    authentication,
+    validateStorageBrowserGrant,
     validateAuthentication,
 } from "../lib/auth.ts";
 
@@ -40,7 +41,6 @@ import {
  * RUN_ID only names the report.
  */
 const workload = resolveDownloadWorkload();
-const authentication = resolveAuthentication();
 
 export const options = {
     ...workload.options,
@@ -81,6 +81,7 @@ export function setup(): TestData {
                 authentication
             );
             console.log("Authentication validation passed");
+            validateStorageBrowserGrant(BASE_URL);
         } catch (error) {
             console.log(
                 `Authentication validation failed: ${

@@ -25,15 +25,55 @@ export function safeRedirectLocation(location: string): string {
         return "none";
     }
 
-    const match = /^https?:\/\/([^/]+)(\/[^?\s]*)?/i.exec(location);
+    const match = /^https?:\/\/([^/?#]+)(\/[^?#\s]*)?/i.exec(location);
 
     if (match !== null) {
         return `${match[1]!}${match[2] ?? "/"}`;
     }
 
-    const path = /^([^?\s]+)/.exec(location);
+    const path = /^([^?#\s]+)/.exec(location);
 
     return path?.[1] ?? "none";
+}
+
+function baseUrlHost(baseUrl: string): string | undefined {
+    const match = /^https?:\/\/([^/\s]+)/i.exec(baseUrl);
+
+    if (match === null) {
+        return undefined;
+    }
+
+    const authority = match[1]!;
+
+    if (authority.startsWith("[")) {
+        const ipv6 = /^\[([^\]]+)\](?::\d+)?$/i.exec(authority);
+        return ipv6?.[1]?.toLowerCase();
+    }
+
+    const host = authority.split(":", 1)[0]!;
+
+    return host.toLowerCase();
+}
+
+function isLocalHost(host: string): boolean {
+    if (
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host === "::1" ||
+        host === "host.docker.internal"
+    ) {
+        return true;
+    }
+
+    if (/^(?:10\.\d{1,3}|192\.168\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3})/.test(host)) {
+        return true;
+    }
+
+    if (!host.includes(".") && /^[a-z0-9-]+$/i.test(host)) {
+        return true;
+    }
+
+    return false;
 }
 
 function cookieOrigin(baseUrl: string): string {
@@ -56,20 +96,13 @@ export function resolveAuthentication(): AuthenticationConfig {
     }
 
     if (modeValue === "impersonate") {
-        const match = /^https?:\/\/([^/:\s]+)/i.exec(BASE_URL);
+        const host = baseUrlHost(BASE_URL);
 
-        if (match === null) {
+        if (host === undefined) {
             throw new Error("BASE_URL must be a valid http or https URL");
         }
 
-        const host = match[1]!.toLowerCase();
-        const isLocalHost =
-            host === "localhost" ||
-            host === "127.0.0.1" ||
-            host === "::1" ||
-            host === "host.docker.internal";
-
-        if (!isLocalHost) {
+        if (!isLocalHost(host)) {
             throw new Error(
                 "AUTH_MODE=impersonate is only allowed for local hosts; " +
                 "use AUTH_MODE=cookie for an external environment"
@@ -86,6 +119,27 @@ export function resolveAuthentication(): AuthenticationConfig {
     if (!/^https:\/\/[^/\s]+/i.test(BASE_URL)) {
         throw new Error(
             "AUTH_MODE=cookie requires an HTTPS BASE_URL"
+        );
+    }
+
+    const host = baseUrlHost(BASE_URL);
+
+    if (host === undefined) {
+        throw new Error("BASE_URL must be a valid HTTPS URL");
+    }
+
+    const hostEnvironment =
+        /(^|[.-])development([.-]|$)/i.test(host)
+            ? "development"
+            : /(^|[.-])qa([.-]|$)/i.test(host)
+              ? "qa"
+              : /(^|[.-])preproduction([.-]|$)/i.test(host)
+                ? "preproduction"
+                : undefined;
+
+    if (hostEnvironment === undefined) {
+        throw new Error(
+            "AUTH_MODE=cookie requires BASE_URL to contain development, qa or preproduction"
         );
     }
 
@@ -130,6 +184,30 @@ export function resolveAuthentication(): AuthenticationConfig {
     };
 }
 
+function cookieFailureReason(status: number): string {
+    if (status === 302 || status === 303) {
+        return "the external cookie was not accepted or is expired";
+    }
+
+    if (status === 401 || status === 403) {
+        return "the account is signed out or lacks access";
+    }
+
+    if (status === 404) {
+        return "the protected page or window was not found";
+    }
+
+    if (status >= 500) {
+        return "the target application or dependency failed";
+    }
+
+    if (status === 0) {
+        return "the target could not be reached or timed out";
+    }
+
+    return "the protected page returned an unexpected response";
+}
+
 export function applyExternalCookie(
     baseUrl: string,
     config: AuthenticationConfig
@@ -147,6 +225,36 @@ export function applyExternalCookie(
 }
 
 export const authentication = resolveAuthentication();
+
+export function validateStorageBrowserGrant(
+    baseUrl: string
+): void {
+    const response = http.get(
+        `${baseUrl}/admin/storage`,
+        {
+            redirects: 0,
+            tags: {
+                transaction: "validate-storage-browser-grant",
+            },
+        }
+    );
+
+    if (response.status === 200) {
+        console.log("Storage browser grant validation passed");
+        return;
+    }
+
+    const location =
+        response.headers.Location ??
+        response.headers.location ??
+        "";
+
+    throw new Error(
+        `Storage browser grant validation failed: ` +
+        `status=${response.status}, location=${safeRedirectLocation(location)}. ` +
+        `Grant the storage-browser admin section to this account.`
+    );
+}
 
 export function validateAuthentication(
     baseUrl: string,
@@ -177,13 +285,17 @@ export function validateAuthentication(
             "";
 
         const reason = config.mode === "cookie"
-            ? "the external cookie is invalid or expired"
-            : "the impersonation authentication failed";
+            ? cookieFailureReason(response.status)
+            : "impersonation authentication failed";
+
+        const credentialAdvice = config.mode === "cookie"
+            ? "Refresh AUTH_COOKIE_VALUE or replace AUTH_COOKIE_FILE"
+            : "Check the impersonation role and target environment";
 
         throw new Error(
             `Authentication failed: mode=${config.mode}, ` +
             `status=${response.status}, location=${safeRedirectLocation(location)}. ` +
-            `${reason}. Refresh or replace AUTH_COOKIE_FILE.`
+            `${reason}. ${credentialAdvice}.`
         );
     }
 }
@@ -229,11 +341,18 @@ export function authenticate(
             response.headers.location ??
             "";
 
+        const reason = response.status >= 500
+            ? "the target application or dependency failed"
+            : response.status === 404
+              ? "the impersonation target or window was not found"
+              : "impersonation authentication failed";
+
         throw new Error(
             "Authentication failed: " +
-            `role=${role}, ` +
+            `mode=impersonate, role=${role}, ` +
             `status=${response.status}, ` +
-            `location=${safeRedirectLocation(location)}`
+            `location=${safeRedirectLocation(location)}. ${reason}. ` +
+            "Check the impersonation role and target environment."
         );
     }
 }

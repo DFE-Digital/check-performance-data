@@ -49,6 +49,24 @@ public sealed class DlqRetentionTests
         Assert.True(dead.Attempts >= 1);
     }
 
+    [Fact]
+    public async Task DeadLetter_ReportsWhetherItMovedTheMessage()
+    {
+        await QueueTestData.ResetAsync(_fixture);
+
+        await using var context = _fixture.CreateContext();
+        var queueService = new PostgresQueueService(context);
+        await queueService.EnqueueAsync(QueueOptions.RulesEngineQueue, new { Reference = "TWICE" });
+        var taken = await queueService.DequeueAsync(QueueOptions.RulesEngineQueue);
+        Assert.NotNull(taken);
+
+        Assert.True(await queueService.DeadLetterAsync(taken!.Id, "first"));
+        Assert.False(await queueService.DeadLetterAsync(taken.Id, "second"));
+
+        var adminService = new QueueAdminService(queueService);
+        Assert.Single(await adminService.GetDlqMessagesAsync());
+    }
+
     // --- A reason of multi-byte runes is truncated without splitting a surrogate pair ---
 
     [Fact]

@@ -93,6 +93,9 @@ and the [OWASP Top 10 (2025)](https://owasp.org/Top10/). Each rule below applies
 - Record admin actions that change data in the audit log (`docs/technical/admin/audit-log.md`).
 - Log security events with enough to investigate (who, what, where), but no personal data and
   no secrets or tokens.
+- An event that an alert matches has a name and an id in `Application/Logging/OperationalLog`
+  (operational, 5000s) or `AccessRefusalLog` (security, 4000s). `docs/runbook.md` says how to
+  respond to each alert.
 
 ### Secure by Design in each change
 
@@ -303,6 +306,7 @@ Git keeps the history of a feature. An ADR is the one exception: it records a de
 | A document in `docs/technical/` (add, move, rename or delete) | `docs/technical/README.md`, the index of that section |
 | A document in `docs/stakeholders/` (add, move, rename or delete) | `docs/stakeholders/README.md`, the index of that section |
 | What the service does for schools or admins | `docs/stakeholders/functional-overview.md` |
+| An alert, a named log event, or an operational workflow | `docs/runbook.md` and `docs/alerts/` |
 
 `docs/README.md` lists the sections of `docs/`. Each section has a `README.md` index:
 
@@ -311,6 +315,7 @@ Git keeps the history of a feature. An ADR is the one exception: it records a de
 - `docs/stakeholders/`: plain-language documents for people who do not write code.
 - `docs/user-guides/`: guides for admin users and content editors.
 - `docs/adrs/`: architecture decision records.
+- `docs/runbook.md` and `docs/alerts/`: what to do when production alerts, and the Logit alert rules.
 
 A significant architecture decision gets an ADR in `docs/adrs/`, with the next number. Add it to
 `docs/adrs/README.md`.

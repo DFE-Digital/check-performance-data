@@ -10,7 +10,15 @@ public interface IQueueService
 
     Task AckAsync(Guid messageId, CancellationToken cancellationToken = default);
 
-    Task DeadLetterAsync(Guid messageId, string reason, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Moves a message from its queue to the dead-letter store. The move is all-or-nothing:
+    /// the dead-letter copy and the removal from the queue commit together, or neither does.
+    /// </summary>
+    /// <param name="messageId">The id of the queue message.</param>
+    /// <param name="reason">Why it failed. Stored and shown to administrators, so it must hold no personal data.</param>
+    /// <param name="cancellationToken">Cancels the database work.</param>
+    /// <returns><c>true</c> when this call moved the message; <c>false</c> when the message is no longer on a queue.</returns>
+    Task<bool> DeadLetterAsync(Guid messageId, string reason, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<QueueDepth>> GetQueueDepthsAsync(CancellationToken cancellationToken = default);
 

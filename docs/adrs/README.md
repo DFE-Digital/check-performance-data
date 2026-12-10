@@ -11,6 +11,7 @@ the options considered and the consequences. An ADR is a record of its date. The
 | [0003](0003-media-library-storage-and-serving.md) | Media library images are stored once and served through signed URLs | Accepted |
 | [0004](0004-sample-data-for-chosen-schools-at-ingress.md) | Sample data for chosen schools is made at ingress | Accepted |
 | [0005](0005-checking-exercises-inside-a-window.md) | A checking window holds checking exercises, each on its own dates | Accepted |
+| [0006](0006-alerts-from-named-log-events.md) | Application alerts come from named log events and Logit rules | Accepted |
 
 ## Add an ADR
 

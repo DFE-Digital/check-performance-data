@@ -162,6 +162,17 @@ export function resolveAuthentication(): AuthenticationConfig {
             );
         }
 
+        const isAbsolute =
+            /^\/(?!\/)/.test(cookieFile) ||
+            /^\\\\/.test(cookieFile) ||
+            /^[A-Za-z]:[\\/]/.test(cookieFile);
+
+        if (!isAbsolute) {
+            throw new Error(
+                "AUTH_COOKIE_FILE must be an absolute path outside the repository"
+            );
+        }
+
         cookieValue = open(cookieFile).trim();
     }
 

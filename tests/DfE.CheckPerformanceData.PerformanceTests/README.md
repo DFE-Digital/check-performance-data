@@ -740,7 +740,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `AUTH_MODE` | all | `impersonate` for local execution or `cookie` for an HTTPS DEV environment. Default: `impersonate` |
 | `AUTH_COOKIE_NAME` | cookie mode | Application authentication cookie name, normally `.AspNetCore.Cookies` |
 | `AUTH_COOKIE_VALUE` | cookie mode | Opaque externally obtained cookie value. Prefer `AUTH_COOKIE_FILE` |
-| `AUTH_COOKIE_FILE` | cookie mode | Path to a local file containing only the opaque cookie value |
+| `AUTH_COOKIE_FILE` | cookie mode | Absolute path outside the repository to a file containing only the opaque cookie value |
 | `DOWNLOAD_RATE_PER_MINUTE` | load (mixed), downloads load | Downloads started per minute. In `tests/journey.ts` it adds the download scenario |
 | `DOWNLOAD_PREALLOCATED_VUS` | load (mixed), downloads load/stress | Pre-allocated VUs for downloads |
 | `DOWNLOAD_MAX_VUS` | load (mixed), downloads load/stress | Maximum VUs for downloads |
@@ -1182,10 +1182,10 @@ Set no authentication variables for local execution. This keeps the existing beh
 Set `AUTH_MODE=cookie` to reuse an application cookie obtained from an external environment sign-in. The host must identify `development`, `qa` or `preproduction`. The service rejects production or unknown targets.
 
 ```bash
-k6 run -e AUTH_MODE=cookie -e AUTH_COOKIE_NAME=.AspNetCore.Cookies -e AUTH_COOKIE_FILE=/secure/dev-cookie.txt -e BASE_URL=<development-host> -e PROFILE=smoke tests/journey.ts
+k6 run -e AUTH_MODE=cookie -e AUTH_COOKIE_NAME=.AspNetCore.Cookies -e AUTH_COOKIE_FILE=c:/Temp/dev-cookie.txt -e BASE_URL=<development-host> -e PROFILE=smoke tests/journey.ts
 ```
 
-`AUTH_COOKIE_FILE` is preferred. Relative paths resolve from the k6 entry script location. For example, `AUTH_COOKIE_FILE=c:/Temp/cookie.txt` is an absolute Windows path. A relative path such as `../cookie.txt` resolves beside `tests/journey.ts` or `tests/downloads.ts`, not beside the shell working directory. It must contain only the opaque cookie value. `AUTH_COOKIE_VALUE` is also supported for controlled environments. Never commit or print the value.
+`AUTH_COOKIE_FILE` is preferred. Use an absolute path outside the repository. For example, `AUTH_COOKIE_FILE=c:/Temp/dev-cookie.txt` uses an absolute Windows path. Do not use `cookie.txt`, `../cookie.txt` or another relative path. The file must contain only the opaque cookie value. Never commit or print the value. `AUTH_COOKIE_VALUE` is supported for controlled environments, but prefer the file for local runs.
 
 Cookie mode requires:
 

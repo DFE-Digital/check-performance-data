@@ -1199,7 +1199,7 @@ Cookie mode requires:
 
 Setup validates the cookie against a protected Check Your Pupil Data page and validates `/admin/storage` before pupil or results blob lookup. Authentication failures name the status and sanitized redirect. Cookie failures explain whether the cookie was not accepted, expired or the target failed. Impersonation failures do not tell the user to refresh or replace an authentication cookie. The `/admin/storage` check requires the `storage-browser` admin section grant. It fails setup on `404`, `403` or an authentication redirect.
 
-Cookie mode reapplies the cookie in setup and on each journey/download iteration. It validates protected pages only during setup. For download runs, setup validates the first selected window and `/admin/storage`.
+Cookie mode reapplies the cookie in setup and on each journey/download iteration. It validates protected pages only during setup. Download setup validates the first selected window. Journey setup also validates `/admin/storage` because journey setup loads pupil and results blobs through the admin storage browser.
 
 Every journey POST reads the establishment-context stamp from that page and sends it as `EstablishmentContext`. The browser obtains this stamp through `_EstablishmentContextScript.cshtml` and JavaScript. k6 does not execute that JavaScript, so the performance helpers read and send the stamp directly.
 
@@ -1221,7 +1221,7 @@ The expected cleanup behaviour depends on journey type.
 | Add Pupil | Cleaned up after submission. The request is withdrawn, which sends a Notify email. The generated pupil record is not removed |
 | Results Enquiry | Cleaned up after submission. The request is withdrawn. No email is sent |
 
-Use appropriate non-production environments for executions that write test data. Use an account with the `storage-browser` admin section grant because setup reads pupil and results blobs through the admin storage browser.
+Use appropriate non-production environments for executions that write test data. Journey setup reads pupil and results blobs through the admin storage browser, so the journey account needs the `storage-browser` admin section grant. Download setup only follows links on Check Your Pupil Data and does not require that grant.
 
 ---
 

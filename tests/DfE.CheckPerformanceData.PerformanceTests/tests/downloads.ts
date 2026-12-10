@@ -22,7 +22,6 @@ import type {
 
 import {
     authentication,
-    validateStorageBrowserGrant,
     validateAuthentication,
 } from "../lib/auth.ts";
 
@@ -81,7 +80,6 @@ export function setup(): TestData {
                 authentication
             );
             console.log("Authentication validation passed");
-            validateStorageBrowserGrant(BASE_URL);
         } catch (error) {
             console.log(
                 `Authentication validation failed: ${

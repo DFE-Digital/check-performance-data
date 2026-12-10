@@ -13,6 +13,7 @@ import type {
 
 import {
     authenticate,
+    safeRedirectLocation,
 } from "./auth.ts";
 
 import {
@@ -329,6 +330,18 @@ export function runDownload(
             .find("h1")
             .text()
             .trim();
+
+        if (page.status !== 200) {
+            const location =
+                page.headers.Location ??
+                page.headers.location ??
+                "";
+
+            fail(
+                `Authentication or access failed: ` +
+                `status=${page.status}, location=${safeRedirectLocation(location)}`
+            );
+        }
 
         const pagePassed = check(page, {
             "Download page returned 200":

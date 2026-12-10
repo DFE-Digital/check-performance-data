@@ -10,6 +10,7 @@ import {
 
 import {
     getAntiforgeryToken,
+    getEstablishmentContext,
 } from "../lib/antiforgery.ts";
 
 import type {
@@ -91,7 +92,8 @@ export function startAmendment(
 
                 amendment_type:
                     amendmentType,
-            }
+            },
+            getEstablishmentContext(pupilDataPage)
         );
 
     const whatToChangeLocation =
@@ -152,7 +154,8 @@ export function startAmendment(
 
                 amendment_type:
                     amendmentType,
-            }
+            },
+            getEstablishmentContext(whatToChangePage)
         );
 
     const firstPageLocation =

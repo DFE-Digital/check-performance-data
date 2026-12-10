@@ -36,7 +36,8 @@ export function postForm(
     baseUrl: string,
     path: string,
     formData: FormData,
-    tags: RequestTags = {}
+    tags: RequestTags = {},
+    establishmentContext?: string
 ): Response {
 
     /*
@@ -44,8 +45,12 @@ export function postForm(
      * so forms with repeated fields are encoded here.
      * Forms without arrays keep the k6-encoded body.
      */
+    const fields = establishmentContext === undefined
+        ? formData
+        : { ...formData, EstablishmentContext: establishmentContext };
+
     const hasRepeatedFields =
-        Object.values(formData)
+        Object.values(fields)
             .some(Array.isArray);
 
     if (hasRepeatedFields) {
@@ -54,7 +59,7 @@ export function postForm(
                 baseUrl,
                 path
             ),
-            encodeFormBody(formData),
+            encodeFormBody(fields),
             {
                 redirects: 0,
                 tags,
@@ -71,7 +76,7 @@ export function postForm(
             baseUrl,
             path
         ),
-        formData as Record<string, string>,
+        fields as Record<string, string>,
         {
             redirects: 0,
             tags,
@@ -90,7 +95,8 @@ export function postMultipartFile(
     fields: Record<string, string>,
     fileField: string,
     file: EvidenceFile,
-    tags: RequestTags = {}
+    tags: RequestTags = {},
+    establishmentContext?: string
 ): Response {
 
     return http.post(
@@ -100,6 +106,9 @@ export function postMultipartFile(
         ),
         {
             ...fields,
+            ...(establishmentContext === undefined
+                ? {}
+                : { EstablishmentContext: establishmentContext }),
 
             [fileField]:
                 http.file(

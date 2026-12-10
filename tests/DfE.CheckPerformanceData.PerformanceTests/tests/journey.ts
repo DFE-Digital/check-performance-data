@@ -11,6 +11,7 @@ import {
 
 import {
     BASE_URL,
+    env,
 } from "../lib/config.ts";
 
 import {
@@ -31,7 +32,10 @@ import type {
 } from "../types/window.ts";
 
 import {
+    applyExternalCookie,
     authenticate,
+    resolveAuthentication,
+    validateAuthentication,
 } from "../lib/auth.ts";
 
 import {
@@ -85,6 +89,8 @@ import type {
 const EVIDENCE_FILE_PATH: string =
     __ENV.EVIDENCE_FILE ?? "../data/evidence-upload.pdf";
 
+const authentication = resolveAuthentication();
+
 const evidenceFile = {
     name:
         EVIDENCE_FILE_PATH.split("/").pop() ??
@@ -101,11 +107,25 @@ const evidenceFile = {
  */
 const workload = resolveWorkload();
 
+const DEFAULT_SETUP_TIMEOUT = "5m";
+const SETUP_TIMEOUT_PATTERN = /^\d+[sm]$/;
+
+const setupTimeout = env("SETUP_TIMEOUT") ?? DEFAULT_SETUP_TIMEOUT;
+
+const setupTimeoutMatch = SETUP_TIMEOUT_PATTERN.exec(setupTimeout);
+
+if (setupTimeoutMatch === null || Number(setupTimeout.slice(0, -1)) < 1) {
+    throw new Error(
+        `SETUP_TIMEOUT must be a whole number greater than zero followed by s or m, got "${setupTimeout}"`
+    );
+}
+
 /*
  * "count" is needed for the business-metric sample counts in
  * the HTML report. k6 omits it from trend summaries by default.
  */
 export const options = {
+    setupTimeout,
     ...workload.options,
     summaryTrendStats: [
         "avg",
@@ -148,9 +168,17 @@ export function setup(): TestData {
      * data file is exposed through the admin storage
      * download endpoint.
      */
-    authenticate(
+    const setupWindow = workload.windows[0];
+
+    if (setupWindow === undefined) {
+        throw new Error("No checking window is configured for setup");
+    }
+
+    validateAuthentication(
         BASE_URL,
-        "admin"
+        `/CheckYourPupilData/${WINDOW_PROFILES[setupWindow].windowId}`,
+        "admin",
+        authentication
     );
 
     const pupilsByWindow: Partial<Record<WindowKey, Pupil[]>> = {};
@@ -236,10 +264,15 @@ export default function (
          * journey VUs. Each VU establishes its own editor
          * session before making journey requests.
          */
-        authenticate(
-            BASE_URL,
-            "editor"
-        );
+        if (authentication.mode === "impersonate") {
+            authenticate(
+                BASE_URL,
+                "editor",
+                authentication
+            );
+        } else {
+            applyExternalCookie(BASE_URL, authentication);
+        }
 
         const profile =
             windowProfileFor(

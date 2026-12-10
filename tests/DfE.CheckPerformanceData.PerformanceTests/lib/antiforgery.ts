@@ -9,6 +9,22 @@
  * Throws when the response does not contain the
  * expected __RequestVerificationToken input.
  */
+export function getEstablishmentContext(
+    response: Response
+): string | undefined {
+    const hidden = response
+        .html()
+        .find('input[name="EstablishmentContext"]')
+        .attr("value");
+
+    if (hidden) return hidden;
+
+    return response
+        .html()
+        .find('meta[name="establishment-context"]')
+        .attr("content") || undefined;
+}
+
 export function getAntiforgeryToken(
     response: Response
 ): string {

@@ -604,7 +604,7 @@ Handles test authentication.
 
 Authentication is performed for each iteration because k6 can clear its cookie jar between iterations.
 
-The test environment uses the application's development impersonation endpoint rather than browser-based DfE Sign-in.
+The test environment uses either the application's development impersonation endpoint or an externally obtained application cookie.
 
 ## `lib/config.ts`
 
@@ -725,6 +725,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `BASE_URL` | all | Target URL. Defaults to local application |
+| `SETUP_TIMEOUT` | journey runs | k6 setup timeout using `Ns` or `Nm`, default `5m` |
 | `PROFILE` | all | `smoke`, `single`, `regression`, `sequential`, `concurrent` or `load` |
 | `JOURNEY` | single/regression | Journey ID. `all` is accepted with regression |
 | `RUN_ID` | Add Pupil | Optional run identifier. Generated in `setup()` when unset |
@@ -736,6 +737,10 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `LOAD_PREALLOCATED_VUS` | load | Number of pre-allocated VUs |
 | `LOAD_MAX_VUS` | load | Maximum VUs; must be at least the pre-allocated VU count |
 | `JOURNEY_WEIGHTS` | load/sequential/concurrent | JSON journey-to-weight mapping |
+| `AUTH_MODE` | all | `impersonate` for local execution or `cookie` for an HTTPS DEV environment. Default: `impersonate` |
+| `AUTH_COOKIE_NAME` | cookie mode | Application authentication cookie name, normally `.AspNetCore.Cookies` |
+| `AUTH_COOKIE_VALUE` | cookie mode | Opaque externally obtained cookie value. Prefer `AUTH_COOKIE_FILE` |
+| `AUTH_COOKIE_FILE` | cookie mode | Path to a local file containing only the opaque cookie value |
 | `DOWNLOAD_RATE_PER_MINUTE` | load (mixed), downloads load | Downloads started per minute. In `tests/journey.ts` it adds the download scenario |
 | `DOWNLOAD_PREALLOCATED_VUS` | load (mixed), downloads load/stress | Pre-allocated VUs for downloads |
 | `DOWNLOAD_MAX_VUS` | load (mixed), downloads load/stress | Maximum VUs for downloads |
@@ -1114,6 +1119,8 @@ The business metrics section shows:
 
 A measure with no samples shows "not recorded". A measure for a kind or type of iteration that the run does not do shows "n/a". A ZIP-only run shows "n/a" for the CSV duration row. For example, a download-only run shows "n/a" for the journey figures.
 
+`SETUP_TIMEOUT` controls the default 60-second k6 setup limit. Increase it when setup downloads or scans several windows. Use `-e SETUP_TIMEOUT=10m` to allow ten minutes.
+
 The console prints the result and the two paths. 
 
 The report is written when the test ends, including when a threshold fails. 
@@ -1158,15 +1165,43 @@ Review a report before you share it.
 
 # Authentication
 
-The performance-test environment authenticates using:
+The performance suite supports two authentication modes.
+
+## Impersonation mode
+
+The default mode uses the local development endpoint:
 
 ```text
 /dev/impersonate/{role}
 ```
 
-rather than exercising the browser-based DfE Sign-in flow.
+Set no authentication variables for local execution. This keeps the existing behaviour and does not exercise browser-based DfE Sign-in.
 
-Authentication runs for each iteration so that an iteration does not rely on authentication state retained by a previous iteration.
+## External cookie mode
+
+Set `AUTH_MODE=cookie` to reuse an application cookie obtained from an external DEV sign-in.
+
+```bash
+k6 run -e AUTH_MODE=cookie -e AUTH_COOKIE_NAME=.AspNetCore.Cookies -e AUTH_COOKIE_FILE=/secure/dev-cookie.txt -e BASE_URL=https://dev.example.gov.uk -e PROFILE=smoke tests/journey.ts
+```
+
+`AUTH_COOKIE_FILE` is preferred. It must contain only the opaque cookie value. `AUTH_COOKIE_VALUE` is also supported for controlled environments. Never commit or print the value.
+
+Cookie mode requires:
+
+- An HTTPS `BASE_URL`.
+- `AUTH_COOKIE_NAME` is optional and defaults to `.AspNetCore.Cookies`.
+- `AUTH_COOKIE_VALUE` or `AUTH_COOKIE_FILE`.
+- A cookie from the same host that `BASE_URL` names.
+- A cookie name with no whitespace, semicolons or control characters.
+
+Setup validates the cookie against a protected Check Your Pupil Data page. Cookie mode applies the cookie once for setup and once per k6 execution context. It does not reapply or validate the cookie on every journey iteration.
+
+Every journey POST reads the establishment-context stamp from that page and sends it as `EstablishmentContext`. The browser obtains this stamp through `_EstablishmentContextScript.cshtml` and JavaScript. k6 does not execute that JavaScript, so the performance helpers read and send the stamp directly.
+
+Impersonation mode authenticates each journey iteration. Cookie mode does not repeat authentication after setup validates the external session.
+
+The externally obtained cookie belongs to one DEV organisation and user. It is a session credential. Revoke it after testing and refresh it if the session expires or the DEV environment redeploys.
 
 ---
 

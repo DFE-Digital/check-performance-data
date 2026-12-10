@@ -1207,6 +1207,10 @@ Impersonation mode authenticates each journey iteration. Cookie mode reapplies t
 
 The externally obtained cookie belongs to one DEV organisation and user. It is a session credential. Revoke it after testing and refresh it if the session expires or the DEV environment redeploys.
 
+Journey runs require Kingsmead School: LAESTAB `860/4070` and URN `142313`. Setup reads these values from the landing page and stops before pupil or results blob lookup when they differ. Download-only runs do not impose this organisation requirement.
+
+Journey runs require Kingsmead School: LAESTAB `860/4070`, URN `142313`. Journey setup reads these values from the landing page and stops before pupil blob lookup if the signed-in organisation differs. Download-only runs do not impose this organisation requirement.
+
 ---
 
 # Test data and cleanup considerations
@@ -1261,7 +1265,7 @@ limit is provisional and is not an agreed service-level target. The download lim
 
 ## Download data
 
-Dev impersonation always signs in as Kingsmead School (URN 142313). Every download is therefore for the same school, and its file sizes set the result. The tests do not model a large school, or many different schools.
+Dev impersonation always signs in as Kingsmead School (URN 142313). Downloads do not enforce a Kingsmead journey guard, but local download smoke uses Kingsmead and its file sizes. The tests do not model a large school, or many different schools.
 
 ---
 

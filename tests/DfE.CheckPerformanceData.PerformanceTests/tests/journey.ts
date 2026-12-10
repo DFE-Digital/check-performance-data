@@ -39,6 +39,10 @@ import {
 } from "../lib/auth.ts";
 
 import {
+    getPage,
+} from "../lib/navigation.ts";
+
+import {
     getPupilForCurrentIteration,
     getSecondPupilForCurrentIteration,
 } from "../lib/pupil-selection.ts";
@@ -178,6 +182,52 @@ export function setup(): TestData {
         "admin",
         authentication
     );
+
+    const landingPage = getPage(
+        BASE_URL,
+        "/",
+        { transaction: "validate-journey-organisation" }
+    );
+
+    if (landingPage.status !== 200) {
+        throw new Error(
+            `Journey organisation validation failed: status=${landingPage.status}`
+        );
+    }
+
+    const landingHtml = landingPage.html();
+    let laestab = "";
+    let urn = "";
+
+    const rows = landingHtml.find(".govuk-summary-list__row");
+
+    for (let index = 0; index < rows.size(); index++) {
+        const row = rows.eq(index);
+        const key = row
+            .find(".govuk-summary-list__key")
+            .text()
+            .trim();
+        const value = row
+            .find(".govuk-summary-list__value")
+            .text()
+            .trim();
+
+        if (key === "Establishment LAESTAB") {
+            laestab = value;
+        }
+
+        if (key === "Establishment URN") {
+            urn = value;
+        }
+    }
+
+    if (laestab !== "860/4070" || urn !== "142313") {
+        throw new Error(
+            "Journey setup requires LAESTAB 860/4070 and URN 142313"
+        );
+    }
+
+    console.log("Journey organisation validation passed");
 
     validateStorageBrowserGrant(BASE_URL);
 

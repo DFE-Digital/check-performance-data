@@ -70,7 +70,31 @@ public sealed class AmendmentRequestsIndexViewSourceTests
     {
         var panel = ResultsEnquiriesPanel();
         Assert.Contains("@enquiryDeadline.Sentence", panel);
-        Assert.Contains("You can edit your @enquiryDeadline.RequestsLabel any time", panel);
+        Assert.Contains("You can edit your @enquiryDeadline.EditLabel any time", panel);
+    }
+
+    // FR-001, FR-005: the Requests tab edit sentence uses the edit noun ("... amendments"), not
+    // the submit/past-tense noun ("... amendment requests"). Pinned inside the Requests tab panel
+    // so the Results Enquiries token cannot satisfy it, and pinned as an absence so a revert to
+    // RequestsLabel fails.
+    [Fact]
+    public void TheRequestsTabEditSentenceUsesTheEditLabel()
+    {
+        var panel = RequestsTabPanel();
+        Assert.Contains("You can edit your @deadline.EditLabel any time", panel);
+        Assert.DoesNotContain("@deadline.RequestsLabel", panel);
+    }
+
+    // FR-004: the above-table inset keeps the submit/past-tense sentence (Sentence), never the new
+    // EditLabel, and the closed-window line is unchanged.
+    [Fact]
+    public void TheAboveTableInsetKeepsTheSentenceAndTheClosedLine()
+    {
+        var source = ViewSource();
+        var headerInset = source[..source.IndexOf("<govuk-tabs>", StringComparison.Ordinal)];
+        Assert.Contains("@deadline.Sentence", headerInset);
+        Assert.DoesNotContain("EditLabel", headerInset);
+        Assert.Contains("This window is closed. You can still view your requests.", source);
     }
 
     // The header inset and the Requests tab list every deadline BUT results enquiry: a results
@@ -138,6 +162,16 @@ public sealed class AmendmentRequestsIndexViewSourceTests
         var issuesStart = source.IndexOf("<govuk-tabs-item id=\"results-enquiries\"", StringComparison.Ordinal);
         Assert.True(issuesStart >= 0, "The Results Enquiries tab is missing.");
         return source[issuesStart..source.IndexOf("</govuk-tabs>", StringComparison.Ordinal)];
+    }
+
+    private static string RequestsTabPanel()
+    {
+        var source = ViewSource();
+        var requestsStart = source.IndexOf("<govuk-tabs-item id=\"requests\"", StringComparison.Ordinal);
+        Assert.True(requestsStart >= 0, "The Requests tab is missing.");
+        var nextTab = source.IndexOf("<govuk-tabs-item id=\"results-enquiries\"", StringComparison.Ordinal);
+        var end = nextTab > requestsStart ? nextTab : source.IndexOf("</govuk-tabs>", requestsStart, StringComparison.Ordinal);
+        return source[requestsStart..end];
     }
 
     private static string RepoRoot => Path.GetFullPath(Path.Combine(

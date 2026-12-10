@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
@@ -198,6 +199,21 @@ public sealed class CheckYourPupilDataControllerTabsTests
     }
 
     [Fact]
+    public async Task DownloadAll_SkipsADatasetWithNoFields()
+    {
+        // A summary tab with no report has no field to export, so the zip must not hold an empty
+        // file for it.
+        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns([ATab(), ANoReportTab()]);
+
+        var result = Assert.IsType<FileContentResult>(await Controller().DownloadAll(WindowId));
+
+        using var zip = new ZipArchive(new MemoryStream(result.FileContents));
+        Assert.Single(zip.Entries);
+    }
+
+    [Fact]
     public async Task DownloadAll_WhenNoExerciseDrawsA_ZipsThePupilInclusionCsvsAndNeverCaches()
     {
         _service.GetPupilCsvAsync(WindowId, Arg.Any<bool>()).Returns(PupilTable.Empty);
@@ -236,12 +252,24 @@ public sealed class CheckYourPupilDataControllerTabsTests
     private static ExerciseTab ATab()
     {
         var dataset = new ExerciseDataset("students-included", "Included students",
-            "students-included.csv", [], [], [], true, new HashSet<string>());
+            "students-included.csv", [], [new CsvColumn("ULN", "ULN", 0)], [], true, new HashSet<string>());
         var table = new ExerciseTableView([dataset], dataset, [], null, 0, 0);
         var exercise = new CheckingDataExercise(ExerciseId, WindowId, "Students", "Students", 0,
             CheckingExerciseType.PupilData, KeyStages.Post16, true, null, null,
             Now.AddDays(-1), Now.AddDays(1), Now.AddDays(-1), Now.AddDays(1), null, true, false);
         return new ExerciseTab(exercise, [], true) { Table = table };
+    }
+
+    // A summary tab whose report type is None: it has a dataset but exports no column.
+    private static ExerciseTab ANoReportTab()
+    {
+        var dataset = new ExerciseDataset("summary", "Summary",
+            "summary.csv", [], [], [], true, new HashSet<string>());
+        var vertical = new VerticalExerciseView(dataset, []);
+        var exercise = new CheckingDataExercise(ExerciseId, WindowId, "Summary", "Summary", 0,
+            null, KeyStages.Post16, true, null, null,
+            Now.AddDays(-1), Now.AddDays(1), Now.AddDays(-1), Now.AddDays(1), null, true, true);
+        return new ExerciseTab(exercise, [], true) { Vertical = vertical };
     }
 
     private static LandingPageCheckingWindowDto Window() => new()

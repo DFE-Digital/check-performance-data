@@ -601,10 +601,12 @@ public sealed class ExerciseTabBuilderTests
         Assert.Null(await Builder().ReadRawAsync(tab, "933/4290", default));
     }
 
-    [Fact]
-    public async Task TheRawDownloadOfASchemaWithoutSummaryCsvs_IsUnfiltered()
+    [Theory]
+    [InlineData("state")]
+    [InlineData(SummaryCsv.None)]
+    public async Task TheRawDownloadOfASchemaWithoutSummaryCsvs_IsUnfiltered(string summaryCsv)
     {
-        // No summary CSV declaration means every field is the report.
+        // No summary CSV declaration means every field is the report, even when there is no report.
         var exercise = Exercise(layout: ExerciseLayout.Vertical);
         exercise.Datasets =
         [
@@ -622,7 +624,7 @@ public sealed class ExerciseTabBuilderTests
                                 "SCORE":{"x-display":{"label":"Score","order":1}}}}
                 """));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", "state", null, null, null, 0, 10, default));
+        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", summaryCsv, null, null, null, 0, 10, default));
 
         var raw = await Builder().ReadRawAsync(tab, "933/4290", default);
 

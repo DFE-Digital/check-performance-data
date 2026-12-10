@@ -582,7 +582,7 @@ public class ExerciseDisplayServiceTests
         };
         var baseline = Service().BuildVertical(rows, definition);
 
-        foreach (var summaryCsv in new[] { "state", "independent", "fe-college", "non-maintained-special" })
+        foreach (var summaryCsv in new[] { "state", "independent", "fe-college", "non-maintained-special", SummaryCsv.None })
         {
             var view = Service().BuildVertical(rows, definition, summaryCsv);
 

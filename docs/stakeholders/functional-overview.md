@@ -25,6 +25,7 @@ Checking exercises previously relied on slower, more manual channels. This servi
 
 - **Sign in securely** and see the checking exercises ("windows") currently open for their school.
 - **Review their pupil lists** — who is included and who isn't — with search, and download them as spreadsheets.
+- **Review a summary report for their school type.** The Summary tab shows only the fields of the report for a state-funded school, an independent school, an FE college or a non-maintained special school. If the service cannot identify the type, the tab says there is no data to check.
 - **Request an amendment** for a pupil: add a missing pupil, include a pupil who is not counted, remove a pupil (choosing from reasons such as permanent exclusion, leaving England, or being educated at home), or merge duplicate records. The service asks only the questions relevant to the chosen reason.
 - **Report an issue with an exam result** (a results enquiry, for 16-19 and KS4 Autumn): an incorrect grade, a missing qualification, or a result that does not belong to the student.
 - **Upload evidence** (PDF documents) to support a request, with an explanation of how it supports the case.

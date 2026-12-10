@@ -8,9 +8,11 @@ public interface IExerciseTabBuilder
 {
     /// <param name="summaryCsv">
     /// The key of the summary CSV for the school's establishment type, from
-    /// <see cref="SummaryCsv.For"/>. A vertical tab shows only the fields of that summary CSV, and
-    /// its download follows. <see cref="SummaryCsv.None"/> shows no field. Null keeps every field.
-    /// A table tab ignores it: a summary CSV shapes a school's summary, not a list of pupils.
+    /// <see cref="SummaryCsv.For"/>. A vertical tab whose schema declares summary CSVs shows only
+    /// the fields of that summary CSV, and its download follows. <see cref="SummaryCsv.None"/>
+    /// shows no field. Null keeps every field. A schema that declares no summary CSVs keeps every
+    /// field for every key. A table tab ignores it: a summary CSV shapes a school's summary, not a
+    /// list of pupils.
     /// </param>
     /// <param name="activeTab">
     /// The <see cref="ExerciseTab.Key"/> the dataset, search and page belong to. Every other tab

@@ -54,7 +54,7 @@ public sealed class Ks4AutumnSummaryCsvIndependentTests(PlaywrightFixture fixtur
         }]);
     }
 
-    // FR-001: the independent school sees only its own summary CSV's fields.
+    // The independent school sees only the fields of the independent summary CSV.
 
     [RetryFact]
     public async Task SummaryTab_ShowsOnlyTheIndependentSummaryCsvFields()
@@ -79,7 +79,7 @@ public sealed class Ks4AutumnSummaryCsvIndependentTests(PlaywrightFixture fixtur
         Assert.DoesNotContain("Low prior attainment band: number of pupils", labels);
     }
 
-    // FR-005: a group heading shows only when the group keeps a visible field.
+    // A group heading shows only when the group keeps a visible field.
 
     [RetryFact]
     public async Task SummaryTab_HidesGroupHeadingsWithNoVisibleFields()
@@ -99,8 +99,8 @@ public sealed class Ks4AutumnSummaryCsvIndependentTests(PlaywrightFixture fixtur
         Assert.DoesNotContain("Disadvantaged", headings);
     }
 
-    // FR-007: the download holds one row for the school, one column per field of its own
-    // summary CSV and no other column, and the header equals the tab's labels in order.
+    // The download holds one row for the school. It has one column for each field of the school's
+    // own summary CSV and no other column. The header equals the tab labels, in order.
 
     [RetryFact]
     public async Task SummaryTab_CsvHoldsTheSchoolsRowWithItsOwnSummaryCsvColumns()
@@ -170,7 +170,7 @@ public sealed class Ks4AutumnSummaryCsvStateTests(PlaywrightFixture fixture) : S
     // pins Abingdon's number, so the two schools' files differ.
     private const string ExpectedLaestab = "8604070";
 
-    // FR-001: the state school sees every field of the state summary CSV.
+    // The state school sees every field of the state summary CSV.
 
     [RetryFact]
     public async Task SummaryTab_ShowsTheStateSummaryCsvFields()
@@ -191,7 +191,7 @@ public sealed class Ks4AutumnSummaryCsvStateTests(PlaywrightFixture fixture) : S
         Assert.Contains("Progress 8 metadata", headings);
     }
 
-    // FR-006: a field with no value for the school still shows, with its value blank.
+    // A field with no value for the school still shows, with a blank value.
 
     [RetryFact]
     public async Task SummaryTab_KeepsFieldsWithBlankValues()
@@ -204,8 +204,8 @@ public sealed class Ks4AutumnSummaryCsvStateTests(PlaywrightFixture fixture) : S
         Assert.Equal(string.Empty, await RowValueAsync(panel, "Number of pupils included in the Progress 8 score"));
     }
 
-    // FR-007: the download holds one row for the school, one column per field of its own
-    // summary CSV and no other column, and the header equals the tab's labels in order.
+    // The download holds one row for the school. It has one column for each field of the school's
+    // own summary CSV and no other column. The header equals the tab labels, in order.
 
     [RetryFact]
     public async Task SummaryTab_CsvHoldsTheSchoolsRowWithItsOwnSummaryCsvColumns()

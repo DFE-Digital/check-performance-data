@@ -69,7 +69,9 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
         var model = await BuildIndexModelAsync(windowId, 0, 0, 0, null, null, null);
         var window = await checkYourPupilDataService.GetCheckingWindowAsync(windowId);
 
-        var datasets = model.CheckingExerciseTabs.SelectMany(GetDatasets).ToList();
+        var datasets = model.CheckingExerciseTabs.SelectMany(GetDatasets)
+            .Where(dataset => dataset.CsvColumns.Count > 0)
+            .ToList();
         if (datasets.Count > 0)
         {
             using var archiveBytes = new MemoryStream();

@@ -27,7 +27,8 @@ public interface IExerciseDisplayService
     /// <param name="summaryCsv">The summary CSV key, <c>state</c>, <c>independent</c>,
     /// <c>fe-college</c> or <c>non-maintained-special</c>. When set, only the fields the summary CSV
     /// declares, and the fields that declare no summary CSVs, are shown and exported.
-    /// <c>none</c> shows and exports no field. Null keeps every field.</param>
+    /// <c>none</c> shows and exports no field. Null keeps every field. A schema that declares no
+    /// summary CSVs keeps every field for every key.</param>
     VerticalExerciseView BuildVertical(IReadOnlyList<Dictionary<string, string>> rows,
         ExerciseDataset definition, string? summaryCsv = null);
 

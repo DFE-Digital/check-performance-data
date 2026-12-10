@@ -2,7 +2,7 @@ using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.CheckYourPupilData;
 
-// #953: the school's summary CSV comes from the GIAS establishment type in its sign-in.
+// The school's summary CSV comes from the GIAS establishment type in its sign-in.
 // The claim arrives zero-padded from DfE Sign-in. An unknown, missing or non-numeric type
 // fails closed: it gets no summary CSV, so the tab shows no fields.
 public sealed class SummaryCsvTests

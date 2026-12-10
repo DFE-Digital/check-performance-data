@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Security.Claims;
@@ -47,6 +48,8 @@ namespace DfE.CheckPerformanceData.Infrastructure;
 
 public static class DependencyManager
 {
+    private const string SignInAgainPath = "/Account/SignInAgain";
+
     public static IServiceCollection AddInfrastructureDependencies(this IServiceCollection services, IConfiguration config)
     {
         var conn = config.GetConnectionString("AzureStorage");
@@ -151,6 +154,11 @@ public static class DependencyManager
                 "Set DfeSignIn:MetadataAddress, DfeSignIn:ClientId, DfeSignIn:ClientSecret, " +
                 "DfeSignIn:Audience and DfeSignIn:ApiClientSecret in appsettings.json " +
                 "or via environment variables (e.g. DfeSignIn__MetadataAddress).");
+        Validator.ValidateObject(settings, new ValidationContext(settings), validateAllProperties: true);
+        var idleTimeout = TimeSpan.FromMinutes(settings.IdleTimeoutMinutes);
+        var renewalInterval = TimeSpan.FromMinutes(settings.RenewalIntervalMinutes);
+        var signInAgeTolerance = TimeSpan.FromMinutes(settings.SignInAgeToleranceMinutes);
+        var requireAuthTime = settings.RequireAuthTime;
 
         // The auth cookie leaves the pod, so outside Development it must carry Secure. Development
         // keeps SameAsRequest because the local stack runs over plain HTTP and a forced-Secure
@@ -172,8 +180,13 @@ public static class DependencyManager
         })
             .AddCookie(o =>
             {
-                o.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+                o.ExpireTimeSpan = idleTimeout;
                 o.SlidingExpiration = true;
+                o.Events.OnCheckSlidingExpiration = ctx =>
+                {
+                    ctx.ShouldRenew |= ctx.ElapsedTime >= renewalInterval;
+                    return Task.CompletedTask;
+                };
                 o.Cookie.SecurePolicy = securePolicy;
                 // o.LogoutPath = "/auth/logout";
                 //
@@ -196,6 +209,8 @@ public static class DependencyManager
                 options.SaveTokens = true;
                 options.CallbackPath = "/auth/callback";
                 options.SignedOutCallbackPath = "/auth/signout-callback";
+                // Not prompt=login: it makes a user who has just signed in at DfE Sign-in sign in twice.
+                options.MaxAge = idleTimeout;
 
                 // These already default to Always on the framework options, but the correlation
                 // and nonce cookies are SameSite=None, which browsers reject unless Secure is
@@ -256,6 +271,28 @@ public static class DependencyManager
 
                 options.Events.OnTokenValidated = async ctx =>
                 {
+                    var now = (ctx.Options.TimeProvider ?? TimeProvider.System).GetUtcNow();
+                    var signInAge = SignInAge.Check(ctx.SecurityToken, idleTimeout, signInAgeTolerance, now);
+                    if (SignInAge.IsRefused(signInAge.Result, requireAuthTime))
+                    {
+                        LogRefusedSignIn(
+                            ctx.HttpContext.RequestServices
+                                .GetRequiredService<ILoggerFactory>()
+                                .CreateLogger("DfeSignIn"),
+                            signInAge);
+                        ctx.HandleResponse();
+                        ctx.Response.Redirect(SignInAgainPath);
+                        return;
+                    }
+
+                    if (signInAge.Result == SignInAgeResult.NoUsableAuthTime)
+                    {
+                        LogAcceptedWithoutAuthTime(
+                            ctx.HttpContext.RequestServices
+                                .GetRequiredService<ILoggerFactory>()
+                                .CreateLogger("DfeSignIn"));
+                    }
+
                     var enrichmentService = ctx.HttpContext.RequestServices
                         .GetRequiredService<IClaimsEnrichmentService>();
 
@@ -316,6 +353,26 @@ public static class DependencyManager
 
         return services;
     }
+
+    private static void LogRefusedSignIn(ILogger logger, SignInAgeCheck signInAge)
+    {
+        if (signInAge.Age is { } age)
+        {
+            logger.LogWarning(
+                "Refused a DfE Sign-in ({Reason}): the sign-in is {AgeMinutes} minutes old; redirecting to the sign-in-again page.",
+                signInAge.Result,
+                (long)age.TotalMinutes);
+            return;
+        }
+
+        logger.LogWarning(
+            "Refused a DfE Sign-in ({Reason}): the ID token has no usable auth_time claim; redirecting to the sign-in-again page.",
+            signInAge.Result);
+    }
+
+    private static void LogAcceptedWithoutAuthTime(ILogger logger) =>
+        logger.LogInformation(
+            "Accepted an ID token with no usable auth_time claim, because DfeSignIn:RequireAuthTime is false.");
 
     public static IServiceCollection AddDfeApiClient(this IServiceCollection services, IConfiguration config)
     {

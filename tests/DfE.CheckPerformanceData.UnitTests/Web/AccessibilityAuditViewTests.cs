@@ -700,6 +700,11 @@ public sealed class AccessibilityAuditViewTests
 		Assert.DoesNotContain("role=", panel);
 		Assert.DoesNotContain("aria-expanded", panel);
 		Assert.DoesNotContain("<button", panel);
+
+		// Contextual help is visible when the page loads. The disclosure stays so a user can
+		// collapse it; "open" is the native details attribute, not a scripted expansion.
+		var openingTag = panel[..panel.IndexOf('>')];
+		Assert.Matches(@"<details[^>]*\sopen(?:\s|$)", openingTag);
 	}
 
 	// ── #568 Storage browser upload in parts ───────────────────────────────────────────

@@ -19,6 +19,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private readonly Guid _listId = Guid.NewGuid();
+    private readonly Guid _otherListId = Guid.NewGuid();
     private readonly List<string> _addresses = [];
     private string _listKey = string.Empty;
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
@@ -47,7 +48,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await ctx.ListSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => ids.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync();
-        await ctx.MailingLists.Where(l => l.Id == _listId).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => l.Id == _listId || l.Id == _otherListId).ExecuteDeleteAsync();
     }
 
     private string NewAddress()
@@ -776,6 +777,146 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(NewAddress(), _listKey, client));
         Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(NewAddress(), _listKey, client));
         Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(NewAddress(), _listKey, client));
+    }
+
+    // ── Older confirm links stop working once the address has acted ─────────
+
+    // A bulk revoke does not update rows another context already tracks, so the checks after it read
+    // through a context of their own, as the next web request would.
+    private DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext Fresh() => fixture.CreateContext();
+
+    private async Task<string> AddOtherListAsync(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx)
+    {
+        var key = $"other-{_otherListId:N}"[..30];
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = _otherListId, Key = key, Name = "Other list", IsActive = true, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return key;
+    }
+
+    [Fact]
+    public async Task Confirm_RevokesTheOtherLiveLinksForTheSameAddressAndList()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var older = TokenFrom(CapturedUrl(_mailer));
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var newer = TokenFrom(CapturedUrl(_mailer));
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, (await sut.ConfirmAsync(newer, null, null)).Result);
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(older, null, null)).Result);
+        Assert.Null(await Sut(Fresh()).PreviewConfirmAsync(older));
+    }
+
+    [Fact]
+    public async Task Confirm_LeavesLinksForAnotherListAndAnotherAddressLive()
+    {
+        var address = NewAddress();
+        var stranger = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var otherKey = await AddOtherListAsync(ctx);
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var toConfirm = TokenFrom(CapturedUrl(_mailer));
+        await sut.RequestAsync(address, otherKey, NewClient());
+        var otherList = TokenFrom(CapturedUrl(_mailer));
+        await sut.RequestAsync(stranger, _listKey, NewClient());
+        var otherAddress = TokenFrom(CapturedUrl(_mailer));
+
+        await sut.ConfirmAsync(toConfirm, null, null);
+
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(otherList));
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(otherAddress));
+    }
+
+    [Fact]
+    public async Task Confirm_WithAnInvalidName_RevokesNothing()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var older = TokenFrom(CapturedUrl(_mailer));
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var newer = TokenFrom(CapturedUrl(_mailer));
+
+        var outcome = await sut.ConfirmAsync(newer, "<script>", null);
+
+        Assert.Equal(ConfirmSignupResult.InvalidName, outcome.Result);
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(older));
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(newer));
+    }
+
+    [Fact]
+    public async Task UnsubscribeFromTheList_ThenAnOldConfirmLink_DoesNotResubscribe()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var oldLink = TokenFrom(CapturedUrl(_mailer));
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriber.Id, MailingListId = _listId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        var tokens = new SubscriberTokenService(ctx);
+        var unsubscribe = await tokens.MintAsync(
+            subscriber.Id, SubscriberTokenScope.UnsubscribeList, mailingListId: _listId);
+
+        Assert.True(await tokens.RedeemAsync(unsubscribe));
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(oldLink, null, null)).Result);
+        Assert.False(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+    }
+
+    [Fact]
+    public async Task UnsubscribeFromOneList_LeavesTheConfirmLinkForAnotherListLive()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var otherKey = await AddOtherListAsync(ctx);
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, otherKey, NewClient());
+        var otherListLink = TokenFrom(CapturedUrl(_mailer));
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var tokens = new SubscriberTokenService(ctx);
+        var unsubscribe = await tokens.MintAsync(
+            subscriber.Id, SubscriberTokenScope.UnsubscribeList, mailingListId: _listId);
+
+        await tokens.RedeemAsync(unsubscribe);
+
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(otherListLink));
+    }
+
+    [Fact]
+    public async Task UnsubscribeFromEverything_RevokesEveryConfirmLinkForTheAddress()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var otherKey = await AddOtherListAsync(ctx);
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var first = TokenFrom(CapturedUrl(_mailer));
+        await sut.RequestAsync(address, otherKey, NewClient());
+        var second = TokenFrom(CapturedUrl(_mailer));
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var tokens = new SubscriberTokenService(ctx);
+        var unsubscribe = await tokens.MintAsync(subscriber.Id, SubscriberTokenScope.UnsubscribeAll);
+
+        await tokens.RedeemAsync(unsubscribe);
+        // A second firing of the same link is still answered as done.
+        Assert.True(await tokens.RedeemAsync(unsubscribe));
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(first, null, null)).Result);
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(second, null, null)).Result);
     }
 
     [Fact]

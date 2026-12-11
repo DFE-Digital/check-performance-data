@@ -133,6 +133,26 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
                 break;
         }
 
+        // An unsubscribe outranks any confirm link sent earlier: left live, one could join the
+        // address to the same thing again. Run on a repeat firing too, which is harmless.
+        // A targeted scope with no target is malformed and removed nothing, so it revokes nothing:
+        // passing no target would mean "every link".
+        var scope = ParseScope(row.Scope);
+        var revokes = scope switch
+        {
+            SubscriberTokenScope.UnsubscribeList => row.MailingListId is not null,
+            SubscriberTokenScope.UnsubscribePage => row.PageNodeId is not null,
+            _ => scope == SubscriberTokenScope.UnsubscribeAll
+        };
+        if (revokes)
+        {
+            await ConfirmLinkRevoker.RevokeAsync(
+                _dbContext, address,
+                scope == SubscriberTokenScope.UnsubscribeList ? row.MailingListId : null,
+                scope == SubscriberTokenScope.UnsubscribePage ? row.PageNodeId : null,
+                exceptTokenId: null, cancellationToken);
+        }
+
         // Stamped, not deleted. The row is what lets a second firing of the same List-Unsubscribe
         // request answer "already done" instead of "no longer valid".
         row.UsedAtUtc ??= DateTime.UtcNow;

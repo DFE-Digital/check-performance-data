@@ -142,7 +142,7 @@ public sealed class NotificationSenderTests
                 s.CeName == "16 to 19" && s.LearnerNoun == "Student" &&
                 s.TurnaroundCommitment == "updated in the Spring"),
             Arg.Any<string?>(),
-            Arg.Any<IReadOnlyCollection<string>?>());
+            Arg.Any<IReadOnlyCollection<BulkSubmissionReference>?>());
     }
 
     [Theory]
@@ -160,7 +160,7 @@ public sealed class NotificationSenderTests
             Arg.Any<NotificationType>(),
             Arg.Any<EmailSubstitutions>(),
             Arg.Any<string?>(),
-            Arg.Any<IReadOnlyCollection<string>?>());
+            Arg.Any<IReadOnlyCollection<BulkSubmissionReference>?>());
     }
 
     [Fact]
@@ -178,6 +178,6 @@ public sealed class NotificationSenderTests
             Arg.Any<NotificationType>(),
             Arg.Any<EmailSubstitutions>(),
             Arg.Any<string?>(),
-            Arg.Any<IReadOnlyCollection<string>?>());
+            Arg.Any<IReadOnlyCollection<BulkSubmissionReference>?>());
     }
 }

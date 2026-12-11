@@ -81,7 +81,12 @@ public sealed class NotifyServiceResultsEnquiryTests
         await Build().SendNotificationsAsync(
             "CYPMD_16to19_RE_4F9C2A1", string.Empty, ["ada@school.test"],
             NotificationType.ResultsEnquirySubmitted, NoSubstitutions,
-            url: "https://service.test/submit-others", referenceNumbers: ["REF-A", "REF-B"]);
+            url: "https://service.test/submit-others",
+            references:
+            [
+                new BulkSubmissionReference { ReferenceNumber = "REF-A", PupilName = "Ann Alpha", RequestType = "Remove pupil" },
+                new BulkSubmissionReference { ReferenceNumber = "REF-B", PupilName = "Ben Beta", RequestType = "Add pupil" }
+            ]);
 
         await _client.Received(1).SendEmailAsync(
             Arg.Any<string>(), Arg.Any<string>(),

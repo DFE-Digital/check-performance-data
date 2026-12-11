@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using DfE.CheckPerformanceData.Application.Notify;
 using Microsoft.Extensions.Logging;
@@ -21,11 +22,15 @@ public sealed class DevConsoleNotifyService : INotifyService
         NotificationType notificationType,
         EmailSubstitutions substitutions,
         string? url = null,
-        IReadOnlyCollection<string>? referenceNumbers = null)
+        IReadOnlyCollection<BulkSubmissionReference>? references = null)
     {
         var recipientCount = recipientEmails.Count;
         var recipientList = string.Join(", ", recipientEmails);
-        var refs = referenceNumbers is { Count: > 0 } ? string.Join(", ", referenceNumbers) : referenceNumber;
+        // Reference numbers only: the records carry pupil names, and a name never reaches a
+        // log line. The repo rule in AGENTS.md forbids logging personal data.
+        var refs = references is { Count: > 0 }
+            ? string.Join(", ", references.Select(r => r.ReferenceNumber))
+            : referenceNumber;
 
         _logger.LogInformation(
             "[Notify:Fake] Sending {NotificationType} notification\n  Reference(s): {References}\n  Deadline: {Deadline}\n  Recipients: {RecipientCount} — [{RecipientEmails}]{Url}\n  CeName: {CeName}\n  LearnerNoun: {LearnerNoun}\n  TurnaroundCommitment: {TurnaroundCommitment}",

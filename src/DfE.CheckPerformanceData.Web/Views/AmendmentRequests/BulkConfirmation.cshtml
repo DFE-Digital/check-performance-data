@@ -1,25 +1,51 @@
 @model DfE.CheckPerformanceData.Web.Controllers.AmendmentRequests.BulkConfirmationViewModel
 
 @{
-    ViewBag.Title = "Data amendment requests submitted";
+    // #975: the heading and the page title follow the outcome. An all-failed submission sends
+    // no email — the service emails only submitted references, and never emails none — so the
+    // submitted wording and the email claim drop out together, and the all-failed page takes a
+    // plain heading: the green confirmation panel must not announce a failure.
+    var anySubmitted = Model.ReferenceNumbers.Count > 0;
+    ViewBag.Title = anySubmitted ? "Data amendment requests submitted" : "Data amendment requests not submitted";
     Layout = "_Layout";
 }
 
-<div class="govuk-panel govuk-panel--confirmation">
-    <h1 class="govuk-panel__title">Data amendment requests submitted</h1>
-    @* Reference numbers use <br> + <strong> (the canonical GOV.UK confirmation-panel pattern)
-       rather than a govuk-list: govuk-list sets an explicit dark color that overrides the white
-       the panel passes down by inheritance, which would render the references black. *@
-    <div class="govuk-panel__body">
-        Your reference numbers
-        @foreach (var reference in Model.ReferenceNumbers)
-        {
-            <br><strong>@reference</strong>
-        }
+@if (anySubmitted)
+{
+    <div class="govuk-panel govuk-panel--confirmation">
+        <h1 class="govuk-panel__title">@ViewBag.Title</h1>
+        @* Reference numbers use <br> + <strong> (the canonical GOV.UK confirmation-panel pattern)
+           rather than a govuk-list: govuk-list sets an explicit dark color that overrides the white
+           the panel passes down by inheritance, which would render the references black. *@
+        <div class="govuk-panel__body">
+            Your reference numbers
+            @foreach (var reference in Model.ReferenceNumbers)
+            {
+                <br><strong>@reference</strong>
+            }
+        </div>
     </div>
-</div>
+}
+else
+{
+    <h1 class="govuk-heading-xl">@ViewBag.Title</h1>
+}
 
-<p class="govuk-body">We have sent you an email to confirm that you have successfully submitted your requests.</p>
+@if (anySubmitted)
+{
+    <p class="govuk-body">We have sent you an email to confirm that you have successfully submitted your requests.</p>
+}
+
+@if (Model.FailedReferences.Count > 0)
+{
+    <h2 class="govuk-heading-m">These requests could not be submitted</h2>
+    <ul class="govuk-list">
+        @foreach (var reference in Model.FailedReferences)
+        {
+            <li>@reference</li>
+        }
+    </ul>
+}
 
 @if (Model.WindowCloseLabel is not null)
 {

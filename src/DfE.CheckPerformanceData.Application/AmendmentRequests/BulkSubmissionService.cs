@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.Impersonation;
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.RequestSubmission;
 using DfE.CheckPerformanceData.Domain.Enums;
@@ -78,10 +79,11 @@ public sealed class BulkSubmissionService(
     {
         // Re-run classification defensively so a tampered/stale POST cannot submit a duplicate.
         var review = await BuildReviewAsync(windowId, references);
-        var toSubmit = review.Submittable.Select(i => i.ReferenceNumber).ToList();
+        var toSubmit = review.Submittable;
 
         var submitted = new List<string>();
         var skipped = new List<string>();
+        var emailReferences = new List<BulkSubmissionReference>();
         CheckingExerciseType? closedExercise = null;
 
         // AB#301022: read once, and fresh. A draft carries the exercise dates from when it was
@@ -91,8 +93,9 @@ public sealed class BulkSubmissionService(
             ? await checkYourPupilDataService.GetCheckingWindowAsync(windowId)
             : null;
 
-        foreach (var reference in toSubmit)
+        foreach (var item in toSubmit)
         {
+            var reference = item.ReferenceNumber;
             var journey = await requestService.ResumeDraftAsync(windowId, reference);
             if (journey is null) { skipped.Add(reference); continue; }
 
@@ -116,6 +119,7 @@ public sealed class BulkSubmissionService(
             {
                 await requestService.SubmitRequestAsync(windowId, journey);
                 submitted.Add(reference);
+                emailReferences.Add(BuildEmailReference(item, journey));
                 await analytics.TrackSafeAsync(new RequestSubmittedEvent
                 {
                     WhatToChange = journey.SelectedWhatToChange?.ToString() ?? "",
@@ -140,9 +144,29 @@ public sealed class BulkSubmissionService(
                 window.Exercises, CheckingExerciseType.PupilData, currentUserService.OrganisationLaestab)
                 ?? window.EndDate;
             await requestNotificationService.NotifyBulkSubmissionConfirmedAsync(
-                windowId, deadline, submitted, EmailSubstitutions.From(window));
+                windowId, deadline, emailReferences, EmailSubstitutions.From(window));
         }
 
         return new BulkSubmissionResult { Submitted = submitted, Skipped = skipped, ClosedExercise = closedExercise };
+    }
+
+    // One email record per submitted request: the reference, the review item's pupil name and
+    // request type. A merge shows both pupil record names, joined " and " (FR-004): the second
+    // name comes from the resumed journey's MatchedPupil, and the row name stands alone when it
+    // is null. Names only — no identifier (UPN, CYPMD ID, date of birth) reaches the email.
+    private static BulkSubmissionReference BuildEmailReference(BulkReviewItem item, RequestState journey)
+    {
+        var pupilName = item.PupilName;
+        if (journey.SelectedWhatToChange == WhatToChange.Merge && journey.MatchedPupil is { } matched)
+        {
+            pupilName = $"{pupilName} and {PupilNameFormatter.Format(matched.Firstname, matched.Surname)}";
+        }
+
+        return new BulkSubmissionReference
+        {
+            ReferenceNumber = item.ReferenceNumber,
+            PupilName = pupilName,
+            RequestType = item.RequestTypeDescription
+        };
     }
 }

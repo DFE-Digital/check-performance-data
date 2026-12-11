@@ -132,15 +132,21 @@ public sealed class NotifyServiceTests
             notificationType: NotificationType.BulkSubmissionConfirmed,
             substitutions: Substitutions,
             url: "https://link",
-            referenceNumbers: new[] { "REF001", "REF002" });
+            references:
+            [
+                new BulkSubmissionReference { ReferenceNumber = "REF001", PupilName = "Ann Alpha", RequestType = "Remove pupil" },
+                new BulkSubmissionReference { ReferenceNumber = "REF002", PupilName = "Ben Beta", RequestType = "Add pupil" }
+            ]);
 
+        // One bullet per request, in the exact template format (FR-002, FR-003).
         await client.Received(1).SendEmailAsync(
             "a@x.gov.uk",
             "bulk-template-id",
             Arg.Is<Dictionary<string, object>>(p =>
                 p.ContainsKey("references") &&
-                ((string)p["references"]).Contains("REF001") &&
-                ((string)p["references"]).Contains("REF002")));
+                ((string)p["references"]) ==
+                    "REF001 – Ann Alpha – Remove pupil\n" +
+                    "REF002 – Ben Beta – Add pupil"));
     }
 
     [Fact]

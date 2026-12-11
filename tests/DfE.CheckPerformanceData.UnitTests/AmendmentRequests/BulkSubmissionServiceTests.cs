@@ -158,7 +158,7 @@ public sealed class BulkSubmissionServiceTests
         await _requestService.Received(1).SubmitRequestAsync(WindowId, Arg.Is<RequestState>(s => s.ReferenceNumber == "R1"));
         await _requestService.Received(1).SubmitRequestAsync(WindowId, Arg.Is<RequestState>(s => s.ReferenceNumber == "R2"));
         await _notify.Received(1).NotifyBulkSubmissionConfirmedAsync(
-            WindowId, Arg.Any<DateTime>(), Arg.Is<IReadOnlyList<string>>(l => l.SequenceEqual(new[] { "R1", "R2" })), Arg.Any<EmailSubstitutions>());
+            WindowId, Arg.Any<DateTime>(), Arg.Is<IReadOnlyList<BulkSubmissionReference>>(l => l.Select(r => r.ReferenceNumber).SequenceEqual(new[] { "R1", "R2" })), Arg.Any<EmailSubstitutions>());
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public sealed class BulkSubmissionServiceTests
         Assert.Equal(new[] { "R2" }, result.Submitted);
         Assert.Equal(new[] { "R1" }, result.Skipped);
         await _notify.Received(1).NotifyBulkSubmissionConfirmedAsync(
-            WindowId, Arg.Any<DateTime>(), Arg.Is<IReadOnlyList<string>>(l => l.SequenceEqual(new[] { "R2" })), Arg.Any<EmailSubstitutions>());
+            WindowId, Arg.Any<DateTime>(), Arg.Is<IReadOnlyList<BulkSubmissionReference>>(l => l.Select(r => r.ReferenceNumber).SequenceEqual(new[] { "R2" })), Arg.Any<EmailSubstitutions>());
     }
 
     [Fact]
@@ -214,7 +214,7 @@ public sealed class BulkSubmissionServiceTests
 
         Assert.Empty(result.Submitted);
         await _notify.DidNotReceive().NotifyBulkSubmissionConfirmedAsync(
-            Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<EmailSubstitutions>());
+            Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<IReadOnlyList<BulkSubmissionReference>>(), Arg.Any<EmailSubstitutions>());
     }
 
     [Fact]
@@ -258,7 +258,7 @@ public sealed class BulkSubmissionServiceTests
         Assert.Empty(result.Submitted);
         await _requestService.DidNotReceive().SubmitRequestAsync(Arg.Any<Guid>(), Arg.Any<RequestState>());
         await _notify.DidNotReceive().NotifyBulkSubmissionConfirmedAsync(
-            Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<EmailSubstitutions>());
+            Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<IReadOnlyList<BulkSubmissionReference>>(), Arg.Any<EmailSubstitutions>());
     }
 
     // ---- AB#301022: a draft whose checking exercise has closed ----
@@ -323,7 +323,7 @@ public sealed class BulkSubmissionServiceTests
         Assert.Equal(CheckingExerciseType.PupilData, result.ClosedExercise);
         await _requestService.DidNotReceive().SubmitRequestAsync(Arg.Any<Guid>(), Arg.Any<RequestState>());
         await _notify.DidNotReceive().NotifyBulkSubmissionConfirmedAsync(
-            Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<EmailSubstitutions>());
+            Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<IReadOnlyList<BulkSubmissionReference>>(), Arg.Any<EmailSubstitutions>());
     }
 
     [Fact]
@@ -398,6 +398,6 @@ public sealed class BulkSubmissionServiceTests
         await _sut.SubmitAsync(WindowId, new[] { "R1" });
 
         await _notify.Received(1).NotifyBulkSubmissionConfirmedAsync(
-            WindowId, named ? FarFuture : exerciseEnd, Arg.Any<IReadOnlyList<string>>(), Arg.Any<EmailSubstitutions>());
+            WindowId, named ? FarFuture : exerciseEnd, Arg.Any<IReadOnlyList<BulkSubmissionReference>>(), Arg.Any<EmailSubstitutions>());
     }
 }

@@ -792,6 +792,72 @@ public class AmendmentRequestsControllerTests
         Assert.Equal(label, vm.WindowCloseLabel);
     }
 
+    // ── #975: a bulk submission that only partly went through ────────────────
+
+    [Fact]
+    public async Task BulkSubmit_StoresTheFailedReferencesAlongsideTheSubmitted()
+    {
+        _bulkService.SubmitAsync(WindowId, Arg.Any<IReadOnlyList<string>>()).Returns(new BulkSubmissionResult
+        {
+            Submitted = new[] { "R1" },
+            Skipped = new[] { "R2" }
+        });
+
+        await _sut.BulkSubmit(WindowId, new[] { "R1", "R2" });
+
+        Assert.Equal("R1", _sut.TempData["BulkSubmittedRefs"]);
+        Assert.Equal("R2", _sut.TempData["BulkFailedRefs"]);
+    }
+
+    [Fact]
+    public async Task BulkConfirmation_WhenSomeRequestsFailed_ListsOnlyTheSubmittedOnes()
+    {
+        _sut.TempData["BulkSubmittedRefs"] = "R1";
+        _sut.TempData["BulkFailedRefs"] = "R2";
+        _checkYourPupilData.GetCheckingWindowAsync(WindowId).Returns(SampleWindow());
+
+        var result = await _sut.BulkConfirmation(WindowId);
+
+        var vm = Assert.IsType<BulkConfirmationViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(new[] { "R1" }, vm.ReferenceNumbers);
+        Assert.Equal(new[] { "R2" }, vm.FailedReferences);
+    }
+
+    [Fact]
+    public async Task BulkConfirmation_WhenNothingSubmittedButSomethingFailed_KeepsThePage()
+    {
+        // BulkSubmit writes the empty join, so an all-failed submission arrives as an empty
+        // submitted list with failures. The page keeps its place instead of redirecting away.
+        _sut.TempData["BulkSubmittedRefs"] = "";
+        _sut.TempData["BulkFailedRefs"] = "R1,R2";
+        _checkYourPupilData.GetCheckingWindowAsync(WindowId).Returns(SampleWindow());
+
+        var result = await _sut.BulkConfirmation(WindowId);
+
+        var vm = Assert.IsType<BulkConfirmationViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Empty(vm.ReferenceNumbers);
+        Assert.Equal(new[] { "R1", "R2" }, vm.FailedReferences);
+    }
+
+    [Fact]
+    public async Task BulkSubmit_WithAnEmptySelection_StillEndsAtTheIndexRedirect()
+    {
+        // Nothing submitted and nothing failed: the confirmation page keeps its old redirect
+        // to Index rather than showing an empty list.
+        _bulkService.SubmitAsync(WindowId, Arg.Any<IReadOnlyList<string>>()).Returns(new BulkSubmissionResult
+        {
+            Submitted = Array.Empty<string>(),
+            Skipped = Array.Empty<string>()
+        });
+
+        await _sut.BulkSubmit(WindowId, Array.Empty<string>());
+
+        var result = await _sut.BulkConfirmation(WindowId);
+
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(AmendmentRequestsController.Index), redirect.ActionName);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static ExerciseDeadlineDto Deadline(

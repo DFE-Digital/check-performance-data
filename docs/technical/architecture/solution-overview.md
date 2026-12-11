@@ -306,12 +306,16 @@ Producer/consumer split so requests never wait on Notify: `RequestNotificationSe
 | NotificationType | Trigger | Recipients |
 |---|---|---|
 | `SubmissionConfirmed` | Amendment submitted | Originator + org users |
-| `BulkSubmissionConfirmed` | Several amendments submitted together | Originator + org users |
+| `BulkSubmissionConfirmed` | Two or more amendments submitted together | Originator + org users |
 | `ResultsEnquirySubmitted` | Results enquiry submitted | Originator only |
 | `DataCheckConfirmed` | Confirm-correct declared | Originator + org users |
 | `AmendmentWithdrawn` | Submitted amendment withdrawn | Originator only |
 | `DataCheckWithdrawn` | Declaration withdrawn | Originator + org users |
 | (ops) DLQ threshold alert | Dead-letter depth breach | Ops address |
+
+Bulk consolidation: a submission of two or more requests (the `NotifySettings.BulkConsolidationThreshold` default) sends one `BulkSubmissionConfirmed` email. It lists one bullet per submitted request — `[reference number] – [pupil name] – [request type]` — and counts the submitted requests. Below the threshold, a bulk submission instead sends one `SubmissionConfirmed` email per request.
+
+Personalisation keys: every email carries `email address` and `ref number`; the bulk email's `ref number` is empty, because one email covers many requests. Every email except the results enquiry also carries `deadline` and `ce name`, plus `turnaround commitment` when it is set. The two submission emails carry `submit others url`. The withdraw and declare types carry `learner noun`. Only the bulk email carries `references` and `number of requests`. The single-request template does not declare the count, and Notify fails a whole send on a missing placeholder. The results-enquiry template's keys are documented in `docs/technical/journeys/results-enquiry.md`.
 
 ## 13. Analytics (dfe-analytics / BigQuery)
 

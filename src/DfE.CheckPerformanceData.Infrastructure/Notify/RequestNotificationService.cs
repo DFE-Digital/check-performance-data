@@ -58,24 +58,24 @@ public sealed class RequestNotificationService(
     }
 
     public async Task NotifyBulkSubmissionConfirmedAsync(
-        Guid windowId, DateTime deadlineDate, IReadOnlyList<string> referenceNumbers, EmailSubstitutions substitutions)
+        Guid windowId, DateTime deadlineDate, IReadOnlyList<BulkSubmissionReference> references, EmailSubstitutions substitutions)
     {
-        if (referenceNumbers.Count == 0) return;
+        if (references.Count == 0) return;
 
         var linkUrl = emailLinkGenerator.GenerateLink(
             "WhatToChange", "Index", new { windowId }, "SubmissionNotification");
         var deadline = FormatDeadline(deadlineDate);
         var threshold = notifySettings.Value.BulkConsolidationThreshold;
 
-        if (referenceNumbers.Count < threshold)
+        if (references.Count < threshold)
         {
-            // Parity with individual submissions: one SubmissionConfirmed email per reference.
-            foreach (var reference in referenceNumbers)
+            // Parity with individual submissions: one SubmissionConfirmed email per request.
+            foreach (var reference in references)
             {
                 await dispatcher.EnqueueAsync(new EmailNotification
                 {
                     Type = NotificationType.SubmissionConfirmed,
-                    ReferenceNumber = reference,
+                    ReferenceNumber = reference.ReferenceNumber,
                     Deadline = deadline,
                     LinkUrl = linkUrl,
                     Ukprn = currentUserService.Ukprn,
@@ -89,12 +89,13 @@ public sealed class RequestNotificationService(
             return;
         }
 
-        // One consolidated email listing every reference in the batch.
+        // One consolidated email listing every submitted request in the batch, each with its
+        // reference number, pupil name and request type.
         await dispatcher.EnqueueAsync(new EmailNotification
         {
             Type = NotificationType.BulkSubmissionConfirmed,
             ReferenceNumber = string.Empty,
-            ReferenceNumbers = referenceNumbers,
+            References = references,
             Deadline = deadline,
             LinkUrl = linkUrl,
             Ukprn = currentUserService.Ukprn,

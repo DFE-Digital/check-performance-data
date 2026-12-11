@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DfE.CheckPerformanceData.Application.Notify;
@@ -35,7 +37,7 @@ public class NotifyService : INotifyService
         NotificationType notificationType,
         EmailSubstitutions substitutions,
         string? url = null,
-        IReadOnlyCollection<string>? referenceNumbers = null)
+        IReadOnlyCollection<BulkSubmissionReference>? references = null)
     {
         var templateId = notificationType switch
         {
@@ -69,7 +71,7 @@ public class NotifyService : INotifyService
         {
             try
             {
-                await SendEmailAsync(email, referenceNumber, deadline, templateId, url, referenceNumbers, notificationType, substitutions);
+                await SendEmailAsync(email, referenceNumber, deadline, templateId, url, references, notificationType, substitutions);
             }
             catch (Exception ex)
             {
@@ -115,7 +117,7 @@ public class NotifyService : INotifyService
         string deadline,
         string templateId,
         string? url,
-        IReadOnlyCollection<string>? referenceNumbers,
+        IReadOnlyCollection<BulkSubmissionReference>? references,
         NotificationType notificationType,
         EmailSubstitutions substitutions)
     {
@@ -139,11 +141,24 @@ public class NotifyService : INotifyService
             personalisation["submit others url"] = url;
         }
 
-        if (notificationType is not NotificationType.ResultsEnquirySubmitted
-            && referenceNumbers is { Count: > 0 })
+        if (notificationType is NotificationType.BulkSubmissionConfirmed
+            && references is { Count: > 0 })
         {
-            // Notify renders newline-joined text as separate lines / bullet items.
-            personalisation["references"] = string.Join("\n", referenceNumbers);
+            // Notify renders newline-joined text as separate lines / bullet items. The en-dash
+            // bullet format lives here, beside the other personalisation keys, so a template
+            // change edits this class only.
+            personalisation["references"] = string.Join(
+                "\n",
+                references.Select(r => $"{r.ReferenceNumber} – {r.PupilName} – {r.RequestType}"));
+        }
+
+        // The bulk template declares ((number of requests)); the single-request template does not,
+        // so the key is gated per type (FR-006). The count derives from the item list, so it can
+        // never disagree with the bullets above.
+        if (notificationType is NotificationType.BulkSubmissionConfirmed
+            && references is { Count: > 0 })
+        {
+            personalisation["number of requests"] = references.Count.ToString(CultureInfo.InvariantCulture);
         }
 
         // GOV.UK Notify fails the whole send when a template placeholder is missing from the

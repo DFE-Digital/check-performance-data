@@ -206,7 +206,9 @@ public sealed class RequestNotificationServiceTests
     [Fact]
     public async Task NotifyBulk_BelowThreshold_EnqueuesOneIndividualPerReference()
     {
-        var refs = new[] { "R1", "R2", "R3", "R4" };
+        var refs = new[] { "R1", "R2", "R3", "R4" }
+            .Select(r => new BulkSubmissionReference { ReferenceNumber = r, PupilName = "Ann Alpha", RequestType = "Remove pupil" })
+            .ToList();
 
         await _sut.NotifyBulkSubmissionConfirmedAsync(WindowId, EndDate, refs, Substitutions);
 
@@ -225,14 +227,16 @@ public sealed class RequestNotificationServiceTests
     [Fact]
     public async Task NotifyBulk_AtThreshold_EnqueuesSingleConsolidated()
     {
-        var refs = new[] { "R1", "R2", "R3", "R4", "R5" };
+        var refs = new[] { "R1", "R2", "R3", "R4", "R5" }
+            .Select(r => new BulkSubmissionReference { ReferenceNumber = r, PupilName = "Ann Alpha", RequestType = "Remove pupil" })
+            .ToList();
 
         await _sut.NotifyBulkSubmissionConfirmedAsync(WindowId, EndDate, refs, Substitutions);
 
         var all = AllCaptured();
         Assert.Single(all);
         Assert.Equal(NotificationType.BulkSubmissionConfirmed, all[0].Type);
-        Assert.Equal(refs, all[0].ReferenceNumbers);
+        Assert.Equal(refs, all[0].References);
         Assert.True(all[0].IncludeOrganisationUsers);
         Assert.Equal("KS4 June", all[0].CeName);
         Assert.Equal("Student", all[0].LearnerNoun);

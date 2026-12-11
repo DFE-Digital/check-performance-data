@@ -35,7 +35,7 @@ public class NotifySettings
     /// Batch size at or above which a single consolidated submission email is sent instead of one
     /// email per request. Below it, individual emails are sent (parity with single submissions).
     /// </summary>
-    public int BulkConsolidationThreshold { get; set; } = 5;
+    public int BulkConsolidationThreshold { get; set; } = 2;
 
 
     public string? LinkBaseUrl { get; set; }

@@ -34,10 +34,10 @@ public sealed record EmailNotification
     public bool IncludeOrganisationUsers { get; init; }
 
     /// <summary>
-    /// For a consolidated bulk submission email: every reference in the batch. Null/empty for
-    /// single-reference notifications (which use <see cref="ReferenceNumber"/>).
+    /// For a consolidated bulk submission email: every submitted request in the batch.
+    /// Null/empty for single-reference notifications (which use <see cref="ReferenceNumber"/>).
     /// </summary>
-    public IReadOnlyList<string>? ReferenceNumbers { get; init; }
+    public IReadOnlyList<BulkSubmissionReference>? References { get; init; }
 
     /// <summary>Checking-exercise name shown in the email body (template <c>((ce name))</c>).</summary>
     public string CeName { get; init; } = string.Empty;

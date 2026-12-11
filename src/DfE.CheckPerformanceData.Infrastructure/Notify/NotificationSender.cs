@@ -39,7 +39,7 @@ public sealed class NotificationSender(
                 notification.LearnerNoun,
                 notification.TurnaroundCommitment),
             notification.LinkUrl,
-            notification.ReferenceNumbers);
+            notification.References);
     }
 
     // DfE Sign-in finds an organisation's users by UKPRN or UPIN only. Many maintained primary

@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Community.Microsoft.Extensions.Caching.PostgreSql;
 using DfE.CheckPerformanceData.Infrastructure.Authentication;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
@@ -8,6 +10,8 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Web;
 
@@ -63,6 +67,18 @@ public sealed class TicketStoreOnPostgresTests(PostgresFixture fixture)
         Assert.Null(await store.RetrieveAsync(key));
     }
 
+    [Fact]
+    public async Task ANewSignInRemovesTheEarlierRowOfTheSameUser()
+    {
+        var store = NewStore();
+        var earlier = await store.StoreAsync(NewTicket("someone@example.gov.uk"));
+
+        var current = await store.StoreAsync(NewTicket("someone@example.gov.uk"));
+
+        Assert.Null(await store.RetrieveAsync(earlier));
+        Assert.NotNull(await store.RetrieveAsync(current));
+    }
+
     // The divergence that motivated this class: PostgreSqlCache throws
     // "The absolute expiration value must be in the future" for an expiry that has passed.
     // The store clamps, so this must not throw.
@@ -94,7 +110,7 @@ public sealed class TicketStoreOnPostgresTests(PostgresFixture fixture)
         Assert.Equal("session state", await cache.GetStringAsync("some-session-id"));
     }
 
-    private IDistributedCache NewCache()
+    private IDistributedCache NewCache(bool updateOnGetCacheItem = true)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -104,14 +120,47 @@ public sealed class TicketStoreOnPostgresTests(PostgresFixture fixture)
             options.SchemaName = "public";
             options.TableName = "session_cache";
             options.CreateInfrastructure = true;
+            options.UpdateOnGetCacheItem = updateOnGetCacheItem;
         });
         return services.BuildServiceProvider().GetRequiredService<IDistributedCache>();
+    }
+
+    // The record must live as long as the session, and only a sign-in may change its value.
+    [Fact]
+    public async Task ARenewalExtendsTheRecordRowAndKeepsItsValue()
+    {
+        var userId = $"{Guid.NewGuid():N}@example.gov.uk";
+        var store = NewStore(NewCache(updateOnGetCacheItem: false));
+        var key = await store.StoreAsync(NewTicket(userId));
+        var before = await RecordRowOfAsync(userId);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        await store.RenewAsync(key, NewTicket(userId));
+        var after = await RecordRowOfAsync(userId);
+
+        Assert.True(after.ExpiresAt > before.ExpiresAt);
+        Assert.Equal(before.Value, after.Value);
+        Assert.NotNull(await store.RetrieveAsync(key));
+    }
+
+    private async Task<(DateTimeOffset ExpiresAt, byte[] Value)> RecordRowOfAsync(string userId)
+    {
+        var id = "auth-current:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId)));
+        await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """SELECT "ExpiresAtTime", "Value" FROM public.session_cache WHERE "Id" = @id""", connection);
+        command.Parameters.AddWithValue("id", id);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        return (reader.GetFieldValue<DateTimeOffset>(0), reader.GetFieldValue<byte[]>(1));
     }
 
     private DistributedCacheTicketStore NewStore(IDistributedCache? cache = null) =>
         new(cache ?? NewCache(),
             new EphemeralDataProtectionProvider(),
-            NullLogger<DistributedCacheTicketStore>.Instance);
+            NullLogger<DistributedCacheTicketStore>.Instance,
+            Options.Create(new AuthenticationTicketStoreOptions()));
 
     private static AuthenticationTicket NewTicket(string email)
     {

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using DfE.CheckPerformanceData.Infrastructure.Authentication;
 
 namespace DfE.CheckPerformanceData.Infrastructure.DfeSignInApiClient;
 
@@ -15,6 +16,7 @@ public sealed class DfeSigninSettings : IValidatableObject
     public const int MinSignInAgeToleranceMinutes = 0;
     public const int MaxSignInAgeToleranceMinutes = 60;
     public const bool DefaultRequireAuthTime = false;
+    public const bool DefaultSingleSessionPerUser = AuthenticationTicketStoreOptions.DefaultSingleSessionPerUser;
 
     public string BaseUrl { get; init; } = string.Empty;
     public required string ApiClientSecret { get; init; }
@@ -58,6 +60,12 @@ public sealed class DfeSigninSettings : IValidatableObject
     /// A browser can remove max_age, and the service does not detect it.
     /// </summary>
     public bool RequireAuthTime { get; init; } = DefaultRequireAuthTime;
+
+    /// <summary>
+    /// When true, a user has one sign-in session. A new sign-in ends the earlier session of the
+    /// same user, and the earlier browser must sign in again.
+    /// </summary>
+    public bool SingleSessionPerUser { get; init; } = DefaultSingleSessionPerUser;
 
     /// <inheritdoc cref="IValidatableObject.Validate(ValidationContext)" />
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)

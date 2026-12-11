@@ -5,18 +5,18 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="AngleSharp" Version="1.10.4" />
+    <PackageVersion Include="AngleSharp" Version="1.11.0" />
     <PackageVersion Include="Azure.Extensions.AspNetCore.DataProtection.Blobs" Version="1.5.5" />
-    <PackageVersion Include="Azure.Storage.Blobs" Version="12.30.1" />
-    <PackageVersion Include="Azure.Storage.Common" Version="12.29.0" />
+    <PackageVersion Include="Azure.Storage.Blobs" Version="12.30.2" />
+    <PackageVersion Include="Azure.Storage.Common" Version="12.29.1" />
     <PackageVersion Include="Community.Microsoft.Extensions.Caching.PostgreSql" Version="6.0.2" />
     <PackageVersion Include="CsvHelper" Version="33.1.0" />
-    <PackageVersion Include="DfeAnalytics.AspNetCore" Version="0.7.0" />
-    <PackageVersion Include="DfeAnalytics.Core" Version="0.7.0" />
-    <PackageVersion Include="DfeAnalytics.EFCore" Version="0.7.0" />
+    <PackageVersion Include="DfeAnalytics.AspNetCore" Version="0.7.1" />
+    <PackageVersion Include="DfeAnalytics.Core" Version="0.7.1" />
+    <PackageVersion Include="DfeAnalytics.EFCore" Version="0.7.1" />
     <PackageVersion Include="GovUk.Frontend.AspNetCore" Version="5.1.0" />
     <PackageVersion Include="GovukNotify" Version="8.2.0" />
-    <PackageVersion Include="HtmlSanitizer" Version="11.0.26" />
+    <PackageVersion Include="HtmlSanitizer" Version="11.0.74" />
     <PackageVersion Include="Markdig" Version="1.6.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication" Version="2.3.14" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.Cookies" Version="2.3.14" />
@@ -41,7 +41,8 @@
     <PackageVersion Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.23.0" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageVersion Include="Newtonsoft.Json.Schema" Version="4.0.2" />
-    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
+    <PackageVersion Include="Npgsql" Version="10.0.4" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageVersion Include="PdfPig" Version="0.1.16" />
     <PackageVersion Include="Polly" Version="8.9.1" />
     <PackageVersion Include="Refit" Version="17.0.0" />
@@ -49,12 +50,12 @@
     <PackageVersion Include="Refit.Newtonsoft.Json" Version="17.0.0" />
     <PackageVersion Include="Riok.Mapperly" Version="4.3.1" />
     <PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
-    <PackageVersion Include="Serilog.Expressions" Version="5.0.0" />
+    <PackageVersion Include="Serilog.Expressions" Version="5.1.0" />
     <PackageVersion Include="Serilog.Formatting.Compact" Version="3.0.0" />
     <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.1" />
-    <PackageVersion Include="Serilog.Sinks.PostgreSQL.Alternative" Version="4.3.0" />
-    <PackageVersion Include="SkiaSharp" Version="4.157.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" />
+    <PackageVersion Include="Serilog.Sinks.PostgreSQL.Alternative" Version="4.4.0" />
+    <PackageVersion Include="SkiaSharp" Version="4.158.0" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.158.0" />
     <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.15" />

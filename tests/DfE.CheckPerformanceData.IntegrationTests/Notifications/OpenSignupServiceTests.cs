@@ -993,4 +993,130 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Equal(OpenSignupOutcome.Accepted,
             await Sut(ctx).RequestAsync(NewAddress(), _listKey, NewClient()));
     }
+
+    // ── Signed-in leave and unfollow also end the confirm links ────────────
+
+    private async Task<(Subscriber Subscriber, string Sub)> SignedInSubscriberAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, string address)
+    {
+        var sub = $"dsi-{Guid.NewGuid():N}";
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        subscriber.UserSub = sub;
+        await ctx.SaveChangesAsync();
+        return (subscriber, sub);
+    }
+
+    [Fact]
+    public async Task SignedInLeave_RevokesTheOldConfirmLinkForThatList()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+        var oldLink = TokenFrom(CapturedUrl(_mailer));
+        var (subscriber, sub) = await SignedInSubscriberAsync(ctx, address);
+        ctx.ListSubscriptions.Add(new ListSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = subscriber.Id, MailingListId = _listId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+
+        await new SubscriptionService(ctx).LeaveListAsync(sub, _listKey);
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(oldLink, null, null)).Result);
+        await using var verify = Fresh();
+        Assert.False(await verify.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+    }
+
+    [Fact]
+    public async Task SignedInLeave_LeavesTheConfirmLinkForAnotherListAndAnotherAddressLive()
+    {
+        var address = NewAddress();
+        var stranger = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var otherKey = await AddOtherListAsync(ctx);
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, otherKey, NewClient());
+        var otherList = TokenFrom(CapturedUrl(_mailer));
+        await sut.RequestAsync(stranger, _listKey, NewClient());
+        var otherAddress = TokenFrom(CapturedUrl(_mailer));
+        var (_, sub) = await SignedInSubscriberAsync(ctx, address);
+
+        await new SubscriptionService(ctx).LeaveListAsync(sub, _listKey);
+
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(otherList));
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(otherAddress));
+    }
+
+    [Fact]
+    public async Task SignedInLeave_WithAnUnknownListOrBlankUser_RevokesNothingAndDoesNotThrow()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+        var link = TokenFrom(CapturedUrl(_mailer));
+        var (_, sub) = await SignedInSubscriberAsync(ctx, address);
+        var service = new SubscriptionService(ctx);
+
+        await service.LeaveListAsync(sub, "no-such-list");
+        await service.LeaveListAsync("   ", _listKey);
+        await service.LeaveListAsync($"dsi-unknown-{Guid.NewGuid():N}", _listKey);
+
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(link));
+    }
+
+    [Fact]
+    public async Task SignedInUnfollow_RevokesTheOldConfirmLinkForThatPageOnly()
+    {
+        var address = NewAddress();
+        var pageId = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        var slug = pageId.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = pageId, Segment = slug, Path = $"open-test-{slug}", Title = "Followed page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        try
+        {
+            await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+            var listToken = TokenFrom(CapturedUrl(_mailer));
+            var (subscriber, sub) = await SignedInSubscriberAsync(ctx, address);
+            var pageToken = await new SubscriberTokenService(ctx).MintAsync(
+                subscriber.Id, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageId);
+            await ctx.SubscriberTokens.Where(t => t.PageNodeId == pageId)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.ExpiresAtUtc, DateTime.UtcNow.AddDays(7)));
+            Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(pageToken));
+
+            await new SubscriptionService(ctx).UnfollowPageAsync(sub, pageId);
+
+            Assert.Null(await Sut(Fresh()).PreviewConfirmAsync(pageToken));
+            Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(listToken));
+        }
+        finally
+        {
+            await using var cleanup = fixture.CreateContext();
+            await cleanup.SubscriberTokens.Where(t => t.PageNodeId == pageId).ExecuteDeleteAsync();
+            await cleanup.PageNodes.IgnoreQueryFilters().Where(p => p.Id == pageId).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
+    public async Task SignedInLeaveEverything_RevokesEveryConfirmLinkForTheAddress()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var otherKey = await AddOtherListAsync(ctx);
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var first = TokenFrom(CapturedUrl(_mailer));
+        await sut.RequestAsync(address, otherKey, NewClient());
+        var second = TokenFrom(CapturedUrl(_mailer));
+        var (_, sub) = await SignedInSubscriberAsync(ctx, address);
+
+        await new SubscriptionService(ctx).UnsubscribeFromEverythingAsync(sub);
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(first, null, null)).Result);
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(second, null, null)).Result);
+    }
 }

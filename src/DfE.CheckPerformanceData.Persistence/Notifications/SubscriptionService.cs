@@ -56,6 +56,8 @@ public sealed class SubscriptionService : ISubscriptionService
         await _dbContext.PageSubscriptions
             .Where(s => s.PageNodeId == pageNodeId && s.Subscriber.UserSub == userSub)
             .ExecuteDeleteAsync(cancellationToken);
+
+        await RevokeConfirmLinksAsync(userSub, null, pageNodeId, cancellationToken);
     }
 
     public async Task JoinListAsync(
@@ -110,6 +112,8 @@ public sealed class SubscriptionService : ISubscriptionService
         await _dbContext.ListSubscriptions
             .Where(s => s.MailingListId == list.Id && s.Subscriber.UserSub == userSub)
             .ExecuteDeleteAsync(cancellationToken);
+
+        await RevokeConfirmLinksAsync(userSub, list.Id, null, cancellationToken);
     }
 
     public async Task<SubscriptionPreferences> GetPreferencesAsync(
@@ -214,8 +218,26 @@ public sealed class SubscriptionService : ISubscriptionService
                 .Where(s => s.Subscriber.UserSub == userSub)
                 .ExecuteDeleteAsync(cancellationToken);
 
+            await RevokeConfirmLinksAsync(userSub, null, null, cancellationToken);
+
             return removed;
         }, cancellationToken);
+    }
+
+    // Leaving ends the confirm links already emailed to the address, the same as an unsubscribe
+    // link does: left live, an older link could join the person to the same thing again. Passing
+    // no target revokes the links for every list and page.
+    private async Task RevokeConfirmLinksAsync(
+        string userSub, Guid? mailingListId, Guid? pageNodeId, CancellationToken cancellationToken)
+    {
+        var address = await _dbContext.Subscribers
+            .Where(s => s.UserSub == userSub)
+            .Select(s => s.EmailNormalised)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (address is null) return;
+
+        await ConfirmLinkRevoker.RevokeAsync(
+            _dbContext, address, mailingListId, pageNodeId, exceptTokenId: null, cancellationToken);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

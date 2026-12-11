@@ -170,7 +170,8 @@ public static class DependencyManager
 
         // The ticket is held server-side and the cookie carries only a key — see
         // DistributedCacheTicketStore for why the cookie's size is an availability concern.
-        services.AddCpdAuthenticationTicketStore();
+        services.AddCpdAuthenticationTicketStore(
+            store => store.SingleSessionPerUser = settings.SingleSessionPerUser);
 
         services.AddAuthentication(options =>
         {

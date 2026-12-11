@@ -185,8 +185,8 @@ public sealed class DevImpersonationTicketBuilderTests
 		var editor = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.EditorValue)!.Principal;
 
 		Assert.NotEqual(admin.FindFirst(ClaimTypes.NameIdentifier)!.Value, editor.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-		Assert.Equal("dev-impersonation-admin@education.gov.uk", admin.FindFirst(ClaimTypes.Email)!.Value);
-		Assert.Equal("dev-impersonation-editor@education.gov.uk", editor.FindFirst(ClaimTypes.Email)!.Value);
+		Assert.Equal("dev-impersonation-admin@dev.test", admin.FindFirst(ClaimTypes.Email)!.Value);
+		Assert.Equal("dev-impersonation-editor@dev.test", editor.FindFirst(ClaimTypes.Email)!.Value);
 	}
 
 	[Fact]
@@ -215,7 +215,7 @@ public sealed class DevImpersonationTicketBuilderTests
 	[Fact]
 	public void SyntheticEmailFor_ReturnsTheRolesOwnAddress_AndTheUserAddressForAnythingElse()
 	{
-		Assert.Equal("dev-impersonation-admin@education.gov.uk",
+		Assert.Equal("dev-impersonation-admin@dev.test",
 			DevImpersonationTicketBuilder.SyntheticEmailFor(DevImpersonationConstants.AdminValue));
 		Assert.Equal(DevImpersonationTicketBuilder.SyntheticEmail,
 			DevImpersonationTicketBuilder.SyntheticEmailFor(DevImpersonationConstants.UserValue));

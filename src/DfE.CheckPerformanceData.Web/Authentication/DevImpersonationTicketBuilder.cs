@@ -18,14 +18,14 @@ public static class DevImpersonationTicketBuilder
     // E2E tests seed data against it. User is the default address.
     private static readonly Dictionary<string, (string Id, string Email)> RoleIdentities = new()
     {
-        [DevImpersonationConstants.EditorValue] = ("00000000-0000-0000-0000-000000000001", "dev-impersonation-editor@education.gov.uk"),
-        [DevImpersonationConstants.UserValue] = ("00000000-0000-0000-0000-000000000002", "dev-impersonation-user@education.gov.uk"),
-        [DevImpersonationConstants.AdminValue] = ("00000000-0000-0000-0000-000000000003", "dev-impersonation-admin@education.gov.uk"),
-        [DevImpersonationConstants.IndependentUserValue] = ("00000000-0000-0000-0000-000000000004", "dev-impersonation-independent@education.gov.uk")
+        [DevImpersonationConstants.EditorValue] = ("00000000-0000-0000-0000-000000000001", "dev-impersonation-editor@dev.test"),
+        [DevImpersonationConstants.UserValue] = ("00000000-0000-0000-0000-000000000002", "dev-impersonation-user@dev.test"),
+        [DevImpersonationConstants.AdminValue] = ("00000000-0000-0000-0000-000000000003", "dev-impersonation-admin@dev.test"),
+        [DevImpersonationConstants.IndependentUserValue] = ("00000000-0000-0000-0000-000000000004", "dev-impersonation-independent@dev.test")
     };
 
     /// <summary>The "user" role's address, and the fallback when the role is unknown.</summary>
-    public const string SyntheticEmail = "dev-impersonation-user@education.gov.uk";
+    public const string SyntheticEmail = "dev-impersonation-user@dev.test";
 
     /// <summary>The address the given impersonation cookie value is known by when no override is set.</summary>
     public static string SyntheticEmailFor(string? cookieValue) =>

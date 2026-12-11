@@ -213,7 +213,7 @@ public sealed class DevImpersonationEmailControllerTests
         await sut.Remove(CancellationToken.None);
 
         await _reconciler.Received(1).ReconcileAsync(
-            Arg.Is<SubscriberIdentity>(i => i.Email == "dev-impersonation-admin@education.gov.uk"),
+            Arg.Is<SubscriberIdentity>(i => i.Email == "dev-impersonation-admin@dev.test"),
             Arg.Any<CancellationToken>());
     }
 

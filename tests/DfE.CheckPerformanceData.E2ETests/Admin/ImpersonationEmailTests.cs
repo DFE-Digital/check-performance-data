@@ -12,7 +12,7 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 [Collection("E2E")]
 public sealed class ImpersonationEmailTests(PlaywrightFixture fixture) : PageTest
 {
-    private const string SyntheticEmail = "dev-impersonation-admin@education.gov.uk";
+    private const string SyntheticEmail = "dev-impersonation-admin@dev.test";
     private const string Replacement = "e2e-impersonation@example.org";
 
     private readonly PlaywrightFixture _fixture = fixture;

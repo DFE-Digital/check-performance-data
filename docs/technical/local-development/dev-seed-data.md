@@ -29,7 +29,7 @@ The page itself tells the tester what to try with these followers: the editor's 
 
 ## Dev impersonation identities
 
-Each dev sign-in role (editor, user, admin, independent) is its own subscriber, with its own stable user id and address such as `dev-impersonation-admin@education.gov.uk`. Following a page as admin and as editor therefore counts as two followers. An address set on the Email settings page replaces the address of whichever role is signed in.
+Each dev sign-in role (editor, user, admin, independent) is its own subscriber, with its own stable user id and address such as `dev-impersonation-admin@dev.test`. Following a page as admin and as editor therefore counts as two followers. An address set on the Email settings page replaces the address of whichever role is signed in.
 
 ## Media library samples
 

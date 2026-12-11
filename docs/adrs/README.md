@@ -11,6 +11,7 @@ the options considered and the consequences. An ADR is a record of its date. The
 | [0003](0003-media-library-storage-and-serving.md) | Media library images are stored once and served through signed URLs | Accepted |
 | [0004](0004-sample-data-for-chosen-schools-at-ingress.md) | Sample data for chosen schools is made at ingress | Accepted |
 | [0005](0005-checking-exercises-inside-a-window.md) | A checking window holds checking exercises, each on its own dates | Accepted |
+| [0006](0006-admin-users-sign-in-with-entra-id.md) | Admin users sign in with Entra ID, school users with DfE Sign-in | Proposed |
 
 ## Add an ADR
 

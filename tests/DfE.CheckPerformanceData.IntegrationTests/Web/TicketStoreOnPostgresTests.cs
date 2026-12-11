@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Web;
 
@@ -111,7 +112,8 @@ public sealed class TicketStoreOnPostgresTests(PostgresFixture fixture)
     private DistributedCacheTicketStore NewStore(IDistributedCache? cache = null) =>
         new(cache ?? NewCache(),
             new EphemeralDataProtectionProvider(),
-            NullLogger<DistributedCacheTicketStore>.Instance);
+            NullLogger<DistributedCacheTicketStore>.Instance,
+            Options.Create(new AuthenticationTicketStoreOptions()));
 
     private static AuthenticationTicket NewTicket(string email)
     {

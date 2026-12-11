@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text;
+using DfE.CheckPerformanceData.Application.Logging;
 using DfE.CheckPerformanceData.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -299,6 +300,233 @@ public sealed class DistributedCacheTicketStoreTests
         Assert.NotNull(options?.AbsoluteExpirationRelativeToNow);
     }
 
+    [Fact]
+    public async Task StoreAsync_EndsTheEarlierSessionOfTheSameUser()
+    {
+        var store = NewStore();
+        var earlier = await store.StoreAsync(NewTicketFor("user-1"));
+
+        var current = await store.StoreAsync(NewTicketFor("user-1"));
+
+        Assert.Null(await store.RetrieveAsync(earlier));
+        Assert.NotNull(await store.RetrieveAsync(current));
+    }
+
+    [Fact]
+    public async Task StoreAsync_KeepsTheSessionOfAnotherUser()
+    {
+        var store = NewStore();
+        var first = await store.StoreAsync(NewTicketFor("user-1"));
+
+        var second = await store.StoreAsync(NewTicketFor("user-2"));
+
+        Assert.NotNull(await store.RetrieveAsync(first));
+        Assert.NotNull(await store.RetrieveAsync(second));
+    }
+
+    [Fact]
+    public async Task RenewAsync_KeepsTheCurrentSessionOfTheUser()
+    {
+        var store = NewStore();
+        var key = await store.StoreAsync(NewTicketFor("user-1"));
+
+        await store.RenewAsync(key, NewTicketFor("user-1"));
+        await store.RenewAsync(key, NewTicketFor("user-1"));
+
+        Assert.NotNull(await store.RetrieveAsync(key));
+    }
+
+    [Fact]
+    public async Task StoreAsync_EndsAnEarlierSessionThatWasRenewed()
+    {
+        var store = NewStore();
+        var earlier = await store.StoreAsync(NewTicketFor("user-1"));
+        await store.RenewAsync(earlier, NewTicketFor("user-1"));
+
+        await store.StoreAsync(NewTicketFor("user-1"));
+
+        Assert.Null(await store.RetrieveAsync(earlier));
+    }
+
+    [Fact]
+    public async Task RenewAsync_MovesTheCurrentSessionRecordExpiryWithTheTicket()
+    {
+        var cache = NewCache();
+        var store = NewStore(cache);
+        var key = await store.StoreAsync(NewTicketFor("user-1"));
+
+        var renewed = NewTicketFor("user-1", DateTimeOffset.UtcNow.AddHours(3));
+        await store.RenewAsync(key, renewed);
+
+        Assert.Equal(
+            renewed.Properties.ExpiresUtc,
+            cache.LastOptionsFor(UserSessionIndex.CacheKeyFor("user-1"))?.AbsoluteExpiration);
+    }
+
+    // A session can be live while the record names a newer one: a renewal in flight when the
+    // user signs in on another replica writes its ticket back. The store without the setting
+    // stands in for that state here.
+    [Fact]
+    public async Task RenewAsync_RemovesASessionThatIsNotTheCurrentSessionOfTheUser()
+    {
+        var cache = NewCache();
+        var superseded = await NewStore(cache, singleSessionPerUser: false).StoreAsync(NewTicketFor("user-1"));
+        var store = NewStore(cache);
+        var current = await store.StoreAsync(NewTicketFor("user-1"));
+
+        await store.RenewAsync(superseded, NewTicketFor("user-1"));
+
+        Assert.Null(await store.RetrieveAsync(superseded));
+        Assert.NotNull(await store.RetrieveAsync(current));
+    }
+
+    [Fact]
+    public async Task RenewAsync_RecordsASessionThatHasNoRecord_SoTheNextSignInEndsIt()
+    {
+        var cache = NewCache();
+        var unrecorded = await NewStore(cache, singleSessionPerUser: false).StoreAsync(NewTicketFor("user-1"));
+        var store = NewStore(cache);
+        await store.RenewAsync(unrecorded, NewTicketFor("user-1"));
+
+        await store.StoreAsync(NewTicketFor("user-1"));
+
+        Assert.Null(await store.RetrieveAsync(unrecorded));
+    }
+
+    [Fact]
+    public async Task RenewAsync_OntoAnotherUsersSession_EndsTheEarlierSessionOfTheUserWhoSignsIn()
+    {
+        var store = NewStore();
+        var earlierOfUser2 = await store.StoreAsync(NewTicketFor("user-2"));
+        var sessionOfUser1 = await store.StoreAsync(NewTicketFor("user-1"));
+
+        await store.RenewAsync(sessionOfUser1, NewTicketFor("user-2"));
+
+        Assert.Null(await store.RetrieveAsync(earlierOfUser2));
+        Assert.Equal(
+            "user-2",
+            (await store.RetrieveAsync(sessionOfUser1))!.Principal.FindFirst(ClaimTypes.NameIdentifier)?.Value);
+    }
+
+    // After user-2 signs in over the key of user-1, the record of user-1 still names that key.
+    [Fact]
+    public async Task StoreAsync_DoesNotEndASessionThatNowBelongsToAnotherUser()
+    {
+        var store = NewStore();
+        var key = await store.StoreAsync(NewTicketFor("user-1"));
+        await store.RenewAsync(key, NewTicketFor("user-2"));
+
+        await store.StoreAsync(NewTicketFor("user-1"));
+
+        Assert.Equal(
+            "user-2",
+            (await store.RetrieveAsync(key))?.Principal.FindFirst(ClaimTypes.NameIdentifier)?.Value);
+    }
+
+    [Fact]
+    public async Task StoreAsync_WithSingleSessionOff_KeepsTheEarlierSession()
+    {
+        var store = NewStore(singleSessionPerUser: false);
+        var earlier = await store.StoreAsync(NewTicketFor("user-1"));
+
+        var current = await store.StoreAsync(NewTicketFor("user-1"));
+
+        Assert.NotNull(await store.RetrieveAsync(earlier));
+        Assert.NotNull(await store.RetrieveAsync(current));
+    }
+
+    [Fact]
+    public async Task StoreAsync_LogsTheEndOfTheEarlierSession_WithTheUserIdAndNoSessionKey()
+    {
+        var log = new CapturingLogger();
+        var store = NewStore(logger: log);
+        var earlier = await store.StoreAsync(NewTicketFor("user-1"));
+
+        var current = await store.StoreAsync(NewTicketFor("user-1"));
+
+        var entry = Assert.Single(log.Entries, e => e.EventId == SignInSessionLog.SessionEnded);
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.StartsWith("Sign-in session ended", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("user-1", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(earlier, entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(current, entry.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RenewAsync_LogsTheRemovalOfASupersededSession()
+    {
+        var cache = NewCache();
+        var log = new CapturingLogger();
+        var superseded = await NewStore(cache, singleSessionPerUser: false).StoreAsync(NewTicketFor("user-1"));
+        var store = NewStore(cache, logger: log);
+        await store.StoreAsync(NewTicketFor("user-1"));
+
+        await store.RenewAsync(superseded, NewTicketFor("user-1"));
+
+        var entry = Assert.Single(log.Entries, e => e.EventId == SignInSessionLog.SessionEnded);
+        Assert.StartsWith("Sign-in session ended", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(superseded, entry.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFirstSignInAndItsRenewal_LogNothing()
+    {
+        var log = new CapturingLogger();
+        var store = NewStore(logger: log);
+
+        var key = await store.StoreAsync(NewTicketFor("user-1"));
+        await store.RenewAsync(key, NewTicketFor("user-1"));
+
+        Assert.Empty(log.Entries);
+    }
+
+    [Fact]
+    public async Task StoreAsync_KeepsTheUserIdAndTheSessionKeyOutOfTheRecordInTheClear()
+    {
+        var cache = NewCache();
+        var store = NewStore(cache);
+
+        var key = await store.StoreAsync(NewTicketFor("user-1"));
+
+        var recordKey = UserSessionIndex.CacheKeyFor("user-1");
+        var record = await cache.GetAsync(recordKey);
+        Assert.NotNull(record);
+        Assert.StartsWith("auth-current:", recordKey, StringComparison.Ordinal);
+        Assert.DoesNotContain("user-1", recordKey, StringComparison.Ordinal);
+        Assert.DoesNotContain(key, Encoding.UTF8.GetString(record!), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task StoreAsync_IgnoresARecordItCannotRead()
+    {
+        var cache = NewCache();
+        await cache.SetAsync(
+            UserSessionIndex.CacheKeyFor("user-1"),
+            Encoding.UTF8.GetBytes("not a protected payload"),
+            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5) });
+        var store = NewStore(cache);
+
+        var key = await store.StoreAsync(NewTicketFor("user-1"));
+
+        Assert.NotNull(await store.RetrieveAsync(key));
+    }
+
+    [Fact]
+    public async Task StoreAsync_StoresATicketThatHasNoUserId()
+    {
+        var store = NewStore();
+        var ticket = new AuthenticationTicket(
+            new ClaimsPrincipal(new ClaimsIdentity([], CookieAuthenticationDefaults.AuthenticationScheme)),
+            new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(30) },
+            CookieAuthenticationDefaults.AuthenticationScheme);
+
+        var first = await store.StoreAsync(ticket);
+        var second = await store.StoreAsync(ticket);
+
+        Assert.NotNull(await store.RetrieveAsync(first));
+        Assert.NotNull(await store.RetrieveAsync(second));
+    }
+
     private static AuthenticationTicket NewTicket(string email)
     {
         var identity = new ClaimsIdentity(
@@ -310,15 +538,28 @@ public sealed class DistributedCacheTicketStoreTests
             CookieAuthenticationDefaults.AuthenticationScheme);
     }
 
+    private static AuthenticationTicket NewTicketFor(string userId, DateTimeOffset? expiresUtc = null)
+    {
+        var identity = new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, userId)],
+            CookieAuthenticationDefaults.AuthenticationScheme);
+        return new AuthenticationTicket(
+            new ClaimsPrincipal(identity),
+            new AuthenticationProperties { ExpiresUtc = expiresUtc ?? DateTimeOffset.UtcNow.AddMinutes(30) },
+            CookieAuthenticationDefaults.AuthenticationScheme);
+    }
+
     private static RecordingCache NewCache() => new();
 
     private static DistributedCacheTicketStore NewStore(
         IDistributedCache? cache = null,
         IDataProtectionProvider? dataProtection = null,
-        ILogger<DistributedCacheTicketStore>? logger = null) =>
+        ILogger<DistributedCacheTicketStore>? logger = null,
+        bool singleSessionPerUser = true) =>
         new(cache ?? NewCache(),
             dataProtection ?? SharedDataProtection,
-            logger ?? NullLogger<DistributedCacheTicketStore>.Instance);
+            logger ?? NullLogger<DistributedCacheTicketStore>.Instance,
+            Options.Create(new AuthenticationTicketStoreOptions { SingleSessionPerUser = singleSessionPerUser }));
 
     // One provider across a test's stores, so two stores in the same test can read each other's
     // tickets exactly as two pods sharing the persisted key ring do.
@@ -331,6 +572,7 @@ public sealed class DistributedCacheTicketStoreTests
     private sealed class CapturingLogger : ILogger<DistributedCacheTicketStore>
     {
         public List<string> Warnings { get; } = [];
+        public List<(LogLevel Level, EventId EventId, string Message)> Entries { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -339,7 +581,9 @@ public sealed class DistributedCacheTicketStoreTests
             LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            if (logLevel >= LogLevel.Warning) Warnings.Add(formatter(state, exception));
+            var message = formatter(state, exception);
+            Entries.Add((logLevel, eventId, message));
+            if (logLevel >= LogLevel.Warning) Warnings.Add(message);
         }
     }
 

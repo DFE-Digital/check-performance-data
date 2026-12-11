@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Logging;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authentication;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Infrastructure.Authentication;
 
@@ -52,14 +54,20 @@ public sealed class DistributedCacheTicketStore : ITicketStore
     // prefix rather than trusting two key spaces not to meet.
     internal const string KeyPrefix = "auth-ticket:";
 
+    private const string CurrentSessionPurpose =
+        "DfE.CheckPerformanceData.Infrastructure.Authentication.DistributedCacheTicketStore.CurrentSession.v1";
+
     private readonly IDistributedCache _cache;
     private readonly IDataProtector _protector;
     private readonly ILogger<DistributedCacheTicketStore> _logger;
+    private readonly UserSessionIndex _currentSessions;
+    private readonly bool _singleSessionPerUser;
 
     public DistributedCacheTicketStore(
         IDistributedCache cache,
         IDataProtectionProvider dataProtectionProvider,
-        ILogger<DistributedCacheTicketStore> logger)
+        ILogger<DistributedCacheTicketStore> logger,
+        IOptions<AuthenticationTicketStoreOptions> options)
     {
         _cache = cache;
         _logger = logger;
@@ -68,6 +76,10 @@ public sealed class DistributedCacheTicketStore : ITicketStore
         // risking a payload being interpreted under a different shape.
         _protector = dataProtectionProvider.CreateProtector(
             "DfE.CheckPerformanceData.Infrastructure.Authentication.DistributedCacheTicketStore.v1");
+
+        _currentSessions = new UserSessionIndex(
+            cache, dataProtectionProvider.CreateProtector(CurrentSessionPurpose));
+        _singleSessionPerUser = options.Value.SingleSessionPerUser;
     }
 
     public Task<string> StoreAsync(AuthenticationTicket ticket) =>
@@ -77,6 +89,7 @@ public sealed class DistributedCacheTicketStore : ITicketStore
     {
         var key = KeyPrefix + NewSessionId();
         await WriteAsync(key, ticket, cancellationToken);
+        await TakeOverAsCurrentSessionAsync(key, ticket, cancellationToken);
         return key;
     }
 
@@ -123,9 +136,21 @@ public sealed class DistributedCacheTicketStore : ITicketStore
                 + "This is the shape of a session-fixation attempt: the signing-in user arrived "
                 + "holding a session key that was already in use. Treat repeated entries as "
                 + "suspicious.");
+
+            await WriteAsync(key, ticket, cancellationToken);
+            await TakeOverAsCurrentSessionAsync(key, ticket, cancellationToken);
+            return;
+        }
+
+        if (incomingSubject is not null && await IsSupersededAsync(key, incomingSubject, cancellationToken))
+        {
+            await RemoveAsync(key, cancellationToken);
+            _logger.SupersededSessionRemoved(incomingSubject);
+            return;
         }
 
         await WriteAsync(key, ticket, cancellationToken);
+        await RecordAsCurrentSessionAsync(key, ticket, cancellationToken);
     }
 
     public Task RenewAsync(
@@ -198,6 +223,38 @@ public sealed class DistributedCacheTicketStore : ITicketStore
 
     private static string? SubjectOf(AuthenticationTicket? ticket) =>
         ticket?.Principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+    private async Task TakeOverAsCurrentSessionAsync(
+        string key, AuthenticationTicket ticket, CancellationToken cancellationToken)
+    {
+        if (!_singleSessionPerUser || SubjectOf(ticket) is not { } userId) return;
+
+        var earlierKey = await _currentSessions.FindAsync(userId, cancellationToken);
+        await _currentSessions.RecordAsync(userId, key, ExpiryFor(ticket), cancellationToken);
+
+        if (earlierKey is null || string.Equals(earlierKey, key, StringComparison.Ordinal)) return;
+
+        // A record can outlive its session: the key it names can now hold the ticket of another user.
+        var earlier = await RetrieveAsync(earlierKey, cancellationToken);
+        if (!string.Equals(SubjectOf(earlier), userId, StringComparison.Ordinal)) return;
+
+        await RemoveAsync(earlierKey, cancellationToken);
+        _logger.EarlierSessionEnded(userId);
+    }
+
+    private async Task<bool> IsSupersededAsync(string key, string userId, CancellationToken cancellationToken)
+    {
+        if (!_singleSessionPerUser) return false;
+
+        var currentKey = await _currentSessions.FindAsync(userId, cancellationToken);
+        return currentKey is not null && !string.Equals(currentKey, key, StringComparison.Ordinal);
+    }
+
+    private Task RecordAsCurrentSessionAsync(
+        string key, AuthenticationTicket ticket, CancellationToken cancellationToken) =>
+        _singleSessionPerUser && SubjectOf(ticket) is { } userId
+            ? _currentSessions.RecordAsync(userId, key, ExpiryFor(ticket), cancellationToken)
+            : Task.CompletedTask;
 
     // The entry has to outlive the cookie presenting it, and no longer. The ticket's own
     // ExpiresUtc is the authority — the cookie handler refreshes it on every renewal under

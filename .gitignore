@@ -539,3 +539,7 @@ src/DfE.CheckPerformanceData.Web/wwwroot/assets/images/govuk-opengraph-image.png
 # The unit-test project uses the Web SDK, so the same copy lands there too.
 tests/DfE.CheckPerformanceData.UnitTests/wwwroot/
 .github/
+
+# Lock files are ignored so provider upgrades only happen deliberately.
+# To change one, regenerate it and force-add it with `git add -f`.
+.terraform.lock.hcl

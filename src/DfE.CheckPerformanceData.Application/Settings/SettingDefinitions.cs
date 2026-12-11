@@ -37,6 +37,7 @@ public static class SettingKeys
     public const string NotificationsMaxRecipientsPerSend = "Notifications:MaxRecipientsPerSend";
     public const string NotificationsSendsPerMinute = "Notifications:SendsPerMinute";
     public const string NotificationsEmailLogRetentionDays = "Notifications:EmailLogRetentionDays";
+    public const string NotificationsLinkLifetimeMonths = "Notifications:LinkLifetimeMonths";
     public const string NotificationsUnconfirmedSignupPurgeEnabled = "Notifications:UnconfirmedSignupPurgeEnabled";
     public const string NotificationsUnconfirmedSignupPurgeDays = "Notifications:UnconfirmedSignupPurgeDays";
 
@@ -179,6 +180,10 @@ public static class SettingDefinitions
         new(SettingKeys.NotificationsEmailLogRetentionDays,
             "Number of days a row in the email log is kept before it is deleted. The log holds recipient addresses and the full content of each email.",
             "90",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsLinkLifetimeMonths,
+            "Number of months the unsubscribe and preferences links in a sent email keep working. A link in an older email then shows a page that says it has expired. Applies to links in emails sent after the change.",
+            "12",
             SettingKind.Int),
         new(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled,
             "Whether sign-ups and page follows that nobody confirmed are deleted automatically. Edited under Email settings.",

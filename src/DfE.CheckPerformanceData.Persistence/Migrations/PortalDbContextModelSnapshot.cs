@@ -3382,6 +3382,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ExpiresAtUtc")
+                        .HasDatabaseName("ix_subscriber_tokens_expires_at_utc");
+
                     b.HasIndex("SubscriberId")
                         .HasDatabaseName("ix_subscriber_tokens_subscriber_id");
 

@@ -3,6 +3,7 @@ using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -121,7 +122,9 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         var token = await Sut(ctx).MintAsync(_subscriberId, scope, pageNodeId: pageId);
 
         Assert.Null(await Sut(ctx).DescribeAsync(token));
-        Assert.False(await Sut(ctx).RedeemAsync(token));
+        // A fresh context: the bulk update does not touch rows the first one already tracks.
+        await using var fresh = fixture.CreateContext();
+        Assert.False(await Sut(fresh).RedeemAsync(token));
 
         await using var verify = fixture.CreateContext();
         Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
@@ -295,6 +298,92 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         await ctx.SaveChangesAsync();
 
         Assert.Null(await Sut(ctx).DescribeAsync(token));
+    }
+
+    // ── Expiry ──────────────────────────────────────────────────────────────
+
+    private async Task<DateTime?> StoredExpiryAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, SubscriberTokenScope scope)
+    {
+        var name = scope.ToString();
+        return await ctx.SubscriberTokens.AsNoTracking()
+            .Where(t => t.SubscriberId == _subscriberId && t.Scope == name)
+            .Select(t => t.ExpiresAtUtc).SingleAsync();
+    }
+
+    [Theory]
+    [InlineData(SubscriberTokenScope.UnsubscribeAll)]
+    [InlineData(SubscriberTokenScope.UnsubscribeList)]
+    [InlineData(SubscriberTokenScope.UnsubscribePage)]
+    [InlineData(SubscriberTokenScope.ManagePreferences)]
+    public async Task Mint_ForAnEmailedLink_ExpiresTwelveMonthsAfterMinting(SubscriberTokenScope scope)
+    {
+        await using var ctx = fixture.CreateContext();
+        var before = DateTime.UtcNow;
+
+        await Sut(ctx).MintAsync(_subscriberId, scope);
+
+        var expiry = await StoredExpiryAsync(ctx, scope);
+        Assert.NotNull(expiry);
+        Assert.InRange(expiry.Value, before.AddMonths(12), DateTime.UtcNow.AddMonths(12));
+    }
+
+    [Fact]
+    public async Task Mint_UsesTheConfiguredNumberOfMonths()
+    {
+        var settings = NSubstitute.Substitute.For<DfE.CheckPerformanceData.Application.Settings.ISettingService>();
+        settings.GetIntAsync(DfE.CheckPerformanceData.Application.Settings.SettingKeys.NotificationsLinkLifetimeMonths).Returns(3);
+        await using var ctx = fixture.CreateContext();
+        var before = DateTime.UtcNow;
+
+        await new SubscriberTokenService(ctx, settings).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        var expiry = await StoredExpiryAsync(ctx, SubscriberTokenScope.UnsubscribeAll);
+        Assert.InRange(expiry!.Value, before.AddMonths(3), DateTime.UtcNow.AddMonths(3));
+    }
+
+    // A cleared or nonsense setting must not make links that never expire, or that are born dead.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-4)]
+    public async Task Mint_WhenTheSettingIsNotPositive_UsesTwelveMonths(int months)
+    {
+        var settings = NSubstitute.Substitute.For<DfE.CheckPerformanceData.Application.Settings.ISettingService>();
+        settings.GetIntAsync(DfE.CheckPerformanceData.Application.Settings.SettingKeys.NotificationsLinkLifetimeMonths).Returns(months);
+        await using var ctx = fixture.CreateContext();
+        var before = DateTime.UtcNow;
+
+        await new SubscriberTokenService(ctx, settings).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        var expiry = await StoredExpiryAsync(ctx, SubscriberTokenScope.UnsubscribeAll);
+        Assert.InRange(expiry!.Value, before.AddMonths(12), DateTime.UtcNow.AddMonths(12));
+    }
+
+    // A confirm link has its own, much shorter life, set by whoever sends it.
+    [Fact]
+    public async Task Mint_ForAConfirmLink_LeavesTheExpiryToTheCaller()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.ConfirmAddress);
+
+        Assert.Null(await StoredExpiryAsync(ctx, SubscriberTokenScope.ConfirmAddress));
+    }
+
+    [Fact]
+    public async Task Redeem_ForAnExpiredToken_ReturnsFalseAndRemovesNothing()
+    {
+        var pageId = await SeedFollowedPageAsync("Kept");
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+        await ctx.SubscriberTokens.Where(t => t.SubscriberId == _subscriberId)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.ExpiresAtUtc, DateTime.UtcNow.AddMinutes(-1)));
+
+        // A fresh context: the bulk update does not change rows the first one already tracks.
+        await using var fresh = fixture.CreateContext();
+        Assert.False(await Sut(fresh).RedeemAsync(token));
+
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
     }
 
     // ── Redeem ──────────────────────────────────────────────────────────────

@@ -95,6 +95,22 @@ public class RetentionJobCancellationTests
     }
 
     [Fact]
+    public async Task SubscriberTokenPurge_CancelledBetweenBatches_StopsAndLeavesTheRest()
+    {
+        var rows = NewRows();
+        var purge = Substitute.For<ISubscriberTokenPurgeService>();
+        purge.PurgeExpiredAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(call => rows.PurgeAsync(call.Arg<CancellationToken>()));
+
+        var job = new SubscriberTokenPurgeJob(Scopes, new TestLogger<SubscriberTokenPurgeJob>(_logger));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => job.RunOnceAsync(purge, _clock, _cts.Token));
+
+        AssertStoppedBetweenBatches(rows);
+    }
+
+    [Fact]
     public async Task ContentStagingSessionRetention_CancelledBetweenBatches_StopsAndLeavesTheRest()
     {
         var rows = NewRows();

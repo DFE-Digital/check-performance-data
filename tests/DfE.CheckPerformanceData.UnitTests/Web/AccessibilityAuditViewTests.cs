@@ -1324,7 +1324,7 @@ public sealed class AccessibilityAuditViewTests
 		var view = ReadView("Views", "Notifications", "Unsubscribe.cshtml");
 
 		Assert.DoesNotContain("ViewData[\"Title\"] = \"Stop these emails\";", view);
-		Assert.Contains("Model.Target is null ? \"This link is no longer valid\"", string.Join(" ", view.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+		Assert.Contains("Model.Target is null ? \"This link has expired\"", string.Join(" ", view.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
 		Assert.Contains("\"You have already unsubscribed\"", view);
 		Assert.Contains("\"Stop these emails\"", view);
 	}

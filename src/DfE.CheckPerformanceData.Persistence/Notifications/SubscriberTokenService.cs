@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -27,9 +28,15 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
     private readonly IPortalDbContext _dbContext;
 
-    public SubscriberTokenService(IPortalDbContext dbContext)
+    // The months an emailed link keeps working when nothing sets it.
+    internal const int DefaultLifetimeMonths = 12;
+
+    private readonly ISettingService? _settings;
+
+    public SubscriberTokenService(IPortalDbContext dbContext, ISettingService? settings = null)
     {
         _dbContext = dbContext;
+        _settings = settings;
     }
 
     public async Task<string> MintAsync(
@@ -50,15 +57,24 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
             PageNodeId = pageNodeId,
             MailingListId = mailingListId,
             CreatedAtUtc = DateTime.UtcNow,
-            // No expiry. An email lives in an inbox indefinitely and its unsubscribe link has to
-            // keep working for as long as the email exists.
-            ExpiresAtUtc = null
+            // A link in a sent email keeps working for the configured number of months. A confirm
+            // link has its own short life, which whoever sends it sets.
+            ExpiresAtUtc = scope == SubscriberTokenScope.ConfirmAddress
+                ? null
+                : DateTime.UtcNow.AddMonths(await LifetimeMonthsAsync())
         });
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         // The plaintext is returned once here and never persisted.
         return token;
+    }
+
+    private async Task<int> LifetimeMonthsAsync()
+    {
+        // A cleared or nonsense value must not give a link that never expires or is dead on arrival.
+        var months = _settings is null ? DefaultLifetimeMonths : await _settings.GetIntAsync(SettingKeys.NotificationsLinkLifetimeMonths);
+        return months > 0 ? months : DefaultLifetimeMonths;
     }
 
     public async Task RevokeAsync(string token, CancellationToken cancellationToken = default)

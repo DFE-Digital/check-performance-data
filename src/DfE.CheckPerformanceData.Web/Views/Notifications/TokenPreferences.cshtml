@@ -1,6 +1,6 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.TokenPreferencesViewModel
 @{
-    ViewData["Title"] = Model.Preferences is null ? "This link is no longer valid" : "Your email notifications";
+    ViewData["Title"] = Model.Preferences is null ? "This link has expired" : "Your email notifications";
     var banner = TempData["NotificationBanner"] as string;
 }
 @*
@@ -26,11 +26,18 @@
         @if (Model.Preferences is not { } preferences)
         {
             @* One page for unknown, revoked and expired links alike. *@
-            <h1 class="govuk-heading-xl">This link is no longer valid</h1>
+            <h1 class="govuk-heading-xl">This link has expired</h1>
             <p class="govuk-body">
-                Use the link in your most recent email from Check performance data. Every email has an
-                unsubscribe link at the bottom.
+                This link has expired or is not recognised. No changes have been made.
             </p>
+            <p class="govuk-body">To manage your emails:</p>
+            <ul class="govuk-list govuk-list--bullet">
+                <li>
+                    <a class="govuk-link" href="/notifications">sign in to manage your email notifications</a>
+                </li>
+                <li>or use the link in a newer email from Check performance data</li>
+            </ul>
+            <p class="govuk-body">Every email has an unsubscribe link at the bottom.</p>
         }
         else
         {

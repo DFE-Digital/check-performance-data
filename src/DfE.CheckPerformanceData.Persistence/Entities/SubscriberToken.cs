@@ -41,8 +41,8 @@ public sealed class SubscriberToken
     // is gone, or the address was suppressed.
     public DateTime? RevokedAtUtc { get; set; }
 
-    // Confirmation tokens expire; unsubscribe tokens do not, because an email lives in an inbox
-    // indefinitely and its unsubscribe link has to keep working.
+    // When the token stops working. A confirm link lives for days. A link in a sent email (unsubscribe
+    // or preferences) lives for the configured number of months. A daily job deletes expired rows.
     public DateTime? ExpiresAtUtc { get; set; }
 
     // Names typed on an open (anonymous) sign-up form ride here, not on the subscriber row, until

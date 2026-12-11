@@ -165,15 +165,51 @@ public sealed class FollowPageViewRenderTests
     }
 
     [Fact]
-    public async Task ThePreferencesByLinkPage_ForABadLink_SaysItIsNoLongerValid()
+    public async Task ThePreferencesByLinkPage_ForABadLink_SaysItHasExpiredAndHowToManageEmails()
     {
         var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/TokenPreferences.cshtml", new TokenPreferencesViewModel
         {
             Token = "abc"
         });
 
-        Assert.Contains("This link is no longer valid", html);
+        Assert.Contains("This link has expired", html);
+        AssertExplainsHowToManageEmails(html);
         Assert.DoesNotContain("<form", html);
+    }
+
+    [Fact]
+    public async Task TheUnsubscribePage_ForAnExpiredOrUnknownLink_SaysItHasExpiredAndHowToManageEmails()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/Unsubscribe.cshtml", new UnsubscribeViewModel
+        {
+            Token = "abc", Target = null
+        });
+
+        Assert.Contains("This link has expired", html);
+        AssertExplainsHowToManageEmails(html);
+        Assert.DoesNotContain("<form", html);
+    }
+
+    [Fact]
+    public async Task TheUnsubscribeResult_ForAnExpiredOrUnknownLink_SaysItHasExpiredAndHowToManageEmails()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/Unsubscribed.cshtml", new UnsubscribedViewModel
+        {
+            Succeeded = false
+        });
+
+        Assert.Contains("This link has expired", html);
+        AssertExplainsHowToManageEmails(html);
+    }
+
+    // One wording for an expired link and for one nobody recognises, so the page cannot be used to
+    // find out which tokens exist.
+    private static void AssertExplainsHowToManageEmails(string html)
+    {
+        var text = System.Text.RegularExpressions.Regex.Replace(html, @"\s+", " ");
+        Assert.Contains("sign in", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("href=\"/notifications\"", text);
+        Assert.Contains("link in a newer email", text);
     }
 
     [Fact]

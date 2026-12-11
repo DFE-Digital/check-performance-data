@@ -37,6 +37,10 @@ internal sealed class SubscriberTokenConfiguration : IEntityTypeConfiguration<Su
             .HasDatabaseName("ux_subscriber_tokens_token_hash")
             .IsUnique();
 
+        // The daily purge finds expired rows by this column.
+        builder.HasIndex(x => x.ExpiresAtUtc)
+            .HasDatabaseName("ix_subscriber_tokens_expires_at_utc");
+
         builder.HasIndex(x => x.SubscriberId)
             .HasDatabaseName("ix_subscriber_tokens_subscriber_id");
 
@@ -51,7 +55,7 @@ internal sealed class SubscriberTokenConfiguration : IEntityTypeConfiguration<Su
         // answers rather than 500ing.
 
         // Each page-change email mints one or two tokens, so an automatic audit row per mint would
-        // add thousands of rows per send to a table with no retention purge. The send's own Queue
+        // add thousands of rows per send to a table that a daily job purges once the tokens expire. The send's own Queue
         // audit entry is the record, and redeeming a token writes its own ledger rows.
         builder.ExcludeFromAutoAudit();
     }

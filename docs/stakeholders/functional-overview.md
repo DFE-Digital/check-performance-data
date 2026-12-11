@@ -63,7 +63,17 @@ For the full timeline of a window, from the supplier's files to the corrections 
 
 ## Emails the service sends
 
-Schools receive emails (via GOV.UK Notify) when they: submit a request (one request, or several together), submit a results enquiry, confirm their data is correct, or withdraw a request or a confirmation. Emails include the reference number and the window deadline.
+**Request emails.** Schools receive emails (via GOV.UK Notify) when they: submit a request (one request, or several together), submit a results enquiry, confirm their data is correct, or withdraw a request or a confirmation. Emails include the reference number and the window deadline.
+
+**Page and list emails.** Anyone can ask for email about the service's content.
+
+- **Follow a page.** A visitor follows one page and receives an email when an editor publishes a change to it. A signed-in person follows with one click and receives a welcome email.
+- **Join a mailing list.** A list groups people who want the same news. An admin creates and names each list.
+- **Confirm by email.** A visitor who is not signed in enters an email address. The service sends a link. The visitor must open the link before any email starts. This is double opt-in.
+- **Stop at any time.** Every email has an unsubscribe link and a link to a preferences page. Both work without a sign-in. A stopped person receives nothing more.
+- **Blocked addresses.** The service does not send to an address that bounced or that blocked the service.
+
+**What admins can do.** Admins see who follows each page and remove a follower. They edit the wording of each email in a template editor. The editor checks each template before it saves. The email log lists each email, its status and its delivery result. An admin can send an email again from the log, with fresh links.
 
 ## Current status
 
@@ -76,7 +86,6 @@ Schools receive emails (via GOV.UK Notify) when they: submit a request (one requ
 **Not yet built / known limitations**
 - Amendment journeys exist for **Key Stage 4 June** (add, include, merge, remove), **KS4 Autumn** (add, include, merge, remove, plus three results-enquiry journeys), **Key Stage 2** (remove) and **16-19** (include, merge, remove, plus three results-enquiry journeys). New journeys are added by configuration, not code.
 - The **Contact us** page is a signpost only: it doesn't record or send anything yet, pending a decision on how enquiries should be routed.
-- The home page's "get email notifications" link is a placeholder.
 
 ## Risks & assumptions a manager should know about
 

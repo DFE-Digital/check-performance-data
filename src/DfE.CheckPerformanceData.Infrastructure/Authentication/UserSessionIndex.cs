@@ -32,15 +32,21 @@ internal sealed class UserSessionIndex(IDistributedCache cache, IDataProtector p
         }
     }
 
-    /// <summary>Records the session key as the current one of the user, with the given expiry.</summary>
+    /// <summary>
+    /// Records the session key as the current one of the user. The record expires when it has had
+    /// no read and no extension for the given lifetime.
+    /// </summary>
     public Task RecordAsync(
-        string userId, string sessionKey, DistributedCacheEntryOptions expiry,
-        CancellationToken cancellationToken) =>
+        string userId, string sessionKey, TimeSpan lifetime, CancellationToken cancellationToken) =>
         cache.SetAsync(
             CacheKeyFor(userId),
             protector.Protect(Encoding.UTF8.GetBytes(sessionKey)),
-            expiry,
+            new DistributedCacheEntryOptions { SlidingExpiration = lifetime },
             cancellationToken);
+
+    /// <summary>Extends the life of the user's record and leaves its value as it is.</summary>
+    public Task ExtendAsync(string userId, CancellationToken cancellationToken) =>
+        cache.RefreshAsync(CacheKeyFor(userId), cancellationToken);
 
     internal static string CacheKeyFor(string userId) =>
         KeyPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId)));

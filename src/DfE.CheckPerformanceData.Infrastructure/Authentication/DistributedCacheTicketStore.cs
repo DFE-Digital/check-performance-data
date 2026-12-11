@@ -1,6 +1,6 @@
-using DfE.CheckPerformanceData.Application.Logging;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using DfE.CheckPerformanceData.Application.Logging;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
@@ -142,15 +142,8 @@ public sealed class DistributedCacheTicketStore : ITicketStore
             return;
         }
 
-        if (incomingSubject is not null && await IsSupersededAsync(key, incomingSubject, cancellationToken))
-        {
-            await RemoveAsync(key, cancellationToken);
-            _logger.SupersededSessionRemoved(incomingSubject);
-            return;
-        }
-
         await WriteAsync(key, ticket, cancellationToken);
-        await RecordAsCurrentSessionAsync(key, ticket, cancellationToken);
+        await EndIfSupersededAsync(key, incomingSubject, cancellationToken);
     }
 
     public Task RenewAsync(
@@ -230,7 +223,7 @@ public sealed class DistributedCacheTicketStore : ITicketStore
         if (!_singleSessionPerUser || SubjectOf(ticket) is not { } userId) return;
 
         var earlierKey = await _currentSessions.FindAsync(userId, cancellationToken);
-        await _currentSessions.RecordAsync(userId, key, ExpiryFor(ticket), cancellationToken);
+        await _currentSessions.RecordAsync(userId, key, RecordLifetimeFor(ticket), cancellationToken);
 
         if (earlierKey is null || string.Equals(earlierKey, key, StringComparison.Ordinal)) return;
 
@@ -242,19 +235,24 @@ public sealed class DistributedCacheTicketStore : ITicketStore
         _logger.EarlierSessionEnded(userId);
     }
 
-    private async Task<bool> IsSupersededAsync(string key, string userId, CancellationToken cancellationToken)
+    // The ticket is written before this check, and a sign-in records its key before it removes
+    // the earlier ticket, so one of the two always ends a session that a sign-in has replaced.
+    private async Task EndIfSupersededAsync(string key, string? userId, CancellationToken cancellationToken)
     {
-        if (!_singleSessionPerUser) return false;
+        if (!_singleSessionPerUser || userId is null) return;
 
         var currentKey = await _currentSessions.FindAsync(userId, cancellationToken);
-        return currentKey is not null && !string.Equals(currentKey, key, StringComparison.Ordinal);
-    }
+        if (currentKey is null) return;
 
-    private Task RecordAsCurrentSessionAsync(
-        string key, AuthenticationTicket ticket, CancellationToken cancellationToken) =>
-        _singleSessionPerUser && SubjectOf(ticket) is { } userId
-            ? _currentSessions.RecordAsync(userId, key, ExpiryFor(ticket), cancellationToken)
-            : Task.CompletedTask;
+        if (string.Equals(currentKey, key, StringComparison.Ordinal))
+        {
+            await _currentSessions.ExtendAsync(userId, cancellationToken);
+            return;
+        }
+
+        await RemoveAsync(key, cancellationToken);
+        _logger.SupersededSessionRemoved(userId);
+    }
 
     // The entry has to outlive the cookie presenting it, and no longer. The ticket's own
     // ExpiresUtc is the authority — the cookie handler refreshes it on every renewal under
@@ -278,6 +276,15 @@ public sealed class DistributedCacheTicketStore : ITicketStore
         return expiresUtc <= DateTimeOffset.UtcNow
             ? new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = MinimumLifetime }
             : new DistributedCacheEntryOptions { AbsoluteExpiration = expiresUtc };
+    }
+
+    private static TimeSpan RecordLifetimeFor(AuthenticationTicket ticket)
+    {
+        var lifetime = ticket.Properties.ExpiresUtc is { } expiresUtc
+            ? expiresUtc - DateTimeOffset.UtcNow
+            : FallbackLifetime;
+
+        return lifetime > MinimumLifetime ? lifetime : MinimumLifetime;
     }
 
     // Long enough for the write to be accepted, short enough that an already-expired ticket is

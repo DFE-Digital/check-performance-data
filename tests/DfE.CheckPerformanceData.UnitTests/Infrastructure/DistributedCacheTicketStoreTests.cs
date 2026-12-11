@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -349,24 +350,6 @@ public sealed class DistributedCacheTicketStoreTests
     }
 
     [Fact]
-    public async Task RenewAsync_MovesTheCurrentSessionRecordExpiryWithTheTicket()
-    {
-        var cache = NewCache();
-        var store = NewStore(cache);
-        var key = await store.StoreAsync(NewTicketFor("user-1"));
-
-        var renewed = NewTicketFor("user-1", DateTimeOffset.UtcNow.AddHours(3));
-        await store.RenewAsync(key, renewed);
-
-        Assert.Equal(
-            renewed.Properties.ExpiresUtc,
-            cache.LastOptionsFor(UserSessionIndex.CacheKeyFor("user-1"))?.AbsoluteExpiration);
-    }
-
-    // A session can be live while the record names a newer one: a renewal in flight when the
-    // user signs in on another replica writes its ticket back. The store without the setting
-    // stands in for that state here.
-    [Fact]
     public async Task RenewAsync_RemovesASessionThatIsNotTheCurrentSessionOfTheUser()
     {
         var cache = NewCache();
@@ -378,19 +361,6 @@ public sealed class DistributedCacheTicketStoreTests
 
         Assert.Null(await store.RetrieveAsync(superseded));
         Assert.NotNull(await store.RetrieveAsync(current));
-    }
-
-    [Fact]
-    public async Task RenewAsync_RecordsASessionThatHasNoRecord_SoTheNextSignInEndsIt()
-    {
-        var cache = NewCache();
-        var unrecorded = await NewStore(cache, singleSessionPerUser: false).StoreAsync(NewTicketFor("user-1"));
-        var store = NewStore(cache);
-        await store.RenewAsync(unrecorded, NewTicketFor("user-1"));
-
-        await store.StoreAsync(NewTicketFor("user-1"));
-
-        Assert.Null(await store.RetrieveAsync(unrecorded));
     }
 
     [Fact]
@@ -527,6 +497,125 @@ public sealed class DistributedCacheTicketStoreTests
         Assert.NotNull(await store.RetrieveAsync(second));
     }
 
+    [Fact]
+    public async Task StoreAsync_GivesTheRecordASlidingExpiryOfTheTicketLifetime()
+    {
+        var cache = NewCache();
+        await NewStore(cache).StoreAsync(NewTicketFor("user-1", DateTimeOffset.UtcNow.AddMinutes(30)));
+
+        var options = cache.LastOptionsFor(UserSessionIndex.CacheKeyFor("user-1"));
+
+        Assert.NotNull(options);
+        Assert.Null(options.AbsoluteExpiration);
+        Assert.Null(options.AbsoluteExpirationRelativeToNow);
+        Assert.InRange(options.SlidingExpiration!.Value, TimeSpan.FromMinutes(29), TimeSpan.FromMinutes(30));
+    }
+
+    [Fact]
+    public async Task StoreAsync_GivesTheRecordOfAnExpiredTicketAPositiveSlidingExpiry()
+    {
+        var cache = NewCache();
+        await NewStore(cache).StoreAsync(NewTicketFor("user-1", DateTimeOffset.UtcNow.AddMinutes(-5)));
+
+        var options = cache.LastOptionsFor(UserSessionIndex.CacheKeyFor("user-1"));
+
+        Assert.True(options!.SlidingExpiration > TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task RenewAsync_ExtendsTheRecordAndDoesNotWriteIt()
+    {
+        var cache = NewCache();
+        var store = NewStore(cache);
+        var key = await store.StoreAsync(NewTicketFor("user-1"));
+        var record = UserSessionIndex.CacheKeyFor("user-1");
+
+        await store.RenewAsync(key, NewTicketFor("user-1"));
+
+        Assert.Equal(1, cache.WritesTo(record));
+        Assert.Equal(1, cache.ExtensionsOf(record));
+    }
+
+    [Fact]
+    public async Task ASessionThatHasNoRecord_StaysUntilItsFirstRenewalAfterANewSignIn()
+    {
+        var cache = NewCache();
+        var unrecorded = await NewStore(cache, singleSessionPerUser: false).StoreAsync(NewTicketFor("user-1"));
+        var store = NewStore(cache);
+
+        await store.RenewAsync(unrecorded, NewTicketFor("user-1"));
+        Assert.NotNull(await store.RetrieveAsync(unrecorded));
+        Assert.Equal(0, cache.WritesTo(UserSessionIndex.CacheKeyFor("user-1")));
+
+        var current = await store.StoreAsync(NewTicketFor("user-1"));
+        await store.RenewAsync(unrecorded, NewTicketFor("user-1"));
+
+        Assert.Null(await store.RetrieveAsync(unrecorded));
+        Assert.NotNull(await store.RetrieveAsync(current));
+    }
+
+    [Fact]
+    public async Task ASignInBeforeARenewalWritesItsTicket_EndsTheRenewedSession()
+    {
+        var cache = NewCache();
+        var store = NewStore(cache);
+        var earlier = await store.StoreAsync(NewTicketFor("user-1"));
+        string? current = null;
+        cache.BeforeWrite = async key =>
+        {
+            if (key != earlier || current is not null) return;
+            current = "pending";
+            current = await NewStore(cache).StoreAsync(NewTicketFor("user-1"));
+        };
+
+        await store.RenewAsync(earlier, NewTicketFor("user-1"));
+        cache.BeforeWrite = null;
+
+        Assert.NotNull(current);
+        Assert.Null(await store.RetrieveAsync(earlier));
+        await store.RenewAsync(current, NewTicketFor("user-1"));
+        Assert.NotNull(await store.RetrieveAsync(current));
+    }
+
+    [Fact]
+    public async Task ASignInAfterARenewalChecksTheRecord_EndsTheRenewedSession()
+    {
+        var cache = NewCache();
+        var store = NewStore(cache);
+        var earlier = await store.StoreAsync(NewTicketFor("user-1"));
+        string? current = null;
+        cache.BeforeExtension = async _ =>
+        {
+            if (current is not null) return;
+            current = "pending";
+            current = await NewStore(cache).StoreAsync(NewTicketFor("user-1"));
+        };
+
+        await store.RenewAsync(earlier, NewTicketFor("user-1"));
+        cache.BeforeExtension = null;
+
+        Assert.NotNull(current);
+        Assert.Null(await store.RetrieveAsync(earlier));
+        await store.RenewAsync(current, NewTicketFor("user-1"));
+        Assert.NotNull(await store.RetrieveAsync(current));
+    }
+
+    [Fact]
+    public async Task ASignInOrARenewalWithAnHttpContext_DoesNotSetTheSessionBinding()
+    {
+        var cache = NewCache();
+        var store = NewStore(cache);
+        var superseded = await NewStore(cache, singleSessionPerUser: false).StoreAsync(NewTicketFor("user-1"));
+        var earlier = await store.StoreAsync(NewTicketFor("user-1"));
+        var httpContext = new DefaultHttpContext();
+
+        await store.StoreAsync(NewTicketFor("user-1"), httpContext, CancellationToken.None);
+        await store.RenewAsync(superseded, NewTicketFor("user-1"), httpContext, CancellationToken.None);
+
+        Assert.Null(await store.RetrieveAsync(earlier));
+        Assert.False(httpContext.Items.ContainsKey(AuthenticatedSessionBinding.ItemKey));
+    }
+
     private static AuthenticationTicket NewTicket(string email)
     {
         var identity = new ClaimsIdentity(
@@ -595,6 +684,14 @@ public sealed class DistributedCacheTicketStoreTests
             Options.Create(new MemoryDistributedCacheOptions()));
 
         private readonly Dictionary<string, DistributedCacheEntryOptions> _options = [];
+        private readonly Dictionary<string, int> _writes = [];
+        private readonly Dictionary<string, int> _extensions = [];
+
+        public Func<string, Task>? BeforeWrite { get; set; }
+        public Func<string, Task>? BeforeExtension { get; set; }
+
+        public int WritesTo(string key) => _writes.GetValueOrDefault(key);
+        public int ExtensionsOf(string key) => _extensions.GetValueOrDefault(key);
 
         public DistributedCacheEntryOptions? LastOptionsFor(string key) =>
             _options.TryGetValue(key, out var o) ? o : null;
@@ -602,25 +699,42 @@ public sealed class DistributedCacheTicketStoreTests
         public byte[]? Get(string key) => _inner.Get(key);
         public Task<byte[]?> GetAsync(string key, CancellationToken token = default) =>
             _inner.GetAsync(key, token);
-        public void Refresh(string key) => _inner.Refresh(key);
-        public Task RefreshAsync(string key, CancellationToken token = default) =>
-            _inner.RefreshAsync(key, token);
+
+        public void Refresh(string key)
+        {
+            Count(_extensions, key);
+            _inner.Refresh(key);
+        }
+
+        public async Task RefreshAsync(string key, CancellationToken token = default)
+        {
+            if (BeforeExtension is not null) await BeforeExtension(key);
+            Count(_extensions, key);
+            await _inner.RefreshAsync(key, token);
+        }
+
         public void Remove(string key) => _inner.Remove(key);
         public Task RemoveAsync(string key, CancellationToken token = default) =>
             _inner.RemoveAsync(key, token);
 
         public void Set(string key, byte[] value, DistributedCacheEntryOptions options)
         {
+            Count(_writes, key);
             _options[key] = options;
             _inner.Set(key, value, options);
         }
 
-        public Task SetAsync(
+        public async Task SetAsync(
             string key, byte[] value, DistributedCacheEntryOptions options,
             CancellationToken token = default)
         {
+            if (BeforeWrite is not null) await BeforeWrite(key);
+            Count(_writes, key);
             _options[key] = options;
-            return _inner.SetAsync(key, value, options, token);
+            await _inner.SetAsync(key, value, options, token);
         }
+
+        private static void Count(Dictionary<string, int> counts, string key) =>
+            counts[key] = counts.GetValueOrDefault(key) + 1;
     }
 }

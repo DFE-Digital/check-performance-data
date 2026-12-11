@@ -7,8 +7,10 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // The preferences page behind the link in the emails of a subscriber with no DfE Sign-in account.
 //
 // The token names the subscriber, and nothing else does: a page or list id from the request only
-// says which of that subscriber's own subscriptions to stop. A stop acts on the token's subscriber
-// row only, unlike a one-click unsubscribe link, because this page lists that row's subscriptions.
+// says which of that subscriber's own subscriptions to stop. The page lists that row's
+// subscriptions, but a stop acts on every subscriber row with the same address, like the one-click
+// unsubscribe link. The person reading the email means "stop emailing me about this", and a DfE
+// Sign-in account on the same mailbox would otherwise keep sending the same email.
 public sealed class TokenPreferencesService(IPortalDbContext dbContext) : ITokenPreferencesService
 {
     public async Task<TokenPreferences?> GetAsync(string token, CancellationToken cancellationToken = default)
@@ -36,22 +38,32 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
 
     public async Task<bool> StopPageAsync(string token, Guid pageNodeId, CancellationToken cancellationToken = default)
     {
-        if (await SubscriberForAsync(token, cancellationToken) is not { } subscriberId) return false;
+        if (await AddressForAsync(token, cancellationToken) is not { } address) return false;
 
         await dbContext.PageSubscriptions
-            .Where(s => s.SubscriberId == subscriberId && s.PageNodeId == pageNodeId)
+            .Where(s => s.PageNodeId == pageNodeId && s.Subscriber.EmailNormalised == address)
             .ExecuteDeleteAsync(cancellationToken);
         return true;
     }
 
     public async Task<bool> LeaveListAsync(string token, Guid mailingListId, CancellationToken cancellationToken = default)
     {
-        if (await SubscriberForAsync(token, cancellationToken) is not { } subscriberId) return false;
+        if (await AddressForAsync(token, cancellationToken) is not { } address) return false;
 
         await dbContext.ListSubscriptions
-            .Where(s => s.SubscriberId == subscriberId && s.MailingListId == mailingListId)
+            .Where(s => s.MailingListId == mailingListId && s.Subscriber.EmailNormalised == address)
             .ExecuteDeleteAsync(cancellationToken);
         return true;
+    }
+
+    private async Task<string?> AddressForAsync(string token, CancellationToken cancellationToken)
+    {
+        if (await SubscriberForAsync(token, cancellationToken) is not { } subscriberId) return null;
+
+        return await dbContext.Subscribers
+            .Where(s => s.Id == subscriberId)
+            .Select(s => s.EmailNormalised)
+            .SingleOrDefaultAsync(cancellationToken);
     }
 
     // Unknown, revoked, expired, other-purpose and signed-in-row tokens all give null, so a guess cannot be told

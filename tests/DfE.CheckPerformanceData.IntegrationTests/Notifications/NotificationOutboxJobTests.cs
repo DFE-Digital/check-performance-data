@@ -752,9 +752,11 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             });
             await ctx.SaveChangesAsync();
 
-            var token = await new SubscriberTokenService(ctx).MintAsync(
-                stoppedId, SubscriberTokenScope.ManagePreferences);
-            Assert.True(await new TokenPreferencesService(ctx).StopPageAsync(token, _pageId));
+            // One row stops on its own, as a signed-in unfollow does. Preferences and unsubscribe
+            // links stop every row on the address, so they cannot leave this state.
+            await ctx.PageSubscriptions
+                .Where(s => s.SubscriberId == stoppedId && s.PageNodeId == _pageId)
+                .ExecuteDeleteAsync();
         }
 
         await using var services = BuildServices();

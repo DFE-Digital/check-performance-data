@@ -16,6 +16,7 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
 {
     private readonly Guid _subscriberId = Guid.NewGuid();
     private readonly Guid _otherSubscriberId = Guid.NewGuid();
+    private readonly Guid _sameAddressSubscriberId = Guid.NewGuid();
     private readonly List<Guid> _pageIds = [];
     private readonly List<Guid> _listIds = [];
 
@@ -30,13 +31,20 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
                 ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
             });
         }
+        // A DfE Sign-in account on the same mailbox as the token holder.
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = _sameAddressSubscriberId, UserSub = $"dsi-{_sameAddressSubscriberId:N}",
+            EmailNormalised = $"{_subscriberId:N}@example.test", Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
         await ctx.SaveChangesAsync();
     }
 
     public async Task DisposeAsync()
     {
         await using var ctx = fixture.CreateContext();
-        var ids = new[] { _subscriberId, _otherSubscriberId };
+        var ids = new[] { _subscriberId, _otherSubscriberId, _sameAddressSubscriberId };
         await ctx.PageSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.ListSubscriptions.IgnoreQueryFilters().Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => ids.Contains(t.SubscriberId)).ExecuteDeleteAsync();
@@ -77,7 +85,7 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         return id;
     }
 
-    private async Task<Guid> JoinAsync(string name)
+    private async Task<Guid> JoinAsync(string name, params Guid[] alsoJoined)
     {
         var id = Guid.NewGuid();
         _listIds.Add(id);
@@ -86,10 +94,13 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         {
             Id = id, Key = $"prefs-{id:N}"[..30], Name = name, IsActive = true, CreatedAtUtc = DateTime.UtcNow
         });
-        ctx.ListSubscriptions.Add(new ListSubscription
+        foreach (var subscriberId in alsoJoined.Prepend(_subscriberId))
         {
-            Id = Guid.NewGuid(), SubscriberId = _subscriberId, MailingListId = id, CreatedAtUtc = DateTime.UtcNow
-        });
+            ctx.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = subscriberId, MailingListId = id, CreatedAtUtc = DateTime.UtcNow
+            });
+        }
         await ctx.SaveChangesAsync();
         return id;
     }
@@ -175,6 +186,54 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
 
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.ListSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId));
+    }
+
+    // The person reading the email means "stop emailing me about this", whichever subscriber row
+    // the link names. Another row on the same address, such as a DfE Sign-in account, stops too,
+    // like the one-click unsubscribe link. A row on another address is left alone.
+    [Fact]
+    public async Task StopPage_StopsThatPageForEveryRowOnTheHoldersAddress()
+    {
+        var page = await FollowAsync("Shared page");
+        await FollowAsync("Shared page", subscriberId: _sameAddressSubscriberId, pageId: page);
+        await FollowAsync("Shared page", subscriberId: _otherSubscriberId, pageId: page);
+        var kept = await FollowAsync("Kept page", subscriberId: _sameAddressSubscriberId);
+        var token = await ManageTokenAsync();
+        await using var ctx = fixture.CreateContext();
+
+        Assert.True(await Sut(ctx).StopPageAsync(token, page));
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.PageSubscriptions.AnyAsync(s => s.PageNodeId == page
+            && (s.SubscriberId == _subscriberId || s.SubscriberId == _sameAddressSubscriberId)));
+        Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == _otherSubscriberId && s.PageNodeId == page));
+        Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == _sameAddressSubscriberId && s.PageNodeId == kept));
+    }
+
+    [Fact]
+    public async Task LeaveList_LeavesThatListForEveryRowOnTheHoldersAddress()
+    {
+        var list = await JoinAsync("KS4 updates", _sameAddressSubscriberId, _otherSubscriberId);
+        var token = await ManageTokenAsync();
+        await using var ctx = fixture.CreateContext();
+
+        Assert.True(await Sut(ctx).LeaveListAsync(token, list));
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.ListSubscriptions.AnyAsync(s => s.MailingListId == list
+            && (s.SubscriberId == _subscriberId || s.SubscriberId == _sameAddressSubscriberId)));
+        Assert.True(await verify.ListSubscriptions.AnyAsync(s => s.MailingListId == list && s.SubscriberId == _otherSubscriberId));
+    }
+
+    [Fact]
+    public async Task LeaveList_WithAnUnknownToken_ChangesNothing()
+    {
+        var list = await JoinAsync("KS4 updates", _sameAddressSubscriberId);
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).LeaveListAsync("not-a-real-token", list));
+
+        Assert.Equal(2, await ctx.ListSubscriptions.CountAsync(s => s.MailingListId == list));
     }
 
     [Fact]

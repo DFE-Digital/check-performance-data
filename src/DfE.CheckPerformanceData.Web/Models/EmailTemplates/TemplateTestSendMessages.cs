@@ -10,12 +10,17 @@ namespace DfE.CheckPerformanceData.Web.Models.EmailTemplates;
 /// </summary>
 public static class TemplateTestSendMessages
 {
+    /// <summary>Shown when a test is aimed at a suppressed address. Nothing was sent.</summary>
+    public const string SuppressedText =
+        "This address is blocked because earlier emails to it bounced or it blocked this service. Nothing was sent. Use a different address.";
+
     public static TemplateValidationError? For(TemplateTestSendResult result, string field) =>
         result.Status switch
         {
             TemplateTestSendStatus.RateLimited => new TemplateValidationError(field, RateLimited(result)),
             TemplateTestSendStatus.NotOnGuestList => new TemplateValidationError(
                 field, "This environment's GOV.UK Notify service is in trial mode, so it can only send to its team members and guest list. Ask for this address to be added to the guest list, or send the test to yourself."),
+            TemplateTestSendStatus.Suppressed => new TemplateValidationError(field, SuppressedText),
             TemplateTestSendStatus.SendFailed => new TemplateValidationError(
                 field, "The test email could not be sent. Try again later."),
             TemplateTestSendStatus.LinkRejected => new TemplateValidationError(

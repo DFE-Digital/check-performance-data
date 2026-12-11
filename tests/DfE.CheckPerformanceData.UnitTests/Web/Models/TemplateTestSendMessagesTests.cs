@@ -82,6 +82,19 @@ public sealed class TemplateTestSendMessagesTests
     }
 
     [Fact]
+    public void For_Suppressed_SaysTheAddressIsBlocked_AndNothingWasSent()
+    {
+        var result = new TemplateTestSendResult { Status = TemplateTestSendStatus.Suppressed };
+
+        var message = TemplateTestSendMessages.For(result, "field");
+
+        Assert.Equal("field", message!.Field);
+        Assert.Contains("blocked", message.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("bounced", message.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Nothing was sent", message.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void For_SendFailed_SaysTryAgainLater()
     {
         var result = new TemplateTestSendResult { Status = TemplateTestSendStatus.SendFailed };

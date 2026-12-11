@@ -21,7 +21,9 @@ public enum TemplateTestSendStatus
     LinkRejected,
     RateLimited,
     SendFailed,
-    NotOnGuestList
+    NotOnGuestList,
+    /// <summary>The address is suppressed (it bounced or blocked this service). Nothing was sent.</summary>
+    Suppressed
 }
 
 public enum TemplateTestLimit { UserHour, UserDay, Address, Environment }

@@ -39,8 +39,15 @@ public sealed class TestEmailService(
             return new TestEmailSendResult { Status = TestEmailStatus.InvalidAddress };
         }
 
-        var hash = await hasher.HashAsync(normalised, cancellationToken);
         var masked = RecipientMask.Mask(normalised);
+
+        // A bounced or blocked address is never mailed again, test sends included.
+        if (await AddressSuppression.IsSuppressedAsync(dbContext, normalised, cancellationToken))
+        {
+            return new TestEmailSendResult { Status = TestEmailStatus.Suppressed, MaskedRecipient = masked };
+        }
+
+        var hash = await hasher.HashAsync(normalised, cancellationToken);
 
         var subject = TestEmailComposer.SubjectPrefix + request.Subject;
         var body = TestEmailComposer.ComposePlain(

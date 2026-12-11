@@ -8,7 +8,7 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// TestSendRateLimits, shared with the template test send.</summary>
 public sealed record TestEmailRequest(string To, string Subject, string Body);
 
-public enum TestEmailStatus { Sent, Logged, SendFailed, NoIdentity, InvalidAddress, NotOnGuestList }
+public enum TestEmailStatus { Sent, Logged, SendFailed, NoIdentity, InvalidAddress, NotOnGuestList, Suppressed }
 
 public sealed record TestEmailSendResult
 {

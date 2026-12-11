@@ -251,14 +251,23 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         return PublishAndNotifyResult.Published;
     }
 
-    public async Task<bool> SendMeACopyAsync(
+    public async Task<PreviewCopyResult> SendMeACopyAsync(
         Guid pageNodeId, string email, string? sentBy = null, string? userId = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(email)) return false;
+        if (string.IsNullOrWhiteSpace(email)) return PreviewCopyResult.NotSent;
+
+        // A bounced or blocked address stays blocked for test sends too: mailing it again harms the
+        // service's sender reputation. Checked before the preview and the limits, so it costs nothing.
+        if (EmailAddressNormaliser.TryNormalise(email, out var normalised) &&
+            await AddressSuppression.IsSuppressedAsync(_dbContext, normalised, cancellationToken))
+        {
+            _logger.LogInformation("Preview email for page {PageNodeId} not sent: the address is suppressed", pageNodeId);
+            return PreviewCopyResult.Suppressed;
+        }
 
         var preview = await PreviewAsync(pageNodeId, cancellationToken);
-        if (preview?.Subject is null || preview.Body is null) return false;
+        if (preview?.Subject is null || preview.Body is null) return PreviewCopyResult.NotSent;
 
         // The same allowance as the other test sends (isSelf: the address is the editor's own, so
         // the per-address limit does not apply). Checked after the preview, so a page with nothing
@@ -268,7 +277,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         {
             _logger.LogWarning(
                 "Preview email for page {PageNodeId} refused by the {Limit} limit", pageNodeId, refusal.Limit);
-            return false;
+            return PreviewCopyResult.NotSent;
         }
 
         // No unsubscribe link: this is not a subscription email, it is a proof to the person who is
@@ -286,7 +295,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                 cancellationToken);
         }
 
-        return outcome.Succeeded;
+        return outcome.Succeeded ? PreviewCopyResult.Sent : PreviewCopyResult.NotSent;
     }
 
     // ── Internals ───────────────────────────────────────────────────────────

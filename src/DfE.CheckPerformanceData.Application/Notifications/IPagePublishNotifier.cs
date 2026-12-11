@@ -132,9 +132,14 @@ public interface IPagePublishNotifier
     /// template is before a thousand people see it. <paramref name="sentBy"/> is the editor's
     /// identity, recorded on the email log row.
     /// Counted against the same test-send limits as the other test sends, keyed by
-    /// <paramref name="userId"/> (or the address when none is given). Returns false when a limit refuses.
+    /// <paramref name="userId"/> (or the address when none is given). Returns
+    /// <see cref="PreviewCopyResult.NotSent"/> when a limit refuses or the send fails, and
+    /// <see cref="PreviewCopyResult.Suppressed"/> (nothing sent) when the address is suppressed.
     /// </summary>
-    Task<bool> SendMeACopyAsync(
+    Task<PreviewCopyResult> SendMeACopyAsync(
         Guid pageNodeId, string email, string? sentBy = null, string? userId = null,
         CancellationToken cancellationToken = default);
 }
+
+/// <summary>What happened to the "send me a copy" preview.</summary>
+public enum PreviewCopyResult { Sent, NotSent, Suppressed }

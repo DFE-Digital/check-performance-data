@@ -340,12 +340,16 @@ public sealed class PageTreeAdminController(
     {
         // Publishes nothing and queues nothing: exactly one email, to the person about to authorise
         // the real one. The cheapest possible moment to notice a broken template.
-        var sent = await publishNotifier.SendMeACopyAsync(
+        var result = await publishNotifier.SendMeACopyAsync(
             id, currentUser.Email, User.Identity?.Name, currentUser.UserId, cancellationToken);
 
-        TempData["NotificationBanner"] = sent
-            ? $"A preview has been sent to {currentUser.Email}. Nothing has been published."
-            : "The preview could not be sent. Nothing has been published.";
+        TempData["NotificationBanner"] = result switch
+        {
+            PreviewCopyResult.Sent => $"A preview has been sent to {currentUser.Email}. Nothing has been published.",
+            PreviewCopyResult.Suppressed =>
+                $"The preview was not sent. {currentUser.Email} is blocked because earlier emails to it bounced or it blocked this service. Nothing has been published.",
+            _ => "The preview could not be sent. Nothing has been published."
+        };
 
         return RedirectToAction(nameof(ConfirmPublishAndNotify), new { id });
     }

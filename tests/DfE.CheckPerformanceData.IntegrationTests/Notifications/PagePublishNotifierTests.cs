@@ -970,7 +970,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
 
         var sent = await Sut(ctx).SendMeACopyAsync(_pageId, "editor@school.test", "editor", "editor-user-id");
 
-        Assert.False(sent);
+        Assert.Equal(PreviewCopyResult.NotSent, sent);
         await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
             default!, default!, default!, default, default, default);
         await _rateLimiter.Received().AcquireAsync(
@@ -984,13 +984,38 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await PublishTemplateAsync();
         await using var ctx = fixture.CreateContext();
 
-        Assert.True(await Sut(ctx).SendMeACopyAsync(_pageId, "editor@school.test"));
+        Assert.Equal(PreviewCopyResult.Sent, await Sut(ctx).SendMeACopyAsync(_pageId, "editor@school.test"));
 
         await _mailer.Received(1).SendRenderedAsync(
             "editor@school.test", Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
         Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
+    [Fact]
+    public async Task SendMeACopy_WhenTheEditorsAddressIsSuppressed_ReturnsSuppressed_AndSendsNothing()
+    {
+        await PublishTemplateAsync();
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = null, EmailNormalised = "blocked.editor@school.test", Origin = "Anonymous",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).SendMeACopyAsync(_pageId, "Blocked.Editor@school.test");
+
+        Assert.Equal(PreviewCopyResult.Suppressed, result);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default, default);
     }
 
     [Fact]

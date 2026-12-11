@@ -336,6 +336,56 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
+    private async Task<string> AddSuppressedAddressAsync()
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        var email = $"{id:N}@bounced.test";
+        await using var seed = _fixture.CreateContext();
+        seed.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = null, EmailNormalised = email, Origin = "Anonymous",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+        });
+        await seed.SaveChangesAsync();
+        return email;
+    }
+
+    [Fact]
+    public async Task SendToSelf_WhenTheOwnAddressIsSuppressed_ReturnsSuppressed_AndSendsNothing()
+    {
+        var email = await AddSuppressedAddressAsync();
+        await using var ctx = _fixture.CreateContext();
+
+        var result = await Sut(ctx).SendToSelfAsync(_templateId, 2, Sender(email: email));
+
+        Assert.Equal(TemplateTestSendStatus.Suppressed, result.Status);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task SendToAddresses_SuppressedAddress_IsNotSent_AndTheRestStillAre()
+    {
+        var blocked = await AddSuppressedAddressAsync();
+        await using var ctx = _fixture.CreateContext();
+
+        var result = await Sut(ctx).SendToAddressesAsync(
+            _templateId, 2, Sender(), $"fine@example.com,{blocked.ToUpperInvariant()}");
+
+        Assert.Equal(TemplateTestSendStatus.Sent, result.Status);
+        Assert.Equal(2, result.Results.Count);
+        Assert.Single(result.Results, r => r.Status == TemplateTestSendStatus.Suppressed);
+        Assert.Single(result.Results, r => r.Status == TemplateTestSendStatus.Sent);
+        await _mailer.Received(1).SendRenderedAsync(
+            "fine@example.com", Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _mailer.DidNotReceive().SendRenderedAsync(
+            blocked, Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task SendToAddresses_DuplicateAddress_IsSentOnlyOnce()
     {

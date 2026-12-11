@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -86,6 +87,33 @@ public sealed class TestEmailServiceTests : IAsyncLifetime
             ctx, _mailer, HasherFor(ctx), runtime ?? BuildRuntime(),
             new NotificationHostEnvironment(environmentName ?? $"env-{Guid.NewGuid():N}", false),
             TimeProvider.System, logger ?? NullLogger<TestEmailService>.Instance);
+
+    [Fact]
+    public async Task SendAsync_SuppressedAddress_ReturnsSuppressed_AndSendsNothing()
+    {
+        var id = Guid.NewGuid();
+        var email = $"{id:N}@bounced.test";
+        await using (var seed = _fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = null, EmailNormalised = email, Origin = "Anonymous",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = _fixture.CreateContext();
+
+        var result = await Sut(ctx).SendAsync(
+            new TestEmailRequest(email.ToUpperInvariant(), "Subject", "Body"), Sender());
+
+        Assert.Equal(TestEmailStatus.Suppressed, result.Status);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default, default);
+        await using var cleanup = _fixture.CreateContext();
+        await cleanup.Subscribers.Where(s => s.Id == id).ExecuteDeleteAsync();
+    }
 
     // Notify's error body can quote the address it refused. The warning goes to the shared log
     // sinks, so the address in it is masked.

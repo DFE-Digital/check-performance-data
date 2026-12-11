@@ -172,6 +172,13 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         var masked = RecipientMask.Mask(normalisedAddress);
         var hash = await _hasher.HashAsync(normalisedAddress, cancellationToken);
 
+        // A bounced or blocked address is never mailed again, test sends included.
+        if (await AddressSuppression.IsSuppressedAsync(_dbContext, normalisedAddress, cancellationToken))
+        {
+            await AuditAsync(row, sender, isSelf: false, hash, masked, TemplateTestSendStatus.Suppressed, cancellationToken);
+            return new TemplateTestRecipientResult(masked, TemplateTestSendStatus.Suppressed, null, null, null);
+        }
+
         var state = await _runtime.GetStateAsync(cancellationToken);
         var label = state.IsLive ? state.ServiceLabel : null;
         var composed = TestEmailComposer.Compose(
@@ -288,6 +295,10 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
             hash = await _hasher.HashAsync(normalised, cancellationToken);
             masked = RecipientMask.Mask(normalised);
         }
+
+        // Checked before anything is rendered or counted: a blocked address costs no allowance.
+        if (await AddressSuppression.IsSuppressedAsync(_dbContext, normalised, cancellationToken))
+            return new TemplateTestSendResult { Status = TemplateTestSendStatus.Suppressed, MaskedRecipient = masked };
 
         // Rendered — and its link guard checked — before the limits are touched: a misconfigured
         // link address would otherwise reject every attempt while still spending the caller's

@@ -1181,6 +1181,8 @@ Set no authentication variables for local execution. This keeps the existing beh
 
 Set `AUTH_MODE=cookie` to reuse an application cookie obtained from an external environment sign-in. The k6 script allows only the known development, QA or preproduction hosts. It rejects production and unknown targets.
 
+Review apps are not supported targets. Their hosts change with each pull request, and impersonation is local only. Use local Docker, development, QA or preproduction.
+
 ```bash
 k6 run -e AUTH_MODE=cookie -e AUTH_COOKIE_NAME=.AspNetCore.Cookies -e AUTH_COOKIE_FILE=c:/Temp/dev-cookie.txt -e BASE_URL=<development-host> -e PROFILE=smoke tests/journey.ts
 ```
@@ -1207,7 +1209,14 @@ Impersonation mode authenticates each journey iteration. Cookie mode reapplies t
 
 The externally obtained cookie belongs to one DEV organisation and user. It is a session credential. Revoke it after testing and refresh it if the session expires or the DEV environment redeploys.
 
-Journey runs require Kingsmead School, LAESTAB `860/4070`. Setup reads the signed-in LAESTAB from the contact page and stops before pupil or results blob lookup when it differs. The contact page reads the LAESTAB from the sign-in claims, so the check does not need the DfE Sign-in API. Download-only runs do not impose this organisation requirement.
+The script sets the cookie as `Secure`, so k6 sends it over HTTPS only. Keep the cookie on your machine:
+
+- Do not use `k6 archive` or `k6 cloud` in cookie mode. An archive can contain files that the script opens and `-e` values.
+- Do not use `--http-debug`. It prints request headers, including the `Cookie` header.
+- Do not share terminal output or reports from a debug run.
+- Delete the cookie file and sign out after testing.
+
+Journey runs require Kingsmead School, LAESTAB `860/4070`. Setup reads the signed-in LAESTAB from the "You're contacting us about" inset on the contact page and stops before pupil or results blob lookup when it differs. The contact page reads the LAESTAB from the sign-in claims, so the check does not need the DfE Sign-in API. Download-only runs do not impose this organisation requirement.
 
 ---
 

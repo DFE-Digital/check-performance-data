@@ -196,14 +196,21 @@ export function setup(): TestData {
         );
     }
 
-    const organisation = contactPage
-        .html()
-        .find(".govuk-inset-text strong")
-        .first()
-        .text()
-        .trim();
+    // The editable contact-highlight block is also an inset, so match the organisation inset by its fixed wording.
+    const insets = contactPage.html().find(".govuk-inset-text");
+    let laestab = "";
 
-    const laestab = /\(([^()]*)\)\s*$/.exec(organisation)?.[1]?.trim() ?? "";
+    for (let index = 0; index < insets.size(); index++) {
+        const inset = insets.eq(index);
+
+        if (!/^You're contacting us about\b/.test(inset.text().trim())) {
+            continue;
+        }
+
+        const organisation = inset.find("strong").first().text().trim();
+        laestab = /\(([^()]*)\)\s*$/.exec(organisation)?.[1]?.trim() ?? "";
+        break;
+    }
 
     if (laestab.replace(/[\s/]/g, "") !== "8604070") {
         throw new Error(

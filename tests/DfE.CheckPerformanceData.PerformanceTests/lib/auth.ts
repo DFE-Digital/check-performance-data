@@ -280,7 +280,8 @@ export function applyExternalCookie(
     jar.set(
         origin,
         config.cookieName,
-        config.cookieValue ?? ""
+        config.cookieValue ?? "",
+        { secure: true, http_only: true }
     );
 }
 

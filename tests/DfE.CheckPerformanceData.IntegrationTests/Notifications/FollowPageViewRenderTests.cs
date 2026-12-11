@@ -105,6 +105,22 @@ public sealed class FollowPageViewRenderTests
         Assert.Contains("action=\"/notifications/confirm/tok\"", html);
     }
 
+    [Theory]
+    [InlineData(NameCollection.Required, false)]
+    [InlineData(NameCollection.Optional, true)]
+    public async Task TheConfirmPage_LabelsTheNameFieldsOptionalOnlyWhenTheListAllowsLeavingThemBlank(
+        NameCollection collection, bool optional)
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/ConfirmSignup.cshtml", new ConfirmSignupViewModel
+        {
+            Token = "tok", Valid = true, ListName = "KS4 updates", NameCollection = collection
+        });
+
+        Assert.Contains("First name", html);
+        Assert.Equal(optional, html.Contains("First name (optional)"));
+        Assert.Equal(optional, html.Contains("Last name (optional)"));
+    }
+
     [Fact]
     public async Task TheConfirmedPage_ForAPage_LinksBackToIt()
     {

@@ -129,7 +129,7 @@
                     {
                         var optionalSuffix = Model.NameCollection == NameCollection.Optional ? " (optional)" : "";
                         <div class="govuk-form-group @(firstNameError is not null ? "govuk-form-group--error" : null)">
-                            <label class="govuk-label" for="firstName">First name@optionalSuffix</label>
+                            <label class="govuk-label" for="firstName">First name@(optionalSuffix)</label>
                             @if (firstNameError is not null)
                             {
                                 <p id="firstName-error" class="govuk-error-message">
@@ -142,7 +142,7 @@
                                    aria-describedby="@(firstNameError is not null ? "firstName-error" : null)" />
                         </div>
                         <div class="govuk-form-group @(lastNameError is not null ? "govuk-form-group--error" : null)">
-                            <label class="govuk-label" for="lastName">Last name@optionalSuffix</label>
+                            <label class="govuk-label" for="lastName">Last name@(optionalSuffix)</label>
                             @if (lastNameError is not null)
                             {
                                 <p id="lastName-error" class="govuk-error-message">

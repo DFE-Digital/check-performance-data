@@ -779,6 +779,66 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(NewAddress(), _listKey, client));
     }
 
+    // ── A list that requires names enforces them at the confirm step too ────
+
+    private async Task<string> RequestOnRequiredListAsync(string address)
+    {
+        await SetNameCollectionAsync(NameCollection.Required);
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Florence", "Nightingale"));
+        return TokenFrom(CapturedUrl(_mailer));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", "  ")]
+    [InlineData("Florence", null)]
+    [InlineData(null, "Nightingale")]
+    public async Task Confirm_RequiredList_WithAMissingName_RefusesAndJoinsNothing(string? first, string? last)
+    {
+        var address = NewAddress();
+        var token = await RequestOnRequiredListAsync(address);
+
+        await using var ctx = fixture.CreateContext();
+        var outcome = await Sut(ctx).ConfirmAsync(token, first, last);
+
+        Assert.Equal(ConfirmSignupResult.InvalidName, outcome.Result);
+        Assert.NotEmpty(outcome.NameErrors);
+        await using var check = fixture.CreateContext();
+        var subscriber = await check.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.Null(subscriber.ConfirmedAtUtc);
+        Assert.False(await check.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+        // The link is not spent, so the person can correct the form and try again.
+        Assert.NotNull(await Sut(check).PreviewConfirmAsync(token));
+    }
+
+    [Fact]
+    public async Task Confirm_RequiredList_WithBothNames_JoinsAndStoresThem()
+    {
+        var address = NewAddress();
+        var token = await RequestOnRequiredListAsync(address);
+
+        await using var ctx = fixture.CreateContext();
+        var outcome = await Sut(ctx).ConfirmAsync(token, "Mary", "Seacole");
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        var membership = await ctx.ListSubscriptions.SingleAsync(s => s.MailingListId == _listId
+            && s.Subscriber.EmailNormalised == address);
+        Assert.Equal("Mary", membership.FirstName);
+        Assert.Equal("Seacole", membership.LastName);
+    }
+
+    [Fact]
+    public async Task Preview_RequiredList_ReportsThatNamesAreRequired()
+    {
+        var token = await RequestOnRequiredListAsync(NewAddress());
+
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewConfirmAsync(token);
+
+        Assert.Equal(NameCollection.Required, preview!.NameCollection);
+    }
+
     // ── Older confirm links stop working once the address has acted ─────────
 
     // A bulk revoke does not update rows another context already tracks, so the checks after it read

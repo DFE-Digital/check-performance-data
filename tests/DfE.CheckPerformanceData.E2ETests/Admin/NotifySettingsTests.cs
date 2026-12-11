@@ -52,11 +52,12 @@ public sealed class NotifySettingsTests(PlaywrightFixture fixture) : PageTest
         await Expect(Page.GetByText("Days to wait before deleting").First).ToBeVisibleAsync();
 
         await Page.GotoAsync(Url("/admin/notifications/settings/unconfirmed-signups"));
-        await Page.Locator("#days").FillAsync("0");
+        // One day below the minimum: unconfirmed sign-ups are kept as long as their confirm link lives.
+        await Page.Locator("#days").FillAsync("6");
         await Page.GetByRole(AriaRole.Button, new() { Name = "Save" }).ClickAsync();
 
         var summary = Page.Locator(".govuk-error-summary");
-        await Expect(summary).ToContainTextAsync("The number of days must be between 1 and 365");
+        await Expect(summary).ToContainTextAsync("The number of days must be between 7 and 365");
         await Expect(summary.Locator("a")).ToHaveAttributeAsync("href", "#days");
         await Expect(Page.Locator("#days-error")).ToBeVisibleAsync();
     }

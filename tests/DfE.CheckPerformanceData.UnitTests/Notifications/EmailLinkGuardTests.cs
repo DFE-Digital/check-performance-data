@@ -45,6 +45,10 @@ public sealed class EmailLinkGuardTests
         // editor cannot silently "tidy" it away.
         new object[] { "/guid\u200Bance/x", null!, false },
         // The base must be a web address. A misconfigured base of another scheme allows nothing.
+        // A non-blank base that is not an absolute address is a misconfiguration: fail closed
+        // rather than falling back to the no-base rule that allows a root-relative path.
+        new object[] { "/guidance/x", "not a url", false },
+        new object[] { "/guidance/x", "/relative/base", false },
         new object[] { "ftp://cpd.example.gov.uk/x", "ftp://cpd.example.gov.uk/", false },
         new object[] { "file://cpd.example.gov.uk/x", "file://cpd.example.gov.uk/", false }
     };

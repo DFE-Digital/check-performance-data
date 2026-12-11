@@ -204,8 +204,8 @@ public sealed class EmailTemplateRendererTests
     {
         const string baseUrl = "https://cpd.example.gov.uk/";
         var rendered = EmailTemplateRenderer.Render(
-            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}}",
-            Values(("PageUrl", url)), baseUrl);
+            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}} {{UnsubscribeUrl}}",
+            Values(("PageUrl", url), ("UnsubscribeUrl", UnsubscribeLink)), baseUrl);
 
         Assert.Equal(["PageUrl"], rendered.RejectedLinks);
         Assert.False(rendered.IsSendable);
@@ -216,14 +216,14 @@ public sealed class EmailTemplateRendererTests
     public void WithNoBaseConfigured_OnlyRootRelativePathsAreAllowed()
     {
         var relative = EmailTemplateRenderer.Render(
-            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}}",
-            Values(("PageUrl", "/guidance/ks4-results")), null);
+            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}} {{UnsubscribeUrl}}",
+            Values(("PageUrl", "/guidance/ks4-results"), ("UnsubscribeUrl", "/notifications/unsubscribe/tok")), null);
         Assert.True(relative.IsSendable);
-        Assert.Equal("/guidance/ks4-results", relative.Body);
+        Assert.Equal("/guidance/ks4-results /notifications/unsubscribe/tok", relative.Body);
 
         var absolute = EmailTemplateRenderer.Render(
-            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}}",
-            Values(("PageUrl", "https://cpd.example.gov.uk/guidance/ks4-results")), null);
+            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}} {{UnsubscribeUrl}}",
+            Values(("PageUrl", "https://cpd.example.gov.uk/guidance/ks4-results"), ("UnsubscribeUrl", "/notifications/unsubscribe/tok")), null);
         Assert.False(absolute.IsSendable);
     }
 
@@ -275,5 +275,50 @@ public sealed class EmailTemplateRendererTests
         var names = EmailTemplateRenderer.PlaceholdersIn("Hello {{FirstName|there}}, see {{ConfirmUrl}}");
 
         Assert.Equal(["FirstName", "ConfirmUrl"], names);
+    }
+
+    [Theory]
+    [InlineData(EmailTemplateTriggers.PagePublished)]
+    [InlineData(EmailTemplateTriggers.PageFollowWelcome)]
+    public void FooterTemplateWithABlankUnsubscribeLink_IsNotSendable(string trigger)
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            trigger, "x", "See {{PageTitle}}.", Values(("PageTitle", "Exclusions"), ("UnsubscribeUrl", "  ")),
+            "https://cpd.example.gov.uk");
+
+        Assert.False(rendered.IsSendable);
+        Assert.Contains("UnsubscribeUrl", rendered.RejectedLinks);
+    }
+
+    [Theory]
+    [InlineData(EmailTemplateTriggers.PagePublished)]
+    [InlineData(EmailTemplateTriggers.PageFollowWelcome)]
+    public void FooterTemplateWithNoUnsubscribeValue_IsNotSendable(string trigger)
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            trigger, "x", "See {{PageTitle}}.", Values(("PageTitle", "Exclusions")), "https://cpd.example.gov.uk");
+
+        Assert.False(rendered.IsSendable);
+    }
+
+    [Fact]
+    public void TheUnsubscribeValueKey_IsLookedUpIgnoringCase()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "x", "See {{PageTitle}}.",
+            Values(("PageTitle", "Exclusions"), ("unsubscribeurl", UnsubscribeLink)), "https://cpd.example.gov.uk");
+
+        Assert.True(rendered.IsSendable);
+        Assert.EndsWith("(" + UnsubscribeLink + ")", rendered.Body);
+    }
+
+    [Fact]
+    public void ATriggerWithNoFooter_StaysSendableWithNoUnsubscribeValue()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.ListSignupConfirmation, "x", "Go {{ConfirmUrl}}",
+            Values(("ConfirmUrl", "https://cpd.example.gov.uk/c")), "https://cpd.example.gov.uk");
+
+        Assert.True(rendered.IsSendable);
     }
 }

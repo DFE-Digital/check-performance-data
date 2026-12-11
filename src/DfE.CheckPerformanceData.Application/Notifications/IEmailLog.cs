@@ -129,7 +129,6 @@ public interface IEmailLog
         Guid id, string by, DateTime? previousResentAtUtc, string? previousResentBy,
         CancellationToken ct = default);
 
-    /// <summary>Deletes every row sent to this address, ignoring case. Returns how many went.</summary>
     /// <summary>
     /// Records that GOV.UK Notify has an email that an attempt reported as failed. Sets the newest
     /// failed row for this client reference and recipient to sent, with Notify's message id.
@@ -138,6 +137,7 @@ public interface IEmailLog
     Task<bool> MarkFoundSentAsync(
         string clientReference, string recipient, string notifyMessageId, CancellationToken ct = default);
 
+    /// <summary>Deletes every row sent to this address, ignoring case. Returns how many went.</summary>
     Task<int> DeleteForRecipientAsync(string email, CancellationToken ct = default);
 
     /// <summary>Deletes every row created before <paramref name="cutoffUtc"/>. Returns how many went.</summary>

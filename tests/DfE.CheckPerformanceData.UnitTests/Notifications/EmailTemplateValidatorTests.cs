@@ -227,4 +227,75 @@ public sealed class EmailTemplateValidatorTests
 
         Assert.Contains("{{" + name + "|", placeholder.Description);
     }
+
+    [Theory]
+    [InlineData("Hello {{{PageTitle}}}")]
+    [InlineData("Hello {{PageTitle}")]
+    [InlineData("Hello {PageTitle}}")]
+    [InlineData("Hello {{PageTitle}} and {{PageUrl}}}")]
+    public void StrayCurlyBrackets_AreAnErrorOnSaveAndOnPublish(string body)
+    {
+        foreach (var forPublish in new[] { false, true })
+        {
+            var errors = EmailTemplateValidator.Validate(
+                EmailTemplateTriggers.PagePublished, "Subject", body + " {{PageUrl}} {{ManageUrl}} {{UnsubscribeUrl}}", forPublish);
+
+            var error = Assert.Single(errors, e => e.Message.Contains("exactly two curly brackets"));
+            Assert.Equal("Body", error.Field);
+        }
+    }
+
+    [Fact]
+    public void StrayCurlyBracketsInTheSubject_AreReportedAgainstTheSubject()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "About {{{PageTitle}}}", "Body", forPublish: false);
+
+        Assert.Contains(errors, e => e.Field == "Subject" && e.Message.Contains("exactly two curly brackets"));
+    }
+
+    [Theory]
+    [InlineData("Hello {{}}")]
+    [InlineData("Hello {{  }}")]
+    [InlineData("Hello {{|there}}")]
+    public void APlaceholderWithNoName_IsAnError(string body)
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "Subject", body, forPublish: false);
+
+        var error = Assert.Single(errors, e => e.Message.Contains("needs a name"));
+        Assert.Equal("Body", error.Field);
+    }
+
+    [Fact]
+    public void WellFormedPlaceholders_RaiseNoBracketErrors()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PagePublished, "About {{PageTitle|this page}}",
+            "{{PageTitle}} {{ PageUrl }} {{ManageUrl}} {{UnsubscribeUrl}}", forPublish: true);
+
+        Assert.DoesNotContain(errors, e => e.Message.Contains("curly") || e.Message.Contains("needs a name"));
+    }
+
+    [Fact]
+    public void TheSignupConfirmationNamePlaceholders_AreStillAllowed_SoPublishedTemplatesStayValid()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.ListSignupConfirmation, "Confirm",
+            "Hello {{FirstName|there}} {{LastName|there}} {{ConfirmUrl}}", forPublish: true);
+
+        Assert.Empty(errors);
+    }
+
+    [Theory]
+    [InlineData("FirstName")]
+    [InlineData("LastName")]
+    public void TheSignupConfirmationNamePlaceholders_AreDescribedAsAlwaysBlank_WithABlankSample(string name)
+    {
+        var trigger = EmailTemplateCatalogue.Triggers.Single(t => t.Trigger == EmailTemplateTriggers.ListSignupConfirmation);
+        var placeholder = Assert.Single(trigger.Placeholders, p => p.Name == name);
+
+        Assert.Contains("always blank", placeholder.Description, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(string.Empty, placeholder.SampleValue);
+    }
 }

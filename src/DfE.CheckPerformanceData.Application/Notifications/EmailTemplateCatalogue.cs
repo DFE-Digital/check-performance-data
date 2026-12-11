@@ -99,9 +99,9 @@ public static class EmailTemplateCatalogue
                     RequiredMessage = "The email must include {{ConfirmUrl}} so people can confirm their email address"
                 },
                 new TemplatePlaceholder(
-                    "FirstName", "The first name they gave when signing up. Blank when none was given, so add a fallback such as {{FirstName|there}}", PlaceholderKind.Text, "Sam"),
+                    "FirstName", "Always blank at the moment, because a name typed on the public sign-up form is never used in this email. Add a fallback such as {{FirstName|there}}", PlaceholderKind.Text, ""),
                 new TemplatePlaceholder(
-                    "LastName", "The last name they gave when signing up. Blank when none was given, so add a fallback such as {{LastName|there}}", PlaceholderKind.Text, "Jones")
+                    "LastName", "Always blank at the moment, because a name typed on the public sign-up form is never used in this email. Add a fallback such as {{LastName|there}}", PlaceholderKind.Text, "")
             ]),
         new EmailTriggerDefinition(
             EmailTemplateTriggers.PageFollowConfirmation,

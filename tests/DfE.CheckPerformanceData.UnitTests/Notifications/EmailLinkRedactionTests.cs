@@ -68,4 +68,16 @@ public sealed class EmailLinkRedactionTests
             "c /notifications/preferences/[redacted]",
             filled);
     }
+
+    [Theory]
+    [InlineData("/notifications/unsubscribe/AbC123%2D%5FxYz0987654321AbC123_-xYz0987654321q")]
+    [InlineData("/notifications/confirm/AbC123_-xYz0987654321AbC123_-xYz0987654321q%3D")]
+    public void ATokenWithPercentEncodedCharacters_IsMaskedWhole(string link)
+    {
+        var redacted = EmailLinkRedaction.Redact(link)!;
+
+        Assert.EndsWith("/[redacted]", redacted);
+        Assert.DoesNotContain("%", redacted);
+        Assert.DoesNotContain("xYz09876", redacted);
+    }
 }

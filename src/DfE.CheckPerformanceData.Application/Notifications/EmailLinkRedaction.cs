@@ -5,7 +5,7 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// <summary>
 /// The one rule for the tokens in email links. A confirm, preferences or unsubscribe link carries
 /// a token that acts for the subscriber without a sign-in, and the preferences and unsubscribe
-/// tokens do not expire. Nothing that keeps text (the email log, the request log, analytics) may
+/// tokens stay valid for 12 months. Nothing that keeps text (the email log, the request log, analytics) may
 /// keep a token. This replaces each token with <see cref="Marker"/> and keeps the rest of the link.
 /// </summary>
 public static partial class EmailLinkRedaction
@@ -26,7 +26,8 @@ public static partial class EmailLinkRedaction
     /// <summary>
     /// <paramref name="text"/> with the token of each token link replaced by <see cref="Marker"/>.
     /// The link can be absolute or relative, alone or inside other text such as an email body.
-    /// Case-insensitive. A token is base64url text, so the match stops at any other character. A
+    /// Case-insensitive. A token is base64url text, and a percent-encoded character counts as part of it, so
+    /// the match stops at any other character. A
     /// minted token has 43 characters. A shorter segment, such as the "sample" in a test email, is
     /// not a token and stays, so the test email can be sent again.
     /// </summary>
@@ -46,7 +47,7 @@ public static partial class EmailLinkRedaction
         text.Replace(prefix + Marker, prefix + token, StringComparison.OrdinalIgnoreCase);
 
     [GeneratedRegex(
-        "(?<prefix>/notifications/(?:confirm|preferences|unsubscribe)/)[A-Za-z0-9_-]{32,}",
+        "(?<prefix>/notifications/(?:confirm|preferences|unsubscribe)/)(?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2}){32,}",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex TokenLink();
 }

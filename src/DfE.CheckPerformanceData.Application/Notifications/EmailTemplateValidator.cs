@@ -71,6 +71,18 @@ public static class EmailTemplateValidator
                 $"Use double curly brackets instead, for example {{{{{exampleName}}}}}"));
         }
 
+        if (EmailTemplateRenderer.HasStrayBraces(text))
+        {
+            errors.Add(new TemplateValidationError(
+                field, $"Use exactly two curly brackets on each side of a placeholder, for example {{{{{exampleName}}}}}"));
+        }
+
+        if (EmailTemplateRenderer.HasUnnamedPlaceholder(text))
+        {
+            errors.Add(new TemplateValidationError(
+                field, $"A placeholder needs a name between the curly brackets, for example {{{{{exampleName}}}}}"));
+        }
+
         var validList = FormatList(ownNames);
 
         foreach (var name in EmailTemplateRenderer.PlaceholdersIn(text))

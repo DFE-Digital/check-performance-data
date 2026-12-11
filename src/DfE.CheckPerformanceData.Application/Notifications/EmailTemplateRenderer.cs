@@ -31,6 +31,13 @@ public static partial class EmailTemplateRenderer
         var renderedBody = Interpolate(
             WithUnsubscribeFooter(trigger, body, values), definition, values, linkBaseUrl, inSubject: false, rejected);
 
+        // A template that needs the footer link and has no usable value is not sendable: an email
+        // with no way to stop it must never go out.
+        if (NeedsUnsubscribeFooter(trigger, body) && string.IsNullOrWhiteSpace(ValueOf(values, UnsubscribePlaceholder)))
+        {
+            rejected.Add(UnsubscribePlaceholder);
+        }
+
         return new RenderedTemplate
         {
             Subject = renderedSubject,
@@ -47,14 +54,26 @@ public static partial class EmailTemplateRenderer
 
     // The one place that decides about the footer, so a real send, a preview and a test send all
     // show the same email. A page-change or welcome body that places the link itself gets nothing added, so
-    // there is never a second link. With no link value there is nothing to point at, so no footer.
+    // there is never a second link. With no link value there is nothing to point at, so no footer is
+    // added and Render marks the email as not sendable.
     private static string WithUnsubscribeFooter(
         string trigger, string body, IReadOnlyDictionary<string, string?> values)
     {
-        if (trigger is not (EmailTemplateTriggers.PagePublished or EmailTemplateTriggers.PageFollowWelcome)) return body;
-        if (!values.TryGetValue(UnsubscribePlaceholder, out var link) || string.IsNullOrWhiteSpace(link)) return body;
-        if (PlaceholdersIn(body).Contains(UnsubscribePlaceholder, StringComparer.OrdinalIgnoreCase)) return body;
+        if (!NeedsUnsubscribeFooter(trigger, body)) return body;
+        if (string.IsNullOrWhiteSpace(ValueOf(values, UnsubscribePlaceholder))) return body;
         return body.TrimEnd() + UnsubscribeFooter;
+    }
+
+    // True for a page-change or welcome body that does not place the unsubscribe link itself.
+    private static bool NeedsUnsubscribeFooter(string trigger, string body) =>
+        trigger is EmailTemplateTriggers.PagePublished or EmailTemplateTriggers.PageFollowWelcome
+        && !PlaceholdersIn(body).Contains(UnsubscribePlaceholder, StringComparer.OrdinalIgnoreCase);
+
+    // Looks a value up by name, ignoring case, like Interpolate does.
+    private static string? ValueOf(IReadOnlyDictionary<string, string?> values, string name)
+    {
+        if (values.TryGetValue(name, out var value)) return value;
+        return values.FirstOrDefault(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
     }
 
     /// <summary>Distinct placeholder names in <paramref name="text"/>, in order of first
@@ -86,6 +105,17 @@ public static partial class EmailTemplateRenderer
         var fallback = raw[(bar + 1)..].Trim();
         return (name, fallback);
     }
+
+    /// <summary>True when <paramref name="text"/> holds a curly bracket that is not part of a whole
+    /// <c>{{Name}}</c> token, such as <c>{{{Name}}}</c>, <c>{{Name}</c> or <c>{Name}}</c>.</summary>
+    public static bool HasStrayBraces(string text) =>
+        !string.IsNullOrEmpty(text) && Placeholder().Replace(text, string.Empty).AsSpan().IndexOfAny('{', '}') >= 0;
+
+    /// <summary>True when <paramref name="text"/> holds a token with no name, such as
+    /// <c>{{}}</c> or <c>{{|fallback}}</c>.</summary>
+    public static bool HasUnnamedPlaceholder(string text) =>
+        !string.IsNullOrEmpty(text)
+        && Placeholder().Matches(text).Any(m => SplitToken(m.Groups[1].Value).Name.Length == 0);
 
     public static IReadOnlyList<string> NotifyStylePlaceholdersIn(string text)
     {

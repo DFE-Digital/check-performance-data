@@ -46,6 +46,10 @@ public static class EmailLinkGuard
             }
         }
 
+        // A base that is set but is not an absolute address is a misconfiguration. Fail closed
+        // instead of falling through to the no-base rule below.
+        if (!string.IsNullOrWhiteSpace(linkBaseUrl) && !Uri.TryCreate(linkBaseUrl, UriKind.Absolute, out _)) return false;
+
         if (Uri.TryCreate(linkBaseUrl, UriKind.Absolute, out var baseUri))
         {
             // The base must be a web address. A base of any other scheme allows nothing.

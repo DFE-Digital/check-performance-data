@@ -78,11 +78,12 @@ public sealed class UnconfirmedSignupPurgeJob : BackgroundService
             return;
         }
 
-        var days = await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays);
-        if (days is < UnconfirmedSignupPurgeRules.MinDays or > UnconfirmedSignupPurgeRules.MaxDays)
+        // A value saved before the minimum was raised is treated as the minimum, so the cutoff is
+        // never later than the life of a confirm link.
+        var days = UnconfirmedSignupPurgeRules.ClampDays(
+            await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays));
+        if (days > UnconfirmedSignupPurgeRules.MaxDays)
         {
-            // A zero or negative wait would put the cutoff at now or later and delete requests that
-            // people are still about to confirm.
             _logger.LogWarning(
                 "Unconfirmed sign-up deletion is set to wait {Days} days; skipping the purge. Choose a number from {Min} to {Max}.",
                 days, UnconfirmedSignupPurgeRules.MinDays, UnconfirmedSignupPurgeRules.MaxDays);

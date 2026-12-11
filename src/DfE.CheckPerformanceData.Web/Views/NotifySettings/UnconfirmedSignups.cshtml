@@ -1,3 +1,4 @@
+@using DfE.CheckPerformanceData.Application.Settings
 @using DfE.CheckPerformanceData.Web.Models.NotifySettings
 @model NotifyUnconfirmedSignupsFormModel
 @{
@@ -51,7 +52,7 @@
     <div class="govuk-form-group @(Model.DaysError is not null ? "govuk-form-group--error" : "")">
         <label class="govuk-label govuk-label--s" for="days">Days to wait before deleting</label>
         <div id="days-hint" class="govuk-hint">
-            Enter a whole number from 1 to 365. The confirmation link stops working after 7 days.
+            Enter a whole number from @UnconfirmedSignupPurgeRules.MinDays to @UnconfirmedSignupPurgeRules.MaxDays. The confirmation link stops working after @UnconfirmedSignupPurgeRules.MinDays days, so you cannot wait fewer days than that.
         </div>
         @if (Model.DaysError is not null)
         {

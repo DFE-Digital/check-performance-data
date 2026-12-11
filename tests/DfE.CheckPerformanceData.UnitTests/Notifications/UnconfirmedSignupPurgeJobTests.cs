@@ -52,12 +52,29 @@ public class UnconfirmedSignupPurgeJobTests
         await _purge.DidNotReceiveWithAnyArgs().PurgeAsync(default, default);
     }
 
-    // A stored value that is out of range must never put the cutoff at now or later.
+    // A saved value below the confirm link's life would delete a request whose link still works,
+    // so it is raised to the minimum.
     [Theory]
     [InlineData(0)]
     [InlineData(-5)]
+    [InlineData(1)]
+    [InlineData(6)]
+    public async Task RunOnce_WithFewerDaysThanTheLinkLife_UsesTheMinimum(int days)
+    {
+        Configure(true, days);
+        _purge.PurgeAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(new UnconfirmedSignupPurgeResult(0, 0, 0));
+
+        await NewJob().RunOnceAsync(_settings, _purge, _clock, CancellationToken.None);
+
+        await _purge.Received(1).PurgeAsync(
+            Now.UtcDateTime.AddDays(-UnconfirmedSignupPurgeRules.MinDays), Arg.Any<CancellationToken>());
+    }
+
+    // A stored value that is out of range must never put the cutoff at now or later.
+    [Theory]
     [InlineData(366)]
-    public async Task RunOnce_WithAnOutOfRangeNumberOfDays_DeletesNothing(int days)
+    public async Task RunOnce_WithATooLargeNumberOfDays_DeletesNothing(int days)
     {
         Configure(true, days);
 

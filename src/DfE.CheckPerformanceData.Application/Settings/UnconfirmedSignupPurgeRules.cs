@@ -10,8 +10,13 @@ public sealed record UnconfirmedSignupDaysResult(int? Days, string? Error)
 // use the same check, so the limits live in one place.
 public static class UnconfirmedSignupPurgeRules
 {
-    public const int MinDays = 1;
+    // The shortest wait is the life of the confirm link. Any less and a request could be deleted
+    // while its link still works.
+    public const int MinDays = Notifications.NotificationAbuseSettings.ConfirmationLifetimeDays;
     public const int MaxDays = 365;
+
+    // A value saved before the minimum was raised is treated as the minimum.
+    public static int ClampDays(int saved) => Math.Max(saved, MinDays);
 
     public static UnconfirmedSignupDaysResult ValidateDays(string? input)
     {

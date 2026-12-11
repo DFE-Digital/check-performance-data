@@ -54,7 +54,8 @@ public sealed class NotifySettingsController(
             IsLive = state.IsLive,
             SendingEnabled = snapshot.SendingEnabled,
             UnconfirmedDeleteEnabled = await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
-            UnconfirmedDeleteDays = await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays),
+            UnconfirmedDeleteDays = UnconfirmedSignupPurgeRules.ClampDays(
+                await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays)),
             Version = snapshot.Version,
             HasApiKey = snapshot.HasApiKey,
             ApiKeyName = state.KeyName,
@@ -282,7 +283,8 @@ public sealed class NotifySettingsController(
         View(new NotifyUnconfirmedSignupsFormModel
         {
             DeleteEnabled = await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
-            Days = (await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays)).ToString()
+            Days = UnconfirmedSignupPurgeRules.ClampDays(
+                await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays)).ToString()
         });
 
     // The two values save together or not at all. SettingService writes them through the audited

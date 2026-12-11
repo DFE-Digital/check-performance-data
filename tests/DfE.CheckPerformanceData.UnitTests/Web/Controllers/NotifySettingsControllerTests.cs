@@ -572,6 +572,17 @@ public sealed class NotifySettingsControllerTests
     // ── Unconfirmed sign-ups ────────────────────────────────────────────────
 
     [Fact]
+    public async Task UnconfirmedSignupsGet_ClampsASavedValueBelowTheMinimum()
+    {
+        _settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns(2);
+
+        var result = await Sut().UnconfirmedSignups();
+
+        var model = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("7", model.Days);
+    }
+
+    [Fact]
     public async Task UnconfirmedSignupsGet_ShowsTheStoredValues()
     {
         _settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled).Returns(false);
@@ -607,6 +618,8 @@ public sealed class NotifySettingsControllerTests
 
     [Theory]
     [InlineData("0")]
+    [InlineData("1")]
+    [InlineData("6")]
     [InlineData("366")]
     [InlineData("abc")]
     [InlineData("")]

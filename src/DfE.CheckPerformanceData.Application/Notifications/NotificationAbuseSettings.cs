@@ -28,7 +28,11 @@ public sealed class NotificationAbuseSettings
     /// How long a confirmation link stays usable. Long enough to survive a weekend, short enough
     /// that an unconfirmed row is not an indefinite record of an address somebody never confirmed.
     /// </summary>
-    public TimeSpan ConfirmationLifetime { get; set; } = TimeSpan.FromDays(7);
+    public TimeSpan ConfirmationLifetime { get; set; } = TimeSpan.FromDays(ConfirmationLifetimeDays);
+
+    /// <summary>The default life of a confirmation link, in days. The unconfirmed sign-up purge
+    /// never waits fewer days than this, so it cannot delete a request whose link still works.</summary>
+    public const int ConfirmationLifetimeDays = 7;
 
     /// <summary>How many test sends one administrator may trigger in the fixed hourly window.</summary>
     public int TestSendsPerUserPerWindow { get; set; } = 20;

@@ -299,7 +299,7 @@ settings for it:
 - **Delete unconfirmed sign-ups automatically.** On by default. When it is off, the job deletes
   nothing. The privacy notice says unconfirmed sign-ups are deleted, so tell the data protection
   officer before you turn it off.
-- **Days to wait before deleting.** A whole number from 1 to 365. The default is 7.
+- **Days to wait before deleting.** A whole number from 7 to 365. The default is 7. The minimum is the life of the confirmation link, so a request is never deleted while its link still works. A saved value below 7 is treated as 7.
 
 Confirmed, signed-in and suppressed subscribers are never deleted. A new request for the same
 address starts the wait again. The job logs how many rows it deleted, never an address.

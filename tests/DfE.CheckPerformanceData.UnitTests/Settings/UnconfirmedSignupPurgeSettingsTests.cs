@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Settings;
@@ -31,11 +32,10 @@ public class UnconfirmedSignupPurgeSettingsTests
     }
 
     [Theory]
-    [InlineData("1", 1)]
     [InlineData("7", 7)]
     [InlineData(" 30 ", 30)]
     [InlineData("365", 365)]
-    public void ValidateDays_AcceptsWholeNumbersFromOneTo365(string input, int expected)
+    public void ValidateDays_AcceptsWholeNumbersFromTheLinkLifeTo365(string input, int expected)
     {
         var result = UnconfirmedSignupPurgeRules.ValidateDays(input);
 
@@ -50,10 +50,12 @@ public class UnconfirmedSignupPurgeSettingsTests
     [InlineData("   ", "Enter the number of days to wait")]
     [InlineData("seven", "The number of days must be a whole number")]
     [InlineData("1.5", "The number of days must be a whole number")]
-    [InlineData("0", "The number of days must be between 1 and 365")]
-    [InlineData("-3", "The number of days must be between 1 and 365")]
-    [InlineData("366", "The number of days must be between 1 and 365")]
-    [InlineData("99999999999", "The number of days must be between 1 and 365")]
+    [InlineData("0", "The number of days must be between 7 and 365")]
+    [InlineData("-3", "The number of days must be between 7 and 365")]
+    [InlineData("366", "The number of days must be between 7 and 365")]
+    [InlineData("99999999999", "The number of days must be between 7 and 365")]
+    [InlineData("1", "The number of days must be between 7 and 365")]
+    [InlineData("6", "The number of days must be between 7 and 365")]
     public void ValidateDays_RefusesAnythingElse_WithAnErrorMessage(string? input, string error)
     {
         var result = UnconfirmedSignupPurgeRules.ValidateDays(input);
@@ -61,5 +63,26 @@ public class UnconfirmedSignupPurgeSettingsTests
         Assert.False(result.IsValid);
         Assert.Null(result.Days);
         Assert.Equal(error, result.Error);
+    }
+
+    // The minimum is the confirm link's life, read from the same constant that sets the link's life.
+    [Fact]
+    public void MinDays_IsTheLifeOfTheConfirmLink()
+    {
+        Assert.Equal(NotificationAbuseSettings.ConfirmationLifetimeDays, UnconfirmedSignupPurgeRules.MinDays);
+        Assert.Equal(
+            TimeSpan.FromDays(UnconfirmedSignupPurgeRules.MinDays),
+            new NotificationAbuseSettings().ConfirmationLifetime);
+    }
+
+    [Theory]
+    [InlineData(0, 7)]
+    [InlineData(1, 7)]
+    [InlineData(6, 7)]
+    [InlineData(7, 7)]
+    [InlineData(30, 30)]
+    public void ClampDays_RaisesAValueBelowTheMinimum(int saved, int expected)
+    {
+        Assert.Equal(expected, UnconfirmedSignupPurgeRules.ClampDays(saved));
     }
 }

@@ -81,7 +81,7 @@ public sealed class NotifyEmailClient : INotifyEmailClient, INotifyDeliveryStatu
         if (notifications is null) return new NotifyStatusPage([], false);
 
         var messages = notifications
-            .Select(n => new NotifyMessageStatus(n.id, n.status, ParseCompletedAt(n.completedAt)))
+            .Select(n => new NotifyMessageStatus(n.id, n.status, ParseCompletedAt(n.completedAt), n.emailAddress))
             .ToList();
 
         // Driven by the link Notify actually returns, not by assuming every non-final page is

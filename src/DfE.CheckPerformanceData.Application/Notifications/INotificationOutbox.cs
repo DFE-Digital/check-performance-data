@@ -29,6 +29,13 @@ public sealed record ClaimedRecipient
     /// recorded against an earlier send can land in the gap between the two.
     /// </summary>
     public bool Suppressed { get; init; }
+
+    /// <summary>
+    /// The client reference of an earlier attempt that GOV.UK Notify gave no clear answer to: a
+    /// timeout, a network error or a 5xx. Notify may have sent that email. While this is set, the
+    /// drain asks Notify for it before it sends again.
+    /// </summary>
+    public string? UnconfirmedClientReference { get; init; }
 }
 
 /// <summary>
@@ -83,6 +90,15 @@ public interface INotificationOutbox
     /// </summary>
     Task<bool> MarkFailedAsync(
         ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records a failure that does not say whether Notify sent the email: a timeout, a network
+    /// error or a 5xx. Backs the row off like a retryable failure, and stores
+    /// <paramref name="clientReference"/>, so the next attempt can ask Notify for the email first.
+    /// Only a sent row clears the stored reference.
+    /// </summary>
+    Task<bool> MarkFailedMaybeSentAsync(
+        ClaimedRecipient recipient, string error, string clientReference, CancellationToken cancellationToken = default);
 
     Task<bool> MarkSkippedAsync(
         ClaimedRecipient recipient, string reason, CancellationToken cancellationToken = default);

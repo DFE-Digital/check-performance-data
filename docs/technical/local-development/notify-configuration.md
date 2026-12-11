@@ -121,6 +121,10 @@ Not sent covers every reason the service holds back on purpose, for example send
 on the Email settings page, no usable API key, no email template id, or `Notify:UseFake` on for
 the host. Not sent and Failed emails are the ones to look at once the cause is fixed.
 
+A page-change email can fail with no clear answer from Notify: a timeout, a network error or a 5xx.
+Notify may still have accepted it. Before the outbox tries again, it asks Notify. If Notify has the
+email, its Failed row becomes Sent, with Notify's message id and a note that it was not sent again.
+
 **Resend** sends an email again through the route that first sent it, using that route's
 configuration as it is now (for example the current key, template id and sending switch), not the
 configuration it was first attempted with. The new attempt is a row of its own with its own

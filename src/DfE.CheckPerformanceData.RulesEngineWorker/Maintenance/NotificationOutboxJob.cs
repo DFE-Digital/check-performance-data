@@ -120,6 +120,8 @@ public sealed class NotificationOutboxJob : BackgroundService
         var notifySettings = services.GetRequiredService<IOptions<NotifySettings>>();
         var settings = services.GetRequiredService<ISettingService>();
         var notifyRuntime = services.GetRequiredService<INotifyRuntime>();
+        var notifyLookup = services.GetRequiredService<INotifyAcceptedLookup>();
+        var emailLog = services.GetRequiredService<IEmailLog>();
         var logger = services.GetRequiredService<ILogger<NotificationOutboxJob>>();
 
         // A stopped send must not be left with rows that still say "waiting", however they got
@@ -162,8 +164,21 @@ public sealed class NotificationOutboxJob : BackgroundService
 
             try
             {
+                // After an attempt that got no clear answer, Notify may already have the email.
+                if (recipient.UnconfirmedClientReference is { } reference
+                    && await AlreadyAcceptedAsync(recipient, reference, outbox, notifyLookup, emailLog, logger, cancellationToken))
+                {
+                    continue;
+                }
+
                 await SendOneAsync(
                     recipient, outbox, templates, tokens, mailer, pages, notifySettings, logger, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // The worker is told to finish, which is not a failure. The row stays Sending, and
+                // the claim takes it back when its lease expires.
+                throw;
             }
             catch (Exception ex)
             {
@@ -175,6 +190,68 @@ public sealed class NotificationOutboxJob : BackgroundService
         }
 
         return claim;
+    }
+
+    // Asks Notify for the email that an earlier attempt may have sent. True when the row is
+    // settled without a send: Notify has the email, or Notify could not answer and the row is backed
+    // off. Done before anything is minted or rendered, so a found email leaves no new links behind,
+    // and the links in the email that Notify holds stay live.
+    private static async Task<bool> AlreadyAcceptedAsync(
+        ClaimedRecipient recipient,
+        string reference,
+        INotificationOutbox outbox,
+        INotifyAcceptedLookup lookup,
+        IEmailLog emailLog,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        NotifyAcceptedMessage? accepted;
+        try
+        {
+            accepted = await lookup.FindAcceptedAsync(reference, recipient.Email, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Sending now could email the person twice, so the row waits and asks again.
+            logger.LogWarning(ex,
+                "Could not ask GOV.UK Notify whether recipient {RecipientId} already has the email; it will be asked again",
+                recipient.RecipientId);
+            await outbox.MarkFailedAsync(recipient,
+                $"Could not check with GOV.UK Notify for an earlier attempt: {ex.Message}",
+                retryable: true, cancellationToken);
+            return true;
+        }
+
+        if (accepted is null) return false;
+
+        // The status stays for the delivery status reconciler, which also suppresses a bad address.
+        await RecordSentAsync(
+            recipient, outbox, new NotifySendOutcome { Succeeded = true, MessageId = accepted.Id }, logger);
+
+        try
+        {
+            if (!await emailLog.MarkFoundSentAsync(reference, recipient.Email, accepted.Id, CancellationToken.None))
+            {
+                logger.LogWarning(
+                    "Recipient {RecipientId} was found at GOV.UK Notify, but the email log has no failed row to update",
+                    recipient.RecipientId);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Could not record in the email log that recipient {RecipientId} was found at GOV.UK Notify",
+                recipient.RecipientId);
+        }
+
+        logger.LogInformation(
+            "GOV.UK Notify already had the email for recipient {RecipientId} (message {NotifyMessageId}); it was not sent again",
+            recipient.RecipientId, accepted.Id);
+        return true;
     }
 
     // The links minted for one attempt. Tokens never expire, and a retry mints new ones, so links
@@ -306,19 +383,32 @@ public sealed class NotificationOutboxJob : BackgroundService
 
         minted.MayHaveGone = true;
 
+        // The send id, on every email and every attempt of the send. Reconciling delivery statuses
+        // then costs one Notify call per 250 recipients rather than one per recipient. A send has
+        // one row per address, so the send id and the address find this row's email at Notify.
+        var clientReference = recipient.SendId.ToString();
+
         // The email log names whoever started the send, not the worker that drains it.
         NotifySendOutcome outcome;
         using (EmailLogSentByScope.Begin(recipient.SentBy))
         {
-            outcome = await mailer.SendRenderedAsync(
-                recipient.Email,
-                rendered.Subject,
-                rendered.Body,
-                unsubscribeUrl: unsubscribeUrl,
-                // The send id, so reconciling delivery statuses later costs one Notify call per 250
-                // recipients rather than one per recipient.
-                clientReference: recipient.SendId.ToString(),
-                cancellationToken);
+            try
+            {
+                outcome = await mailer.SendRenderedAsync(
+                    recipient.Email,
+                    rendered.Subject,
+                    rendered.Body,
+                    unsubscribeUrl: unsubscribeUrl,
+                    clientReference: clientReference,
+                    cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // The mailer reports failures rather than throwing them. Anything it does throw
+                // came after Notify may have been called, so it is treated as unclear.
+                logger.LogError(ex, "Unexpected failure sending notification recipient {RecipientId}", recipient.RecipientId);
+                outcome = new NotifySendOutcome { Succeeded = false, Error = ex.Message, Retryable = true };
+            }
         }
 
         // A 4xx means Notify refused the email, so nothing reached an inbox.
@@ -327,6 +417,15 @@ public sealed class NotificationOutboxJob : BackgroundService
         if (outcome.Succeeded)
         {
             await RecordSentAsync(recipient, outbox, outcome, logger);
+            return;
+        }
+
+        if (minted.MayHaveGone && outcome.Retryable)
+        {
+            // A timeout, a network error or a 5xx: Notify may have the email. The next attempt
+            // asks Notify first. A failure that is not worth a retry parks the row.
+            await outbox.MarkFailedMaybeSentAsync(
+                recipient, outcome.Error ?? "Unknown error", clientReference, cancellationToken);
             return;
         }
 

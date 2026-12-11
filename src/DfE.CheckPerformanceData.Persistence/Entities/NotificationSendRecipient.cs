@@ -53,6 +53,13 @@ public sealed class NotificationSendRecipient
     /// </summary>
     public DateTime? NextAttemptAtUtc { get; set; }
 
+    /// <summary>
+    /// The client reference of the last attempt that GOV.UK Notify gave no clear answer to: a
+    /// timeout, a network error or a 5xx. Notify may have sent that email. While this is set, the
+    /// next attempt asks Notify for the email before it sends. Only a sent row clears it.
+    /// </summary>
+    public string? UnconfirmedClientReference { get; set; }
+
     public DateTime CreatedAtUtc { get; set; }
     public DateTime? SentAtUtc { get; set; }
 

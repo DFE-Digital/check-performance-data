@@ -2720,6 +2720,11 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("subscriber_id");
 
+                    b.Property<string>("UnconfirmedClientReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("unconfirmed_client_reference");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ClaimedAtUtc")

@@ -402,6 +402,41 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         Assert.True(await ctx.EmailLogEntries.AnyAsync(e => e.Id == keep));
     }
 
+    // An attempt that timed out is logged as failed. When Notify turns out to hold the email, the
+    // newest failed row for that reference and address says sent, with Notify's id.
+    [Fact]
+    public async Task MarkFoundSent_sets_the_newest_failed_row_for_the_reference_and_address_to_sent()
+    {
+        var to = NewRecipient();
+        var other = NewRecipient();
+        var older = await RecordAtAsync(Entry(to, EmailLogOutcome.Failed, subject: "older"), Future.AddMinutes(1));
+        var newer = await RecordAtAsync(Entry(to, EmailLogOutcome.Failed, subject: "newer"), Future.AddMinutes(2));
+        var otherRow = await RecordAtAsync(Entry(other, EmailLogOutcome.Failed, subject: "other"), Future.AddMinutes(3));
+
+        var marked = await Sut().MarkFoundSentAsync("client-ref", " " + to.ToUpperInvariant(), "notify-found");
+
+        Assert.True(marked);
+        var row = await Sut().GetAsync(newer);
+        Assert.Equal(EmailLogOutcome.Sent, row!.Outcome);
+        Assert.Equal("notify-found", row.NotifyMessageId);
+        Assert.Contains("GOV.UK Notify", row.OutcomeDetail);
+        Assert.Equal(EmailLogOutcome.Failed, (await Sut().GetAsync(older))!.Outcome);
+        Assert.Equal(EmailLogOutcome.Failed, (await Sut().GetAsync(otherRow))!.Outcome);
+    }
+
+    [Fact]
+    public async Task MarkFoundSent_changes_nothing_for_another_reference_or_a_row_that_did_not_fail()
+    {
+        var to = NewRecipient();
+        var sent = await RecordAtAsync(Entry(to, EmailLogOutcome.Sent, subject: "sent"), Future.AddMinutes(1));
+        var failed = await RecordAtAsync(Entry(to, EmailLogOutcome.Failed, subject: "failed"), Future.AddMinutes(2));
+
+        Assert.False(await Sut().MarkFoundSentAsync("another-ref", to, "notify-found"));
+
+        Assert.Equal(EmailLogOutcome.Failed, (await Sut().GetAsync(failed))!.Outcome);
+        Assert.Equal("msg-1", (await Sut().GetAsync(sent))!.NotifyMessageId);
+    }
+
     [Fact]
     public async Task Purge_removes_only_rows_older_than_the_cutoff()
     {

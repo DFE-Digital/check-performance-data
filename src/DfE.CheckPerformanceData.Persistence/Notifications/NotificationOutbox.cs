@@ -259,6 +259,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                         s.page_node_id              AS "PageNodeId",
                         s.created_by                AS "SentBy",
                         r.attempts                  AS "Attempts",
+                        r.unconfirmed_client_reference AS "UnconfirmedClientReference",
                         sub.user_sub IS NOT NULL    AS "SignedIn",
                         EXISTS (
                             SELECT 1 FROM subscribers x
@@ -279,7 +280,8 @@ public sealed class NotificationOutbox : INotificationOutbox
                     SentBy = r.SentBy,
                     Attempts = r.Attempts,
                     SignedIn = r.SignedIn,
-                    Suppressed = r.Suppressed
+                    Suppressed = r.Suppressed,
+                    UnconfirmedClientReference = r.UnconfirmedClientReference
                 })
                 .ToList();
 
@@ -296,6 +298,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                 .SetProperty(r => r.NotifyMessageId, notifyMessageId)
                 .SetProperty(r => r.SentAtUtc, _clock.GetUtcNow().UtcDateTime)
                 .SetProperty(r => r.LastError, (string?)null)
+                .SetProperty(r => r.UnconfirmedClientReference, (string?)null)
                 .SetProperty(r => r.Mocked, mocked),
                 cancellationToken) > 0;
 
@@ -303,8 +306,19 @@ public sealed class NotificationOutbox : INotificationOutbox
         return changed;
     }
 
-    public async Task<bool> MarkFailedAsync(
-        ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default)
+    public Task<bool> MarkFailedAsync(
+        ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default) =>
+        MarkFailedCoreAsync(recipient, error, retryable, unconfirmedClientReference: null, cancellationToken);
+
+    public Task<bool> MarkFailedMaybeSentAsync(
+        ClaimedRecipient recipient, string error, string clientReference, CancellationToken cancellationToken = default) =>
+        MarkFailedCoreAsync(recipient, error, retryable: true, clientReference, cancellationToken);
+
+    // A null reference keeps the one stored. Any failure after an unclear one, a 4xx included,
+    // leaves the row marked: Notify may still hold the email that the unclear attempt sent.
+    private async Task<bool> MarkFailedCoreAsync(
+        ClaimedRecipient recipient, string error, bool retryable, string? unconfirmedClientReference,
+        CancellationToken cancellationToken)
     {
         // Masked and truncated: an exception message can quote the address, and Notify's error
         // bodies can be long. The column is for diagnosis rather than for a full transcript.
@@ -319,7 +333,9 @@ public sealed class NotificationOutbox : INotificationOutbox
             var parked = await StillClaimed(recipient)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.Status, "Failed")
-                    .SetProperty(r => r.LastError, trimmed),
+                    .SetProperty(r => r.LastError, trimmed)
+                    .SetProperty(r => r.UnconfirmedClientReference,
+                        r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
                     cancellationToken) > 0;
 
             if (parked) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
@@ -357,7 +373,9 @@ public sealed class NotificationOutbox : INotificationOutbox
                     .ExecuteUpdateAsync(set => set
                         .SetProperty(r => r.Status, "Skipped")
                         .SetProperty(r => r.SkipReason, "SendCancelled")
-                        .SetProperty(r => r.LastError, trimmed),
+                        .SetProperty(r => r.LastError, trimmed)
+                        .SetProperty(r => r.UnconfirmedClientReference,
+                            r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
                         cancellationToken) > 0;
             }
 
@@ -365,7 +383,9 @@ public sealed class NotificationOutbox : INotificationOutbox
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.Status, "Pending")
                     .SetProperty(r => r.LastError, trimmed)
-                    .SetProperty(r => r.NextAttemptAtUtc, nextAttemptAtUtc),
+                    .SetProperty(r => r.NextAttemptAtUtc, nextAttemptAtUtc)
+                    .SetProperty(r => r.UnconfirmedClientReference,
+                        r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
                     cancellationToken) > 0;
         }, cancellationToken);
 
@@ -588,6 +608,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         public int Attempts { get; set; }
         public bool SignedIn { get; set; }
         public bool Suppressed { get; set; }
+        public string? UnconfirmedClientReference { get; set; }
     }
 
     // Shared with the reconciler's technical-failure re-queue, which needs the same ceiling to

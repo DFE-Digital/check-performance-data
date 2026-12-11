@@ -283,6 +283,19 @@ public class NotifyEmailClientTests
         Assert.Null(unparseable.CompletedAtUtc);
     }
 
+    [Fact]
+    public async Task GetStatuses_MapsTheAddressNotifySentTo()
+    {
+        var sent = Notify("msg-1", "delivered");
+        sent.emailAddress = "head@school.test";
+        _sdk.GetNotificationsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
+            .Returns(new NotificationList { notifications = [sent] });
+
+        var page = await Sut().GetEmailStatusesByReferenceAsync("ref-1", null);
+
+        Assert.Equal("head@school.test", page.Messages.Single().EmailAddress);
+    }
+
     // ── GetEmailStatusByIdAsync ─────────────────────────────────────────────
 
     [Fact]

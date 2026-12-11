@@ -85,6 +85,8 @@ public static class WorkerServiceExtensions
         // whether this environment defaults to the fake.
         services.AddScoped<FakeNotifyDeliveryStatusClient>();
         services.AddScoped<INotifyDeliveryStatusClient, RoutingNotifyDeliveryStatusClient>();
+        // Scoped, so one outbox pass reads each client reference from Notify once.
+        services.AddScoped<INotifyAcceptedLookup, NotifyAcceptedLookup>();
 
         // The notification module's own services. Registered explicitly for the same reason as the
         // analytics sinks above — the worker opts out of the shared persistence bundle, so anything

@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Settings;
+using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -28,6 +30,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     private readonly List<Guid> _subscriberIds = [];
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
+    private readonly INotifyAcceptedLookup _lookup = Substitute.For<INotifyAcceptedLookup>();
 
     public async Task InitializeAsync()
     {
@@ -63,6 +66,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             .Where(s => s.PageNodeId == _pageId).Select(s => s.Id).ToListAsync();
         await ctx.NotificationSendRecipients
             .Where(r => sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        var references = sendIds.Select(id => id.ToString()).ToList();
+        await ctx.EmailLogEntries.Where(e => references.Contains(e.ClientReference!)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
@@ -80,7 +85,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     private ServiceProvider BuildServices(
         string? linkBaseUrl = null, int? sendsPerMinute = null, NotifyMode mode = NotifyMode.Live,
         IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null,
-        int markSentFailures = 0)
+        int markSentFailures = 0, NotifyChannel? notifyChannel = null)
     {
         var services = new ServiceCollection();
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
@@ -94,12 +99,25 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         if (templates is null) services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         else services.AddSingleton(templates);
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
-        services.AddSingleton(_mailer);
         services.AddSingleton(_pageNodes);
         services.AddSingleton(Options.Create(new NotifySettings
         {
             ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString(), LinkBaseUrl = linkBaseUrl
         }));
+        services.AddSingleton<ILogger<EmailLog>>(NullLogger<EmailLog>.Instance);
+        services.AddSingleton<IEmailLog, EmailLog>();
+        if (notifyChannel is null)
+        {
+            services.AddSingleton(_mailer);
+            services.AddSingleton(_lookup);
+        }
+        else
+        {
+            // The real mailer and the real lookup, over a fake GOV.UK Notify client.
+            services.AddSingleton<ILogger<NotificationMailer>>(NullLogger<NotificationMailer>.Instance);
+            services.AddScoped<INotificationMailer, NotificationMailer>();
+            services.AddScoped<INotifyAcceptedLookup, NotifyAcceptedLookup>();
+        }
         // Defaults to the code declared default (600/min), which is far above anything a single
         // test seeds, so existing tests are unaffected unless they explicitly narrow it.
         services.AddSingleton<ISettingService>(
@@ -123,6 +141,9 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
                 NotifyMode.NoKey => OutboxBehaviour.Simulate,
                 _ => OutboxBehaviour.Hold
             }));
+        runtime.GetChannelAsync(Arg.Any<NotifyChannelPurpose>(), Arg.Any<CancellationToken>())
+            .Returns(notifyChannel ?? new NotifyChannel(
+                Substitute.For<INotifyEmailClient>(), null, false, null, null, null));
         services.AddSingleton(runtime);
 
         return services.BuildServiceProvider();
@@ -664,6 +685,9 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             services.AddScoped<IEmailTemplateService, EmailTemplateService>();
             services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
             services.AddSingleton(recordingMailer);
+            services.AddSingleton(_lookup);
+            services.AddSingleton<ILogger<EmailLog>>(NullLogger<EmailLog>.Instance);
+            services.AddSingleton<IEmailLog, EmailLog>();
             services.AddSingleton(_pageNodes);
             services.AddSingleton(Options.Create(new NotifySettings
             {
@@ -1254,6 +1278,263 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         }
     }
 
+    // ── An unclear failure: Notify may already have the email ───────────────
+
+    private void MailerAnswers(params Func<NotifySendOutcome>[] outcomes)
+    {
+        var calls = outcomes.Select<Func<NotifySendOutcome>, Func<NSubstitute.Core.CallInfo, Task<NotifySendOutcome>>>(
+            o => _ => Task.FromResult(o())).ToArray();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(calls[0], calls[1..]);
+    }
+
+    private static NotifySendOutcome Unclear() =>
+        new() { Succeeded = false, Error = "Status code 503", Retryable = true };
+
+    private static NotifySendOutcome Sent() => new() { Succeeded = true, MessageId = "notify-abc" };
+
+    private Task MailerReceivedAsync(int times) =>
+        _mailer.Received(times).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+
+    private async Task MakeDueAsync(Guid sendId)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.NextAttemptAtUtc, DateTime.UtcNow.AddMinutes(-1)));
+    }
+
+    private async Task<NotificationSendRecipient> RowAsync(Guid sendId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+    }
+
+    private async Task<string> EmailOfAsync(Guid sendId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .Select(r => r.Subscriber!.EmailNormalised).SingleAsync();
+    }
+
+    [Fact]
+    public async Task AnUnclearFailure_StoresTheReferenceThatAttemptUsed()
+    {
+        MailerAnswers(Unclear);
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await RowAsync(sendId);
+        Assert.Equal("Pending", row.Status);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), sendId.ToString(), Arg.Any<CancellationToken>());
+    }
+
+    // The mailer reports a failure, but anything it throws after Notify was called is unclear too.
+    [Fact]
+    public async Task ASendThatThrows_IsAnUnclearFailureToo()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new TimeoutException("timed out"));
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await RowAsync(sendId);
+        Assert.Equal("Pending", row.Status);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+    }
+
+    // A 4xx means Notify refused the email. There is nothing to find, so the retry sends at once.
+    [Fact]
+    public async Task A4xx_IsNeverLookedUp()
+    {
+        MailerAnswers(
+            () => new NotifySendOutcome { Succeeded = false, Error = "Status code 429", Retryable = true, NotSent = true },
+            Sent);
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        Assert.Null((await RowAsync(sendId)).UnconfirmedClientReference);
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _lookup.DidNotReceiveWithAnyArgs().FindAcceptedAsync(default!, default!, default);
+        await MailerReceivedAsync(2);
+        Assert.Equal("Sent", (await RowAsync(sendId)).Status);
+    }
+
+    [Fact]
+    public async Task AnEmailNotifyHas_IsMarkedSentAndNotSentAgain_AndItsLinksStayLive()
+    {
+        MailerAnswers(Unclear, Sent);
+        var sendId = await SeedSendAsync(watchers: 1);
+        var email = await EmailOfAsync(sendId);
+        _lookup.FindAcceptedAsync(sendId.ToString(), email, Arg.Any<CancellationToken>())
+            .Returns(new NotifyAcceptedMessage("notify-found", "delivered"));
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        // The mailer is a substitute here, so the failed attempt's log row is written by hand.
+        await services.GetRequiredService<IEmailLog>().RecordAsync(new EmailLogRecord(
+            EmailLogSource.Module, "Generic", email, "Subject", null, new Dictionary<string, object?>(),
+            sendId.ToString(), null, EmailLogOutcome.Failed, "Status code 503", null));
+        var tokensAfterFirstAttempt = await CountLiveAsync();
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(1);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-found", row.NotifyMessageId);
+        Assert.Null(row.UnconfirmedClientReference);
+        // The status reconciler records the delivery status, with any suppression it brings.
+        Assert.Null(row.DeliveryStatus);
+        Assert.True(tokensAfterFirstAttempt > 0);
+        Assert.Equal(tokensAfterFirstAttempt, await CountLiveAsync());
+
+        await using var verify = fixture.CreateContext();
+        var logged = await verify.EmailLogEntries.SingleAsync(e => e.ClientReference == sendId.ToString());
+        Assert.Equal("Sent", logged.Outcome);
+        Assert.Equal("notify-found", logged.NotifyMessageId);
+    }
+
+    [Fact]
+    public async Task AnEmailNotifyDoesNotHave_IsSentAsUsual()
+    {
+        MailerAnswers(Unclear, Sent);
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _lookup.Received(1).FindAcceptedAsync(
+            sendId.ToString(), await EmailOfAsync(sendId), Arg.Any<CancellationToken>());
+        await MailerReceivedAsync(2);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-abc", row.NotifyMessageId);
+        Assert.Null(row.UnconfirmedClientReference);
+    }
+
+    // A second unclear failure keeps the row marked, so the attempt after it looks again.
+    [Fact]
+    public async Task AnEmailNotifyDoesNotHave_ThatFailsUnclearlyAgain_StaysMarked()
+    {
+        MailerAnswers(Unclear, Unclear);
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(sendId.ToString(), (await RowAsync(sendId)).UnconfirmedClientReference);
+    }
+
+    [Fact]
+    public async Task ALookupThatFails_BacksOffWithoutSending()
+    {
+        MailerAnswers(Unclear, Sent);
+        _lookup.FindAcceptedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new NotifyStatusUnavailableException());
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MakeDueAsync(sendId);
+        var tokensBefore = await CountLiveAsync();
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(1);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Pending", row.Status);
+        Assert.True(row.NextAttemptAtUtc > DateTime.UtcNow);
+        Assert.Equal(2, row.Attempts);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+        Assert.Contains("GOV.UK Notify", row.LastError);
+        Assert.Equal(tokensBefore, await CountLiveAsync());
+    }
+
+    // A stop part-way through the lookup is not a failed lookup: the row is left for its lease.
+    [Fact]
+    public async Task ACancellationDuringTheLookup_SendsNothing_AndKeepsTheReference()
+    {
+        MailerAnswers(Unclear, Sent);
+        using var cts = new CancellationTokenSource();
+        _lookup.FindAcceptedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<Task<NotifyAcceptedMessage?>>(_ =>
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            });
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MakeDueAsync(sendId);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => NotificationOutboxJob.RunOnceAsync(services, cts.Token));
+
+        await MailerReceivedAsync(1);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sending", row.Status);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+        Assert.DoesNotContain("GOV.UK Notify", row.LastError ?? string.Empty);
+    }
+
+    // End to end through the real mailer and the real lookup: the send times out, Notify turns out
+    // to have the email, and the person gets it once.
+    [Fact]
+    public async Task ATimeoutThenALookupThatFindsTheEmail_SendsExactlyOnce()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var email = await EmailOfAsync(sendId);
+
+        var notify = Substitute.For<INotifyEmailClient>();
+        notify.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>?>(), Arg.Any<string?>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>?>())
+            .ThrowsAsync(new TaskCanceledException("The request timed out."));
+        var status = Substitute.For<INotifyDeliveryStatusClient>();
+        status.GetEmailStatusesByReferenceAsync(sendId.ToString(), null, Arg.Any<CancellationToken>())
+            .Returns(new NotifyStatusPage(
+                [new NotifyMessageStatus("notify-accepted", "sending", null, email)], HasMore: false));
+        var channel = new NotifyChannel(notify, status, false, null, Guid.NewGuid().ToString(), null);
+        await using var services = BuildServices(notifyChannel: channel);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await notify.Received(1).SendEmailAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>?>(), Arg.Any<string?>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>?>());
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-accepted", row.NotifyMessageId);
+
+        await using var verify = fixture.CreateContext();
+        var logged = await verify.EmailLogEntries.SingleAsync(e => e.ClientReference == sendId.ToString());
+        Assert.Equal("Sent", logged.Outcome);
+        Assert.Equal("notify-accepted", logged.NotifyMessageId);
+    }
+
     // Delegates to the real outbox, except that MarkSentAsync throws while failures are left.
     private sealed class MarkSentFailsOutbox(NotificationOutbox inner, int[] failuresLeft) : INotificationOutbox
     {
@@ -1282,6 +1563,11 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         public Task<bool> MarkFailedAsync(
             ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default) =>
             inner.MarkFailedAsync(recipient, error, retryable, cancellationToken);
+
+        public Task<bool> MarkFailedMaybeSentAsync(
+            ClaimedRecipient recipient, string error, string clientReference,
+            CancellationToken cancellationToken = default) =>
+            inner.MarkFailedMaybeSentAsync(recipient, error, clientReference, cancellationToken);
 
         public Task<bool> MarkSkippedAsync(
             ClaimedRecipient recipient, string reason, CancellationToken cancellationToken = default) =>

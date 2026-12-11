@@ -90,6 +90,8 @@ internal sealed class NotificationSendRecipientConfiguration
         builder.Property(x => x.ClaimedAtUtc)
             .HasColumnName("claimed_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.Mocked).HasColumnName("mocked").HasDefaultValue(false);
+        builder.Property(x => x.UnconfirmedClientReference)
+            .HasColumnName("unconfirmed_client_reference").HasMaxLength(100);
 
         builder.HasIndex(x => x.ClaimedAtUtc)
             .HasDatabaseName("ix_notification_send_recipients_claimed_at_utc");

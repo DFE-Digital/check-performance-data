@@ -145,6 +145,36 @@ public sealed class EmailLog : IEmailLog
                 .SetProperty(e => e.ResentBy, resentBy), ct) > 0;
     }
 
+    public async Task<bool> MarkFoundSentAsync(
+        string clientReference, string recipient, string notifyMessageId, CancellationToken ct = default)
+    {
+        // Rows are stored normalised, so normalising the question is enough to ignore case.
+        var to = Fit(Normalise(recipient), RecipientLength);
+        var failed = EmailLogOutcome.Failed.ToString();
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+        var newest = await db.EmailLogEntries
+            .Where(e => e.ClientReference == clientReference && e.Recipient == to && e.Outcome == failed)
+            .OrderByDescending(e => e.CreatedAtUtc).ThenByDescending(e => e.Id)
+            .Select(e => (Guid?)e.Id)
+            .FirstOrDefaultAsync(ct);
+        if (newest is null) return false;
+
+        // Conditional on the row still being failed, so two workers record it once.
+        return await db.EmailLogEntries
+            .Where(e => e.Id == newest && e.Outcome == failed)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(e => e.Outcome, EmailLogOutcome.Sent.ToString())
+                .SetProperty(e => e.NotifyMessageId, Fit(notifyMessageId, NotifyMessageIdLength))
+                .SetProperty(e => e.OutcomeDetail, FoundSentDetail), ct) > 0;
+    }
+
+    /// <summary>What the log says about an email that an attempt reported as failed, but that
+    /// GOV.UK Notify had accepted.</summary>
+    public const string FoundSentDetail =
+        "The attempt got no clear answer, but GOV.UK Notify had accepted the email. It was not sent again.";
+
     public async Task<int> DeleteForRecipientAsync(string email, CancellationToken ct = default)
     {
         // Rows are stored normalised, so normalising the question is enough to ignore case.

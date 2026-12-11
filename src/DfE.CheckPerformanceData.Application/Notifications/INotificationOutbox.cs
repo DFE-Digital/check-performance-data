@@ -31,6 +31,13 @@ public sealed record ClaimedRecipient
     public bool Suppressed { get; init; }
 
     /// <summary>
+    /// Whether the address still follows the page as of the claim. A person can stop following
+    /// the page after the rows of a send are written. Any confirmed subscriber row for the address
+    /// counts, because the audience is built per address.
+    /// </summary>
+    public bool StillFollowing { get; init; } = true;
+
+    /// <summary>
     /// The client reference of an earlier attempt that GOV.UK Notify gave no clear answer to: a
     /// timeout, a network error or a 5xx. Notify may have sent that email. While this is set, the
     /// drain asks Notify for it before it sends again.

@@ -32,6 +32,7 @@ public sealed class NotificationRecipientStatesTests
     [InlineData("TemplateMissing", "No email template to send")]
     [InlineData("DuplicateAddress", "Another subscriber on this send has the same address")]
     [InlineData("Erased", "The address was erased before this was sent")]
+    [InlineData("Unsubscribed", "The person stopped following the page before this was sent")]
     [InlineData("SomeFutureReason", "SomeFutureReason")]
     [InlineData(null, null)]
     public void SkipReasonText_CoversEveryReason(string? reason, string? expected) =>

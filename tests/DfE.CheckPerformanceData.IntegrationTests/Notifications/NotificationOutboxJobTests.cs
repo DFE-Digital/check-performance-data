@@ -656,6 +656,150 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.NotNull(send.CompletedAtUtc);
     }
 
+    // The rows of a send are written when the page changes. A person can stop following the page
+    // before the drain reaches their row, so the drain checks the follow again.
+    private async Task AssertUnfollowedRecipientIsSkippedAsync(Guid sendId, Guid unfollowedId)
+    {
+        await using var services = BuildServices();
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(2, processed);
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _mailer.DidNotReceive().SendRenderedAsync(
+            $"{unfollowedId:N}@school.test", Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+
+        await using var verify = fixture.CreateContext();
+        var skipped = await verify.NotificationSendRecipients
+            .SingleAsync(r => r.NotificationSendId == sendId && r.SubscriberId == unfollowedId);
+        Assert.Equal("Skipped", skipped.Status);
+        Assert.Equal("Unsubscribed", skipped.SkipReason);
+
+        var stillFollowing = await verify.NotificationSendRecipients
+            .SingleAsync(r => r.NotificationSendId == sendId && r.SubscriberId != unfollowedId);
+        Assert.Equal("Sent", stillFollowing.Status);
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task Drain_SignedInFollowerUnfollowsAfterEnqueue_IsSkippedAndNeverSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+        var unfollowedId = _subscriberIds[0];
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new SubscriptionService(ctx).UnfollowPageAsync($"dsi-{unfollowedId:N}", _pageId);
+        }
+
+        await AssertUnfollowedRecipientIsSkippedAsync(sendId, unfollowedId);
+    }
+
+    [Fact]
+    public async Task Drain_FollowerUsesTheUnsubscribeLinkAfterEnqueue_IsSkippedAndNeverSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 2, signedIn: false);
+        var unfollowedId = _subscriberIds[0];
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            var tokens = new SubscriberTokenService(ctx);
+            var token = await tokens.MintAsync(unfollowedId, SubscriberTokenScope.UnsubscribePage, pageNodeId: _pageId);
+            Assert.True(await tokens.RedeemAsync(token));
+        }
+
+        await AssertUnfollowedRecipientIsSkippedAsync(sendId, unfollowedId);
+    }
+
+    [Fact]
+    public async Task Drain_FollowerStopsThePageOnTheirPreferencesPageAfterEnqueue_IsSkippedAndNeverSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 2, signedIn: false);
+        var unfollowedId = _subscriberIds[0];
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            var token = await new SubscriberTokenService(ctx).MintAsync(
+                unfollowedId, SubscriberTokenScope.ManagePreferences);
+            Assert.True(await new TokenPreferencesService(ctx).StopPageAsync(token, _pageId));
+        }
+
+        await AssertUnfollowedRecipientIsSkippedAsync(sendId, unfollowedId);
+    }
+
+    [Fact]
+    public async Task Drain_RowStoppedButAnotherRowForTheSameAddressStillFollows_IsSent()
+    {
+        // The audience is built per address, so the check is per address too: one row of a
+        // mailbox stopping does not stop the email while another row of that mailbox follows.
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false);
+        var stoppedId = _subscriberIds[0];
+        var otherRowId = Guid.NewGuid();
+        _subscriberIds.Add(otherRowId);
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = otherRowId, UserSub = $"dsi-{otherRowId:N}", EmailNormalised = $"{stoppedId:N}@school.test",
+                Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = otherRowId, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+
+            var token = await new SubscriberTokenService(ctx).MintAsync(
+                stoppedId, SubscriberTokenScope.ManagePreferences);
+            Assert.True(await new TokenPreferencesService(ctx).StopPageAsync(token, _pageId));
+        }
+
+        await using var services = BuildServices();
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.Received(1).SendRenderedAsync(
+            $"{stoppedId:N}@school.test", Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await using var verify = fixture.CreateContext();
+        Assert.Equal("Sent", (await verify.NotificationSendRecipients
+            .SingleAsync(r => r.NotificationSendId == sendId && r.SubscriberId == stoppedId)).Status);
+    }
+
+    [Fact]
+    public async Task Drain_FollowerOfAnUnconfirmedRowOnlyForTheAddress_IsSkipped()
+    {
+        // Matches the audience: an unconfirmed row that follows the page does not count as a
+        // follow of the address. The database only lets a row without a confirmed address
+        // follow a page when it has a DfE Sign-in account, so the unconfirmed row has one.
+        var sendId = await SeedSendAsync(watchers: 2);
+        var stoppedId = _subscriberIds[0];
+        var unconfirmedId = Guid.NewGuid();
+        _subscriberIds.Add(unconfirmedId);
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = unconfirmedId, UserSub = $"dsi-{unconfirmedId:N}", EmailNormalised = $"{stoppedId:N}@school.test",
+                Origin = "SignedIn", CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = unconfirmedId, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+
+            await ctx.PageSubscriptions
+                .Where(s => s.SubscriberId == stoppedId && s.PageNodeId == _pageId)
+                .ExecuteDeleteAsync();
+        }
+
+        await AssertUnfollowedRecipientIsSkippedAsync(sendId, stoppedId);
+    }
+
     [Fact]
     public async Task TwoWorkersDrainingTheSameOutbox_SendExactly200Emails()
     {

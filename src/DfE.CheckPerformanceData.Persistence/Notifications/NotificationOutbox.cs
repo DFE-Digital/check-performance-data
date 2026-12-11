@@ -264,7 +264,14 @@ public sealed class NotificationOutbox : INotificationOutbox
                         EXISTS (
                             SELECT 1 FROM subscribers x
                             WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
-                        ) AS "Suppressed"
+                        ) AS "Suppressed",
+                        (s.page_node_id IS NULL OR EXISTS (
+                            SELECT 1 FROM page_subscriptions ps
+                            JOIN subscribers y ON y.id = ps.subscriber_id
+                            WHERE ps.page_node_id = s.page_node_id
+                              AND y.email_normalised = sub.email_normalised
+                              AND y.confirmed_at_utc IS NOT NULL
+                        )) AS "StillFollowing"
                     """)
                 .ToListAsync(cancellationToken);
 
@@ -281,6 +288,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                     Attempts = r.Attempts,
                     SignedIn = r.SignedIn,
                     Suppressed = r.Suppressed,
+                    StillFollowing = r.StillFollowing,
                     UnconfirmedClientReference = r.UnconfirmedClientReference
                 })
                 .ToList();
@@ -608,6 +616,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         public int Attempts { get; set; }
         public bool SignedIn { get; set; }
         public bool Suppressed { get; set; }
+        public bool StillFollowing { get; set; }
         public string? UnconfirmedClientReference { get; set; }
     }
 

@@ -330,6 +330,14 @@ public sealed class NotificationOutboxJob : BackgroundService
             return;
         }
 
+        // The person stopped following the page after the rows of this send were written. The
+        // unsubscribe is the newer instruction, so nothing is sent.
+        if (!recipient.StillFollowing)
+        {
+            await outbox.MarkSkippedAsync(recipient, "Unsubscribed", cancellationToken);
+            return;
+        }
+
         // IgnoreQueryFilters is not available through the service, so a page deleted between
         // enqueue and drain comes back null. Skipped rather than failed: there is nothing wrong
         // with the send, the thing it was about has gone.

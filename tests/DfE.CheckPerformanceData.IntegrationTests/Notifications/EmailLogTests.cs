@@ -374,6 +374,33 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Release_resend_claim_puts_back_the_earlier_values_and_ends_the_cooldown()
+    {
+        var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
+        _clock.Now = Future.AddMinutes(45);
+        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+
+        Assert.True(await Sut().ReleaseResendClaimAsync(id, "first@example.test", null, null));
+
+        var entry = await Sut().GetAsync(id);
+        Assert.Null(entry!.ResentAtUtc);
+        Assert.Null(entry.ResentBy);
+        Assert.True(await Sut().TryClaimResendAsync(id, "second@example.test"));
+    }
+
+    [Fact]
+    public async Task Release_resend_claim_leaves_a_claim_held_by_someone_else()
+    {
+        var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
+        _clock.Now = Future.AddMinutes(45);
+        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+
+        Assert.False(await Sut().ReleaseResendClaimAsync(id, "second@example.test", null, null));
+
+        Assert.Equal("first@example.test", (await Sut().GetAsync(id))!.ResentBy);
+    }
+
+    [Fact]
     public async Task Claim_resend_lets_one_of_two_simultaneous_claims_win()
     {
         var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));

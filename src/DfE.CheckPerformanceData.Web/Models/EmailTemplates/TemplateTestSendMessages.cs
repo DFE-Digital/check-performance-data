@@ -12,7 +12,7 @@ public static class TemplateTestSendMessages
 {
     /// <summary>Shown when a test is aimed at a suppressed address. Nothing was sent.</summary>
     public const string SuppressedText =
-        "This address is blocked because earlier emails to it bounced or it blocked this service. Nothing was sent. Use a different address.";
+        "This address is blocked because earlier emails to it bounced or an administrator blocked it. Nothing was sent. Use a different address.";
 
     public static TemplateValidationError? For(TemplateTestSendResult result, string field) =>
         result.Status switch

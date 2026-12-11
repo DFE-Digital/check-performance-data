@@ -120,6 +120,15 @@ public interface IEmailLog
     /// </summary>
     Task<bool> TryClaimResendAsync(Guid id, string by, CancellationToken ct = default);
 
+    /// <summary>
+    /// Gives back a claim taken by <see cref="TryClaimResendAsync"/> when nothing was sent, so no
+    /// cooldown sticks. Puts back the values the row held before the claim. Changes the row only
+    /// while <paramref name="by"/> still holds the claim.
+    /// </summary>
+    Task<bool> ReleaseResendClaimAsync(
+        Guid id, string by, DateTime? previousResentAtUtc, string? previousResentBy,
+        CancellationToken ct = default);
+
     /// <summary>Deletes every row sent to this address, ignoring case. Returns how many went.</summary>
     /// <summary>
     /// Records that GOV.UK Notify has an email that an attempt reported as failed. Sets the newest

@@ -200,7 +200,7 @@ public sealed class EmailTemplateTestSendController(
             TemplateTestSendStatus.Sent => "Sent",
             TemplateTestSendStatus.Logged => "Logged, not sent",
             TemplateTestSendStatus.NotOnGuestList => "Not sent: this address is not on the team or guest list",
-            TemplateTestSendStatus.Suppressed => "Not sent: this address is blocked because it bounced or blocked this service",
+            TemplateTestSendStatus.Suppressed => "Not sent: this address is blocked because earlier emails to it bounced or an administrator blocked it",
             TemplateTestSendStatus.RateLimited => TestSendRateLimitSentence.For(result.Limit!.Value, result.LimitValue!.Value),
             _ => "Not sent: GOV.UK Notify rejected it"
         };

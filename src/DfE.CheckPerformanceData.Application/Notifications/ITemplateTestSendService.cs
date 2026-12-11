@@ -22,7 +22,7 @@ public enum TemplateTestSendStatus
     RateLimited,
     SendFailed,
     NotOnGuestList,
-    /// <summary>The address is suppressed (it bounced or blocked this service). Nothing was sent.</summary>
+    /// <summary>The address is suppressed (earlier emails to it bounced, or an administrator blocked it). Nothing was sent.</summary>
     Suppressed
 }
 

@@ -71,7 +71,7 @@ public sealed class EmailLogResenderTests
     // --- The guard and the claim ---
 
     [Fact]
-    public async Task AGuardRefusal_IsNotResendable_WithTheReason_AndSendsAndClaimsNothing()
+    public async Task AGuardRefusal_IsNotResendable_WithTheReason_AndSendsNothing_AndReleasesTheClaim()
     {
         var entry = StoredGeneric();
         _guard.RefuseAsync(entry, Arg.Any<CancellationToken>())
@@ -82,7 +82,60 @@ public sealed class EmailLogResenderTests
         Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
         Assert.Equal("This address is suppressed, so nothing can be sent to it.", result.Detail);
         Assert.Empty(_mailer.ReceivedCalls());
-        await _log.DidNotReceiveWithAnyArgs().TryClaimResendAsync(default, default!, default);
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ALostClaim_SpendsNoAllowance_AndReleasesNothing()
+    {
+        var entry = StoredGeneric();
+        _log.TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _guard.DidNotReceiveWithAnyArgs().RefuseAsync(default!, default);
+        await _log.DidNotReceiveWithAnyArgs().ReleaseResendClaimAsync(default, default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task TheClaim_IsTakenBeforeTheGuardSpendsAllowance()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "m" });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Received.InOrder(() =>
+        {
+            _log.TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
+            _guard.RefuseAsync(entry, Arg.Any<CancellationToken>());
+        });
+    }
+
+    [Fact]
+    public async Task WhenLinkRenewalReturnsNull_NothingIsSent_AndTheClaimIsReleased()
+    {
+        var entry = StoredGeneric();
+        _links.RenewAsync(entry, Arg.Any<CancellationToken>()).Returns((EmailLogEntryView?)null);
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AHappyPath_KeepsTheClaim()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "m" });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _log.DidNotReceiveWithAnyArgs().ReleaseResendClaimAsync(default, default!, default, default, default);
     }
 
     // --- Fresh links: the log keeps no live token ---

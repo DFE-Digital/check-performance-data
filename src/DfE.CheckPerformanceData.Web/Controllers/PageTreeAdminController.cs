@@ -347,7 +347,7 @@ public sealed class PageTreeAdminController(
         {
             PreviewCopyResult.Sent => $"A preview has been sent to {currentUser.Email}. Nothing has been published.",
             PreviewCopyResult.Suppressed =>
-                $"The preview was not sent. {currentUser.Email} is blocked because earlier emails to it bounced or it blocked this service. Nothing has been published.",
+                $"The preview was not sent. {currentUser.Email} is blocked because earlier emails to it bounced or an administrator blocked it. Nothing has been published.",
             _ => "The preview could not be sent. Nothing has been published."
         };
 

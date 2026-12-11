@@ -52,19 +52,21 @@ public sealed class EmailLogResender : IEmailLogResender
             return new EmailLogResendResult(EmailLogResendStatus.NotResendable, linkRefusal);
         }
 
-        if (await _guard.RefuseAsync(entry, ct) is { } refusal)
-        {
-            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
-        }
-
-        // Claimed before the send, so a second click finds the row taken and sends nothing. The
-        // row can be resent again once IEmailLog.ResendCooldown has passed.
-        if (!await _log.TryClaimResendAsync(
-                id, string.IsNullOrWhiteSpace(resentBy) ? UnknownResender : resentBy, ct))
+        // Claimed before the guard, so a second click finds the row taken and spends none of the
+        // admin's allowance. The row can be resent again once IEmailLog.ResendCooldown has passed.
+        var claimedBy = string.IsNullOrWhiteSpace(resentBy) ? UnknownResender : resentBy;
+        if (!await _log.TryClaimResendAsync(id, claimedBy, ct))
         {
             return new EmailLogResendResult(
                 EmailLogResendStatus.NotResendable,
                 "This email was resent a moment ago, so it was not sent again.");
+        }
+
+        // Nothing is sent on the paths below, so each one gives the claim back and no cooldown sticks.
+        if (await _guard.RefuseAsync(entry, ct) is { } refusal)
+        {
+            await ReleaseAsync(entry, claimedBy, ct);
+            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
         }
 
         // Minted after the claim, so a double click makes no spare tokens. The last check stops a
@@ -72,6 +74,7 @@ public sealed class EmailLogResender : IEmailLogResender
         var renewed = await _links.RenewAsync(entry, ct);
         if (renewed is null || HoldsMaskedLink(renewed))
         {
+            await ReleaseAsync(entry, claimedBy, ct);
             return new EmailLogResendResult(
                 EmailLogResendStatus.NotResendable,
                 "The links in this email could not be made again, so it was not sent.");
@@ -87,6 +90,9 @@ public sealed class EmailLogResender : IEmailLogResender
 
         return EmailLogResendResult.From(attempt);
     }
+
+    private Task ReleaseAsync(EmailLogEntryView entry, string claimedBy, CancellationToken ct) =>
+        _log.ReleaseResendClaimAsync(entry.Id, claimedBy, entry.ResentAtUtc, entry.ResentBy, ct);
 
     private static bool HoldsMaskedLink(EmailLogEntryView entry) =>
         EmailLinkRedaction.HoldsMaskedLink(entry.Subject)

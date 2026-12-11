@@ -145,6 +145,22 @@ public sealed class EmailLog : IEmailLog
                 .SetProperty(e => e.ResentBy, resentBy), ct) > 0;
     }
 
+    public async Task<bool> ReleaseResendClaimAsync(
+        Guid id, string by, DateTime? previousResentAtUtc, string? previousResentBy,
+        CancellationToken ct = default)
+    {
+        var holder = Fit(by, ResentByLength);
+        var previousBy = previousResentBy is null ? null : Fit(previousResentBy, ResentByLength);
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+        return await db.EmailLogEntries
+            .Where(e => e.Id == id && e.ResentBy == holder)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(e => e.ResentAtUtc, previousResentAtUtc)
+                .SetProperty(e => e.ResentBy, previousBy), ct) > 0;
+    }
+
     public async Task<bool> MarkFoundSentAsync(
         string clientReference, string recipient, string notifyMessageId, CancellationToken ct = default)
     {

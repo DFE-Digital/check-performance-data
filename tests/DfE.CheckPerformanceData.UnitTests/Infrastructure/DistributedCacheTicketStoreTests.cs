@@ -601,6 +601,25 @@ public sealed class DistributedCacheTicketStoreTests
     }
 
     [Fact]
+    public async Task StoreAsync_RecordsTheNewSessionBeforeItRemovesTheEarlierOne()
+    {
+        var cache = NewCache();
+        var store = NewStore(cache);
+        var earlier = await store.StoreAsync(NewTicketFor("user-1"));
+        var record = UserSessionIndex.CacheKeyFor("user-1");
+        bool? earlierWasLiveAtTheRecordWrite = null;
+        cache.BeforeWrite = async key =>
+        {
+            if (key == record) earlierWasLiveAtTheRecordWrite = await cache.GetAsync(earlier) is not null;
+        };
+
+        await store.StoreAsync(NewTicketFor("user-1"));
+
+        Assert.True(earlierWasLiveAtTheRecordWrite);
+        Assert.Null(await store.RetrieveAsync(earlier));
+    }
+
+    [Fact]
     public async Task ASignInOrARenewalWithAnHttpContext_DoesNotSetTheSessionBinding()
     {
         var cache = NewCache();

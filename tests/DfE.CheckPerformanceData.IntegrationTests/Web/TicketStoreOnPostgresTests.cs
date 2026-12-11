@@ -110,7 +110,7 @@ public sealed class TicketStoreOnPostgresTests(PostgresFixture fixture)
         Assert.Equal("session state", await cache.GetStringAsync("some-session-id"));
     }
 
-    private IDistributedCache NewCache()
+    private IDistributedCache NewCache(bool updateOnGetCacheItem = true)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -120,6 +120,7 @@ public sealed class TicketStoreOnPostgresTests(PostgresFixture fixture)
             options.SchemaName = "public";
             options.TableName = "session_cache";
             options.CreateInfrastructure = true;
+            options.UpdateOnGetCacheItem = updateOnGetCacheItem;
         });
         return services.BuildServiceProvider().GetRequiredService<IDistributedCache>();
     }
@@ -129,7 +130,7 @@ public sealed class TicketStoreOnPostgresTests(PostgresFixture fixture)
     public async Task ARenewalExtendsTheRecordRowAndKeepsItsValue()
     {
         var userId = $"{Guid.NewGuid():N}@example.gov.uk";
-        var store = NewStore();
+        var store = NewStore(NewCache(updateOnGetCacheItem: false));
         var key = await store.StoreAsync(NewTicket(userId));
         var before = await RecordRowOfAsync(userId);
 

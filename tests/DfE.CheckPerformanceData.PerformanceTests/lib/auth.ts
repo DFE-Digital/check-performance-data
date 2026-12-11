@@ -45,6 +45,10 @@ function baseUrlHost(baseUrl: string): string | undefined {
 
     const authority = match[1]!;
 
+    if (authority.includes("@")) {
+        return undefined;
+    }
+
     if (authority.startsWith("[")) {
         const ipv6 = /^\[([^\]]+)\](?::\d+)?$/i.exec(authority);
         return ipv6?.[1]?.toLowerCase();
@@ -53,6 +57,26 @@ function baseUrlHost(baseUrl: string): string | undefined {
     const host = authority.split(":", 1)[0]!;
 
     return host.toLowerCase();
+}
+
+function ipv4Octets(host: string): number[] | undefined {
+    const parts = host.split(".");
+
+    if (parts.length !== 4) {
+        return undefined;
+    }
+
+    if (parts.some((part) => !/^\d{1,3}$/.test(part))) {
+        return undefined;
+    }
+
+    const octets = parts.map((part) => Number(part));
+
+    if (octets.some((octet) => octet > 255)) {
+        return undefined;
+    }
+
+    return octets;
 }
 
 function isLocalHost(host: string): boolean {
@@ -65,8 +89,24 @@ function isLocalHost(host: string): boolean {
         return true;
     }
 
-    if (/^(?:10\.\d{1,3}|192\.168\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3})/.test(host)) {
-        return true;
+    const octets = ipv4Octets(host);
+
+    if (octets !== undefined) {
+        if (octets[0] === 10) {
+            return true;
+        }
+
+        if (octets[0] === 192 && octets[1] === 168) {
+            return true;
+        }
+
+        if (
+            octets[0] === 172 &&
+            octets[1]! >= 16 &&
+            octets[1]! <= 31
+        ) {
+            return true;
+        }
     }
 
     if (!host.includes(".") && /^[a-z0-9-]+$/i.test(host)) {
@@ -74,6 +114,22 @@ function isLocalHost(host: string): boolean {
     }
 
     return false;
+}
+
+function cookieEnvironment(host: string): "development" | "qa" | "preproduction" | undefined {
+    switch (host) {
+        case "check-performance-data-development.test.teacherservices.cloud":
+        case "development.check-performance-data.education.gov.uk":
+            return "development";
+        case "check-performance-data-qa.test.teacherservices.cloud":
+        case "qa.check-performance-data.education.gov.uk":
+            return "qa";
+        case "check-performance-data-preproduction.teacherservices.cloud":
+        case "preproduction.check-performance-data.education.gov.uk":
+            return "preproduction";
+        default:
+            return undefined;
+    }
 }
 
 function cookieOrigin(baseUrl: string): string {
@@ -128,18 +184,11 @@ export function resolveAuthentication(): AuthenticationConfig {
         throw new Error("BASE_URL must be a valid HTTPS URL");
     }
 
-    const hostEnvironment =
-        /(^|[.-])development([.-]|$)/i.test(host)
-            ? "development"
-            : /(^|[.-])qa([.-]|$)/i.test(host)
-              ? "qa"
-              : /(^|[.-])preproduction([.-]|$)/i.test(host)
-                ? "preproduction"
-                : undefined;
+    const hostEnvironment = cookieEnvironment(host);
 
     if (hostEnvironment === undefined) {
         throw new Error(
-            "AUTH_MODE=cookie requires BASE_URL to contain development, qa or preproduction"
+            "AUTH_MODE=cookie requires a known development, qa or preproduction host"
         );
     }
 
@@ -169,7 +218,7 @@ export function resolveAuthentication(): AuthenticationConfig {
 
         if (!isAbsolute) {
             throw new Error(
-                "AUTH_COOKIE_FILE must be an absolute path outside the repository"
+                "AUTH_COOKIE_FILE must be an absolute path"
             );
         }
 
@@ -312,13 +361,7 @@ export function validateAuthentication(
 }
 
 /**
- * Authenticates the current k6 execution context
- * against a development impersonation endpoint or an external application cookie.
- *
- * Cookie mode applies the external cookie once in setup and
- * once per k6 execution context. Impersonation is repeated
- * at the start of every iteration because k6 clears the VU
- * cookie jar between iterations.
+ * Authenticates each iteration with an external cookie or a development impersonation endpoint.
  */
 export function authenticate(
     baseUrl: string,

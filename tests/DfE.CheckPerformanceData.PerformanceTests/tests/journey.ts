@@ -183,47 +183,33 @@ export function setup(): TestData {
         authentication
     );
 
-    const landingPage = getPage(
+    // The contact page shows the signed-in LAESTAB from claims; the landing page needs the DfE Sign-in API.
+    const contactPage = getPage(
         BASE_URL,
-        "/",
+        "/contact",
         { transaction: "validate-journey-organisation" }
     );
 
-    if (landingPage.status !== 200) {
+    if (contactPage.status !== 200) {
         throw new Error(
-            `Journey organisation validation failed: status=${landingPage.status}`
+            `Journey organisation validation failed: status=${contactPage.status}`
         );
     }
 
-    const landingHtml = landingPage.html();
-    let laestab = "";
-    let urn = "";
+    const organisation = contactPage
+        .html()
+        .find(".govuk-inset-text strong")
+        .first()
+        .text()
+        .trim();
 
-    const rows = landingHtml.find(".govuk-summary-list__row");
+    const laestab = /\(([^()]*)\)\s*$/.exec(organisation)?.[1]?.trim() ?? "";
 
-    for (let index = 0; index < rows.size(); index++) {
-        const row = rows.eq(index);
-        const key = row
-            .find(".govuk-summary-list__key")
-            .text()
-            .trim();
-        const value = row
-            .find(".govuk-summary-list__value")
-            .text()
-            .trim();
-
-        if (key === "Establishment LAESTAB") {
-            laestab = value;
-        }
-
-        if (key === "Establishment URN") {
-            urn = value;
-        }
-    }
-
-    if (laestab !== "860/4070" || urn !== "142313") {
+    if (laestab.replace(/[\s/]/g, "") !== "8604070") {
         throw new Error(
-            "Journey setup requires LAESTAB 860/4070 and URN 142313"
+            "Journey setup requires Kingsmead School, LAESTAB 860/4070, " +
+            `found LAESTAB "${laestab || "none"}". ` +
+            "Sign in as Kingsmead School, then refresh the cookie"
         );
     }
 

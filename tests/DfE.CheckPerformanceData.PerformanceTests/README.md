@@ -740,7 +740,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `AUTH_MODE` | all | `impersonate` for local execution or `cookie` for an HTTPS DEV environment. Default: `impersonate` |
 | `AUTH_COOKIE_NAME` | cookie mode | Application authentication cookie name, normally `.AspNetCore.Cookies` |
 | `AUTH_COOKIE_VALUE` | cookie mode | Opaque externally obtained cookie value. Prefer `AUTH_COOKIE_FILE` |
-| `AUTH_COOKIE_FILE` | cookie mode | Absolute path outside the repository to a file containing only the opaque cookie value |
+| `AUTH_COOKIE_FILE` | cookie mode | Absolute path to a file containing only the opaque cookie value. Keep it outside the repository |
 | `DOWNLOAD_RATE_PER_MINUTE` | load (mixed), downloads load | Downloads started per minute. In `tests/journey.ts` it adds the download scenario |
 | `DOWNLOAD_PREALLOCATED_VUS` | load (mixed), downloads load/stress | Pre-allocated VUs for downloads |
 | `DOWNLOAD_MAX_VUS` | load (mixed), downloads load/stress | Maximum VUs for downloads |
@@ -1179,13 +1179,13 @@ Set no authentication variables for local execution. This keeps the existing beh
 
 ## External cookie mode
 
-Set `AUTH_MODE=cookie` to reuse an application cookie obtained from an external environment sign-in. The host must identify `development`, `qa` or `preproduction`. The service rejects production or unknown targets.
+Set `AUTH_MODE=cookie` to reuse an application cookie obtained from an external environment sign-in. The k6 script allows only the known development, QA or preproduction hosts. It rejects production and unknown targets.
 
 ```bash
 k6 run -e AUTH_MODE=cookie -e AUTH_COOKIE_NAME=.AspNetCore.Cookies -e AUTH_COOKIE_FILE=c:/Temp/dev-cookie.txt -e BASE_URL=<development-host> -e PROFILE=smoke tests/journey.ts
 ```
 
-`AUTH_COOKIE_FILE` is preferred. Use an absolute path outside the repository. For example, `AUTH_COOKIE_FILE=c:/Temp/dev-cookie.txt` uses an absolute Windows path. Do not use `cookie.txt`, `../cookie.txt` or another relative path. The file must contain only the opaque cookie value. Never commit or print the value. `AUTH_COOKIE_VALUE` is supported for controlled environments, but prefer the file for local runs.
+`AUTH_COOKIE_FILE` is preferred. Use an absolute path. For example, `AUTH_COOKIE_FILE=c:/Temp/dev-cookie.txt` uses an absolute Windows path. Keep the file outside the repository. Do not use `cookie.txt`, `../cookie.txt` or another relative path. The file must contain only the opaque cookie value. Never commit or print the value. `AUTH_COOKIE_VALUE` is supported for controlled environments, but prefer the file for local runs.
 
 Cookie mode requires:
 
@@ -1195,9 +1195,9 @@ Cookie mode requires:
 - `AUTH_COOKIE_VALUE` or `AUTH_COOKIE_FILE`.
 - A cookie from the same host that `BASE_URL` names.
 - A cookie name with no whitespace, semicolons or control characters.
-- The signed-in cookie account must have the `storage-browser` admin section grant.
+- Journey runs need a signed-in cookie account with the `storage-browser` admin section grant.
 
-Setup validates the cookie against a protected Check Your Pupil Data page and validates `/admin/storage` before pupil or results blob lookup. Authentication failures name the status and sanitized redirect. Cookie failures explain whether the cookie was not accepted, expired or the target failed. Impersonation failures do not tell the user to refresh or replace an authentication cookie. The `/admin/storage` check requires the `storage-browser` admin section grant. It fails setup on `404`, `403` or an authentication redirect.
+Journey setup validates the cookie against a protected Check Your Pupil Data page and validates `/admin/storage` before pupil or results blob lookup. Download setup validates the protected page and the first selected download window. Authentication failures name the status and sanitized redirect. Cookie failures explain whether the cookie was not accepted, expired or the target failed. Impersonation failures do not tell the user to refresh or replace an authentication cookie. The journey `/admin/storage` check requires the `storage-browser` admin section grant. It fails setup on `404`, `403` or an authentication redirect.
 
 Cookie mode reapplies the cookie in setup and on each journey/download iteration. It validates protected pages only during setup. Download setup validates the first selected window. Journey setup also validates `/admin/storage` because journey setup loads pupil and results blobs through the admin storage browser.
 
@@ -1207,9 +1207,7 @@ Impersonation mode authenticates each journey iteration. Cookie mode reapplies t
 
 The externally obtained cookie belongs to one DEV organisation and user. It is a session credential. Revoke it after testing and refresh it if the session expires or the DEV environment redeploys.
 
-Journey runs require Kingsmead School: LAESTAB `860/4070` and URN `142313`. Setup reads these values from the landing page and stops before pupil or results blob lookup when they differ. Download-only runs do not impose this organisation requirement.
-
-Journey runs require Kingsmead School: LAESTAB `860/4070`, URN `142313`. Journey setup reads these values from the landing page and stops before pupil blob lookup if the signed-in organisation differs. Download-only runs do not impose this organisation requirement.
+Journey runs require Kingsmead School, LAESTAB `860/4070`. Setup reads the signed-in LAESTAB from the contact page and stops before pupil or results blob lookup when it differs. The contact page reads the LAESTAB from the sign-in claims, so the check does not need the DfE Sign-in API. Download-only runs do not impose this organisation requirement.
 
 ---
 

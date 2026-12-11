@@ -160,6 +160,8 @@
     </dl>
 }
 
+@if (Model.CanManage)
+{
 <div class="govuk-button-group">
     @if (entry.CanBeResent)
     {
@@ -176,3 +178,4 @@
     <a class="govuk-button govuk-button--warning" role="button" draggable="false" data-module="govuk-button"
        href="@($"/admin/notifications/email-log/{entry.Id}/delete{Model.ReturnQuery}")">Delete this entry</a>
 </div>
+}

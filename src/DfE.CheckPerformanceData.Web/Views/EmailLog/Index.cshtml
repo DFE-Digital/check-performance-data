@@ -122,7 +122,7 @@ else
                             <li>
                                 <a class="govuk-link" href="@($"/admin/notifications/email-log/{entry.Id}{detailQuery}")">View<span class="govuk-visually-hidden">@rowName</span></a>
                             </li>
-                            @if (entry.CanBeResent)
+                            @if (Model.CanManage && entry.CanBeResent)
                             {
                                 <li>
                                     <form method="post" action="/admin/notifications/email-log/@entry.Id/resend">
@@ -137,9 +137,12 @@ else
                                     </form>
                                 </li>
                             }
-                            <li>
-                                <a class="govuk-link" href="@($"/admin/notifications/email-log/{entry.Id}/delete{detailQuery}")">Delete<span class="govuk-visually-hidden">@rowName</span></a>
-                            </li>
+                            @if (Model.CanManage)
+                            {
+                                <li>
+                                    <a class="govuk-link" href="@($"/admin/notifications/email-log/{entry.Id}/delete{detailQuery}")">Delete<span class="govuk-visually-hidden">@rowName</span></a>
+                                </li>
+                            }
                         </ul>
                     </td>
                 </tr>

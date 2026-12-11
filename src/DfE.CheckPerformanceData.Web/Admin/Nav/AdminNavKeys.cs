@@ -166,4 +166,9 @@ public static class AdminNavKeys
     /// NotificationSends: the log holds full addresses and journey emails to schools, which is
     /// more than the send history shows, so it is admin-only by default.</summary>
     public const string EmailLog = "email-log";
+
+    /// <summary>Resend and delete on the email log, with their confirmation pages. Held in
+    /// addition to EmailLog, which alone lets a person read the log. Administrators only by
+    /// default.</summary>
+    public const string EmailLogManage = "email-log-manage";
 }

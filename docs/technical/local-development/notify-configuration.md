@@ -176,6 +176,11 @@ The log holds recipient addresses and the full content of each email, so it is b
 `email-log` section grant, given to administrators by default. Other roles see it only if an
 administrator grants them that section.
 
+Resending and deleting an entry, with their confirmation pages, need a second section grant,
+`email-log-manage`, as well as `email-log`. Administrators have it by default. A role with only
+`email-log` can read the log; the Resend and Delete buttons are not shown to it, and the resend and
+delete URLs answer 404.
+
 ### Retention and erasure
 
 Rows older than `Notifications:EmailLogRetentionDays` (default 90, editable on the general settings

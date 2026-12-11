@@ -21,6 +21,9 @@ public sealed class EmailLogIndexViewModel
 
     public bool CanOpenSubscribers { get; init; }
     public bool CanOpenSends { get; init; }
+
+    /// <summary>Whether the viewer may resend and delete. Without it the buttons are not shown.</summary>
+    public bool CanManage { get; init; }
 }
 
 /// <summary>One row of the log, for its own page and for the delete confirmation. The status filter
@@ -43,6 +46,9 @@ public sealed class EmailLogDetailViewModel
 
     public bool CanOpenSubscribers { get; init; }
     public bool CanOpenSends { get; init; }
+
+    /// <summary>Whether the viewer may resend and delete. Without it the buttons are not shown.</summary>
+    public bool CanManage { get; init; }
 
     public string ListUrl => EmailLogListQuery.ListUrl(EmailLogListQuery.ParseOutcome(Status), CurrentPage, Search);
 

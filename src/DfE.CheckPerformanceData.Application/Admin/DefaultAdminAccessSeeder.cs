@@ -86,6 +86,8 @@ public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repos
         "page-followers",
         // Admin only by default: the log shows full addresses and journey emails to schools.
         "email-log",
+        // Resend and delete on the email log, held as well as email-log.
+        "email-log-manage",
     };
 
     public async Task SeedIfEmptyAsync()

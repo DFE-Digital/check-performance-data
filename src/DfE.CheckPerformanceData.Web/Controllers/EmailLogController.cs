@@ -64,6 +64,7 @@ public sealed class EmailLogController(
             TotalPages = totalPages,
             CanOpenSubscribers = canOpenSubscribers,
             CanOpenSends = await access.CanAccessAsync(User, AdminNavKeys.NotificationSends),
+            CanManage = await access.CanAccessAsync(User, AdminNavKeys.EmailLogManage),
             SubscriberIds = ids
         });
     }
@@ -92,10 +93,12 @@ public sealed class EmailLogController(
         ViewData["AdminWide"] = true;
         return View(DetailModel(
             entry, status, q, page, original, canOpenSubscribers, subscriberId,
-            await access.CanAccessAsync(User, AdminNavKeys.NotificationSends)));
+            await access.CanAccessAsync(User, AdminNavKeys.NotificationSends),
+            await access.CanAccessAsync(User, AdminNavKeys.EmailLogManage)));
     }
 
     [HttpPost("/admin/notifications/email-log/{id:guid}/resend")]
+    [RequireAdminSection(AdminNavKeys.EmailLogManage)]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Resend(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
@@ -133,6 +136,7 @@ public sealed class EmailLogController(
     // A plain confirmation page rather than a script-driven dialogue: no JavaScript runs on the
     // notification admin pages, and deleting a row cannot be undone.
     [HttpGet("/admin/notifications/email-log/{id:guid}/delete")]
+    [RequireAdminSection(AdminNavKeys.EmailLogManage)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [RequiresNoStore]
     public async Task<IActionResult> ConfirmDelete(Guid id, string? status, string? q, string? page, CancellationToken ct)
@@ -147,6 +151,7 @@ public sealed class EmailLogController(
     }
 
     [HttpPost("/admin/notifications/email-log/{id:guid}/delete")]
+    [RequireAdminSection(AdminNavKeys.EmailLogManage)]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Delete(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
@@ -160,11 +165,12 @@ public sealed class EmailLogController(
     private static EmailLogDetailViewModel DetailModel(
         EmailLogEntryView entry, string? status, string? q, string? page,
         EmailLogEntryView? original = null, bool canOpenSubscribers = false, Guid? subscriberId = null,
-        bool canOpenSends = false) => new()
+        bool canOpenSends = false, bool canManage = false) => new()
     {
         CanOpenSubscribers = canOpenSubscribers,
         SubscriberId = subscriberId,
         CanOpenSends = canOpenSends,
+        CanManage = canManage,
         Entry = entry,
         Original = original,
         OriginalDeleted = entry.ResendOfId is not null && original is null,

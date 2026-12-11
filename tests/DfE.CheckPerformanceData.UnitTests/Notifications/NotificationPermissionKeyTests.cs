@@ -30,7 +30,8 @@ public class NotificationPermissionKeyTests
         AdminNavKeys.Subscribers,
         AdminNavKeys.SubscriberErase,
         AdminNavKeys.PageFollowers,
-        AdminNavKeys.EmailLog
+        AdminNavKeys.EmailLog,
+        AdminNavKeys.EmailLogManage
     ];
 
     public static TheoryData<string> GrantableKeys()
@@ -111,6 +112,7 @@ public class NotificationPermissionKeyTests
         Assert.DoesNotContain(AdminNavKeys.NotificationSettings, editor);
         Assert.DoesNotContain(AdminNavKeys.NotificationTestEmail, editor);
         Assert.DoesNotContain(AdminNavKeys.EmailLog, editor);
+        Assert.DoesNotContain(AdminNavKeys.EmailLogManage, editor);
     }
 
     [Fact]

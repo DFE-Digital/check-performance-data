@@ -65,6 +65,87 @@ public sealed class EmailLogControllerTests
         Assert.Equal(AdminNavKeys.EmailLog, gate!.SectionKey);
     }
 
+    [Theory]
+    [InlineData(nameof(EmailLogController.Resend))]
+    [InlineData(nameof(EmailLogController.ConfirmDelete))]
+    [InlineData(nameof(EmailLogController.Delete))]
+    public void ResendAndDelete_NeedTheManageSectionAsWellAsTheReadOne(string action)
+    {
+        var gate = typeof(EmailLogController).GetMethod(action)!.GetCustomAttribute<RequireAdminSectionAttribute>();
+
+        Assert.NotNull(gate);
+        Assert.Equal(AdminNavKeys.EmailLogManage, gate!.SectionKey);
+    }
+
+    [Theory]
+    [InlineData(nameof(EmailLogController.Index))]
+    [InlineData(nameof(EmailLogController.Detail))]
+    public void ReadingTheLog_NeedsOnlyTheReadSection(string action)
+    {
+        Assert.Null(typeof(EmailLogController).GetMethod(action)!.GetCustomAttribute<RequireAdminSectionAttribute>());
+    }
+
+    [Theory]
+    [InlineData(nameof(EmailLogController.Resend))]
+    [InlineData(nameof(EmailLogController.ConfirmDelete))]
+    [InlineData(nameof(EmailLogController.Delete))]
+    public async Task AReaderWithoutTheManageSection_GetsA404_AndTheRefusalIsLogged(string action)
+    {
+        var policy = Substitute.For<IAdminAccessPolicy>();
+        policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.EmailLog).Returns(true);
+        policy.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.EmailLogManage).Returns(false);
+        var logger = new DfE.CheckPerformanceData.Application.UnitTests.Common.RecordingLogger<RequireAdminSectionAttribute>();
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddSingleton(policy)
+            .AddSingleton<Microsoft.Extensions.Logging.ILogger<RequireAdminSectionAttribute>>(logger)
+            .BuildServiceProvider();
+        var http = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "reader")], "test")),
+            RequestServices = services
+        };
+        var context = new Microsoft.AspNetCore.Mvc.Filters.AuthorizationFilterContext(
+            new ActionContext(http, new Microsoft.AspNetCore.Routing.RouteData(),
+                new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor()), []);
+
+        var gate = typeof(EmailLogController).GetMethod(action)!.GetCustomAttribute<RequireAdminSectionAttribute>()!;
+        await gate.OnAuthorizationAsync(context);
+
+        Assert.IsType<NotFoundResult>(context.Result);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Contains(AdminNavKeys.EmailLogManage, entry.Message);
+    }
+
+    [Fact]
+    public async Task Index_PassesTheManageGrantToTheView()
+    {
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.EmailLogManage).Returns(false);
+        var denied = Assert.IsType<EmailLogIndexViewModel>(
+            Assert.IsType<ViewResult>(await Build().Index(null, null, null, default)).Model);
+        Assert.False(denied.CanManage);
+
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.EmailLogManage).Returns(true);
+        var granted = Assert.IsType<EmailLogIndexViewModel>(
+            Assert.IsType<ViewResult>(await Build().Index(null, null, null, default)).Model);
+        Assert.True(granted.CanManage);
+    }
+
+    [Fact]
+    public async Task Detail_PassesTheManageGrantToTheView()
+    {
+        var entry = Entry();
+        _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.EmailLogManage).Returns(false);
+        var denied = Assert.IsType<EmailLogDetailViewModel>(
+            Assert.IsType<ViewResult>(await Build().Detail(entry.Id, null, null, null, default)).Model);
+        Assert.False(denied.CanManage);
+
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.EmailLogManage).Returns(true);
+        var granted = Assert.IsType<EmailLogDetailViewModel>(
+            Assert.IsType<ViewResult>(await Build().Detail(entry.Id, null, null, null, default)).Model);
+        Assert.True(granted.CanManage);
+    }
+
     [Fact]
     public void EveryPost_RequiresAntiforgery()
     {

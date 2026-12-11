@@ -55,7 +55,8 @@ public sealed class EmailLogViewRenderTests
         Page = new EmailLogPage(entries, entries.Length),
         Status = "",
         CurrentPage = 1,
-        TotalPages = entries.Length == 0 ? 0 : 1
+        TotalPages = entries.Length == 0 ? 0 : 1,
+        CanManage = true
     };
 
     [Fact]
@@ -81,6 +82,33 @@ public sealed class EmailLogViewRenderTests
     }
 
     [Fact]
+    public async Task Index_WithoutTheManageGrant_HidesResendAndDelete_ButStillListsTheRow()
+    {
+        var entry = Entry(EmailLogOutcome.Sent);
+        var model = IndexOf(entry);
+        var html = await RenderAsync("Index", new EmailLogIndexViewModel
+        {
+            Page = model.Page, Status = "", CurrentPage = 1, TotalPages = 1, CanManage = false
+        });
+
+        Assert.Contains($"/admin/notifications/email-log/{entry.Id}", html);
+        Assert.DoesNotContain("/resend", html);
+        Assert.DoesNotContain("/delete", html);
+    }
+
+    [Fact]
+    public async Task Detail_WithoutTheManageGrant_HidesResendAndDelete()
+    {
+        var entry = Entry(EmailLogOutcome.Sent);
+
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry, CanManage = false });
+
+        Assert.DoesNotContain("/resend", html);
+        Assert.DoesNotContain("/delete", html);
+        Assert.DoesNotContain("Resend this email", html);
+    }
+
+    [Fact]
     public async Task Index_OffersResend_ForEveryRow_IncludingSentAndAlreadyResent()
     {
         var notSent = Entry(EmailLogOutcome.NotSent);
@@ -102,7 +130,7 @@ public sealed class EmailLogViewRenderTests
         var entry = Entry(EmailLogOutcome.Sent);
         var model = new EmailLogIndexViewModel
         {
-            Page = new EmailLogPage([entry], 1), Status = "", Search = "head@school", CurrentPage = 1, TotalPages = 1
+            Page = new EmailLogPage([entry], 1), Status = "", Search = "head@school", CurrentPage = 1, TotalPages = 1, CanManage = true
         };
 
         var html = await RenderAsync("Index", model);
@@ -171,7 +199,7 @@ public sealed class EmailLogViewRenderTests
     {
         var entry = Entry(EmailLogOutcome.Sent);
 
-        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry });
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry, CanManage = true });
 
         Assert.Contains($"action=\"/admin/notifications/email-log/{entry.Id}/resend\"", html);
     }
@@ -200,7 +228,7 @@ public sealed class EmailLogViewRenderTests
     public async Task Detail_ShowsAGenericBodyAsText_NeverAsHtml()
     {
         var entry = Entry();
-        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry });
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry, CanManage = true });
 
         Assert.DoesNotContain("<script>alert(1)</script>", html);
         Assert.Contains("&lt;script&gt;", html);
@@ -216,7 +244,7 @@ public sealed class EmailLogViewRenderTests
             source: EmailLogSource.Journey,
             personalisation: new Dictionary<string, string?> { ["school_name"] = "Hilltop Academy", ["urn"] = "100001" });
 
-        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry });
+        var html = await RenderAsync("Detail", new EmailLogDetailViewModel { Entry = entry, CanManage = true });
 
         Assert.Contains("school_name", html);
         Assert.Contains("Hilltop Academy", html);

@@ -60,10 +60,11 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
 
     private OpenSignupService Sut(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
-        NotificationAbuseSettings? abuse = null) =>
+        NotificationAbuseSettings? abuse = null,
+        ISignupConfirmationQueue? queue = null) =>
         new(ctx,
             new SubscriberTokenService(ctx),
-            _mailer,
+            queue ?? new ImmediateSignupConfirmationQueue(_mailer),
             TestRateLimiter.For(ctx),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
             NullLogger<OpenSignupService>.Instance);
@@ -457,6 +458,79 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     // ── The response never reveals whether an address is known ──────────────
+
+    [Fact]
+    public async Task Request_ForANewAddress_ReturnsWithoutWaitingForTheEmailToBeSent()
+    {
+        // A known address returns at once, because nothing is sent to it. If a new address waited
+        // for GOV.UK Notify, the response time would show which addresses the service knows.
+        var address = NewAddress();
+        var neverSent = new TaskCompletionSource<bool>();
+        _mailer.SendListConfirmationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(neverSent.Task);
+        await using var ctx = fixture.CreateContext();
+
+        var request = Sut(ctx).RequestAsync(address, _listKey, NewClient());
+        var finished = await Task.WhenAny(request, Task.Delay(TimeSpan.FromSeconds(10)));
+
+        Assert.Same(request, finished);
+        Assert.Equal(OpenSignupOutcome.Accepted, await request);
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.SubscriberTokens.AnyAsync(
+            t => t.Subscriber.EmailNormalised == address && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress)));
+    }
+
+    [Fact]
+    public async Task Request_QueuesTheConfirmation_WithARelativeLinkAndNoAddressInTheLogTarget()
+    {
+        var address = NewAddress();
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx, queue: queue).RequestAsync(address, _listKey, NewClient());
+
+        var queued = Assert.Single(queue.Queued);
+        Assert.Equal(SignupConfirmationKind.List, queued.Kind);
+        Assert.Equal(address, queued.Email);
+        Assert.Equal("KS4 updates", queued.Title);
+        Assert.StartsWith("/notifications/confirm/", queued.ConfirmUrl);
+        Assert.DoesNotContain(address, queued.Target);
+        Assert.DoesNotContain(address, queued.ToString());
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(TokenFrom(queued.ConfirmUrl)));
+    }
+
+    [Fact]
+    public async Task Request_WhenTheQueueIsFull_IsStillAccepted_AndKeepsTheToken()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx, queue: new ImmediateSignupConfirmationQueue(_mailer, accept: false))
+            .RequestAsync(address, _listKey, NewClient());
+
+        Assert.Equal(OpenSignupOutcome.Accepted, outcome);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.SubscriberTokens.AnyAsync(
+            t => t.Subscriber.EmailNormalised == address && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress)));
+    }
+
+    [Fact]
+    public async Task Request_ForAnAddressAlreadyConfirmedOnTheList_QueuesNothing()
+    {
+        var address = NewAddress();
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, queue: queue);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        await sut.ConfirmAsync(TokenFrom(queue.Queued[0].ConfirmUrl), null, null);
+
+        await sut.RequestAsync(address, _listKey, NewClient());
+
+        Assert.Single(queue.Queued);
+    }
+
 
     [Fact]
     public async Task Request_ForAnAddressAlreadyConfirmedOnTheList_SendsNothing_ButStillReportsAccepted()

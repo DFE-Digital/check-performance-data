@@ -84,6 +84,15 @@ public static class NotificationExtensions
             sp.GetRequiredService<Notify.ChannelNotificationDispatcher>());
         services.AddHostedService<Notify.NotificationBackgroundService>();
 
+        // The open sign-up form queues its confirmation email and returns; a background service
+        // sends it. The form then takes the same time for a known address, which gets no email, as
+        // for a new one. Web only, because only the Web host serves the form.
+        services.AddScoped<SignupConfirmationSender>();
+        services.AddSingleton<Notify.SignupConfirmationQueue>();
+        services.AddSingleton<ISignupConfirmationQueue>(sp =>
+            sp.GetRequiredService<Notify.SignupConfirmationQueue>());
+        services.AddHostedService<Notify.SignupConfirmationBackgroundService>();
+
         return services;
     }
 }

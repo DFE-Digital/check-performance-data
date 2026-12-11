@@ -62,7 +62,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         NotificationAbuseSettings? abuse = null) =>
         new(ctx,
             new SubscriberTokenService(ctx),
-            _mailer,
+            new ImmediateSignupConfirmationQueue(_mailer),
             TestRateLimiter.For(ctx),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
             NullLogger<OpenSignupService>.Instance);
@@ -80,6 +80,24 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         .Count(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendPageFollowConfirmationAsync));
 
     // ── Nothing is followed before the link is clicked ──────────────────────
+
+    [Fact]
+    public async Task Request_ReturnsWithoutWaitingForTheEmailToBeSent()
+    {
+        // A known address gets no email and returns at once, so a new one must not wait on Notify.
+        var address = NewAddress();
+        var neverSent = new TaskCompletionSource<bool>();
+        _mailer.SendPageFollowConfirmationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(neverSent.Task);
+        await using var ctx = fixture.CreateContext();
+
+        var request = Sut(ctx).RequestPageFollowAsync(address, Source(), NewClient());
+        var finished = await Task.WhenAny(request, Task.Delay(TimeSpan.FromSeconds(10)));
+
+        Assert.Same(request, finished);
+        Assert.Equal(OpenSignupOutcome.Accepted, await request);
+    }
 
     [Fact]
     public async Task Request_SendsAPageConfirmation_AndFollowsNothingYet()
@@ -389,11 +407,13 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         await log.RecordAsync(Arg.Do<EmailLogRecord>(r => logged = r), Arg.Any<CancellationToken>());
         var mailer = new DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer(
             runtime, settings, templates, log, NullLogger<DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>.Instance);
+        var queue = new ImmediateSignupConfirmationQueue(mailer);
         var sut = new OpenSignupService(
-            ctx, new SubscriberTokenService(ctx), mailer, TestRateLimiter.For(ctx),
+            ctx, new SubscriberTokenService(ctx), queue, TestRateLimiter.For(ctx),
             Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
 
         await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        await queue.DrainAsync();
 
         Assert.NotNull(logged);
         Assert.Null(logged.OutcomeDetail is { } detail && detail.Contains("not allowed") ? detail : null);

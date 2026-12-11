@@ -158,20 +158,25 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
     // The email log masks the token in the confirmation link, so the test cannot read a live link
     // there. It checks that the logged email holds the masked link. Then it gives the newest
     // confirm token of the address a token it knows, stored as a SHA-256 hash like the app does.
+    // A background service sends the email after the response, so the test waits for the row.
     private static async Task<string> ConfirmPathFromTheEmailLogAsync(NpgsqlConnection conn, string address)
     {
-        await using (var logged = conn.CreateCommand())
+        string? body = null;
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (body is null && DateTime.UtcNow < deadline)
         {
+            await using var logged = conn.CreateCommand();
             logged.CommandText = """
                 SELECT COALESCE(personalisation ->> 'body', personalisation ->> 'ConfirmUrl') FROM email_log_entries
                 WHERE recipient = @address AND client_reference = 'page-follow-confirmation'
                 ORDER BY created_at_utc DESC LIMIT 1
                 """;
             logged.Parameters.AddWithValue("address", address);
-            var body = (string?)await logged.ExecuteScalarAsync();
-            Assert.NotNull(body);
-            Assert.Contains("/notifications/confirm/[redacted]", body);
+            body = (string?)await logged.ExecuteScalarAsync();
+            if (body is null) await Task.Delay(200);
         }
+        Assert.NotNull(body);
+        Assert.Contains("/notifications/confirm/[redacted]", body);
 
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .Replace('+', '-').Replace('/', '_').TrimEnd('=');

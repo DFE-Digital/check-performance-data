@@ -1,0 +1,51 @@
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>Which confirmation email a sign-up needs.</summary>
+public enum SignupConfirmationKind
+{
+    /// <summary>A link that joins a mailing list.</summary>
+    List,
+
+    /// <summary>A link that follows a content page.</summary>
+    Page
+}
+
+/// <summary>
+/// One confirmation email that waits on <see cref="ISignupConfirmationQueue"/>. It holds plain data
+/// only, so a background sender can send it after the request has ended.
+///
+/// A class, not a record: a record prints every property in <c>ToString</c>, and this one holds an
+/// email address. Log <see cref="Target"/>, never the item.
+/// </summary>
+public sealed class SignupConfirmationEmail
+{
+    public required SignupConfirmationKind Kind { get; init; }
+
+    /// <summary>The normalised address to send to.</summary>
+    public required string Email { get; init; }
+
+    /// <summary>The list name or the page title that the email names.</summary>
+    public required string Title { get; init; }
+
+    /// <summary>The confirmation link, relative to the site root. It holds the raw token.</summary>
+    public required string ConfirmUrl { get; init; }
+
+    /// <summary>The list or page, for logs. It holds no address.</summary>
+    public required string Target { get; init; }
+
+    public override string ToString() => $"{Kind} confirmation for {Target}";
+}
+
+/// <summary>
+/// Takes a sign-up confirmation email off the request. The open sign-up form must take the same
+/// time for an address the service knows and for a new one. A known address gets no email, so the
+/// request must not wait for GOV.UK Notify for a new one either.
+/// </summary>
+public interface ISignupConfirmationQueue
+{
+    /// <summary>
+    /// Queues the email and returns at once. Never waits on the queue or on Notify. False means the
+    /// email was not queued (the queue is full or closed); the caller logs that and carries on.
+    /// </summary>
+    bool TryEnqueue(SignupConfirmationEmail email);
+}

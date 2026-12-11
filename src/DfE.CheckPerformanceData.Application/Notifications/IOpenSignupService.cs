@@ -86,8 +86,9 @@ public interface IOpenSignupService
 {
     /// <summary>
     /// Starts a signup. Creates an unconfirmed subscriber if the address is new, mints a
-    /// single-use confirmation token and emails it. Nothing joins the list until that link is
-    /// clicked, so an address typed by somebody else never receives list mail.
+    /// single-use confirmation token and queues its email on <see cref="ISignupConfirmationQueue"/>.
+    /// It does not wait for the send. Nothing joins the list until that link is clicked, so an
+    /// address typed by somebody else never receives list mail.
     /// </summary>
     Task<OpenSignupOutcome> RequestAsync(
         string email, string listKey, string clientKey, SubscriberNames? names = null,

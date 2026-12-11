@@ -53,6 +53,19 @@ public sealed class WebHostCompositionTests
     }
 
     [Fact]
+    public void AddCpdWebHostServices_OpenSignupQueuesOnTheChannelTheBackgroundServiceDrains()
+    {
+        using var app = BuildWebHost();
+
+        using var scope = app.Services.CreateScope();
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IOpenSignupService>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<SignupConfirmationSender>());
+        Assert.Same(
+            app.Services.GetRequiredService<SignupConfirmationQueue>(),
+            app.Services.GetRequiredService<ISignupConfirmationQueue>());
+    }
+
+    [Fact]
     public void AddCpdWebHostServices_DoesNotRegisterAStaticNotifyEmailClient()
     {
         using var app = BuildWebHost();
@@ -105,6 +118,7 @@ public sealed class WebHostCompositionTests
         // not asserted: the synthetic config steers the former away (see the class comment) and the
         // latter is worker-only.
         Assert.Single(hostedServices.OfType<NotificationBackgroundService>());
+        Assert.Single(hostedServices.OfType<SignupConfirmationBackgroundService>());
         Assert.Single(hostedServices.OfType<SearchEventWriter>());
         Assert.Single(hostedServices.OfType<QualificationReferenceSeedingService>());
         Assert.Single(hostedServices.OfType<DatabaseLogWriter>());

@@ -1,0 +1,213 @@
+using System.Collections.Concurrent;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.UnitTests.Common;
+using DfE.CheckPerformanceData.Web.Notify;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.Application.UnitTests.Notify;
+
+/// <summary>
+/// The open sign-up form queues its confirmation email and returns. These tests pin the queue, the
+/// sender that turns a queued email into a mailer call, and the background service between them.
+/// </summary>
+public sealed class SignupConfirmationQueueTests
+{
+    private const string Address = "visitor@example.test";
+
+    private static SignupConfirmationEmail Email(
+        SignupConfirmationKind kind = SignupConfirmationKind.List, string title = "KS4 updates") => new()
+    {
+        Kind = kind,
+        Email = Address,
+        Title = title,
+        ConfirmUrl = "/notifications/confirm/abc",
+        Target = "list ks4-updates"
+    };
+
+    private static async Task WaitFor(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition(), "Condition was not met within the timeout.");
+    }
+
+    // ── Sender ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Sender_ListEmail_SendsAListConfirmationWithNoNames()
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
+        var sut = new SignupConfirmationSender(mailer, NullLogger<SignupConfirmationSender>.Instance);
+
+        await sut.SendAsync(Email(), CancellationToken.None);
+
+        await mailer.Received(1).SendListConfirmationAsync(
+            Address, "KS4 updates", "/notifications/confirm/abc", SubscriberNames.None, Arg.Any<CancellationToken>());
+        await mailer.DidNotReceiveWithAnyArgs().SendPageFollowConfirmationAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task Sender_PageEmail_SendsAPageFollowConfirmation()
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendPageFollowConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
+        var sut = new SignupConfirmationSender(mailer, NullLogger<SignupConfirmationSender>.Instance);
+
+        await sut.SendAsync(Email(SignupConfirmationKind.Page, "KS4 guidance"), CancellationToken.None);
+
+        await mailer.Received(1).SendPageFollowConfirmationAsync(
+            Address, "KS4 guidance", "/notifications/confirm/abc", Arg.Any<CancellationToken>());
+        await mailer.DidNotReceiveWithAnyArgs().SendListConfirmationAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task Sender_WhenTheMailerReportsFailure_LogsAWarningWithoutTheAddress()
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(false);
+        var logger = new RecordingLogger<SignupConfirmationSender>();
+        var sut = new SignupConfirmationSender(mailer, logger);
+
+        await sut.SendAsync(Email(), CancellationToken.None);
+
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains("list ks4-updates", entry.Message);
+        Assert.DoesNotContain(Address, entry.Message);
+    }
+
+    [Fact]
+    public void Email_ToString_DoesNotShowTheAddress()
+    {
+        Assert.DoesNotContain(Address, Email().ToString());
+    }
+
+    // ── Queue ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Queue_TryEnqueue_MakesTheEmailReadable()
+    {
+        var queue = new SignupConfirmationQueue();
+        var email = Email();
+
+        Assert.True(queue.TryEnqueue(email));
+
+        Assert.Same(email, await queue.Reader.ReadAsync());
+    }
+
+    [Fact]
+    public void Queue_WhenFull_RefusesAtOnceInsteadOfWaiting()
+    {
+        var queue = new SignupConfirmationQueue(capacity: 1);
+
+        Assert.True(queue.TryEnqueue(Email()));
+        Assert.False(queue.TryEnqueue(Email()));
+    }
+
+    [Fact]
+    public void Queue_AfterComplete_Refuses()
+    {
+        var queue = new SignupConfirmationQueue();
+        queue.Complete();
+
+        Assert.False(queue.TryEnqueue(Email()));
+    }
+
+    // ── Background service ──────────────────────────────────────────────────
+
+    private static (SignupConfirmationBackgroundService Service, SignupConfirmationQueue Queue, Func<int> Scopes) Build(
+        INotificationMailer mailer, ILogger<SignupConfirmationBackgroundService>? logger = null)
+    {
+        var scopes = 0;
+        var services = new ServiceCollection();
+        services.AddScoped(_ =>
+        {
+            Interlocked.Increment(ref scopes);
+            return new SignupConfirmationSender(mailer, NullLogger<SignupConfirmationSender>.Instance);
+        });
+        var provider = services.BuildServiceProvider();
+        var queue = new SignupConfirmationQueue();
+        var service = new SignupConfirmationBackgroundService(
+            queue, provider.GetRequiredService<IServiceScopeFactory>(),
+            logger ?? NullLogger<SignupConfirmationBackgroundService>.Instance);
+        return (service, queue, () => Volatile.Read(ref scopes));
+    }
+
+    [Fact]
+    public async Task Service_SendsEachQueuedEmail_InItsOwnScope()
+    {
+        var sent = new ConcurrentBag<string>();
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(ci =>
+        {
+            sent.Add(ci.ArgAt<string>(1));
+            return true;
+        });
+        var (service, queue, scopes) = Build(mailer);
+        await service.StartAsync(CancellationToken.None);
+
+        queue.TryEnqueue(Email(title: "First"));
+        queue.TryEnqueue(Email(title: "Second"));
+
+        await WaitFor(() => sent.Count == 2);
+        Assert.Equal(2, scopes());
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Service_AThrowingSend_IsLoggedWithoutTheAddress_AndTheNextEmailIsSent()
+    {
+        var sent = new ConcurrentBag<string>();
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(ci =>
+        {
+            var title = ci.ArgAt<string>(1);
+            if (title == "First") throw new InvalidOperationException($"Notify refused {Address}");
+            sent.Add(title);
+            return true;
+        });
+        var logger = new RecordingLogger<SignupConfirmationBackgroundService>();
+        var (service, queue, _) = Build(mailer, logger);
+        await service.StartAsync(CancellationToken.None);
+
+        queue.TryEnqueue(Email(title: "First"));
+        queue.TryEnqueue(Email(title: "Second"));
+
+        await WaitFor(() => sent.Contains("Second"));
+        await service.StopAsync(CancellationToken.None);
+        var entry = Assert.Single(logger.Entries, e => e.Level == LogLevel.Error);
+        Assert.Contains("list ks4-updates", entry.Message);
+        Assert.Contains("InvalidOperationException", entry.Message);
+        Assert.DoesNotContain(Address, entry.Message);
+    }
+
+    [Fact]
+    public async Task Service_Stop_CancelsASendInProgress()
+    {
+        var started = new TaskCompletionSource();
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(async ci =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ci.ArgAt<CancellationToken>(4));
+            return true;
+        });
+        var (service, queue, _) = Build(mailer);
+        await service.StartAsync(CancellationToken.None);
+        queue.TryEnqueue(Email());
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var stop = service.StopAsync(CancellationToken.None);
+
+        Assert.Same(stop, await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(5))));
+        Assert.False(queue.TryEnqueue(Email()));
+    }
+}

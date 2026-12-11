@@ -18,7 +18,7 @@ public sealed class OpenSignupService : IOpenSignupService
 {
     private readonly IPortalDbContext _dbContext;
     private readonly ISubscriberTokenService _tokens;
-    private readonly INotificationMailer _mailer;
+    private readonly ISignupConfirmationQueue _confirmations;
     private readonly IRateLimiter _rateLimiter;
     private readonly NotificationAbuseSettings _abuse;
     private readonly ILogger<OpenSignupService> _logger;
@@ -26,14 +26,14 @@ public sealed class OpenSignupService : IOpenSignupService
     public OpenSignupService(
         IPortalDbContext dbContext,
         ISubscriberTokenService tokens,
-        INotificationMailer mailer,
+        ISignupConfirmationQueue confirmations,
         IRateLimiter rateLimiter,
         IOptions<NotificationAbuseSettings> abuse,
         ILogger<OpenSignupService> logger)
     {
         _dbContext = dbContext;
         _tokens = tokens;
-        _mailer = mailer;
+        _confirmations = confirmations;
         _rateLimiter = rateLimiter;
         _abuse = abuse.Value;
         _logger = logger;
@@ -49,18 +49,16 @@ public sealed class OpenSignupService : IOpenSignupService
         var list = await FindActiveListAsync(listKey, cancellationToken);
         if (list is null) return OpenSignupOutcome.NoSuchList;
 
-        // An anonymous request's confirmation email never renders the name it was typed with — the
-        // mailbox owner has not proved anything yet, so a stranger cannot put a rude (or simply
-        // wrong) name in someone else's inbox. The confirm page shows the name for the owner to
-        // approve, edit or clear before it is ever stored against the membership.
+        // An anonymous request's confirmation email never renders the name it was typed with (see
+        // SignupConfirmationSender). The confirm page shows the name for the owner to approve, edit
+        // or clear before it is ever stored against the membership.
         return await StartAsync(
             normalised, clientKey, list.NameCollection, names,
             new PendingTarget(
                 $"list {list.Key}", MailingListId: list.Id, PageNodeId: null,
                 (subscriberId, ct) => _dbContext.ListSubscriptions.AnyAsync(
                     s => s.SubscriberId == subscriberId && s.MailingListId == list.Id, ct),
-                (confirmUrl, ct) => _mailer.SendListConfirmationAsync(
-                    normalised, list.Name, confirmUrl, SubscriberNames.None, ct)),
+                SignupConfirmationKind.List, list.Name),
             cancellationToken);
     }
 
@@ -80,8 +78,7 @@ public sealed class OpenSignupService : IOpenSignupService
                 $"page {page.PageId}", MailingListId: null, PageNodeId: page.PageId,
                 (subscriberId, ct) => _dbContext.PageSubscriptions.AnyAsync(
                     s => s.SubscriberId == subscriberId && s.PageNodeId == page.PageId, ct),
-                (confirmUrl, ct) => _mailer.SendPageFollowConfirmationAsync(
-                    normalised, page.Title, confirmUrl, ct)),
+                SignupConfirmationKind.Page, page.Title),
             cancellationToken);
     }
 
@@ -232,7 +229,8 @@ public sealed class OpenSignupService : IOpenSignupService
         Guid? MailingListId,
         Guid? PageNodeId,
         Func<Guid, CancellationToken, Task<bool>> IsAlreadyMemberAsync,
-        Func<string, CancellationToken, Task<bool>> SendConfirmationAsync);
+        SignupConfirmationKind Kind,
+        string Title);
 
     private async Task<OpenSignupOutcome> StartAsync(
         string normalised, string clientKey, NameCollection nameCollection, SubscriberNames? names,
@@ -297,19 +295,28 @@ public sealed class OpenSignupService : IOpenSignupService
             _dbContext, _tokens, _abuse.ConfirmationLifetime, subscriber.Id,
             target.MailingListId, target.PageNodeId, validatedNames, cancellationToken);
 
-        var sent = await target.SendConfirmationAsync(BuildConfirmUrl(token), cancellationToken);
-
-        if (!sent)
+        // The email is queued, not sent here. A known address above returns without an email, so
+        // a wait on GOV.UK Notify here would make a new address measurably slower. A background
+        // service sends it, and the mailer writes the email log row then.
+        var queued = _confirmations.TryEnqueue(new SignupConfirmationEmail
         {
-            // Logged without the address: an operator needs to know confirmations are not going
-            // out, and does not need a log full of the addresses of people who tried to sign up.
+            Kind = target.Kind,
+            Email = normalised,
+            Title = target.Title,
+            ConfirmUrl = BuildConfirmUrl(token),
+            Target = target.Description
+        });
+
+        if (!queued)
+        {
+            // Logged without the address, as the sender does for a failed send.
             _logger.LogWarning(
-                "Could not send a sign-up confirmation for {Target}; the subscriber and token were " +
+                "Could not queue a sign-up confirmation for {Target}; the subscriber and token were " +
                 "written, so the person can be sent a fresh link.", target.Description);
         }
 
-        // Accepted either way. A Notify outage is ours, not the visitor's, and the row and token
-        // already exist so a re-send costs nothing.
+        // Accepted either way. A full queue or a Notify outage is ours, not the visitor's, and the
+        // row and token already exist so a re-send costs nothing.
         return OpenSignupOutcome.Accepted;
     }
 

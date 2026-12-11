@@ -130,7 +130,7 @@ public interface INotificationOutbox
     /// <summary>
     /// Recovers rows the claim will otherwise never offer again on its own: one that has stopped a
     /// worker too many times, and one left waiting or in flight on a send that has since been
-    /// stopped. Returns how many rows were settled.
+    /// stopped or whose subscriber was erased. Returns how many rows were settled.
     /// </summary>
     Task<int> SettleAsync(CancellationToken cancellationToken = default);
 }

@@ -1471,4 +1471,188 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var row = await ctx.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
         Assert.Equal("Pending", row.Status);
     }
+    // ── Erasure while a send is in flight ───────────────────────────────────
+
+    // Erasure leaves a row inside its lease to the worker holding it. The worker may finish the
+    // send after the erasure has cleared the email log, and the mailer then writes a new log row
+    // with the erased address. Recording the outcome removes it again.
+    private async Task<(ClaimedRecipient Claimed, string Email)> ClaimThenEraseAsync()
+    {
+        var email = $"erased-{Guid.NewGuid():N}@school.test";
+        var followerId = await FollowerAsync(email: email);
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var claimed = Assert.Single(await ClaimAsync(Sut(ctx), 10));
+
+        await using var eraseCtx = fixture.CreateContext();
+        await new SubscriberErasureService(eraseCtx, TestRateLimiter.For(eraseCtx))
+            .EraseAsync(followerId, keepBlocked: false, "admin-sub");
+        return (claimed, email);
+    }
+
+    private async Task WriteEmailLogRowAsync(string recipient)
+    {
+        await using var ctx = fixture.CreateContext();
+        ctx.EmailLogEntries.Add(new EmailLogEntry
+        {
+            Id = Guid.NewGuid(), CreatedAtUtc = DateTime.UtcNow, Source = "Module",
+            TemplateKey = "PageChanged", Recipient = recipient, Subject = "Page updated", Outcome = "Sent"
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    private async Task DeleteEmailLogRowsAsync(params string[] recipients)
+    {
+        var lowered = recipients.Select(r => r.ToLowerInvariant()).ToArray();
+        await using var ctx = fixture.CreateContext();
+        await ctx.EmailLogEntries.Where(e => lowered.Contains(e.Recipient.ToLower())).ExecuteDeleteAsync();
+    }
+
+    [Fact]
+    public async Task MarkSent_ForARecipientErasedDuringTheSend_LeavesNoEmailLogRowForTheAddress()
+    {
+        var (claimed, email) = await ClaimThenEraseAsync();
+        var otherEmail = $"kept-{Guid.NewGuid():N}@school.test";
+        try
+        {
+            await WriteEmailLogRowAsync(email.ToUpperInvariant());
+            await WriteEmailLogRowAsync(otherEmail);
+            await using var ctx = fixture.CreateContext();
+
+            Assert.True(await Sut(ctx).MarkSentAsync(claimed, "notify-id", mocked: false));
+
+            await using var verify = Fresh();
+            Assert.False(await verify.EmailLogEntries.AnyAsync(e => e.Recipient.ToLower() == email));
+            Assert.True(await verify.EmailLogEntries.AnyAsync(e => e.Recipient == otherEmail));
+            var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+            Assert.Equal("Sent", row.Status);
+            Assert.Null(row.SubscriberId);
+        }
+        finally
+        {
+            await DeleteEmailLogRowsAsync(email, otherEmail);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MarkFailed_ForARecipientErasedDuringTheSend_LeavesNoEmailLogRowForTheAddress(bool maybeSent)
+    {
+        var (claimed, email) = await ClaimThenEraseAsync();
+        try
+        {
+            await WriteEmailLogRowAsync(email);
+            await using var ctx = fixture.CreateContext();
+
+            Assert.True(maybeSent
+                ? await Sut(ctx).MarkFailedMaybeSentAsync(claimed, "timeout", claimed.SendId.ToString())
+                : await Sut(ctx).MarkFailedAsync(claimed, "bad request", retryable: false));
+
+            await using var verify = Fresh();
+            Assert.False(await verify.EmailLogEntries.AnyAsync(e => e.Recipient.ToLower() == email));
+        }
+        finally
+        {
+            await DeleteEmailLogRowsAsync(email);
+        }
+    }
+
+    [Fact]
+    public async Task MarkSent_ForARecipientNotErased_KeepsTheEmailLogRow()
+    {
+        var email = $"kept-{Guid.NewGuid():N}@school.test";
+        await FollowerAsync(email: email);
+        try
+        {
+            await using var ctx = fixture.CreateContext();
+            await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+            var claimed = Assert.Single(await ClaimAsync(Sut(ctx), 10));
+            await WriteEmailLogRowAsync(email);
+
+            Assert.True(await Sut(ctx).MarkSentAsync(claimed, "notify-id", mocked: false));
+
+            await using var verify = Fresh();
+            Assert.True(await verify.EmailLogEntries.AnyAsync(e => e.Recipient == email));
+        }
+        finally
+        {
+            await DeleteEmailLogRowsAsync(email);
+        }
+    }
+
+    // The address signed up again after the erasure, so a log row for it now belongs to the new
+    // subscriber and stays.
+    [Fact]
+    public async Task MarkSent_ForAnErasedRecipientWhoseAddressSignedUpAgain_KeepsTheEmailLogRow()
+    {
+        var (claimed, email) = await ClaimThenEraseAsync();
+        try
+        {
+            var returningId = Guid.NewGuid();
+            _subscriberIds.Add(returningId);
+            await using (var seed = fixture.CreateContext())
+            {
+                seed.Subscribers.Add(new Subscriber
+                {
+                    Id = returningId, EmailNormalised = email, Origin = "Anonymous",
+                    ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+                });
+                await seed.SaveChangesAsync();
+            }
+            await WriteEmailLogRowAsync(email);
+            await using var ctx = fixture.CreateContext();
+
+            Assert.True(await Sut(ctx).MarkSentAsync(claimed, "notify-id", mocked: false));
+
+            await using var verify = Fresh();
+            Assert.True(await verify.EmailLogEntries.AnyAsync(e => e.Recipient == email));
+        }
+        finally
+        {
+            await DeleteEmailLogRowsAsync(email);
+        }
+    }
+
+    // A worker that dies holding a row for an erased subscriber leaves it Sending with no
+    // subscriber. The claim never offers such a row again, so the settle pass ends it once its
+    // lease has passed, and the send can complete.
+    [Theory]
+    [InlineData(11, "Skipped", "Erased")]
+    [InlineData(1, "Sending", null)]
+    public async Task Settle_ASendingRowWithNoSubscriber_IsSkippedAsErased_OncePastItsLease(
+        int claimedMinutesAgo, string expectedStatus, string? expectedReason)
+    {
+        var (claimed, email) = await ClaimThenEraseAsync();
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSendRecipients.Where(r => r.Id == claimed.RecipientId)
+            .ExecuteUpdateAsync(set => set.SetProperty(
+                r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-claimedMinutesAgo)));
+
+        await Sut(ctx).SettleAsync();
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+        Assert.Equal(expectedStatus, row.Status);
+        Assert.Equal(expectedReason, row.SkipReason);
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == claimed.SendId);
+        Assert.Equal(expectedStatus == "Skipped", send.CompletedAtUtc is not null);
+    }
+
+    // A retryable failure puts the erased row back to Pending, where the claim never takes it.
+    [Fact]
+    public async Task Settle_APendingRowWithNoSubscriber_IsSkippedAsErased()
+    {
+        var (claimed, _) = await ClaimThenEraseAsync();
+        await using var ctx = fixture.CreateContext();
+        Assert.True(await Sut(ctx).MarkFailedAsync(claimed, "server error", retryable: true));
+
+        await Sut(ctx).SettleAsync();
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("Erased", row.SkipReason);
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == claimed.SendId)).CompletedAtUtc);
+    }
 }

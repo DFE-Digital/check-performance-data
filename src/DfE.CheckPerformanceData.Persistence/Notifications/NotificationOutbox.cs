@@ -311,7 +311,11 @@ public sealed class NotificationOutbox : INotificationOutbox
                 .SetProperty(r => r.Mocked, mocked),
                 cancellationToken) > 0;
 
-        if (changed) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+        if (changed)
+        {
+            await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+            await ForgetErasedAddressAsync(recipient, cancellationToken);
+        }
         return changed;
     }
 
@@ -347,7 +351,11 @@ public sealed class NotificationOutbox : INotificationOutbox
                         r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
                     cancellationToken) > 0;
 
-            if (parked) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+            if (parked)
+            {
+                await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+                await ForgetErasedAddressAsync(recipient, cancellationToken);
+            }
             return parked;
         }
 
@@ -400,8 +408,32 @@ public sealed class NotificationOutbox : INotificationOutbox
 
         // A skipped row can be the last one a send was waiting on; a re-queued Pending row cannot
         // be, so this is a no-op in that branch.
-        if (changed) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+        if (changed)
+        {
+            await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+            await ForgetErasedAddressAsync(recipient, cancellationToken);
+        }
         return changed;
+    }
+
+    // Erasure leaves a row inside its lease to the worker that holds it, and clears the email log.
+    // The mailer then writes a new log row with the erased address when that worker finishes, so
+    // the outcome of the attempt removes it again. Called after the row is updated: that update
+    // waits for an erasure holding the row lock, so the subscriber id read here is the committed
+    // one. When the address has signed up again since, its log rows belong to the new subscriber
+    // and stay. Compared lower-cased, as the erasure does.
+    private async Task ForgetErasedAddressAsync(ClaimedRecipient recipient, CancellationToken cancellationToken)
+    {
+        var erased = await _dbContext.NotificationSendRecipients
+            .AnyAsync(r => r.Id == recipient.RecipientId && r.SubscriberId == null, cancellationToken);
+        if (!erased) return;
+
+        var email = recipient.Email.ToLowerInvariant();
+        if (await _dbContext.Subscribers.AnyAsync(s => s.EmailNormalised == email, cancellationToken)) return;
+
+        await _dbContext.EmailLogEntries
+            .Where(e => e.Recipient.ToLower() == email)
+            .ExecuteDeleteAsync(cancellationToken);
     }
 
     public async Task<bool> MarkSkippedAsync(
@@ -518,6 +550,7 @@ public sealed class NotificationOutbox : INotificationOutbox
     //     left Sending for ever;
     //   - it belongs to a send that has since been stopped, so the claim excludes it permanently —
     //     nothing will ever pick it back up, and it is recorded as not sent.
+    //   - its subscriber was erased, so the claim skips it; it is recorded as not sent.
     //
     // Called at the top of every drain pass, so "sending" on the history screen never means
     // "abandoned" for longer than one lease plus one pass.
@@ -579,12 +612,28 @@ public sealed class NotificationOutbox : INotificationOutbox
                 """)
             .ToListAsync(cancellationToken);
 
-        foreach (var sendId in failedSendIds.Concat(stoppedSendIds).Concat(strandedSendIds).Distinct())
+        // A row whose subscriber was erased can never be claimed again. Erasure leaves a row inside
+        // its lease to the worker that holds it. If that worker dies, the row stays Sending; if the
+        // attempt fails and is retried, it goes back to Pending. Either way it is ended here, a
+        // Sending row only once its lease has passed, so the send can complete.
+        var erasedSendIds = await _dbContext.Database
+            .SqlQuery<Guid>($"""
+                UPDATE notification_send_recipients r
+                SET status = 'Skipped', skip_reason = 'Erased'
+                WHERE r.subscriber_id IS NULL
+                  AND (r.status = 'Pending'
+                       OR (r.status = 'Sending' AND r.claimed_at_utc <= {leaseExpiry}))
+                RETURNING r.notification_send_id
+                """)
+            .ToListAsync(cancellationToken);
+
+        foreach (var sendId in failedSendIds.Concat(stoppedSendIds).Concat(strandedSendIds)
+                     .Concat(erasedSendIds).Distinct())
         {
             await CompleteSendIfDrainedAsync(sendId, cancellationToken);
         }
 
-        return failedSendIds.Count + stoppedSendIds.Count + strandedSendIds.Count;
+        return failedSendIds.Count + stoppedSendIds.Count + strandedSendIds.Count + erasedSendIds.Count;
     }
 
     // Stamps the send complete once no row is left to process, so the history can distinguish

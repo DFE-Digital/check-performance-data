@@ -195,6 +195,9 @@ Erasing a subscriber also deletes every email log row for their address, whateve
 the same transaction as the rest of the erasure. The erasure's audit entry records how many rows
 went, never the address.
 
+An email can be in progress when the erasure runs. When the worker records the result of that
+email, it deletes the log rows for the erased address again.
+
 ## Environment-level settings
 
 These are the fallback an environment falls back to before any admin-entered value, and the only

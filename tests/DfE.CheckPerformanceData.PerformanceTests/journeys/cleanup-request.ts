@@ -10,6 +10,7 @@ import {
 
 import {
     getAntiforgeryToken,
+    getEstablishmentContext,
 } from "../lib/antiforgery.ts";
 
 import type {
@@ -116,7 +117,8 @@ export function cleanupRequest({
             {
                 transaction:
                     "cleanup-request-submit",
-            }
+            },
+            getEstablishmentContext(deleteConfirmationPage)
         );
 
     const redirectLocation =

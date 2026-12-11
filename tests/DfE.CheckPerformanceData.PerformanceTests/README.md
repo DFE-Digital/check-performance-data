@@ -602,9 +602,9 @@ Handles antiforgery-token extraction used by forms.
 
 Handles test authentication.
 
-Authentication is performed for each iteration because k6 can clear its cookie jar between iterations.
+Impersonation authentication runs for each iteration because k6 clears the VU cookie jar between iterations. Cookie mode reapplies the existing cookie for each iteration and validates the protected page once in setup.
 
-The test environment uses the application's development impersonation endpoint rather than browser-based DfE Sign-in.
+The test environment uses either the application's development impersonation endpoint or an externally obtained application cookie.
 
 ## `lib/config.ts`
 
@@ -725,6 +725,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `BASE_URL` | all | Target URL. Defaults to local application |
+| `SETUP_TIMEOUT` | journey runs | k6 setup timeout using `Ns` or `Nm`, default `5m` |
 | `PROFILE` | all | `smoke`, `single`, `regression`, `sequential`, `concurrent` or `load` |
 | `JOURNEY` | single/regression | Journey ID. `all` is accepted with regression |
 | `RUN_ID` | Add Pupil | Optional run identifier. Generated in `setup()` when unset |
@@ -736,6 +737,10 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `LOAD_PREALLOCATED_VUS` | load | Number of pre-allocated VUs |
 | `LOAD_MAX_VUS` | load | Maximum VUs; must be at least the pre-allocated VU count |
 | `JOURNEY_WEIGHTS` | load/sequential/concurrent | JSON journey-to-weight mapping |
+| `AUTH_MODE` | all | `impersonate` for local execution or `cookie` for an HTTPS DEV environment. Default: `impersonate` |
+| `AUTH_COOKIE_NAME` | cookie mode | Application authentication cookie name, normally `.AspNetCore.Cookies` |
+| `AUTH_COOKIE_VALUE` | cookie mode | Opaque externally obtained cookie value. Prefer `AUTH_COOKIE_FILE` |
+| `AUTH_COOKIE_FILE` | cookie mode | Absolute path to a file containing only the opaque cookie value. Keep it outside the repository |
 | `DOWNLOAD_RATE_PER_MINUTE` | load (mixed), downloads load | Downloads started per minute. In `tests/journey.ts` it adds the download scenario |
 | `DOWNLOAD_PREALLOCATED_VUS` | load (mixed), downloads load/stress | Pre-allocated VUs for downloads |
 | `DOWNLOAD_MAX_VUS` | load (mixed), downloads load/stress | Maximum VUs for downloads |
@@ -1114,6 +1119,8 @@ The business metrics section shows:
 
 A measure with no samples shows "not recorded". A measure for a kind or type of iteration that the run does not do shows "n/a". A ZIP-only run shows "n/a" for the CSV duration row. For example, a download-only run shows "n/a" for the journey figures.
 
+`SETUP_TIMEOUT` controls the k6 setup timeout. The default is `5m`. Increase it when setup downloads or scans several windows. Use `-e SETUP_TIMEOUT=10m` to allow ten minutes.
+
 The console prints the result and the two paths. 
 
 The report is written when the test ends, including when a threshold fails. 
@@ -1158,15 +1165,58 @@ Review a report before you share it.
 
 # Authentication
 
-The performance-test environment authenticates using:
+The performance suite supports two authentication modes.
+
+## Impersonation mode
+
+The default mode uses the local development endpoint:
 
 ```text
 /dev/impersonate/{role}
 ```
 
-rather than exercising the browser-based DfE Sign-in flow.
+Set no authentication variables for local execution. This keeps the existing behaviour and does not exercise browser-based DfE Sign-in.
 
-Authentication runs for each iteration so that an iteration does not rely on authentication state retained by a previous iteration.
+## External cookie mode
+
+Set `AUTH_MODE=cookie` to reuse an application cookie obtained from an external environment sign-in. The k6 script allows only the known development, QA or preproduction hosts. It rejects production and unknown targets.
+
+Review apps are not supported targets. Their hosts change with each pull request, and impersonation is local only. Use local Docker, development, QA or preproduction.
+
+```bash
+k6 run -e AUTH_MODE=cookie -e AUTH_COOKIE_NAME=.AspNetCore.Cookies -e AUTH_COOKIE_FILE=c:/Temp/dev-cookie.txt -e BASE_URL=<development-host> -e PROFILE=smoke tests/journey.ts
+```
+
+`AUTH_COOKIE_FILE` is preferred. Use an absolute path. For example, `AUTH_COOKIE_FILE=c:/Temp/dev-cookie.txt` uses an absolute Windows path. Keep the file outside the repository. Do not use `cookie.txt`, `../cookie.txt` or another relative path. The file must contain only the opaque cookie value. Never commit or print the value. `AUTH_COOKIE_VALUE` is supported for controlled environments, but prefer the file for local runs.
+
+Cookie mode requires:
+
+
+- An HTTPS `BASE_URL`.
+- `AUTH_COOKIE_NAME` is optional and defaults to `.AspNetCore.Cookies`.
+- `AUTH_COOKIE_VALUE` or `AUTH_COOKIE_FILE`.
+- A cookie from the same host that `BASE_URL` names.
+- A cookie name with no whitespace, semicolons or control characters.
+- Journey runs need a signed-in cookie account with the `storage-browser` admin section grant.
+
+Journey setup validates the cookie against a protected Check Your Pupil Data page and validates `/admin/storage` before pupil or results blob lookup. Download setup validates the protected page and the first selected download window. Authentication failures name the status and sanitized redirect. Cookie failures explain whether the cookie was not accepted, expired or the target failed. Impersonation failures do not tell the user to refresh or replace an authentication cookie. The journey `/admin/storage` check requires the `storage-browser` admin section grant. It fails setup on `404`, `403` or an authentication redirect.
+
+Cookie mode reapplies the cookie in setup and on each journey/download iteration. It validates protected pages only during setup. Download setup validates the first selected window. Journey setup also validates `/admin/storage` because journey setup loads pupil and results blobs through the admin storage browser.
+
+Every journey POST reads the establishment-context stamp from that page and sends it as `EstablishmentContext`. The browser obtains this stamp through `_EstablishmentContextScript.cshtml` and JavaScript. k6 does not execute that JavaScript, so the performance helpers read and send the stamp directly.
+
+Impersonation mode authenticates each journey iteration. Cookie mode reapplies the existing cookie but does not repeat protected-page validation after setup.
+
+The externally obtained cookie belongs to one DEV organisation and user. It is a session credential. Revoke it after testing and refresh it if the session expires or the DEV environment redeploys.
+
+The script sets the cookie as `Secure`, so k6 sends it over HTTPS only. Keep the cookie on your machine:
+
+- Do not use `k6 archive` or `k6 cloud` in cookie mode. An archive can contain files that the script opens and `-e` values.
+- Do not use `--http-debug`. It prints request headers, including the `Cookie` header.
+- Do not share terminal output or reports from a debug run.
+- Delete the cookie file and sign out after testing.
+
+Journey runs require Kingsmead School, LAESTAB `860/4070`. Setup reads the signed-in LAESTAB from the "You're contacting us about" inset on the contact page and stops before pupil or results blob lookup when it differs. The contact page reads the LAESTAB from the sign-in claims, so the check does not need the DfE Sign-in API. Download-only runs do not impose this organisation requirement.
 
 ---
 
@@ -1182,7 +1232,7 @@ The expected cleanup behaviour depends on journey type.
 | Add Pupil | Cleaned up after submission. The request is withdrawn, which sends a Notify email. The generated pupil record is not removed |
 | Results Enquiry | Cleaned up after submission. The request is withdrawn. No email is sent |
 
-Use appropriate non-production environments for executions that write test data.
+Use appropriate non-production environments for executions that write test data. Journey setup reads pupil and results blobs through the admin storage browser, so the journey account needs the `storage-browser` admin section grant. Download setup only follows links on Check Your Pupil Data and does not require that grant.
 
 ---
 
@@ -1222,7 +1272,7 @@ limit is provisional and is not an agreed service-level target. The download lim
 
 ## Download data
 
-Dev impersonation always signs in as Kingsmead School (URN 142313). Every download is therefore for the same school, and its file sizes set the result. The tests do not model a large school, or many different schools.
+Dev impersonation always signs in as Kingsmead School (URN 142313). Downloads do not enforce a Kingsmead journey guard, but local download smoke uses Kingsmead and its file sizes. The tests do not model a large school, or many different schools.
 
 ---
 

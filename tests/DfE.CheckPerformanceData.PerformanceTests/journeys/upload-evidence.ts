@@ -15,6 +15,7 @@ import {
 
 import {
     getAntiforgeryToken,
+    getEstablishmentContext,
 } from "../lib/antiforgery.ts";
 
 import type {
@@ -30,11 +31,13 @@ export interface UploadEvidenceOptions {
     location: string;
 
     antiforgeryToken: string;
+    establishmentContext: string | undefined;
 
     evidenceFile: EvidenceFile;
 }
 
 export interface UploadEvidenceResult {
+    establishmentContext: string | undefined;
     /*
      * Token from the evidence page after the upload.
      * Use it for the next POST, because the page is
@@ -56,6 +59,7 @@ export function uploadEvidenceFile({
     baseUrl,
     location,
     antiforgeryToken,
+    establishmentContext,
     evidenceFile,
 }: UploadEvidenceOptions): UploadEvidenceResult {
 
@@ -75,7 +79,8 @@ export function uploadEvidenceFile({
             {
                 transaction:
                     "evidence-upload",
-            }
+            },
+            establishmentContext
         );
 
     const redirectLocation =
@@ -124,8 +129,8 @@ export function uploadEvidenceFile({
 
     return {
         antiforgeryToken:
-            getAntiforgeryToken(
-                page
-            ),
+            getAntiforgeryToken(page),
+        establishmentContext:
+            getEstablishmentContext(page),
     };
 }

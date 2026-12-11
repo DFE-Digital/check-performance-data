@@ -11,6 +11,7 @@ import {
 
 import {
     BASE_URL,
+    env,
 } from "../lib/config.ts";
 
 import {
@@ -31,8 +32,15 @@ import type {
 } from "../types/window.ts";
 
 import {
+    authentication,
     authenticate,
+    validateAuthentication,
+    validateStorageBrowserGrant,
 } from "../lib/auth.ts";
+
+import {
+    getPage,
+} from "../lib/navigation.ts";
 
 import {
     getPupilForCurrentIteration,
@@ -101,11 +109,25 @@ const evidenceFile = {
  */
 const workload = resolveWorkload();
 
+const DEFAULT_SETUP_TIMEOUT = "5m";
+const SETUP_TIMEOUT_PATTERN = /^\d+[sm]$/;
+
+const setupTimeout = env("SETUP_TIMEOUT") ?? DEFAULT_SETUP_TIMEOUT;
+
+const setupTimeoutMatch = SETUP_TIMEOUT_PATTERN.exec(setupTimeout);
+
+if (setupTimeoutMatch === null || Number(setupTimeout.slice(0, -1)) < 1) {
+    throw new Error(
+        `SETUP_TIMEOUT must be a whole number greater than zero followed by s or m, got "${setupTimeout}"`
+    );
+}
+
 /*
  * "count" is needed for the business-metric sample counts in
  * the HTML report. k6 omits it from trend summaries by default.
  */
 export const options = {
+    setupTimeout,
     ...workload.options,
     summaryTrendStats: [
         "avg",
@@ -148,10 +170,59 @@ export function setup(): TestData {
      * data file is exposed through the admin storage
      * download endpoint.
      */
-    authenticate(
+    const setupWindow = workload.windows[0];
+
+    if (setupWindow === undefined) {
+        throw new Error("No checking window is configured for setup");
+    }
+
+    validateAuthentication(
         BASE_URL,
-        "admin"
+        `/CheckYourPupilData/${WINDOW_PROFILES[setupWindow].windowId}`,
+        "admin",
+        authentication
     );
+
+    // The contact page shows the signed-in LAESTAB from claims; the landing page needs the DfE Sign-in API.
+    const contactPage = getPage(
+        BASE_URL,
+        "/contact",
+        { transaction: "validate-journey-organisation" }
+    );
+
+    if (contactPage.status !== 200) {
+        throw new Error(
+            `Journey organisation validation failed: status=${contactPage.status}`
+        );
+    }
+
+    // The editable contact-highlight block is also an inset, so match the organisation inset by its fixed wording.
+    const insets = contactPage.html().find(".govuk-inset-text");
+    let laestab = "";
+
+    for (let index = 0; index < insets.size(); index++) {
+        const inset = insets.eq(index);
+
+        if (!/^You're contacting us about\b/.test(inset.text().trim())) {
+            continue;
+        }
+
+        const organisation = inset.find("strong").first().text().trim();
+        laestab = /\(([^()]*)\)\s*$/.exec(organisation)?.[1]?.trim() ?? "";
+        break;
+    }
+
+    if (laestab.replace(/[\s/]/g, "") !== "8604070") {
+        throw new Error(
+            "Journey setup requires Kingsmead School, LAESTAB 860/4070, " +
+            `found LAESTAB "${laestab || "none"}". ` +
+            "Sign in as Kingsmead School, then refresh the cookie"
+        );
+    }
+
+    console.log("Journey organisation validation passed");
+
+    validateStorageBrowserGrant(BASE_URL);
 
     const pupilsByWindow: Partial<Record<WindowKey, Pupil[]>> = {};
 
@@ -238,7 +309,8 @@ export default function (
          */
         authenticate(
             BASE_URL,
-            "editor"
+            "editor",
+            authentication
         );
 
         const profile =

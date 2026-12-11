@@ -7,6 +7,10 @@ import type {
     Response,
 } from "k6/http";
 
+import {
+    safeRedirectLocation,
+} from "./auth.ts";
+
 /**
  * Validates an HTML page response.
  *
@@ -124,7 +128,7 @@ export function checkRedirect(
             "Redirect check failed: " +
             `url=${response.url}, ` +
             `status=${response.status}, ` +
-            `location=${JSON.stringify(location)}, ` +
+            `location=${JSON.stringify(safeRedirectLocation(location))}, ` +
             `expected=${JSON.stringify(expectedLocation)}`
         );
     }

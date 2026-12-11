@@ -13,6 +13,7 @@ import type {
 
 import {
     authenticate,
+    safeRedirectLocation,
 } from "./auth.ts";
 
 import {
@@ -338,7 +339,24 @@ export function runDownload(
         });
 
         if (!pagePassed) {
-            fail("Download page check failed");
+            const location =
+                page.headers.Location ??
+                page.headers.location ??
+                "";
+
+            const reason = page.status >= 500
+                ? "the target application or dependency failed"
+                : page.status === 404
+                  ? "the page or window was not found"
+                  : page.status === 302 || page.status === 303
+                    ? "authentication was redirected"
+                    : "the download page or access check failed";
+
+            fail(
+                `Download page check failed: ` +
+                `status=${page.status}, ` +
+                `location=${safeRedirectLocation(location)}. ${reason}`
+            );
         }
 
         const href = chooseLink(

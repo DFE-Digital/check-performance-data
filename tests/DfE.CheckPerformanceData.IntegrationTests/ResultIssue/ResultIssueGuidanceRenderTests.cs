@@ -1,13 +1,19 @@
+using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Impersonation;
 using DfE.CheckPerformanceData.Application.Media.Widget;
 using DfE.CheckPerformanceData.Application.Media.Serving;
+using DfE.CheckPerformanceData.Application.SiteAssets;
 using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using DfE.CheckPerformanceData.Web.Startup;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -56,12 +62,32 @@ public sealed class ResultIssueGuidanceRenderTests
                 web.ConfigureServices(services =>
                 {
                     services.AddControllersWithViews()
-                        .AddApplicationPart(typeof(PageController).Assembly);
+                        .AddApplicationPart(typeof(PageController).Assembly)
+                        // The page sets Layout = "_Layout", which uses the GOV.UK page
+                        // template. Production discovers that compiled view from the
+                        // referenced package; this host registers its own application part.
+                        .AddApplicationPart(System.Reflection.Assembly.Load("GovUk.Frontend.AspNetCore"));
                     services.AddCpdGovUkFrontend();
                     services.AddSingleton(blocks);
                     services.AddSingleton(Substitute.For<IEstablishmentViewContext>());
                     services.AddSingleton(Substitute.For<IMediaVersionResolver>());
                     services.AddSingleton(Substitute.For<IMediaUrlBuilder>());
+                    // The shared layout injects the impersonation session service, and its
+                    // site-assets view component reads the custom CSS and JavaScript.
+                    services.AddDataProtection();
+                    services.AddSingleton<IHttpContextAccessor>(new HttpContextAccessor());
+                    services.AddSingleton(Substitute.For<ICurrentUserService>());
+                    services.AddSingleton(Substitute.For<IImpersonationSessionStore>());
+                    services.AddSingleton(Substitute.For<ICheckYourPupilDataRepository>());
+                    services.AddSingleton(sp => new ImpersonationSessionService(
+                        sp.GetRequiredService<IHttpContextAccessor>(),
+                        sp.GetRequiredService<ICurrentUserService>(),
+                        sp.GetRequiredService<IImpersonationSessionStore>(),
+                        sp.GetRequiredService<IDataProtectionProvider>(),
+                        sp.GetRequiredService<ICheckYourPupilDataRepository>()));
+                    var siteAssets = Substitute.For<ISiteAssetService>();
+                    siteAssets.GetAsync().Returns(new SiteAssetContent("", "", false, false));
+                    services.AddSingleton(siteAssets);
                 });
                 web.Configure(app =>
                 {
@@ -78,6 +104,8 @@ public sealed class ResultIssueGuidanceRenderTests
         var tempDataProvider = sp.GetRequiredService<ITempDataProvider>();
 
         var httpContext = new DefaultHttpContext { RequestServices = sp };
+        // The shared layout reads the selected window from the session.
+        httpContext.Features.Set<ISessionFeature>(new TestSessionFeature());
         var routeData = new RouteData(new RouteValueDictionary
         {
             ["controller"] = "ResultIssue",
@@ -111,5 +139,31 @@ public sealed class ResultIssueGuidanceRenderTests
         await view.View.RenderAsync(viewContext);
 
         return writer.ToString();
+    }
+
+    // Enough of a session for the layout to read the selected window; no value is set.
+    private sealed class TestSessionFeature : ISessionFeature
+    {
+        public ISession Session { get; set; } = new TestSession();
+    }
+
+    private sealed class TestSession : ISession
+    {
+        private readonly Dictionary<string, byte[]> _store = new();
+
+        public bool IsAvailable => true;
+        public string Id { get; } = Guid.NewGuid().ToString("N");
+        public IEnumerable<string> Keys => _store.Keys;
+        public void Clear() => _store.Clear();
+        public Task CommitAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task LoadAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public void Remove(string key) => _store.Remove(key);
+        public void Set(string key, byte[] value) => _store[key] = value;
+        public bool TryGetValue(string key, out byte[] value)
+        {
+            if (_store.TryGetValue(key, out var stored)) { value = stored; return true; }
+            value = Array.Empty<byte>();
+            return false;
+        }
     }
 }

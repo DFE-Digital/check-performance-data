@@ -75,6 +75,8 @@ public static class QueryRedaction
 
     // The page shown after a sign-up is confirmed. It has no token in its path but it renders the
     // live preferences link, so it is kept from third parties like the token pages.
+    private const string NotificationsRoot = "/notifications";
+
     private const string SignupConfirmedPath = "/notifications/confirmed";
 
     // The page edit screen lists the subscribers of the page, with their email addresses.
@@ -85,7 +87,7 @@ public static class QueryRedaction
     /// Whether third-party analytics (tag manager, session recording) must not run on a request to
     /// <paramref name="path"/>, and the referrer sent when leaving it must be suppressed. True for
     /// every fully-redacted admin path, the public token pages (confirm, preferences, unsubscribe),
-    /// the sign-up confirmed page and the admin page edit screen (<c>/admin/pages/{guid}/edit</c>).
+    /// every public notifications page (the list join form, the page follow action and the sign-up pages) and the admin page edit screen (<c>/admin/pages/{guid}/edit</c>).
     /// Case-insensitive. A trailing slash makes no difference.
     /// </summary>
     public static bool SuppressesThirdPartyAnalytics(string? path)
@@ -103,8 +105,17 @@ public static class QueryRedaction
         }
 
         var trimmed = path.TrimEnd('/');
-        return trimmed.Equals(SignupConfirmedPath, StringComparison.OrdinalIgnoreCase) || IsAdminPageEditPath(trimmed);
+        return trimmed.Equals(SignupConfirmedPath, StringComparison.OrdinalIgnoreCase)
+            || IsNotificationsPath(trimmed)
+            || IsAdminPageEditPath(trimmed);
     }
+
+    // Every public notifications page: the list join form, the page follow action, the sign-up
+    // pages and the token pages. Their paths and referrers can carry a list key, a page id or an
+    // address entered on the form, so none of them goes to a third party.
+    private static bool IsNotificationsPath(string trimmedPath) =>
+        trimmedPath.Equals(NotificationsRoot, StringComparison.OrdinalIgnoreCase)
+        || trimmedPath.StartsWith(NotificationsRoot + "/", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsAdminPageEditPath(string trimmedPath)
     {

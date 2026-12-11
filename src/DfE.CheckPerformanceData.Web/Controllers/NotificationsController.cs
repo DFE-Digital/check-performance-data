@@ -147,8 +147,12 @@ public sealed class NotificationsController : Controller
 
     [HttpGet("pages/{page:guid}/follow")]
     [AllowAnonymous]
+    [RequiresNoStore]
     public async Task<IActionResult> FollowPageForm(Guid page, CancellationToken cancellationToken, bool name = false)
     {
+        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        Response.NoStore();
+
         // A signed-in visitor never needs the address form: the sign-in route follows the page.
         if (UserSub() is not null) return RedirectToAction(nameof(SignInToFollow), new { page });
 
@@ -164,10 +168,14 @@ public sealed class NotificationsController : Controller
     [HttpPost("pages/{page:guid}/follow")]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> RequestFollowPage(
         Guid page, string? email, string? firstName, string? lastName, CancellationToken cancellationToken,
         bool name = false, string? website = null)
     {
+        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        Response.NoStore();
+
         if (UserSub() is not null) return RedirectToAction(nameof(SignInToFollow), new { page });
 
         // Checked again on the POST: the form can be posted without the GET. The answer depends
@@ -318,8 +326,12 @@ public sealed class NotificationsController : Controller
     /// </summary>
     [HttpGet("unsubscribe/{token}")]
     [AllowAnonymous]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmUnsubscribe(string token, CancellationToken cancellationToken)
     {
+        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var target = await _tokens.DescribeAsync(token, cancellationToken);
 
         // Unknown, revoked and expired all render the same page. Distinguishing them would turn this
@@ -341,8 +353,12 @@ public sealed class NotificationsController : Controller
     [HttpPost("unsubscribe/{token}")]
     [AllowAnonymous]
     [IgnoreAntiforgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Unsubscribe(string token, CancellationToken cancellationToken)
     {
+        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var succeeded = await _tokens.RedeemAsync(token, cancellationToken);
 
         // A token that was already used is a success: the subscription is gone, which is what was
@@ -410,8 +426,12 @@ public sealed class NotificationsController : Controller
 
     [HttpGet("lists/{listKey}/join")]
     [AllowAnonymous]
+    [RequiresNoStore]
     public async Task<IActionResult> JoinListPage(string listKey, CancellationToken cancellationToken, Guid? from = null)
     {
+        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
 
         // A signed-in visitor never needs the address form — their address is already known and
@@ -555,9 +575,13 @@ public sealed class NotificationsController : Controller
     /// </summary>
     [HttpPost("lists/{listKey}/join-names")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> JoinListWithNames(
         string listKey, string? firstName, string? lastName, CancellationToken cancellationToken)
     {
+        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
@@ -651,8 +675,12 @@ public sealed class NotificationsController : Controller
 
     [HttpGet("preview-link")]
     [AllowAnonymous]
+    [RequiresNoStore]
     public IActionResult PreviewLink()
     {
+        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        Response.NoStore();
+
         // Where the manage and unsubscribe links of a preview or test email lead. It has no token
         // and does nothing, so a preview cannot unsubscribe anyone.
         Response.Headers["X-Robots-Tag"] = "noindex, nofollow";

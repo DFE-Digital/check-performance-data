@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Analytics;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -92,8 +93,12 @@ public sealed class MessagesController : Controller
     }
 
     [HttpGet("Inbox/{id:long}")]
+    [RequiresNoStore]
     public async Task<IActionResult> Detail(long id, CancellationToken ct = default)
     {
+        // The page shows the sender's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         ViewData["AdminActiveKey"] = AdminNavKeys.MessagesInbox;
         ViewData["Title"] = "Search feedback message";
 

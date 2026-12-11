@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -42,9 +43,13 @@ public sealed class PageFollowerAdminController(
     [HttpGet("/admin/notifications/pages")]
     [RequireAdminSection(AdminNavKeys.Subscribers)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(
         [FromQuery(Name = "q")] string? q, [FromQuery] int page = 1, CancellationToken cancellationToken = default)
     {
+        // The page lists followers' email addresses, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var filter = CleanFilter(q);
         var pageNumber = Math.Max(1, page);
         var pageSize = await ResolvePageSizeAsync();
@@ -60,10 +65,14 @@ public sealed class PageFollowerAdminController(
     [HttpGet("/admin/notifications/pages/{id:guid}")]
     [RequireAdminSection(AdminNavKeys.Subscribers)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Detail(
         [FromRoute] Guid id, [FromQuery(Name = "q")] string? q, [FromQuery] int page = 1,
         CancellationToken cancellationToken = default)
     {
+        // The page lists followers' email addresses, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var info = await followers.GetPageAsync(id, cancellationToken);
         if (info is null) return NotFound();
 

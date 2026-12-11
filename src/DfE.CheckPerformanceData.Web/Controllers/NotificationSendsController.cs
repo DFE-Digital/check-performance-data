@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -55,8 +56,12 @@ public sealed class NotificationSendsController(
 
     [HttpGet("/admin/notifications/sends/{id:guid}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Detail(Guid id, string? state, string? page, string? pageId, CancellationToken ct)
     {
+        // The page lists recipients, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var send = await history.GetAsync(id, ct);
         if (send is null) return NotFound();
 

@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -28,8 +29,12 @@ public sealed class EmailLogController(
 
     [HttpGet("/admin/notifications/email-log")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(string? status, string? q, string? page, CancellationToken ct)
     {
+        // The page shows recipient email addresses, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var search = EmailLogListQuery.NormaliseSearch(q);
         var outcome = EmailLogListQuery.ParseOutcome(status);
         var pageSize = await ResolvePageSizeAsync();
@@ -65,8 +70,12 @@ public sealed class EmailLogController(
 
     [HttpGet("/admin/notifications/email-log/{id:guid}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Detail(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
+        // The page shows recipient email addresses, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var entry = await log.GetAsync(id, ct);
         if (entry is null) return NotFound();
 
@@ -125,8 +134,12 @@ public sealed class EmailLogController(
     // notification admin pages, and deleting a row cannot be undone.
     [HttpGet("/admin/notifications/email-log/{id:guid}/delete")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmDelete(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
+        // The page shows recipient email addresses, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var entry = await log.GetAsync(id, ct);
         if (entry is null) return NotFound();
 

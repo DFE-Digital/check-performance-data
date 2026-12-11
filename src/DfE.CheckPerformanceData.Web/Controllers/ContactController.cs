@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Analytics;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Web.Analytics;
@@ -26,8 +27,12 @@ public sealed class ContactController(
     private const string GuidanceLanding = "/guidance";
 
     [HttpGet("/contact")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(string? returnUrl)
     {
+        // The form shows the sender's name and email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var vm = await BuildViewModelAsync();
         vm.ReturnUrl = ResolveOpenerReturnUrl(returnUrl);
         return View(vm);
@@ -57,8 +62,12 @@ public sealed class ContactController(
 
     [HttpPost("/contact")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Submit(ContactViewModel form)
     {
+        // The form shows the sender's name and email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var isAuthenticated = User.Identity?.IsAuthenticated == true;
 
         if (!ContactEnquiryTypes.IsValidFor(form.EnquiryType, isAuthenticated))

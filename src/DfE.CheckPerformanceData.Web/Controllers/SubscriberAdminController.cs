@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -29,9 +30,13 @@ public sealed class SubscriberAdminController(
 
     [HttpGet("/admin/notifications/subscribers")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(
         [FromQuery(Name = "q")] string? q, [FromQuery] string? page, CancellationToken cancellationToken)
     {
+        // The page shows a subscriber's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var query = SubscriberSearchQuery.Parse(q, page);
         var pageSize = await ResolvePageSizeAsync();
 
@@ -57,8 +62,12 @@ public sealed class SubscriberAdminController(
 
     [HttpGet("/admin/notifications/subscribers/{id:guid}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Person([FromRoute] Guid id, CancellationToken cancellationToken)
     {
+        // The page shows a subscriber's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var person = await directory.GetPersonAsync(id, cancellationToken);
         if (person is null) return NotFound();
 
@@ -119,8 +128,12 @@ public sealed class SubscriberAdminController(
     }
     [HttpGet("/admin/notifications/subscribers/{id:guid}/turn-off")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmTurnOff([FromRoute] Guid id, CancellationToken cancellationToken)
     {
+        // The page shows a subscriber's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var person = await directory.GetPersonAsync(id, cancellationToken);
         if (person is null) return NotFound();
 
@@ -143,8 +156,12 @@ public sealed class SubscriberAdminController(
 
     [HttpGet("/admin/notifications/subscribers/{id:guid}/turn-on")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmTurnOn([FromRoute] Guid id, CancellationToken cancellationToken)
     {
+        // The page shows a subscriber's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var person = await directory.GetPersonAsync(id, cancellationToken);
         if (person is null) return NotFound();
 
@@ -158,8 +175,12 @@ public sealed class SubscriberAdminController(
     [HttpPost("/admin/notifications/subscribers/{id:guid}/turn-on")]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> TurnOn([FromRoute] Guid id, CancellationToken cancellationToken)
     {
+        // The page shows a subscriber's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var result = await suppressions.UnsuppressAsync(id, currentUser.UserId, cancellationToken);
 
         if (result.Outcome == UnsuppressOutcome.RefusedBlocked)
@@ -190,8 +211,12 @@ public sealed class SubscriberAdminController(
     [HttpGet("/admin/notifications/subscribers/{id:guid}/erase")]
     [RequireAdminSection(AdminNavKeys.SubscriberErase)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmErase([FromRoute] Guid id, CancellationToken cancellationToken)
     {
+        // The page shows a subscriber's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var preview = await erasure.PreviewAsync(id, cancellationToken);
         if (preview is null) return NotFound();
 
@@ -207,10 +232,14 @@ public sealed class SubscriberAdminController(
     [RequireAdminSection(AdminNavKeys.SubscriberErase)]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Erase(
         [FromRoute] Guid id, [FromForm] string? choice, [FromForm] bool confirmed,
         CancellationToken cancellationToken)
     {
+        // The page shows a subscriber's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var preview = await erasure.PreviewAsync(id, cancellationToken);
         if (preview is null) return NotFound();
 

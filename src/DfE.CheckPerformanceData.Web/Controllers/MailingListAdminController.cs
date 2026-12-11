@@ -103,9 +103,13 @@ public sealed class MailingListAdminController(
 
     [HttpGet("/admin/notifications/lists/{key}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Detail(
         [FromRoute] string key, [FromQuery] MailingListFilterQuery query, CancellationToken cancellationToken)
     {
+        // The page lists members' names and email addresses, so it must not stay in a shared cache.
+        Response.NoStore();
+
         ViewData["AdminWide"] = true;
 
         var summary = await lists.GetByKeyAsync(key, cancellationToken);

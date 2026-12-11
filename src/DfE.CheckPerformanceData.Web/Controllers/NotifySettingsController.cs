@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -36,8 +37,12 @@ public sealed class NotifySettingsController(
         "Somebody else changed these settings while you were editing. Check the values and try again.";
 
     [HttpGet("/admin/notifications/settings")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index()
     {
+        // The page shows an email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var snapshot = await settingsStore.GetAsync();
         var state = await notifyRuntime.GetStateAsync();
         var canSendTestEmail = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTestEmail);

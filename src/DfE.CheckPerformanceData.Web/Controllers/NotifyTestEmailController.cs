@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Persistence.Notifications;
@@ -27,14 +28,24 @@ public sealed class NotifyTestEmailController(
 {
     [HttpGet("/admin/notifications/settings/test-email")]
     [RequireAdminSection(AdminNavKeys.NotificationTestEmail)]
-    public IActionResult Index() =>
-        View(new NotifyTestEmailViewModel { MaxRecipients = abuseOptions.Value.TestSendMaxRecipients });
+    [RequiresNoStore]
+    public IActionResult Index()
+    {
+        // The page echoes the addresses typed in, so it must not stay in a shared cache.
+        Response.NoStore();
+
+        return View(new NotifyTestEmailViewModel { MaxRecipients = abuseOptions.Value.TestSendMaxRecipients });
+    }
 
     [HttpPost("/admin/notifications/settings/test-email")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTestEmail)]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(string? to, string? subject, string? body, CancellationToken cancellationToken)
     {
+        // The page echoes the addresses typed in, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var abuse = abuseOptions.Value;
         var recipients = RecipientList.Parse(to, abuse.TestSendMaxRecipients);
 

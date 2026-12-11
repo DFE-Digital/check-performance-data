@@ -249,8 +249,11 @@ public sealed class NotificationsController : Controller
 
     [HttpPost("list/join")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> JoinList(string listKey, string? returnPath, CancellationToken cancellationToken)
     {
+        // The names-needed re-render belongs to the signed-in person.
+        Response.NoStore();
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 

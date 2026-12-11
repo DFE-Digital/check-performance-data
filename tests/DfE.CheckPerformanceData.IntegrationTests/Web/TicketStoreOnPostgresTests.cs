@@ -64,6 +64,18 @@ public sealed class TicketStoreOnPostgresTests(PostgresFixture fixture)
         Assert.Null(await store.RetrieveAsync(key));
     }
 
+    [Fact]
+    public async Task ANewSignInRemovesTheEarlierRowOfTheSameUser()
+    {
+        var store = NewStore();
+        var earlier = await store.StoreAsync(NewTicket("someone@example.gov.uk"));
+
+        var current = await store.StoreAsync(NewTicket("someone@example.gov.uk"));
+
+        Assert.Null(await store.RetrieveAsync(earlier));
+        Assert.NotNull(await store.RetrieveAsync(current));
+    }
+
     // The divergence that motivated this class: PostgreSqlCache throws
     // "The absolute expiration value must be in the future" for an expiry that has passed.
     // The store clamps, so this must not throw.

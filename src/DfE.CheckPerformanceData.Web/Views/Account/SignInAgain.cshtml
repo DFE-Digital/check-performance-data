@@ -1,0 +1,16 @@
+@{
+    ViewData["Title"] = "You need to sign in again";
+}
+
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        <h1 class="govuk-heading-xl">You need to sign in again</h1>
+
+        <p class="govuk-body">
+            To keep your account secure, this service needs a recent sign-in to DfE Sign-in.
+        </p>
+
+        <a role="button" draggable="false" class="govuk-button" data-module="govuk-button"
+           href="@Url.Action("Index", "LandingPage")">Sign in again</a>
+    </div>
+</div>

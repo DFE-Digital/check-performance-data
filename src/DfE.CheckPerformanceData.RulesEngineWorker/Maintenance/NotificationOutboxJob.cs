@@ -164,8 +164,12 @@ public sealed class NotificationOutboxJob : BackgroundService
 
             try
             {
-                // After an attempt that got no clear answer, Notify may already have the email.
-                if (recipient.UnconfirmedClientReference is { } reference
+                // Notify may already have the email after an attempt that got no clear answer, or
+                // when a worker stopped while it held the row. A reclaimed row has no stored
+                // reference, so it uses the one that every attempt of the send uses.
+                var reference = recipient.UnconfirmedClientReference
+                    ?? (recipient.Reclaimed ? recipient.SendId.ToString() : null);
+                if (reference is not null
                     && await AlreadyAcceptedAsync(recipient, reference, outbox, notifyLookup, emailLog, logger, cancellationToken))
                 {
                     continue;
@@ -216,13 +220,14 @@ public sealed class NotificationOutboxJob : BackgroundService
         }
         catch (Exception ex)
         {
-            // Sending now could email the person twice, so the row waits and asks again.
+            // Sending now could email the person twice, so the row waits and asks again. The row
+            // keeps the reference, so a reclaimed row also asks again on its next attempt.
             logger.LogWarning(ex,
                 "Could not ask GOV.UK Notify whether recipient {RecipientId} already has the email; it will be asked again",
                 recipient.RecipientId);
-            await outbox.MarkFailedAsync(recipient,
+            await outbox.MarkFailedMaybeSentAsync(recipient,
                 $"Could not check with GOV.UK Notify for an earlier attempt: {ex.Message}",
-                retryable: true, cancellationToken);
+                reference, cancellationToken);
             return true;
         }
 
@@ -442,8 +447,8 @@ public sealed class NotificationOutboxJob : BackgroundService
 
     // Notify has accepted the email, so the row must never go back to Pending: the next attempt
     // would email the person again. A failure to record it is tried once more, and then the row is
-    // left Sending. It is sent again only if the lease expires, which is the documented
-    // at-least-once case. Not cancellable, because the email has already gone.
+    // left Sending. When the lease expires, the claim takes it back and Notify is asked for the
+    // email before any new send. Not cancellable, because the email has already gone.
     private static async Task RecordSentAsync(
         ClaimedRecipient recipient, INotificationOutbox outbox, NotifySendOutcome outcome, ILogger logger)
     {
@@ -471,7 +476,7 @@ public sealed class NotificationOutboxJob : BackgroundService
             {
                 logger.LogError(ex,
                     "Notification recipient {RecipientId} was sent but could not be recorded. It stays Sending " +
-                    "and can be sent again when its lease expires", recipient.RecipientId);
+                    "until its lease expires, and then GOV.UK Notify is asked for the email", recipient.RecipientId);
             }
         }
     }

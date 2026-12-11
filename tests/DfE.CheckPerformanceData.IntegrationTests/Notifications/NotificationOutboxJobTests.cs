@@ -1640,6 +1640,102 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.DoesNotContain("GOV.UK Notify", row.LastError ?? string.Empty);
     }
 
+    // A worker that dies while it holds a row leaves the row Sending with no stored reference.
+    // Notify may already have that email, so the claim after the lease asks Notify first.
+    private async Task LeaveSendingByADeadWorkerAsync(Guid sendId)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sending")
+                .SetProperty(r => r.Attempts, 1)
+                .SetProperty(r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-11)));
+    }
+
+    [Fact]
+    public async Task AFirstAttempt_IsNeverLookedUp()
+    {
+        MailerAnswers(Sent);
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _lookup.DidNotReceiveWithAnyArgs().FindAcceptedAsync(default!, default!, default);
+        await MailerReceivedAsync(1);
+        Assert.Equal("Sent", (await RowAsync(sendId)).Status);
+    }
+
+    [Fact]
+    public async Task AReclaimedRow_ThatNotifyHas_IsMarkedSentAndNotSentAgain()
+    {
+        MailerAnswers(Sent);
+        var sendId = await SeedSendAsync(watchers: 1);
+        var email = await EmailOfAsync(sendId);
+        _lookup.FindAcceptedAsync(sendId.ToString(), email, Arg.Any<CancellationToken>())
+            .Returns(new NotifyAcceptedMessage("notify-found", "delivered"));
+        await LeaveSendingByADeadWorkerAsync(sendId);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(0);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-found", row.NotifyMessageId);
+        Assert.Equal(2, row.Attempts);
+    }
+
+    [Fact]
+    public async Task AReclaimedRow_ThatNotifyDoesNotHave_IsSent()
+    {
+        MailerAnswers(Sent);
+        var sendId = await SeedSendAsync(watchers: 1);
+        await LeaveSendingByADeadWorkerAsync(sendId);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _lookup.Received(1).FindAcceptedAsync(
+            sendId.ToString(), await EmailOfAsync(sendId), Arg.Any<CancellationToken>());
+        await MailerReceivedAsync(1);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-abc", row.NotifyMessageId);
+    }
+
+    // The row goes back to Pending, so it keeps the reference: the attempt after it asks again
+    // rather than sending.
+    [Fact]
+    public async Task AReclaimedRow_WhoseLookupFails_BacksOffAndAsksAgainNextTime()
+    {
+        MailerAnswers(Sent);
+        var sendId = await SeedSendAsync(watchers: 1);
+        _lookup.FindAcceptedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(
+                _ => Task.FromException<NotifyAcceptedMessage?>(new NotifyStatusUnavailableException()),
+                _ => Task.FromResult<NotifyAcceptedMessage?>(new NotifyAcceptedMessage("notify-found", "delivered")));
+        await LeaveSendingByADeadWorkerAsync(sendId);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(0);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Pending", row.Status);
+        Assert.True(row.NextAttemptAtUtc > DateTime.UtcNow);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+        Assert.Contains("GOV.UK Notify", row.LastError);
+
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(0);
+        row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-found", row.NotifyMessageId);
+    }
+
     // End to end through the real mailer and the real lookup: the send times out, Notify turns out
     // to have the email, and the person gets it once.
     [Fact]

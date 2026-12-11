@@ -217,16 +217,15 @@ public sealed class NotificationOutbox : INotificationOutbox
             // example by a worker that predates the claim timestamp): immediately reclaiming it
             // would hand it to a second worker while the first is still holding it, sending it twice.
             // A worker that dies after Notify accepted a message but before the row was marked
-            // Sent leaves it Sending; once its lease expires the claim takes it back and that
-            // recipient can get the email twice. The module is at-least-once, not exactly-once,
-            // for that reason.
+            // Sent leaves it Sending. Once its lease expires the claim takes it back and marks it
+            // reclaimed, and the drain asks Notify for the email before it sends again.
             //
             // Cancelled sends are excluded in the same statement: a cancel must stop the remainder
             // even if a drain is already in flight.
             var claimed = await _dbContext.Database
                 .SqlQuery<ClaimedRow>($"""
                     WITH claimed AS (
-                        SELECT r.id
+                        SELECT r.id, r.status = 'Sending' AS reclaimed
                         FROM notification_send_recipients r
                         JOIN notification_sends s ON s.id = r.notification_send_id
                         WHERE s.cancelled_at_utc IS NULL
@@ -260,6 +259,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                         s.created_by                AS "SentBy",
                         r.attempts                  AS "Attempts",
                         r.unconfirmed_client_reference AS "UnconfirmedClientReference",
+                        c.reclaimed                 AS "Reclaimed",
                         sub.user_sub IS NOT NULL    AS "SignedIn",
                         EXISTS (
                             SELECT 1 FROM subscribers x
@@ -289,7 +289,8 @@ public sealed class NotificationOutbox : INotificationOutbox
                     SignedIn = r.SignedIn,
                     Suppressed = r.Suppressed,
                     StillFollowing = r.StillFollowing,
-                    UnconfirmedClientReference = r.UnconfirmedClientReference
+                    UnconfirmedClientReference = r.UnconfirmedClientReference,
+                    Reclaimed = r.Reclaimed
                 })
                 .ToList();
 
@@ -618,6 +619,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         public bool Suppressed { get; set; }
         public bool StillFollowing { get; set; }
         public string? UnconfirmedClientReference { get; set; }
+        public bool Reclaimed { get; set; }
     }
 
     // Shared with the reconciler's technical-failure re-queue, which needs the same ceiling to

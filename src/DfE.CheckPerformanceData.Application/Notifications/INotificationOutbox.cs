@@ -43,6 +43,12 @@ public sealed record ClaimedRecipient
     /// drain asks Notify for it before it sends again.
     /// </summary>
     public string? UnconfirmedClientReference { get; init; }
+
+    /// <summary>
+    /// True when the claim took the row back from a worker whose lease expired. That worker may
+    /// have given the email to GOV.UK Notify before it stopped, so the drain asks Notify first.
+    /// </summary>
+    public bool Reclaimed { get; init; }
 }
 
 /// <summary>

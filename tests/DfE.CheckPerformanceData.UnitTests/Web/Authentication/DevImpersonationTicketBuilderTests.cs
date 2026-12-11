@@ -83,15 +83,16 @@ public sealed class DevImpersonationTicketBuilderTests
 	}
 
 	[Fact]
-	public void TryBuild_IndependentValue_KeepsTheSeededSchoolClaims()
+	public void TryBuild_IndependentValue_ClaimsAbingdon()
 	{
-		// The pupil fixtures are Kingsmead's, so only the type may differ — the journey must
-		// still resolve the same pupil data.
+		// The independent session signs in as the seeded independent school Abingdon.
+		// Its generated pupil names match Kingsmead's, so the journeys resolve the same pupils.
 		var ticket = DevImpersonationTicketBuilder.TryBuild(DevImpersonationConstants.IndependentUserValue);
 
 		Assert.NotNull(ticket);
-		Assert.Equal("142313", ticket!.Principal.FindFirst("organisation_urn")?.Value);
-		Assert.Equal("860/4070", ticket.Principal.FindFirst("organisation_laestab")?.Value);
+		Assert.Equal("Abingdon School", ticket!.Principal.FindFirst("organisation_name")?.Value);
+		Assert.Equal("123312", ticket.Principal.FindFirst("organisation_urn")?.Value);
+		Assert.Equal("931/6095", ticket.Principal.FindFirst("organisation_laestab")?.Value);
 	}
 
 	[Fact]

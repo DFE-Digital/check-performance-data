@@ -67,23 +67,54 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
     /// group, in the schema's group order. The fields with no group come first, with no title. A
     /// group that declares sub-groups is split into one sub-section per sub-group, in the schema's
     /// sub-group order. A group or sub-group with no field is left out.</remarks>
+    /// <remarks>When <paramref name="summaryCsv"/> names a summary CSV, only the fields it
+    /// declares, and the fields that declare no summary CSVs, are shown and exported.
+    /// <see cref="SummaryCsv.None"/> shows and exports no field. A null summary CSV, or a schema
+    /// that declares no summary CSVs, keeps every field.</remarks>
     public VerticalExerciseView BuildVertical(IReadOnlyList<Dictionary<string, string>> rows,
-        ExerciseDataset definition)
+        ExerciseDataset definition, string? summaryCsv = null)
     {
+        // Only a schema that declares x-summary-csv has a summary CSV to filter. A schema without
+        // one keeps every field, so its page and its download always agree.
+        var hasReport = definition.FieldSummaryCsvs.Count > 0;
+        // A summary CSV key keeps the fields the summary CSV declares, and the fields that declare
+        // no summary CSVs. The None key fails closed: no report type means no fields, even for a
+        // field that declares no CSVs.
+        var noReport = summaryCsv == SummaryCsv.None;
+        var columns = summaryCsv is null || !hasReport
+            ? definition.Columns.ToList()
+            : noReport
+                ? []
+                : definition.Columns.Where(c => c.SummaryCsvs is null || c.SummaryCsvs.Contains(summaryCsv)).ToList();
+        // The download keeps a field when the summary CSV declares it, or the schema declares
+        // nothing.
+        var csvColumns = summaryCsv is null || !hasReport
+            ? definition.CsvColumns
+            : noReport
+                ? []
+                : definition.CsvColumns.Where(c =>
+                    !definition.FieldSummaryCsvs.TryGetValue(c.Field, out var declared) ||
+                    declared.Contains(summaryCsv)).ToList();
+        var dataset = definition with
+        {
+            Rows = rows,
+            Columns = columns,
+            CsvColumns = csvColumns
+        };
         var record = rows.Count > 0 ? rows[0] : null;
-        var fields = record is null ? [] : definition.Columns
+        var fields = record is null ? [] : columns
             .Select(c => new VerticalField(c.Label, Value(record, c.Field))).ToList();
-        var view = new VerticalExerciseView(definition with { Rows = rows }, fields);
-        if (record is null || definition.Groups.Count == 0) return view;
+        var view = new VerticalExerciseView(dataset, fields);
+        if (record is null || dataset.Groups.Count == 0) return view;
 
         // The first entry is the fields with no group. They show with no title.
         var sections = new List<VerticalSection>
         {
-            new(null, SectionFields(record, definition.Columns.Where(c => c.Group is null).ToList()))
+            new(null, SectionFields(record, dataset.Columns.Where(c => c.Group is null).ToList()))
         };
-        foreach (var group in definition.Groups)
+        foreach (var group in dataset.Groups)
         {
-            var groupColumns = definition.Columns.Where(c => c.Group == group.Key).ToList();
+            var groupColumns = dataset.Columns.Where(c => c.Group == group.Key).ToList();
             if (group.Subgroups.Count == 0)
             {
                 sections.Add(new VerticalSection(group.Title, SectionFields(record, groupColumns)));
@@ -200,7 +231,7 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
                 display.TryGetProperty("searchable", out var search) && search.GetBoolean();
             return new DisplayColumn(property.Name,
                 Text(display, "label") ?? property.Name, order, searchable, Text(display, "group"),
-                Text(display, "subgroup"));
+                Text(display, "subgroup"), SummaryCsvs(property.Value));
         }).Where(c => c is not null).Select(c => c!).OrderBy(c => c.Order).ToList();
         // A sheet with more than one column set (the 16-18 pupil sheet: provisional/revised and
         // retention) has one schema, and the schema says which set its file uses. A field with no
@@ -227,10 +258,15 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
                     ExcelOrder(variant.GetString()!)) : null;
         }).Where(c => c is not null).Select(c => c!).OrderBy(c => c.Order).ToList();
         // x-display.layout in a schema is ignored: the exercise sets the layout (see ExerciseLayout).
+        var fieldSummaryCsvs = new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in properties)
+            if (SummaryCsvs(property.Value) is { } summaryCsvs)
+                fieldSummaryCsvs[property.Name] = summaryCsvs;
         return new ExerciseDataset(key, label, fileName, columns, csvColumns, [], included,
             new HashSet<string>(properties.Select(p => p.Name), StringComparer.OrdinalIgnoreCase), selectorOrder)
         {
-            Groups = Groups(root, columns)
+            Groups = Groups(root, columns),
+            FieldSummaryCsvs = fieldSummaryCsvs
         };
     }
 
@@ -281,6 +317,20 @@ public sealed class ExerciseDisplayService : IExerciseDisplayService
         var group = groups.First(g => g.Key == column.Group);
         return group.Subgroups.Count == 0 ? column.SubGroup is null
             : column.SubGroup is not null && group.Subgroups.Any(s => s.Key == column.SubGroup);
+    }
+
+    // x-summary-csv lists the keys of the summary CSVs the field is in. A field with no
+    // x-summary-csv is in every summary CSV. A key that is not a string, and a list that names no
+    // key, give the field to every summary CSV: a typo cannot hide a field.
+    private static IReadOnlySet<string>? SummaryCsvs(JsonElement property)
+    {
+        if (!property.TryGetProperty("x-summary-csv", out var list) || list.ValueKind != JsonValueKind.Array)
+            return null;
+        var summaryCsvs = list.EnumerateArray()
+            .Where(v => v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 })
+            .Select(v => v.GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return summaryCsvs.Count > 0 ? summaryCsvs : null;
     }
 
     private static string? Text(JsonElement element, params string[] path)

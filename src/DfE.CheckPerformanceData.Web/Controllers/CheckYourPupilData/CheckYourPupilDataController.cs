@@ -30,6 +30,14 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
     private const int PageSize = 10;
     private string EstablishmentLaestab => viewContext?.OrganisationLaestab ?? currentUserService.OrganisationLaestab;
     private string EstablishmentUrn => viewContext?.OrganisationUrn ?? currentUserService.OrganisationUrn;
+    // The school's summary CSV (state, independent, fe-college, non-maintained-special or none),
+    // which the tab builder uses to filter the Summary tab, its CSV and its raw JSON. An
+    // impersonated establishment has no sign-in type, so it uses the report type the admin chose.
+    // A missing or unknown choice gives none, so the page shows no fields.
+    private string EstablishmentSummaryCsv =>
+        viewContext?.IsImpersonating == true
+            ? SummaryCsv.IsKey(viewContext.ReportType) ? viewContext.ReportType! : SummaryCsv.None
+            : SummaryCsv.For(currentUserService.OrganisationTypeId);
     private const int MaxSearchLength = 100;
 
     [Route("CheckYourPupilData/{windowId}")]
@@ -61,7 +69,9 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
         var model = await BuildIndexModelAsync(windowId, 0, 0, 0, null, null, null);
         var window = await checkYourPupilDataService.GetCheckingWindowAsync(windowId);
 
-        var datasets = model.CheckingExerciseTabs.SelectMany(GetDatasets).ToList();
+        var datasets = model.CheckingExerciseTabs.SelectMany(GetDatasets)
+            .Where(dataset => dataset.CsvColumns.Count > 0)
+            .ToList();
         if (datasets.Count > 0)
         {
             using var archiveBytes = new MemoryStream();
@@ -305,7 +315,7 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
                 KeyStage = window.KeyStage, CheckingWindowType = window.CheckingWindowType,
                 StartDate = window.StartDate, Exercises = window.Exercises
             },
-            laestab, tab, dataset, search, page,
+            laestab, EstablishmentSummaryCsv, tab, dataset, search, page,
             PageSize, HttpContext.RequestAborted);
 
         List<PupilTableSection> sections =

@@ -507,6 +507,107 @@ public class ExerciseDisplayServiceTests
         Assert.Equal(["PUPILS", "SCORE"], view.Fields.Select(f => f.Label));
     }
 
+    [Theory]
+    [InlineData(null, "DfE number", "Mobility", "Pupils", "Score", "Prior attainment", "Independent only")]
+    [InlineData("state", "DfE number", "Mobility", "Pupils", "Score", "Prior attainment")]
+    [InlineData("independent", "DfE number", "Pupils", "Score", "Prior attainment", "Independent only")]
+    [InlineData("fe-college", "DfE number", "Pupils", "Prior attainment")]
+    [InlineData("non-maintained-special", "DfE number", "Pupils", "Prior attainment")]
+    public void Vertical_view_keeps_the_fields_the_summary_csv_declares(string? summaryCsv, params string[] expected)
+    {
+        // No key is no filter. A field the summary CSV does not declare is left out even when the
+        // record carries a value for it: TNMOB is populated but the row is an independent school.
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), summaryCsv);
+
+        Assert.Equal(expected, view.Fields.Select(f => f.Label));
+    }
+
+    [Theory]
+    [InlineData("state", null, "Cohort", "Progress")]
+    [InlineData("independent", null, "Cohort", "Progress", "Independent only")]
+    public void Vertical_view_drops_a_group_heading_the_summary_csv_keeps_no_field_in(string? summaryCsv, params string?[] expectedTitles)
+    {
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), summaryCsv);
+
+        Assert.Equal(expectedTitles, view.Sections.Select(s => s.Title));
+    }
+
+    [Fact]
+    public void Vertical_view_shows_no_field_and_exports_no_column_for_no_summary_csv()
+    {
+        // Fail closed: an unknown establishment type, or an impersonated establishment with no
+        // report type, must not fall back to the full report.
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), SummaryCsv.None);
+
+        Assert.Empty(view.Fields);
+        Assert.Empty(view.Sections);
+        Assert.Empty(view.Dataset.Columns);
+        Assert.Empty(view.Dataset.CsvColumns);
+    }
+
+    [Fact]
+    public void Vertical_view_dropped_summary_csv_fields_leave_their_group_fields_in_order()
+    {
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), "independent");
+
+        // DfE number leads with no title; the cohort group keeps only Pupils, and Mobility's
+        // place in the order is gone.
+        Assert.Equal(["DfE number"], view.Sections[0].Fields.Select(f => f.Label));
+        Assert.Equal(["Pupils"], view.Sections[1].Fields.Select(f => f.Label));
+        Assert.Equal([("Score", "1.10"), ("Prior attainment", "")],
+            view.Sections[2].Fields.Select(f => (f.Label, f.Value)));
+    }
+
+    [Fact]
+    public void Vertical_view_shows_a_summary_csv_field_with_a_blank_NA_or_suppressed_value()
+    {
+        var rows = new List<Dictionary<string, string>>
+        {
+            new() { ["LAESTAB"] = "8412009", ["TNMOB"] = "+", ["PUPILS"] = "30", ["SCORE"] = "NA", ["BLANK"] = "" }
+        };
+
+        var view = Service().BuildVertical(rows, SummaryCsvDefinition(), "state");
+
+        Assert.Equal([("Mobility", "+"), ("Pupils", "30"), ("Score", "NA"), ("Prior attainment", "")],
+            view.Fields.Skip(1).Select(f => (f.Label, f.Value)));
+    }
+
+    [Fact]
+    public void Vertical_view_without_summary_csvs_is_unchanged_for_every_summary_csv_key()
+    {
+        var definition = SummaryDefinition("vertical");
+        var rows = new List<Dictionary<string, string>>
+        {
+            new() { ["LAESTAB"] = "8412009", ["TALLPUP_1618"] = "48", ["TALEVPUP_1618"] = "" }
+        };
+        var baseline = Service().BuildVertical(rows, definition);
+
+        foreach (var summaryCsv in new[] { "state", "independent", "fe-college", "non-maintained-special", SummaryCsv.None })
+        {
+            var view = Service().BuildVertical(rows, definition, summaryCsv);
+
+            Assert.Equal(baseline.Fields.Select(f => (f.Label, f.Value)),
+                view.Fields.Select(f => (f.Label, f.Value)));
+            Assert.Equal(baseline.Dataset.CsvColumns.Select(c => c.Field),
+                view.Dataset.CsvColumns.Select(c => c.Field));
+        }
+    }
+
+    [Theory]
+    [InlineData("state", "LAESTAB", "TNMOB", "PUPILS", "SCORE", "BLANK")]
+    [InlineData("independent", "LAESTAB", "PUPILS", "SCORE", "BLANK", "ONLYIND")]
+    public void Vertical_view_csv_columns_are_the_fields_the_summary_csv_declares(string? summaryCsv, params string[] expectedFields)
+    {
+        // The DfE number exports for every summary CSV even though the page hides it: it declares
+        // no summary CSVs. Mobility stays out of the independent download, as it stays off the page.
+        var view = Service().BuildVertical(SummaryCsvRows(), SummaryCsvDefinition(), summaryCsv);
+
+        Assert.Equal(expectedFields, view.Dataset.CsvColumns.Select(c => c.Field));
+        var csv = System.Text.Encoding.UTF8.GetString(Service().Csv(view.Dataset));
+        var header = csv.Split(Environment.NewLine)[0];
+        Assert.Equal(string.Join(',', view.Dataset.CsvColumns.Select(c => c.Heading)), header);
+    }
+
     // Each field's label is its name. The fields are in display order.
     private static ExerciseDataset GroupedDefinition(params (string Field, string? Group)[] fields)
     {
@@ -709,6 +810,48 @@ public class ExerciseDisplayServiceTests
         using var json = JsonDocument.Parse(schema);
         return Service().ParseDefinition("summary", null, json.RootElement);
     }
+
+    // A summary schema that declares x-summary-csv per field. LAESTAB, PUPILS and BLANK name no
+    // summary CSVs, so they sit in every summary CSV; TNMOB sits in the state summary CSV only,
+    // SCORE in the state and independent ones, and ONLYIND in the independent summary CSV only.
+    private static ExerciseDataset SummaryCsvDefinition()
+    {
+        var schema = """
+            {
+              "x-ingress": { "collection": "summary" },
+              "x-display": { "section": "Summary", "groups": [
+                { "key": "cohort", "title": "Cohort" },
+                { "key": "progress", "title": "Progress" },
+                { "key": "indonly", "title": "Independent only" } ] },
+              "x-download": { "fileName": "summary.csv" },
+              "properties": {
+                "LAESTAB": { "x-display": { "label": "DfE number" },
+                             "x-csv": { "columns": { "default": "A" }, "heading": "DfE number" } },
+                "TNMOB": { "x-display": { "label": "Mobility", "order": 1, "group": "cohort" },
+                           "x-summary-csv": ["state"],
+                           "x-csv": { "columns": { "default": "B" }, "heading": "Mobility" } },
+                "PUPILS": { "x-display": { "label": "Pupils", "order": 2, "group": "cohort" },
+                            "x-csv": { "columns": { "default": "C" }, "heading": "Pupils" } },
+                "SCORE": { "x-display": { "label": "Score", "order": 3, "group": "progress" },
+                           "x-summary-csv": ["state", "independent"],
+                           "x-csv": { "columns": { "default": "D" }, "heading": "Score" } },
+                "BLANK": { "x-display": { "label": "Prior attainment", "order": 4, "group": "progress" },
+                           "x-csv": { "columns": { "default": "E" }, "heading": "Prior attainment" } },
+                "ONLYIND": { "x-display": { "label": "Independent only", "order": 5, "group": "indonly" },
+                             "x-summary-csv": ["independent"],
+                             "x-csv": { "columns": { "default": "F" }, "heading": "Independent only" } }
+              }
+            }
+            """;
+        using var json = JsonDocument.Parse(schema);
+        return Service().ParseDefinition("summary", null, json.RootElement);
+    }
+
+    private static List<Dictionary<string, string>> SummaryCsvRows() => new()
+    {
+        new() { ["LAESTAB"] = "8412009", ["TNMOB"] = "1", ["PUPILS"] = "30",
+                ["SCORE"] = "1.10", ["BLANK"] = "", ["ONLYIND"] = "7" }
+    };
 
     private static ExerciseDataset Definition(string key, bool included, string surnameLabel, bool showLaestab)
     {

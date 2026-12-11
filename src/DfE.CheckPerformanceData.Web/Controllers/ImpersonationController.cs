@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.RegularExpressions;
 using DfE.CheckPerformanceData.Application.Audit;
+using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Dashboard;
 using DfE.CheckPerformanceData.Application.Impersonation;
@@ -41,7 +42,11 @@ public sealed class ImpersonationController(
     {
         if (!ImpersonationAccessPolicy.CanAccess(User) || !session.IsInitialised || session.IsImpersonating) return Forbid();
         if (!ModelState.IsValid) return View("Index", model);
-        var selection = new EstablishmentSelection(model.Laestab!, model.Urn!, model.LowestAge!.Value, model.HighestAge!.Value);
+        // No choice, or an unknown key, fails closed: the impersonated pages show no summary
+        // fields rather than the full report.
+        var reportType = SummaryCsv.IsKey(model.ReportType) ? model.ReportType! : SummaryCsv.None;
+        var selection = new EstablishmentSelection(model.Laestab!, model.Urn!, model.LowestAge!.Value,
+            model.HighestAge!.Value, reportType);
         await session.SetPendingSelectionAsync(selection, HttpContext.RequestAborted);
         return RedirectToAction(nameof(Choices));
     }
@@ -88,6 +93,7 @@ public sealed class ImpersonationController(
         var model = new ImpersonationChoicesViewModel
         {
             EstablishmentName = establishment?.Name ?? "Establishment",
+            ReportTypeLabel = ImpersonationReportTypes.LabelFor(selection.ReportType),
             Selection = selection
         };
 
@@ -179,6 +185,7 @@ public sealed class ImpersonationBeginViewModel
 public sealed class ImpersonationChoicesViewModel
 {
     public required string EstablishmentName { get; init; }
+    public required string ReportTypeLabel { get; init; }
     public required EstablishmentSelection Selection { get; init; }
     public List<ImpersonationExerciseChoiceViewModel> Exercises { get; } = [];
     public bool HasSummaryReadErrors { get; set; }
@@ -221,6 +228,12 @@ public sealed class ImpersonationViewModel : IValidatableObject
     [Range(0, 150, ErrorMessage = "Enter an age between 0 and 150")]
     public int? HighestAge { get; set; }
 
+    /// <summary>
+    /// The summary CSV key to use for the impersonated establishment. Defaults to
+    /// <see cref="SummaryCsv.None"/>, so a post without a choice shows no summary fields.
+    /// </summary>
+    public string? ReportType { get; set; } = SummaryCsv.None;
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (Laestab is not null && !LaestabFormat.IsMatch(Laestab))
@@ -229,5 +242,7 @@ public sealed class ImpersonationViewModel : IValidatableObject
             yield return new ValidationResult("Enter a valid URN", [nameof(Urn)]);
         if (LowestAge.HasValue && HighestAge.HasValue && HighestAge.Value <= LowestAge.Value)
             yield return new ValidationResult("The highest age must be greater than the lowest age", [nameof(HighestAge)]);
+        if (ReportType is not null && !SummaryCsv.IsKey(ReportType))
+            yield return new ValidationResult("Choose a report type", [nameof(ReportType)]);
     }
 }

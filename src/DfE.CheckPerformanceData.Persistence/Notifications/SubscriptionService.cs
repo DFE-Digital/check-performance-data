@@ -27,6 +27,10 @@ public sealed class SubscriptionService : ISubscriptionService
     {
         if (pageNodeId == Guid.Empty || !HasAddress(identity)) return false;
 
+        // A page that does not exist (or is deleted: the query filter hides it) has nothing to follow,
+        // and the insert would fail on the foreign key.
+        if (!await _dbContext.PageNodes.AnyAsync(p => p.Id == pageNodeId, cancellationToken)) return false;
+
         var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
 
         if (await _dbContext.PageSubscriptions.AnyAsync(
@@ -60,7 +64,7 @@ public sealed class SubscriptionService : ISubscriptionService
         await RevokeConfirmLinksAsync(userSub, null, pageNodeId, cancellationToken);
     }
 
-    public async Task JoinListAsync(
+    public async Task<JoinListResult> JoinListAsync(
         SubscriberIdentity identity, string listKey, SubscriberNames? typedNames = null,
         CancellationToken cancellationToken = default)
     {
@@ -69,14 +73,25 @@ public sealed class SubscriptionService : ISubscriptionService
         // Unknown or closed: nothing to join. Silent rather than an error, because the control that
         // posted here only renders for an open list — reaching this means the list closed between
         // render and click, and telling the visitor off for that would be perverse.
-        if (list is not { IsActive: true } || !HasAddress(identity)) return;
+        if (list is not { IsActive: true } || !HasAddress(identity)) return JoinListResult.Done;
+
+        // A list that requires names cannot take a member with none. Someone already on the list is
+        // never asked again, and nothing is stored (not even a subscriber row) when names are missing.
+        if (list.NameCollection == NameCollection.Required
+            && string.IsNullOrWhiteSpace(typedNames?.First ?? identity.FirstName)
+            && string.IsNullOrWhiteSpace(typedNames?.Last ?? identity.LastName))
+        {
+            var alreadyMember = await _dbContext.ListSubscriptions.AnyAsync(
+                s => s.MailingListId == list.Id && s.Subscriber.UserSub == identity.UserSub, cancellationToken);
+            return alreadyMember ? JoinListResult.Done : JoinListResult.NamesNeeded;
+        }
 
         var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
 
         if (await _dbContext.ListSubscriptions.AnyAsync(
                 s => s.SubscriberId == subscriber.Id && s.MailingListId == list.Id, cancellationToken))
         {
-            return;
+            return JoinListResult.Done;
         }
 
         var collectsNames = list.NameCollection != NameCollection.None;
@@ -97,6 +112,7 @@ public sealed class SubscriptionService : ISubscriptionService
         });
 
         await SaveToleratingDuplicateAsync(cancellationToken);
+        return JoinListResult.Done;
     }
 
     public async Task LeaveListAsync(

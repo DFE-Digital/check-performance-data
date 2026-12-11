@@ -86,6 +86,9 @@ public sealed class NotificationsController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> FollowPage(Guid pageNodeId, CancellationToken cancellationToken)
     {
+        // An unknown or unpublished page is a 404, before anything is stored.
+        if (!await _sourceCheck.IsPublishedPageAsync(pageNodeId, cancellationToken)) return NotFound();
+
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
@@ -117,6 +120,10 @@ public sealed class NotificationsController : Controller
     [AllowAnonymous]
     public async Task<IActionResult> SignInToFollow(Guid page, CancellationToken cancellationToken)
     {
+        // Checked before the sign-in bounce, so a link to a page that is not there never reaches the
+        // identity provider.
+        if (!await _sourceCheck.IsPublishedPageAsync(page, cancellationToken)) return NotFound();
+
         var userSub = UserSub();
         if (userSub is null)
         {
@@ -247,7 +254,19 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        await _subscriptions.JoinListAsync(await IdentityAsync(userSub), listKey, cancellationToken: cancellationToken);
+        var joined = await _subscriptions.JoinListAsync(
+            await IdentityAsync(userSub), listKey, cancellationToken: cancellationToken);
+
+        // A list that requires names, and no names on the sign-in: ask, as the join page does.
+        if (joined == JoinListResult.NamesNeeded)
+        {
+            var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+            return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
+            {
+                ListKey = listKey, ListName = list?.Name, NameCollection = list?.NameCollection ?? NameCollection.Required,
+                IsSignedIn = true
+            });
+        }
 
         TempData["NotificationBanner"] = "You have been added to the mailing list.";
         return RedirectToLocal(returnPath);

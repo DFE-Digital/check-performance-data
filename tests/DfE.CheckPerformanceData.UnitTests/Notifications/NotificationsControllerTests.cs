@@ -46,6 +46,7 @@ public class NotificationsControllerTests
         _currentUser.DisplayName.Returns("Head");
         _currentUser.OrganisationName.Returns("Test School");
         _currentUser.Ukprn.Returns("10001234");
+        _sourceCheck.IsPublishedPageAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
 
         var controller = new NotificationsController(
             _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck, _tokenPreferences,
@@ -255,6 +256,79 @@ public class NotificationsControllerTests
 
         Assert.Equal(nameof(NotificationsController.Index),
             Assert.IsType<RedirectToActionResult>(result).ActionName);
+    }
+
+    [Fact]
+    public async Task FollowPage_ForAPageThatIsNotPublished_Returns404AndFollowsNothing()
+    {
+        var pageId = Guid.NewGuid();
+        var sut = Sut();
+        _sourceCheck.IsPublishedPageAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await sut.FollowPage(pageId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
+        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task SignInToFollow_ForAPageThatIsNotPublished_Returns404AndFollowsNothing()
+    {
+        var pageId = Guid.NewGuid();
+        var sut = Sut();
+        _sourceCheck.IsPublishedPageAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await sut.SignInToFollow(pageId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task SignInToFollow_ForAPageThatIsNotPublished_DoesNotChallengeAVisitorWhoIsSignedOut()
+    {
+        var pageId = Guid.NewGuid();
+        var sut = Sut(signedIn: false);
+        _sourceCheck.IsPublishedPageAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await sut.SignInToFollow(pageId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task JoinList_WhenNamesAreNeeded_ShowsTheNameForm_AndNoBanner()
+    {
+        _subscriptions.JoinListAsync(
+                Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(JoinListResult.NamesNeeded);
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+        var sut = Sut();
+
+        var result = await sut.JoinList("ks4", "/guidance/ks4", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.Contains("JoinList", view.ViewName);
+        Assert.Equal("ks4", model.ListKey);
+        Assert.True(model.IsSignedIn);
+        Assert.Equal(NameCollection.Required, model.NameCollection);
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
+    [Fact]
+    public async Task JoinList_WhenJoined_ShowsTheBanner()
+    {
+        var sut = Sut();
+
+        await sut.JoinList("ks4", null, CancellationToken.None);
+
+        Assert.True(sut.TempData.ContainsKey("NotificationBanner"));
     }
 
     [Theory]

@@ -299,6 +299,91 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task JoinList_RequiredNames_WithBlankClaims_JoinsNobody()
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Required);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).JoinListAsync(Identity(), key);
+
+        Assert.Equal(JoinListResult.NamesNeeded, result);
+        Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    [Fact]
+    public async Task JoinList_RequiredNames_WithBlankTypedNames_JoinsNobody()
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Required);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).JoinListAsync(Identity(), key, new SubscriberNames(null, null));
+
+        Assert.Equal(JoinListResult.NamesNeeded, result);
+        Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    [Fact]
+    public async Task JoinList_OptionalNames_WithBlankClaims_Joins()
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Optional);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).JoinListAsync(Identity(), key);
+
+        Assert.Equal(JoinListResult.Done, result);
+        Assert.Equal(1, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    [Fact]
+    public async Task JoinList_RequiredNames_WithTypedNames_Joins()
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Required);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).JoinListAsync(Identity(), key, new SubscriberNames("Zebedee", "Quennell"));
+
+        Assert.Equal(JoinListResult.Done, result);
+        var membership = await ctx.ListSubscriptions.SingleAsync(s => s.MailingList.Key == key);
+        Assert.Equal("Zebedee", membership.FirstName);
+    }
+
+    [Fact]
+    public async Task JoinList_RequiredNames_ForAnExistingMember_StaysDone()
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Required);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.JoinListAsync(Identity(), key, new SubscriberNames("Zebedee", "Quennell"));
+
+        var result = await sut.JoinListAsync(Identity(), key);
+
+        Assert.Equal(JoinListResult.Done, result);
+        Assert.Equal(1, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    [Fact]
+    public async Task JoinList_RequiredNames_WithBlankNames_DoesNotCreateASubscriber()
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Required);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(Identity(), key);
+
+        Assert.Equal(0, await ctx.Subscribers.CountAsync(s => s.UserSub == _userSub));
+    }
+
+    [Fact]
+    public async Task FollowPage_ForAnUnknownPage_StoresNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var created = await Sut(ctx).FollowPageAsync(Identity(), Guid.NewGuid());
+
+        Assert.False(created);
+        Assert.Equal(0, await ctx.Subscribers.CountAsync(s => s.UserSub == _userSub));
+    }
+
+    [Fact]
     public async Task SignedInJoin_ToANamesList_StoresTheSignInNames()
     {
         var key = await SeedListAsync(nameCollection: DfE.CheckPerformanceData.Application.Notifications.NameCollection.Required);

@@ -24,6 +24,12 @@ public interface IOpenSignupSourceCheck
     /// </summary>
     Task<OpenPageFollowSource?> GetOpenPageFollowAsync(
         Guid? sourcePageId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// True when <paramref name="pageId"/> is a page that exists, is not deleted and has a live
+    /// published version. A follow of any other page is refused.
+    /// </summary>
+    Task<bool> IsPublishedPageAsync(Guid pageId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>

@@ -42,6 +42,46 @@ public sealed class OpenSignupSourceCheckTests
     }
 
     [Fact]
+    public async Task IsPublishedPage_ForALivePage_IsTrue()
+    {
+        LivePage("[]");
+
+        Assert.True(await Sut().IsPublishedPageAsync(PageId));
+    }
+
+    [Fact]
+    public async Task IsPublishedPage_ForAnUnknownPage_IsFalse()
+    {
+        Assert.False(await Sut().IsPublishedPageAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task IsPublishedPage_ForAnEmptyId_IsFalse()
+    {
+        Assert.False(await Sut().IsPublishedPageAsync(Guid.Empty));
+    }
+
+    [Fact]
+    public async Task IsPublishedPage_ForADeletedPage_IsFalse()
+    {
+        LivePage("[]", deleted: Now.UtcDateTime);
+
+        Assert.False(await Sut().IsPublishedPageAsync(PageId));
+    }
+
+    [Fact]
+    public async Task IsPublishedPage_ForAPageWithNoLiveVersion_IsFalse()
+    {
+        _pageNodes.GetNodeByIdAsync(PageId).Returns(new PageNodeDto
+        {
+            Id = PageId, Segment = "p", Path = "dev/p", Title = "P", PageType = "content"
+        });
+        _pageNodes.GetLivePageAsync("dev/p", Now.UtcDateTime).Returns((LivePageResult?)null);
+
+        Assert.False(await Sut().IsPublishedPageAsync(PageId));
+    }
+
+    [Fact]
     public async Task AnUntickedWidgetForTheList_OnThePublishedPage_Allows()
     {
         LivePage($"[{Widget("list", "ks4", "false")}]");

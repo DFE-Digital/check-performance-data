@@ -37,6 +37,17 @@ public sealed class OpenSignupSourceCheck(IPageNodeService pageNodes, TimeProvid
                 : new OpenPageFollowSource(node.Id, node.Title, open.Any(SubscribeWidgetSettings.AsksName));
         });
 
+    public async Task<bool> IsPublishedPageAsync(Guid pageId, CancellationToken cancellationToken = default)
+    {
+        if (pageId == Guid.Empty) return false;
+
+        var node = await pageNodes.GetNodeByIdAsync(pageId);
+        if (node is null || node.DeletedDate is not null) return false;
+
+        var live = await pageNodes.GetLivePageAsync(node.Path, timeProvider.GetUtcNow().UtcDateTime);
+        return live is not null && live.Node.Id == pageId;
+    }
+
     // Applies a decision to the Email sign-up widgets on the live version of a content page. A page
     // that is missing, deleted, not a content page or not published gives the default (a refusal),
     // and so does content that cannot be read: the decision runs inside the catch, because reading

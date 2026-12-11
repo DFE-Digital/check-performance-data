@@ -88,6 +88,20 @@ public sealed class CheckingDataReaderCachingTests(AzuriteFixture azurite)
     }
 
     [Fact]
+    public async Task A_missing_blob_is_not_cached()
+    {
+        // A missing schema makes the page throw. One missed read must not keep the page down
+        // after the blob is there.
+        var schema = CheckingExerciseBlobPaths.DefinitionFile(_exerciseId, Guid.NewGuid(), "abc123", "schema.json");
+        var reader = Reader();
+
+        Assert.Null(await reader.ReadSchemaAsync(_windowId, schema, default));
+        await WriteAsync(schema, "{\"v\":1}");
+
+        Assert.Equal("{\"v\":1}", System.Text.Encoding.UTF8.GetString((await reader.ReadSchemaAsync(_windowId, schema, default))!));
+    }
+
+    [Fact]
     public async Task HasSchoolData_finds_a_dataset_file_of_the_current_release()
     {
         var releaseId = Guid.NewGuid();

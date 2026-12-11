@@ -101,16 +101,8 @@ public sealed record ExerciseTableView(IReadOnlyList<ExerciseDataset> Datasets, 
 public sealed record ExerciseTab(WindowManagement.CheckingDataExercise Exercise,
     IReadOnlyList<Dictionary<string, string>> Rows, bool HasData)
 {
-    /// <summary>Set when a dataset's schema could not be read. The tab says so rather than
-    /// showing a table the schema was meant to shape.</summary>
-    public bool SchemaUnavailable { get; init; }
-
     public ExerciseTableView? Table { get; init; }
     public VerticalExerciseView? Vertical { get; init; }
-
-    /// <summary>The datasets the tab was built from: the live release's, or the slots when there
-    /// is no release. The raw download reads the same ones.</summary>
-    public IReadOnlyList<WindowManagement.CheckingWindowDatasetDto> PublishedDatasets { get; init; } = [];
 
     /// <summary>
     /// Unique on the page. It is the tab's anchor, and the query names it so that a search or a
@@ -126,7 +118,4 @@ public sealed record ExerciseTab(WindowManagement.CheckingDataExercise Exercise,
 
     /// <summary>The window's word for a learner. The tab partials are shared by every key stage.</summary>
     public WindowManagement.LearnerNoun LearnerNoun { get; init; } = WindowManagement.LearnerNoun.Pupil;
-
-    /// <summary>The raw columns, for an exercise with no schemas at all.</summary>
-    public IReadOnlyList<string> Columns => Rows.SelectMany(r => r.Keys).Distinct().ToList();
 }

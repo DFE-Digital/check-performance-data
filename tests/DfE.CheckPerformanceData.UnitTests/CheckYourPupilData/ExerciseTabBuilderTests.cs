@@ -65,8 +65,10 @@ public sealed class ExerciseTabBuilderTests
     }
 
     [Fact]
-    public async Task AnExerciseWithNoSchemas_RendersARawTable()
+    public async Task AnExerciseWithNoPublishedDataset_DrawsAnEmptyTab()
     {
+        // Nothing is published, so nothing can shape the file. The school sees the empty tab, not
+        // the file's fields.
         var exercise = Exercise();
         exercise.Datasets = [];
         _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
@@ -74,23 +76,27 @@ public sealed class ExerciseTabBuilderTests
 
         var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
 
+        Assert.False(tab.HasData);
+        Assert.Empty(tab.Rows);
         Assert.Null(tab.Table);
         Assert.Null(tab.Vertical);
-        Assert.Equal(["ULN", "SURNAME"], tab.Columns);
     }
 
-    [Fact]
-    public async Task AMissingSchema_IsReportedRatherThanGuessedAround()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task ASchemaThatCannotBeRead_Throws(string? schema)
     {
+        // Validation read the schema. A schema that cannot be read now is an error, not a reason
+        // to show the file without it.
         var exercise = Exercise();
         _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
             .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1"}]"""));
         _reader.ReadSchemaAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns((byte[]?)null);
+            .Returns(schema is null ? null : Encoding.UTF8.GetBytes(schema));
 
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
-
-        Assert.True(tab.SchemaUnavailable);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
     }
 
     [Fact]
@@ -524,113 +530,5 @@ public sealed class ExerciseTabBuilderTests
 
         Assert.Equal(["1", "2"], Assert.Single(tab.Table!.Datasets).Rows.Select(r => r["ULN"]));
         await _reader.DidNotReceiveWithAnyArgs().ReadDatasetAsync(default!, default, default!, default);
-    }
-
-    [Fact]
-    public async Task TheRawDownloadOfARelease_HoldsEachDatasetUnderItsName()
-    {
-        var releaseId = Guid.NewGuid();
-        var first = Guid.NewGuid();
-        var exercise = WithRelease(Exercise(), releaseId,
-            new CheckingExerciseReleaseFileDto { DatasetId = first, DatasetName = "a", SchemaFile = "a.json" });
-        _reader.ReadDatasetAsync(Arg.Any<CheckingDataExercise>(), first, "933/4290", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1"}]"""));
-        _reader.ReadSchemaAsync(Arg.Any<Guid>(), "a.json", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("""{"properties":{"ULN":{}}}"""));
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", null, null, null, null, 0, 10, default));
-
-        var raw = await Builder().ReadRawAsync(tab, "933/4290", default);
-
-        using var json = System.Text.Json.JsonDocument.Parse(raw!);
-        Assert.Equal("1", json.RootElement.GetProperty("a")[0].GetProperty("ULN").GetString());
-    }
-
-    [Fact]
-    public async Task TheRawDownloadOfASummaryTab_KeepsOnlyTheFieldsTheTabShows()
-    {
-        // The raw download must not hand back a wider report than the page.
-        var exercise = Exercise(layout: ExerciseLayout.Vertical);
-        exercise.Datasets =
-        [
-            new CheckingWindowDatasetDto
-            {
-                Name = "summary", IngressFile = "s.csv", IngressFileChecksum = "1",
-                SchemaFile = "s.json", SchemaFileChecksum = "2"
-            }
-        ];
-        _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1","SCORE":"2"}]"""));
-        _reader.ReadSchemaAsync(Arg.Any<Guid>(), "s.json", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("""
-                {"properties":{"ULN":{"x-display":{"label":"DfE number","order":0}},
-                                "SCORE":{"x-display":{"label":"Score","order":1},"x-summary-csv":["state"]}}}
-                """));
-
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", "independent", null, null, null, 0, 10, default));
-
-        var raw = await Builder().ReadRawAsync(tab, "933/4290", default);
-
-        using var json = System.Text.Json.JsonDocument.Parse(raw!);
-        var record = json.RootElement[0];
-        Assert.True(record.TryGetProperty("ULN", out _));
-        Assert.False(record.TryGetProperty("SCORE", out _));
-    }
-
-    [Fact]
-    public async Task TheRawDownloadOfATabWithNoReport_IsNotOffered()
-    {
-        var exercise = Exercise(layout: ExerciseLayout.Vertical);
-        exercise.Datasets =
-        [
-            new CheckingWindowDatasetDto
-            {
-                Name = "summary", IngressFile = "s.csv", IngressFileChecksum = "1",
-                SchemaFile = "s.json", SchemaFileChecksum = "2"
-            }
-        ];
-        _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1","SCORE":"2"}]"""));
-        _reader.ReadSchemaAsync(Arg.Any<Guid>(), "s.json", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("""
-                {"properties":{"ULN":{"x-display":{"label":"DfE number","order":0}},
-                                "SCORE":{"x-display":{"label":"Score","order":1},"x-summary-csv":["state"]}}}
-                """));
-
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", SummaryCsv.None, null, null, null, 0, 10, default));
-
-        Assert.Null(await Builder().ReadRawAsync(tab, "933/4290", default));
-    }
-
-    [Theory]
-    [InlineData("state")]
-    [InlineData(SummaryCsv.None)]
-    public async Task TheRawDownloadOfASchemaWithoutSummaryCsvs_IsUnfiltered(string summaryCsv)
-    {
-        // No summary CSV declaration means every field is the report, even when there is no report.
-        var exercise = Exercise(layout: ExerciseLayout.Vertical);
-        exercise.Datasets =
-        [
-            new CheckingWindowDatasetDto
-            {
-                Name = "summary", IngressFile = "s.csv", IngressFileChecksum = "1",
-                SchemaFile = "s.json", SchemaFileChecksum = "2"
-            }
-        ];
-        _reader.ReadAsync(Arg.Any<CheckingDataExercise>(), "933/4290", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1","SCORE":"2"}]"""));
-        _reader.ReadSchemaAsync(Arg.Any<Guid>(), "s.json", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("""
-                {"properties":{"ULN":{"x-display":{"label":"DfE number","order":0}},
-                                "SCORE":{"x-display":{"label":"Score","order":1}}}}
-                """));
-
-        var tab = Assert.Single(await Builder().BuildAsync(Window(exercise), "933/4290", summaryCsv, null, null, null, 0, 10, default));
-
-        var raw = await Builder().ReadRawAsync(tab, "933/4290", default);
-
-        using var json = System.Text.Json.JsonDocument.Parse(raw!);
-        var record = json.RootElement[0];
-        Assert.True(record.TryGetProperty("ULN", out _));
-        Assert.True(record.TryGetProperty("SCORE", out _));
     }
 }

@@ -179,11 +179,7 @@ else if (Model.AvailableNextSteps.Count > 1)
         @foreach (var tab in Model.CheckingExerciseTabs)
         {
             <govuk-tabs-item id="@tab.Key" label="@tab.Label">
-                @if (tab.SchemaUnavailable)
-                {
-                    <p class="govuk-body">This data cannot be shown because one of its schemas is unavailable.</p>
-                }
-                else if (tab.Vertical is not null)
+                @if (tab.Vertical is not null)
                 {
                     @await Html.PartialAsync("_VerticalSummary", tab)
                 }
@@ -193,7 +189,8 @@ else if (Model.AvailableNextSteps.Count > 1)
                 }
                 else
                 {
-                    @await Html.PartialAsync("_RawExerciseTable", tab)
+                    <h2 class="govuk-heading-l">@tab.Exercise.Name</h2>
+                    <p class="govuk-body">There is no data available for this exercise.</p>
                 }
             </govuk-tabs-item>
         }

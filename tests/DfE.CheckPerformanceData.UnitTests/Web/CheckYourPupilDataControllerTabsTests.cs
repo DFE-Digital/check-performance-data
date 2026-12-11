@@ -117,65 +117,6 @@ public sealed class CheckYourPupilDataControllerTabsTests
     }
 
     [Fact]
-    public async Task DownloadsTheRawJsonForOneExercise()
-    {
-        // The JSON is what the supplier's file became. An admin chasing a data fault needs it
-        // exactly as ingress wrote it, not reshaped by a schema.
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
-                Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns([ATab()]);
-        _tabBuilder.ReadRawAsync(Arg.Any<ExerciseTab>(), "933/4290", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("""[{"ULN":"1"}]"""));
-
-        var result = Assert.IsType<FileContentResult>(
-            await Controller().DownloadExerciseJson(WindowId, ExerciseId, CancellationToken.None));
-
-        Assert.Equal("application/json", result.ContentType);
-        Assert.Equal("no-store", _httpContext.Response.Headers.CacheControl.ToString());
-    }
-
-    [Fact]
-    public async Task ImpersonatedAdminDownloadsRawJsonForSelectedEstablishment()
-    {
-        _currentUser.OrganisationLaestab.Returns("");
-        var viewContext = Substitute.For<IEstablishmentViewContext>();
-        viewContext.OrganisationLaestab.Returns("933/4290");
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
-                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns([ATab()]);
-        _tabBuilder.ReadRawAsync(Arg.Any<ExerciseTab>(), "933/4290", Arg.Any<CancellationToken>())
-            .Returns(Encoding.UTF8.GetBytes("[]"));
-
-        var result = Assert.IsType<FileContentResult>(await Controller(viewContext)
-            .DownloadExerciseJson(WindowId, ExerciseId, CancellationToken.None));
-
-        Assert.Equal("application/json", result.ContentType);
-        await _tabBuilder.Received(1).ReadRawAsync(Arg.Any<ExerciseTab>(), "933/4290", Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task DownloadOfJsonForAnExerciseThisWindowDoesNotRun_IsNotFound()
-    {
-        _tabBuilder.BuildAsync(Arg.Any<CheckingWindowDto>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(),
-                Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns([ATab()]);
-
-        Assert.IsType<NotFoundResult>(
-            await Controller().DownloadExerciseJson(WindowId, Guid.NewGuid(), CancellationToken.None));
-        Assert.Equal("no-store", _httpContext.Response.Headers.CacheControl.ToString());
-    }
-
-    [Fact]
-    public async Task ASignedInUserWithNoSchool_CannotDownloadTheRawJson()
-    {
-        _currentUser.OrganisationLaestab.Returns((string?)null);
-
-        Assert.IsType<ForbidResult>(
-            await Controller().DownloadExerciseJson(WindowId, ExerciseId, CancellationToken.None));
-        Assert.Equal("no-store", _httpContext.Response.Headers.CacheControl.ToString());
-    }
-
-    [Fact]
     public async Task ASignedInUserWithNoSchool_DownloadsNothing()
     {
         _currentUser.OrganisationLaestab.Returns((string?)null);

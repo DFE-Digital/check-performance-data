@@ -192,8 +192,12 @@ Session readiness for the journey requires only `SelectedWhatToChange` and `Chec
 - **The schema decides the layout, not the tab name or the kind.** `IExerciseDisplayService`
   (Application) parses each uploaded schema's `x-display` / `x-csv` / `x-ingress` and returns
   view-ready records: `x-display.layout: "vertical"` pivots one record per school to label/value
-  rows, anything else is a searched, paged table, and an exercise with no schemas falls back to a
-  raw column-per-key table. A mix of layouts on one exercise renders as a table and logs a warning.
+  rows, and anything else is a searched, paged table. A mix of layouts on one exercise renders as a
+  table and logs a warning. An exercise with no published dataset shows an empty tab ("There is no
+  data available for this exercise"). If `ExerciseTabBuilder` cannot read a published dataset's
+  schema, it throws `InvalidOperationException` with the exercise id and dataset id, and the request
+  goes to the error page. Validation read the schema, so the page never shows the school's file
+  without it. A school cannot download the raw JSON of an exercise.
   A tab lists its datasets by the schema's `x-display.selectorOrder`, lowest first. A schema with
   none comes last, and ties keep the order the files were published. A schema with
   `x-download.columnVariant` exports only the fields that have a column letter under that key.
@@ -230,8 +234,7 @@ Session readiness for the journey requires only `SelectedWhatToChange` and `Chec
   impersonation form. `ExerciseDisplayService.BuildVertical` filters the fields and the download
   once, so the tab and the CSV always agree. The filter runs only when the schema declares at
   least one `x-summary-csv`; a schema without one keeps every field for every key, so a KS2 or
-  16-19 summary does not change. `ExerciseTabBuilder.ReadRawAsync` applies the same
-  field set to the raw JSON download, so it cannot show a wider report than the page. A group
+  16-19 summary does not change. A group
   whose fields all leave the summary CSV is left out, as for a field missing from the file.
 - `ExerciseDisplayService.DatasetFor` resolves which dataset a row belongs to by `DATASET`, then
   then `INCLUDED`, then best field match — and **refuses to guess on a tie**. Picking

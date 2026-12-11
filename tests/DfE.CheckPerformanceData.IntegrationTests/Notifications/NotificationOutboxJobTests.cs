@@ -85,7 +85,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     private ServiceProvider BuildServices(
         string? linkBaseUrl = null, int? sendsPerMinute = null, NotifyMode mode = NotifyMode.Live,
         IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null,
-        int markSentFailures = 0, NotifyChannel? notifyChannel = null)
+        int markSentFailures = 0, NotifyChannel? notifyChannel = null, IEmailLog? emailLog = null)
     {
         var services = new ServiceCollection();
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
@@ -105,7 +105,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString(), LinkBaseUrl = linkBaseUrl
         }));
         services.AddSingleton<ILogger<EmailLog>>(NullLogger<EmailLog>.Instance);
-        services.AddSingleton<IEmailLog, EmailLog>();
+        if (emailLog is null) services.AddSingleton<IEmailLog, EmailLog>();
+        else services.AddSingleton(emailLog);
         if (notifyChannel is null)
         {
             services.AddSingleton(_mailer);
@@ -1412,7 +1413,9 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     private sealed class ErrorCountingLogger : ILogger<NotificationOutboxJob>
     {
         private int _errors;
+        private int _warnings;
         public int Errors => Volatile.Read(ref _errors);
+        public int Warnings => Volatile.Read(ref _warnings);
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -1421,6 +1424,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             Func<TState, Exception?, string> formatter)
         {
             if (logLevel == LogLevel.Error) Interlocked.Increment(ref _errors);
+            if (logLevel == LogLevel.Warning) Interlocked.Increment(ref _warnings);
         }
     }
 
@@ -1591,6 +1595,54 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.Equal(sendId.ToString(), (await RowAsync(sendId)).UnconfirmedClientReference);
     }
 
+    // A refusal after Notify was asked keeps the earlier reference: Notify may still list the
+    // first email later, so the attempt after the refusal asks again before it sends.
+    [Fact]
+    public async Task AnEmailNotifyDoesNotHave_ThatIsThenRefused_StaysMarked()
+    {
+        MailerAnswers(
+            Unclear,
+            () => new NotifySendOutcome { Succeeded = false, Error = "Status code 429", Retryable = true, NotSent = true });
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await RowAsync(sendId);
+        Assert.Equal("Pending", row.Status);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+    }
+
+    // The email log is a record, not the outcome. A failure to update it leaves the row sent and
+    // is not treated as a failed row.
+    [Fact]
+    public async Task AnEmailNotifyHas_WhenTheEmailLogCannotBeUpdated_IsStillSentOnce()
+    {
+        MailerAnswers(Unclear, Sent);
+        var sendId = await SeedSendAsync(watchers: 1);
+        var email = await EmailOfAsync(sendId);
+        _lookup.FindAcceptedAsync(sendId.ToString(), email, Arg.Any<CancellationToken>())
+            .Returns(new NotifyAcceptedMessage("notify-found", "delivered"));
+        var emailLog = Substitute.For<IEmailLog>();
+        emailLog.MarkFoundSentAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("log unavailable"));
+        var logger = new ErrorCountingLogger();
+        await using var services = BuildServices(logger: logger, emailLog: emailLog);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MakeDueAsync(sendId);
+        var errorsBefore = logger.Errors;
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(1);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-found", row.NotifyMessageId);
+        Assert.Equal(errorsBefore, logger.Errors);
+    }
+
     [Fact]
     public async Task ALookupThatFails_BacksOffWithoutSending()
     {
@@ -1628,12 +1680,17 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
                 throw new OperationCanceledException(cts.Token);
             });
         var sendId = await SeedSendAsync(watchers: 1);
-        await using var services = BuildServices();
+        var logger = new ErrorCountingLogger();
+        await using var services = BuildServices(logger: logger);
 
         await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
         await MakeDueAsync(sendId);
+        var warningsBefore = logger.Warnings;
+        var errorsBefore = logger.Errors;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => NotificationOutboxJob.RunOnceAsync(services, cts.Token));
+        Assert.Equal(warningsBefore, logger.Warnings);
+        Assert.Equal(errorsBefore, logger.Errors);
 
         await MailerReceivedAsync(1);
         var row = await RowAsync(sendId);

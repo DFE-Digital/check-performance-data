@@ -68,6 +68,125 @@ public class RateLimitPurgeJobTests
             NewJob().RunOnceAsync(_purge, new NotificationAbuseSettings(), _clock, CancellationToken.None));
     }
 
+    // A tick that throws must not end the loop: the error is logged and the next tick still runs.
+    [Fact]
+    public async Task ExecuteAsync_ATickThatThrows_IsLogged_AndTheNextTickStillRuns()
+    {
+        var scopes = Substitute.For<IServiceScopeFactory>();
+        var ticks = 0;
+        scopes.CreateScope().Returns(_ =>
+        {
+            Interlocked.Increment(ref ticks);
+            throw new InvalidOperationException("scope failed");
+        });
+        var logger = new ErrorLogger();
+        var job = new RateLimitPurgeJob(scopes, logger, TimeSpan.FromMilliseconds(10));
+
+        using var cts = new CancellationTokenSource();
+        await job.StartAsync(cts.Token);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Volatile.Read(ref ticks) < 2 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await cts.CancelAsync();
+        await job.StopAsync(CancellationToken.None);
+
+        Assert.True(Volatile.Read(ref ticks) >= 2, "the loop should run another tick after one throws");
+        Assert.True(logger.Errors >= 2);
+    }
+
+    // A stop that arrives during a tick ends the loop. It is not logged as a failed tick.
+    [Fact]
+    public async Task ExecuteAsync_AStopDuringATick_EndsTheLoop_WithoutLoggingAnError()
+    {
+        using var cts = new CancellationTokenSource();
+        var scopes = Substitute.For<IServiceScopeFactory>();
+        scopes.CreateScope().Returns(_ =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        });
+        var logger = new ErrorLogger();
+        var job = new RateLimitPurgeJob(scopes, logger, TimeSpan.FromHours(1));
+
+        await job.StartAsync(cts.Token);
+        await job.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(job.ExecuteTask.IsCompletedSuccessfully);
+        Assert.Equal(0, logger.Errors);
+        await job.StopAsync(CancellationToken.None);
+    }
+
+    // A stop while the loop waits for the next tick ends it cleanly, with no error logged for the stop.
+    [Fact]
+    public async Task ExecuteAsync_Cancellation_EndsTheLoop_WithoutLoggingAnError()
+    {
+        var scopes = Substitute.For<IServiceScopeFactory>();
+        scopes.CreateScope().Returns(_ => throw new InvalidOperationException("scope failed"));
+        var logger = new ErrorLogger();
+        var job = new RateLimitPurgeJob(scopes, logger, TimeSpan.FromHours(1));
+
+        using var cts = new CancellationTokenSource();
+        await job.StartAsync(cts.Token);
+        // The first tick throws and is logged, then the loop waits an hour for the next one.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (logger.Errors < 1 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await cts.CancelAsync();
+
+        await job.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(job.ExecuteTask!.IsCompletedSuccessfully);
+        Assert.Equal(1, logger.Errors);
+    }
+
+    // Every window that can write a row counts. The cutoff is whichever window is longest, so a
+    // row is never deleted while a window that wrote it is still open.
+    [Theory]
+    [InlineData("test-send", 48)]
+    [InlineData("test-send-day", 72)]
+    [InlineData("signup", 30)]
+    public async Task RunOnce_UsesWhicheverWindowIsLongest(string longest, int hours)
+    {
+        var shortWindow = TimeSpan.FromMinutes(10);
+        var settings = new NotificationAbuseSettings
+        {
+            SignupWindow = longest == "signup" ? TimeSpan.FromHours(hours) : shortWindow,
+            TestSendWindow = longest == "test-send" ? TimeSpan.FromHours(hours) : shortWindow,
+            TestSendDayWindow = longest == "test-send-day" ? TimeSpan.FromHours(hours) : shortWindow
+        };
+
+        await NewJob().RunOnceAsync(_purge, settings, _clock, CancellationToken.None);
+
+        await _purge.Received(1).PurgeEndedWindowsAsync(Now.UtcDateTime.AddHours(-hours), Arg.Any<CancellationToken>());
+    }
+
+    // The fixed one-hour window still counts when every configured window is shorter.
+    [Fact]
+    public async Task RunOnce_WhenEveryConfiguredWindowIsShorter_UsesTheFixedHour()
+    {
+        var shortWindow = TimeSpan.FromMinutes(10);
+        var settings = new NotificationAbuseSettings
+        {
+            SignupWindow = shortWindow, TestSendWindow = shortWindow, TestSendDayWindow = shortWindow
+        };
+
+        await NewJob().RunOnceAsync(_purge, settings, _clock, CancellationToken.None);
+
+        await _purge.Received(1).PurgeEndedWindowsAsync(Now.UtcDateTime.AddHours(-1), Arg.Any<CancellationToken>());
+    }
+
+    private sealed class ErrorLogger : ILogger<RateLimitPurgeJob>
+    {
+        private int _errors;
+        public int Errors => Volatile.Read(ref _errors);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Error) Interlocked.Increment(ref _errors);
+        }
+    }
+
     private sealed class ListLogger(List<string> sink) : ILogger<RateLimitPurgeJob>
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;

@@ -96,6 +96,22 @@ public sealed class EmailLogManageGrantMigrationTests : IAsyncLifetime
         Assert.Single(await SectionsOfAsync(DefaultAdminAccessSeeder.AdminRole), Manage);
     }
 
+    // An admin role that already holds the manage key, for example ticked by hand, gets no second copy.
+    [Fact]
+    public async Task AnOldDatabaseThatAlreadyHasTheGrant_GetsNoSecondCopy()
+    {
+        await MakeAnOldDatabaseAsync();
+        await ExecuteAsync("""
+            INSERT INTO "AdminSectionAccesses" ("RoleName", "SectionKey", "CreatedAt", "CreatedBy") VALUES
+              ('cypmd_admin', 'email-log-manage', now(), 'system');
+            """);
+
+        await using (var ctx = CreateContext())
+            await ctx.Database.MigrateAsync();
+
+        Assert.Single(await SectionsOfAsync(DefaultAdminAccessSeeder.AdminRole), Manage);
+    }
+
     [Fact]
     public async Task ANewDatabase_StaysEmpty_SoTheSeederWritesTheFullDefaults()
     {

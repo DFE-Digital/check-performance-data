@@ -137,6 +137,9 @@ public sealed class NotifyAcceptedLookupTests
             .Returns(new NotifyStatusPage([Message("m-1", "delivered", "other@school.test")], HasMore: true));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => Sut().FindAcceptedAsync(Reference, Address));
+        // It stops at the repeated page, not after reading up to the page ceiling.
+        await _status.Received(2).GetEmailStatusesByReferenceAsync(
+            Reference, Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -199,5 +202,27 @@ public sealed class NotifyAcceptedLookupTests
         await Assert.ThrowsAsync<TimeoutException>(() => sut.FindAcceptedAsync(Reference, Address));
 
         Assert.Equal("m-1", (await sut.FindAcceptedAsync(Reference, Address))?.Id);
+    }
+
+    [Fact]
+    public async Task FindsTheAddress_IgnoringSpacesAroundIt()
+    {
+        Pages(new NotifyStatusPage([Message("m-1", "delivered", "head@school.test ")], HasMore: false));
+
+        var found = await Sut().FindAcceptedAsync(Reference, " Head@School.test");
+
+        Assert.Equal(new NotifyAcceptedMessage("m-1", "delivered"), found);
+    }
+
+    // An empty page ends the scan even when Notify says there is more: there is no last id to
+    // ask from, so the next request would repeat the first one.
+    [Fact]
+    public async Task AnEmptyPage_EndsTheScan_EvenWhenNotifySaysThereIsMore()
+    {
+        Pages(new NotifyStatusPage([], HasMore: true));
+
+        Assert.Null(await Sut().FindAcceptedAsync(Reference, Address));
+        await _status.Received(1).GetEmailStatusesByReferenceAsync(
+            Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 }

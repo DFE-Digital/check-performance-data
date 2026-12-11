@@ -55,6 +55,89 @@ public class SubscriberTokenPurgeJobTests
             () => NewJob().RunOnceAsync(_purge, _clock, CancellationToken.None));
     }
 
+    // A tick that throws must not end the loop: the error is logged and the next tick still runs.
+    [Fact]
+    public async Task ExecuteAsync_ATickThatThrows_IsLogged_AndTheNextTickStillRuns()
+    {
+        var scopes = Substitute.For<IServiceScopeFactory>();
+        var ticks = 0;
+        scopes.CreateScope().Returns(_ =>
+        {
+            Interlocked.Increment(ref ticks);
+            throw new InvalidOperationException("scope failed");
+        });
+        var logger = new ErrorLogger();
+        var job = new SubscriberTokenPurgeJob(scopes, logger, TimeSpan.FromMilliseconds(10));
+
+        using var cts = new CancellationTokenSource();
+        await job.StartAsync(cts.Token);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Volatile.Read(ref ticks) < 2 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await cts.CancelAsync();
+        await job.StopAsync(CancellationToken.None);
+
+        Assert.True(Volatile.Read(ref ticks) >= 2, "the loop should run another tick after one throws");
+        Assert.True(logger.Errors >= 2);
+    }
+
+    // A stop that arrives during a tick ends the loop. It is not logged as a failed tick.
+    [Fact]
+    public async Task ExecuteAsync_AStopDuringATick_EndsTheLoop_WithoutLoggingAnError()
+    {
+        using var cts = new CancellationTokenSource();
+        var scopes = Substitute.For<IServiceScopeFactory>();
+        scopes.CreateScope().Returns(_ =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        });
+        var logger = new ErrorLogger();
+        var job = new SubscriberTokenPurgeJob(scopes, logger, TimeSpan.FromHours(1));
+
+        await job.StartAsync(cts.Token);
+        await job.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(job.ExecuteTask.IsCompletedSuccessfully);
+        Assert.Equal(0, logger.Errors);
+        await job.StopAsync(CancellationToken.None);
+    }
+
+    // A stop while the loop waits for the next tick ends it cleanly, with no error logged for the stop.
+    [Fact]
+    public async Task ExecuteAsync_Cancellation_EndsTheLoop_WithoutLoggingAnError()
+    {
+        var scopes = Substitute.For<IServiceScopeFactory>();
+        scopes.CreateScope().Returns(_ => throw new InvalidOperationException("scope failed"));
+        var logger = new ErrorLogger();
+        var job = new SubscriberTokenPurgeJob(scopes, logger, TimeSpan.FromHours(1));
+
+        using var cts = new CancellationTokenSource();
+        await job.StartAsync(cts.Token);
+        // The first tick throws and is logged, then the loop waits an hour for the next one.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (logger.Errors < 1 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await cts.CancelAsync();
+
+        await job.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(job.ExecuteTask!.IsCompletedSuccessfully);
+        Assert.Equal(1, logger.Errors);
+    }
+
+    private sealed class ErrorLogger : ILogger<SubscriberTokenPurgeJob>
+    {
+        private int _errors;
+        public int Errors => Volatile.Read(ref _errors);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Error) Interlocked.Increment(ref _errors);
+        }
+    }
+
     private sealed class ListLogger(List<string> sink) : ILogger<SubscriberTokenPurgeJob>
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;

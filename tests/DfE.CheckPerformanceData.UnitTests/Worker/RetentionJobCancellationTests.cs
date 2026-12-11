@@ -232,6 +232,31 @@ public class RetentionJobCancellationTests
         Assert.Equal(["a@example.test"], sent);
     }
 
+    // A stop that arrives while the last alert is being sent ends the run as a stop. The "one bad
+    // address" handler must not log it as a failed send and then let the run finish normally.
+    [Fact]
+    public async Task DlqRetention_StoppedDuringTheLastAlert_EndsAsAStopAndLogsNoFailedSend()
+    {
+        var queue = Substitute.For<IQueueAdminService>();
+        var notify = Substitute.For<INotifyService>();
+        _settings.GetIntAsync(SettingKeys.DlqRetentionDays).Returns(0);
+        _settings.GetIntAsync(SettingKeys.DlqAlertThreshold).Returns(1);
+        _settings.GetValueAsync(SettingKeys.DlqAlertRecipients).Returns("a@example.test");
+        queue.GetDlqCountAsync(Arg.Any<CancellationToken>()).Returns(5);
+        notify.SendDlqThresholdEmailAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>())
+            .Returns(async _ =>
+            {
+                await _cts.CancelAsync();
+                throw new OperationCanceledException(_cts.Token);
+            });
+        var job = new DlqRetentionJob(Scopes, new TestLogger<DlqRetentionJob>(_logger));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => job.RunOnceAsync(_settings, queue, notify, _cts.Token));
+
+        Assert.DoesNotContain(_logger.Messages, m => m.Contains("Failed to send the dead-letter alert"));
+    }
+
     // Deletes in whole batches and checks the token before each one, like the real purges. The
     // token source is cancelled inside the first batch.
     private sealed class BatchedRows(int total, int batchSize, CancellationTokenSource cancelDuringFirstBatch)

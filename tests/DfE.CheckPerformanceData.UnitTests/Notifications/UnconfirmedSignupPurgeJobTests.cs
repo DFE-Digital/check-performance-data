@@ -77,6 +77,8 @@ public class UnconfirmedSignupPurgeJobTests
     public async Task RunOnce_WithATooLargeNumberOfDays_DeletesNothing(int days)
     {
         Configure(true, days);
+        _purge.PurgeAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(new UnconfirmedSignupPurgeResult(0, 0, 0));
 
         await NewJob().RunOnceAsync(_settings, _purge, _clock, CancellationToken.None);
 

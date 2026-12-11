@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Analytics;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 
@@ -51,5 +52,23 @@ public sealed class JoinListViewRenderTests
         Assert.Matches("<div class=\"app-spam-trap\" aria-hidden=\"true\">", html);
         Assert.Contains("Leave this blank", html);
         Assert.Matches("<input[^>]*name=\"website\"[^>]*tabindex=\"-1\"[^>]*autocomplete=\"off\"|<input[^>]*name=\"website\"[^>]*autocomplete=\"off\"[^>]*tabindex=\"-1\"", html);
+    }
+
+    // The labels say "(optional)" only when the list lets the visitor leave the names blank, and
+    // never print the Razor variable name instead of its value.
+    [Theory]
+    [InlineData(NameCollection.Required, false)]
+    [InlineData(NameCollection.Optional, true)]
+    public async Task TheNameLabels_SayOptionalOnlyWhenTheListAllowsLeavingThemBlank(
+        NameCollection collection, bool optional)
+    {
+        var html = await MessagesInboxTests.RenderViewAsync(ViewPath, new JoinListViewModel
+        {
+            ListKey = "ks4", ListName = "KS4 updates", From = From, NameCollection = collection
+        });
+
+        Assert.Contains(optional ? "for=\"firstName\">First name (optional)</label>" : "for=\"firstName\">First name</label>", html);
+        Assert.Contains(optional ? "for=\"lastName\">Last name (optional)</label>" : "for=\"lastName\">Last name</label>", html);
+        Assert.DoesNotContain("optionalSuffix", html);
     }
 }

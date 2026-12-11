@@ -464,6 +464,22 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         Assert.Equal("msg-1", (await Sut().GetAsync(sent))!.NotifyMessageId);
     }
 
+    // A newer row for the same email that is not a failure does not hide the failed row.
+    [Fact]
+    public async Task MarkFoundSent_skips_a_newer_row_that_did_not_fail_and_marks_the_failed_one()
+    {
+        var to = NewRecipient();
+        var failed = await RecordAtAsync(Entry(to, EmailLogOutcome.Failed, subject: "failed"), Future.AddMinutes(1));
+        var sent = await RecordAtAsync(Entry(to, EmailLogOutcome.Sent, subject: "sent"), Future.AddMinutes(2));
+
+        Assert.True(await Sut().MarkFoundSentAsync("client-ref", to, "notify-found"));
+
+        var row = await Sut().GetAsync(failed);
+        Assert.Equal(EmailLogOutcome.Sent, row!.Outcome);
+        Assert.Equal("notify-found", row.NotifyMessageId);
+        Assert.Equal("msg-1", (await Sut().GetAsync(sent))!.NotifyMessageId);
+    }
+
     [Fact]
     public async Task Purge_removes_only_rows_older_than_the_cutoff()
     {

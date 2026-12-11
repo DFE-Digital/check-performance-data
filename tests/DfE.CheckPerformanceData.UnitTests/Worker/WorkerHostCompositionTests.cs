@@ -122,6 +122,27 @@ public sealed class WorkerHostCompositionTests
         Assert.Single(hostedServices.OfType<NotifyJourneyFallbackWarning>());
     }
 
+    // The worker reads the rate-limit windows from configuration, so its purge waits for the
+    // longest window that is really in use, not the default.
+    [Fact]
+    public void AddWorkerServices_ReadsTheNotificationAbuseWindowsFromConfiguration()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddConfiguration(SyntheticConfig())
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{NotificationAbuseSettings.SectionName}:SignupWindow"] = "3.00:00:00"
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddWorkerServices(configuration);
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(TimeSpan.FromDays(3),
+            provider.GetRequiredService<IOptions<NotificationAbuseSettings>>().Value.SignupWindow);
+    }
+
     private static ServiceProvider BuildWorkerServices()
     {
         var configuration = SyntheticConfig();

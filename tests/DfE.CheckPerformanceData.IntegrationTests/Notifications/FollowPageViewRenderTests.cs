@@ -121,6 +121,22 @@ public sealed class FollowPageViewRenderTests
         Assert.Equal(optional, html.Contains("Last name (optional)"));
     }
 
+    // A list that requires names does not invite the visitor to clear them.
+    [Theory]
+    [InlineData(NameCollection.Required, "You can change the name below before it is stored.")]
+    [InlineData(NameCollection.Optional, "You can change or remove the name below before it is stored.")]
+    public async Task TheConfirmPage_OffersToClearTheNameOnlyWhenTheListAllowsLeavingItBlank(
+        NameCollection collection, string expected)
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/ConfirmSignup.cshtml", new ConfirmSignupViewModel
+        {
+            Token = "tok", Valid = true, ListName = "KS4 updates", NameCollection = collection
+        });
+
+        Assert.Contains(expected, html);
+        if (collection == NameCollection.Required) Assert.DoesNotContain("change or remove", html);
+    }
+
     [Fact]
     public async Task TheConfirmedPage_ForAPage_LinksBackToIt()
     {
@@ -172,7 +188,7 @@ public sealed class FollowPageViewRenderTests
             Token = "abc"
         });
 
-        Assert.Contains("This link has expired", html);
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">This link has expired</h1>", html);
         AssertExplainsHowToManageEmails(html);
         Assert.DoesNotContain("<form", html);
     }
@@ -185,7 +201,7 @@ public sealed class FollowPageViewRenderTests
             Token = "abc", Target = null
         });
 
-        Assert.Contains("This link has expired", html);
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">This link has expired</h1>", html);
         AssertExplainsHowToManageEmails(html);
         Assert.DoesNotContain("<form", html);
     }
@@ -198,7 +214,7 @@ public sealed class FollowPageViewRenderTests
             Succeeded = false
         });
 
-        Assert.Contains("This link has expired", html);
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">This link has expired</h1>", html);
         AssertExplainsHowToManageEmails(html);
     }
 

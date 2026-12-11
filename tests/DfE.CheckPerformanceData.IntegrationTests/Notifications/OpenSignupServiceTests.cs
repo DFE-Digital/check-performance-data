@@ -1054,6 +1054,103 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     [Fact]
+    public async Task Confirm_LeavesTheAddressesUnsubscribeLinkForTheSameListLive()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var link = TokenFrom(CapturedUrl(_mailer));
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var unsubscribe = await new SubscriberTokenService(ctx).MintAsync(
+            subscriber.Id, SubscriberTokenScope.UnsubscribeList, mailingListId: _listId);
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, (await sut.ConfirmAsync(link, null, null)).Result);
+
+        Assert.NotNull(await new SubscriberTokenService(Fresh()).DescribeAsync(unsubscribe));
+    }
+
+    [Fact]
+    public async Task UnsubscribeFromEverything_ClearsTheNamesParkedOnTheRevokedLinks()
+    {
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Zebedee", "Quennell"));
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var tokens = new SubscriberTokenService(ctx);
+        var unsubscribe = await tokens.MintAsync(subscriber.Id, SubscriberTokenScope.UnsubscribeAll);
+
+        await tokens.RedeemAsync(unsubscribe);
+
+        await using var verify = Fresh();
+        var confirmRow = await verify.SubscriberTokens.SingleAsync(
+            t => t.SubscriberId == subscriber.Id && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress));
+        Assert.NotNull(confirmRow.RevokedAtUtc);
+        Assert.Null(confirmRow.PendingFirstName);
+        Assert.Null(confirmRow.PendingLastName);
+    }
+
+    [Fact]
+    public async Task UnsubscribeFromOnePage_RevokesTheConfirmLinkForThatPageOnly()
+    {
+        var address = NewAddress();
+        var pageId = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        var slug = pageId.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = pageId, Segment = slug, Path = $"open-test-{slug}", Title = "Followed page",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        try
+        {
+            await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+            var listLink = TokenFrom(CapturedUrl(_mailer));
+            var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+            var tokens = new SubscriberTokenService(ctx);
+            var pageLink = await tokens.MintAsync(
+                subscriber.Id, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageId);
+            await ctx.SubscriberTokens.Where(t => t.PageNodeId == pageId)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.ExpiresAtUtc, DateTime.UtcNow.AddDays(7)));
+            var unsubscribe = await tokens.MintAsync(
+                subscriber.Id, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+
+            Assert.True(await tokens.RedeemAsync(unsubscribe));
+
+            Assert.Null(await Sut(Fresh()).PreviewConfirmAsync(pageLink));
+            Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(listLink));
+        }
+        finally
+        {
+            await using var cleanup = fixture.CreateContext();
+            await cleanup.SubscriberTokens.Where(t => t.PageNodeId == pageId).ExecuteDeleteAsync();
+            await cleanup.PageNodes.IgnoreQueryFilters().Where(p => p.Id == pageId).ExecuteDeleteAsync();
+        }
+    }
+
+    // A list or page unsubscribe link that names no list or page removes nothing, so it must not
+    // revoke anything either. Passing no target to the revoker would end every confirm link.
+    [Theory]
+    [InlineData(SubscriberTokenScope.UnsubscribeList)]
+    [InlineData(SubscriberTokenScope.UnsubscribePage)]
+    public async Task AnUnsubscribeLinkWithNoTarget_RevokesNoConfirmLink(SubscriberTokenScope scope)
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+        var link = TokenFrom(CapturedUrl(_mailer));
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var tokens = new SubscriberTokenService(ctx);
+        var malformed = await tokens.MintAsync(subscriber.Id, scope);
+
+        await tokens.RedeemAsync(malformed);
+
+        Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(link));
+    }
+
+    [Fact]
     public async Task Request_WhenNotifyFails_StillAcceptsSoTheVisitorSeesNoError()
     {
         // The row and the token are already written, so a link can be re-sent. A Notify outage is

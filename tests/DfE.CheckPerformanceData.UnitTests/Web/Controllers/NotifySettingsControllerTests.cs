@@ -195,6 +195,20 @@ public sealed class NotifySettingsControllerTests
         Assert.False(model.CanSendTestEmail);
     }
 
+    // The settings summary shows the wait the purge really uses. A value saved below the life of
+    // a confirm link is raised to that life, so the summary must show the raised value.
+    [Fact]
+    public async Task Index_ShowsASavedUnconfirmedWaitBelowTheMinimumAsTheMinimum()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot());
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State(NotifyMode.Live, ValueSource.Admin));
+        _settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns(2);
+
+        var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(await Sut().Index()).Model);
+
+        Assert.Equal(UnconfirmedSignupPurgeRules.MinDays, model.UnconfirmedDeleteDays);
+    }
+
     // ── API key ────────────────────────────────────────────────────────────
 
     [Fact]

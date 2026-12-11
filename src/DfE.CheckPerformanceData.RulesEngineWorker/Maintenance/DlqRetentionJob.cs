@@ -136,9 +136,16 @@ public sealed class DlqRetentionJob : BackgroundService
 
         foreach (var recipient in recipients)
         {
+            // A stop ends the alerts here; the addresses not reached are alerted on the next run.
+            cancellationToken.ThrowIfCancellationRequested();
+
             try
             {
                 await notifyService.SendDlqThresholdEmailAsync(recipient, dlqDepth, threshold);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

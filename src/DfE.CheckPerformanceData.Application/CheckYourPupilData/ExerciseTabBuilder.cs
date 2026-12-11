@@ -6,21 +6,26 @@ namespace DfE.CheckPerformanceData.Application.CheckYourPupilData;
 
 public interface IExerciseTabBuilder
 {
+    /// <param name="summaryCsv">
+    /// The key of the summary CSV for the school's establishment type, from
+    /// <see cref="SummaryCsv.For"/>. A vertical tab whose schema declares summary CSVs shows only
+    /// the fields of that summary CSV, and its download follows. <see cref="SummaryCsv.None"/>
+    /// shows no field. Null keeps every field. A schema that declares no summary CSVs keeps every
+    /// field for every key. A table tab ignores it: a summary CSV shapes a school's summary, not a
+    /// list of pupils.
+    /// </param>
     /// <param name="activeTab">
     /// The <see cref="ExerciseTab.Key"/> the dataset, search and page belong to. Every other tab
     /// starts on its first dataset, with no search, on its first page. Null applies them to every
     /// tab, which is how a link from before tab keys existed still works.
     /// </param>
-    Task<IReadOnlyList<ExerciseTab>> BuildAsync(CheckingWindowDto window, string? laestab, string? activeTab,
-        string? selectedDataset, string? search, int page, int pageSize, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// The raw JSON a school may download for one tab, unshaped by any schema. With no release it is
-    /// the exercise's one output file, byte for byte. With a release it is one JSON object with a
-    /// property per dataset (named by the dataset), each holding that dataset's file as written.
-    /// Null when the school has no data in the exercise.
-    /// </summary>
-    Task<byte[]?> ReadRawAsync(ExerciseTab tab, string laestab, CancellationToken cancellationToken);
+    /// <exception cref="InvalidOperationException">
+    /// A published dataset's schema cannot be read. Validation read it, so this is an error. The
+    /// page does not show the school's file without its schema.
+    /// </exception>
+    Task<IReadOnlyList<ExerciseTab>> BuildAsync(CheckingWindowDto window, string? laestab, string? summaryCsv,
+        string? activeTab, string? selectedDataset, string? search, int page, int pageSize,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -35,7 +40,7 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
     TimeProvider clock, ILogger<ExerciseTabBuilder> logger) : IExerciseTabBuilder
 {
     public async Task<IReadOnlyList<ExerciseTab>> BuildAsync(CheckingWindowDto window, string? laestab,
-        string? activeTab, string? selectedDataset, string? search, int page, int pageSize,
+        string? summaryCsv, string? activeTab, string? selectedDataset, string? search, int page, int pageSize,
         CancellationToken cancellationToken)
     {
         var now = clock.GetLocalNow().DateTime;
@@ -58,9 +63,10 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
             var published = source.PublishedDatasets;
             var shapes = ShapesFor(exercise, source.Layout);
 
-            if (string.IsNullOrWhiteSpace(laestab))
+            // With no published dataset, no schema can shape the file, so the tab is empty.
+            if (string.IsNullOrWhiteSpace(laestab) || published.Count == 0)
             {
-                tabs.AddRange(shapes.Select(shape => Empty(exercise, shape, published, noun)));
+                tabs.AddRange(shapes.Select(shape => Empty(exercise, shape, noun)));
                 continue;
             }
 
@@ -93,20 +99,19 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
             {
                 // The tab stays. A school seeing an empty tab knows the exercise exists and holds
                 // nothing for them yet; a missing tab tells them nothing at all.
-                tabs.AddRange(shapes.Select(shape => Empty(exercise, shape, published, noun)));
+                tabs.AddRange(shapes.Select(shape => Empty(exercise, shape, noun)));
                 continue;
             }
 
             var definitions = new List<ExerciseDataset>();
             var keys = new Dictionary<Guid, string>();
-            var schemaUnavailable = false;
             foreach (var dataset in published)
             {
                 var schemaBytes = await reader.ReadSchemaAsync(window.Id, dataset.SchemaFile, cancellationToken);
-                if (schemaBytes is null || schemaBytes.Length == 0)
+                if (schemaBytes is not { Length: > 0 })
                 {
-                    schemaUnavailable = true;
-                    break;
+                    throw new InvalidOperationException(
+                        $"Exercise {exercise.Id}: the schema of dataset {dataset.Id} cannot be read.");
                 }
                 using var schema = JsonDocument.Parse(schemaBytes);
                 var definition = display.ParseDefinition(dataset.Name, dataset.Included, schema.RootElement);
@@ -127,10 +132,8 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
                 rows.AddRange(fileRows);
             }
 
-            // The exercise decides the layout, not its schemas. An exercise with no schemas
-            // falls back to a raw column-per-key table.
-            var hasSchemas = published.Count > 0 && !schemaUnavailable;
-            var vertical = hasSchemas && source.Layout == ExerciseLayout.Vertical;
+            // The exercise decides the layout, not its schemas.
+            var vertical = source.Layout == ExerciseLayout.Vertical;
 
             // A vertical exercise shows one record: its first dataset's. Rows with no dataset mark
             // come from a merged file written before releases, and are all candidates.
@@ -170,13 +173,11 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
                     Label = shape.Label,
                     Included = shape.Included,
                     LearnerNoun = noun,
-                    PublishedDatasets = published,
-                    SchemaUnavailable = schemaUnavailable,
-                    Table = hasSchemas && !vertical
+                    Table = !vertical
                         ? display.BuildTable(tabRows, tabDefinitions, active ? selectedDataset : null,
                             active ? search : null, active ? page : 0, pageSize)
                         : null,
-                    Vertical = vertical ? display.BuildVertical(verticalRows, definitions[0]) : null
+                    Vertical = vertical ? display.BuildVertical(verticalRows, definitions[0], summaryCsv) : null
                 });
             }
         }
@@ -196,41 +197,13 @@ public sealed class ExerciseTabBuilder(ICheckingDataReader reader, IExerciseDisp
             ]
             : [new TabShape($"exercise-{exercise.Id}", exercise.TabName, null, "", "")];
 
-    private static ExerciseTab Empty(CheckingDataExercise exercise, TabShape shape,
-        IReadOnlyList<CheckingWindowDatasetDto> published, LearnerNoun noun) =>
+    private static ExerciseTab Empty(CheckingDataExercise exercise, TabShape shape, LearnerNoun noun) =>
         new(exercise, [], false)
         {
-            Key = shape.Key, Label = shape.Label, Included = shape.Included, LearnerNoun = noun,
-            PublishedDatasets = published
+            Key = shape.Key, Label = shape.Label, Included = shape.Included, LearnerNoun = noun
         };
 
     private sealed record TabShape(string Key, string Label, bool? Included, string Suffix, string FileSuffix);
-
-    public async Task<byte[]?> ReadRawAsync(ExerciseTab tab, string laestab, CancellationToken cancellationToken)
-    {
-        if (!HasDatasetFiles(tab.Exercise, tab.PublishedDatasets))
-            return await reader.ReadAsync(tab.Exercise, laestab, cancellationToken);
-
-        // Each dataset's file is copied in as written, under the dataset's name.
-        using var output = new MemoryStream();
-        await using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = true }))
-        {
-            var any = false;
-            writer.WriteStartObject();
-            foreach (var dataset in tab.PublishedDatasets)
-            {
-                var bytes = await reader.ReadDatasetAsync(tab.Exercise, dataset.Id, laestab, cancellationToken);
-                if (bytes is not { Length: > 0 }) continue;
-                using var json = JsonDocument.Parse(bytes);
-                writer.WritePropertyName(dataset.Name);
-                json.RootElement.WriteTo(writer);
-                any = true;
-            }
-            writer.WriteEndObject();
-            if (!any) return null;
-        }
-        return output.ToArray();
-    }
 
     // Per-dataset files exist only in a release, and only in one published since they were
     // introduced: a release from before then records no dataset ids and wrote only the merged file.

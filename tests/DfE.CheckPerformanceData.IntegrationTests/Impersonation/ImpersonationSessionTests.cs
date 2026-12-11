@@ -160,11 +160,6 @@ public sealed class ImpersonationSessionTests
         Assert.Equal(HttpStatusCode.Forbidden, (await secondTab.SendAsync(HttpMethod.Get, "/admin-page")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await secondTab.SendAsync(HttpMethod.Get, "/css/test.css")).StatusCode);
 
-        var separate = new Browser(app.GetTestClient());
-        await separate.SendAsync(HttpMethod.Get, "/login");
-        Assert.False((await separate.ReadAsync()).Active);
-        Assert.Equal(HttpStatusCode.Conflict, (await separate.PostAsync("/write", viewing)).StatusCode);
-
         Assert.Equal(HttpStatusCode.OK, (await browser.PostAsync("/exit", viewing)).StatusCode);
         var after = await secondTab.ReadAsync();
         Assert.False(after.Active);
@@ -172,6 +167,27 @@ public sealed class ImpersonationSessionTests
         Assert.Equal(HttpStatusCode.Conflict, (await secondTab.PostAsync("/write", viewing)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await secondTab.PostAsync("/write", before)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await secondTab.PostAsync("/write", after)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_new_sign_in_by_the_same_user_does_not_inherit_the_selection_and_ends_the_earlier_session()
+    {
+        await using var app = await BuildAsync();
+        var browser = new Browser(app.GetTestClient());
+        await browser.SendAsync(HttpMethod.Get, "/login");
+        var before = await browser.ReadAsync();
+        Assert.Equal(HttpStatusCode.OK, (await browser.PostAsync("/start", before)).StatusCode);
+        var viewing = await browser.ReadAsync();
+        Assert.True(viewing.Active);
+        Assert.Equal("100001", viewing.OriginalUrn);
+
+        var separate = new Browser(app.GetTestClient());
+        await separate.SendAsync(HttpMethod.Get, "/login");
+        Assert.False((await separate.ReadAsync()).Active);
+        Assert.Equal(HttpStatusCode.Conflict, (await separate.PostAsync("/write", viewing)).StatusCode);
+
+        var earlier = await browser.SendAsync(HttpMethod.Get, "/read");
+        Assert.DoesNotContain("100001", await earlier.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     [Fact]

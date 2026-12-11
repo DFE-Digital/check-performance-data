@@ -92,7 +92,7 @@ public sealed class ResultIssueViewSourceTests
         var view = ViewSource();
 
         Assert.Contains(
-            "<details class=\"govuk-details\" data-module=\"govuk-details\" open=\"@editingGuidanceBody\">", view);
+            "<details class=\"govuk-details\" data-module=\"govuk-details\" open>", view);
         Assert.Contains(
             "<span class=\"govuk-details__summary-text\">@await Component.InvokeAsync(\"ContentText\", new { key = guidance.SummaryKey, defaultText = LateResultsGuidanceBlocks.SummaryDefault })</span>",
             view);
@@ -102,11 +102,14 @@ public sealed class ResultIssueViewSourceTests
     }
 
     [Fact]
-    public void The_expander_opens_when_an_editor_edits_its_body()
+    public void The_expander_is_open_by_default()
     {
+        // Contextual guidance is always visible; the disclosure stays for users who want to hide it.
+        var view = ViewSource();
+
         Assert.Contains(
-            "var editingGuidanceBody = Context.Request.Query[\"edit\"].ToString() == guidance.BodyKey;",
-            ViewSource());
+            "<details class=\"govuk-details\" data-module=\"govuk-details\" open>", view);
+        Assert.DoesNotContain("editingGuidanceBody", view);
     }
 
     [Fact]

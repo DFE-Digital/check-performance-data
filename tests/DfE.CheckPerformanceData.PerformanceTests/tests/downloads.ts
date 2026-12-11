@@ -1,6 +1,10 @@
 import exec from "k6/execution";
 
 import {
+    BASE_URL,
+} from "../lib/config.ts";
+
+import {
     resolveDownloadWorkload,
 } from "../lib/download-workload.ts";
 
@@ -15,6 +19,15 @@ import {
 import type {
     SummaryData,
 } from "../lib/report.ts";
+
+import {
+    authentication,
+    validateAuthentication,
+} from "../lib/auth.ts";
+
+import {
+    WINDOW_PROFILES,
+} from "../lib/windows.ts";
 
 import {
     chooseRunId,
@@ -55,6 +68,27 @@ export function setup(): TestData {
     const runId = chooseRunId();
 
     console.log(`Run ID: ${runId}`);
+
+    const firstWindow = workload.targetFor(0).target.window;
+
+    if (firstWindow !== undefined) {
+        try {
+            validateAuthentication(
+                BASE_URL,
+                `/CheckYourPupilData/${WINDOW_PROFILES[firstWindow].windowId}`,
+                "editor",
+                authentication
+            );
+            console.log("Authentication validation passed");
+        } catch (error) {
+            console.log(
+                `Authentication validation failed: ${
+                    error instanceof Error ? error.message : String(error)
+                }`
+            );
+            throw error;
+        }
+    }
 
     return { runId };
 }

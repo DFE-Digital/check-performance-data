@@ -58,7 +58,7 @@ public static class SeedKs4AutumnSamples
     // Kingsmead School, the school the dev impersonation signs in as, as the supplier writes it.
     private const string KingsmeadLaestab = "8604070";
 
-    // Abingdon School is independent, so its summary has only the independent schools report's
+    // Abingdon School is independent, so its summary has only the independent summary CSV's
     // fields. The other fields are blank.
     private const string IndependentLaestab = "9316095";
 
@@ -383,14 +383,6 @@ public static class SeedKs4AutumnSamples
 
     // ── Summary ──────────────────────────────────────────────────────────────
 
-    // The fields of the independent schools report. The other reports are the state schools one
-    // (every field) and two subsets that the seeded schools do not need.
-    private static readonly HashSet<string> IndependentFields =
-    [
-        "TPUP", "ATT8SCR", "PTL2BASICS_95", "PTL2BASICS_94", "PTmultiLan_E", "PTtripleSci_E",
-        "ATT8SCRENG", "ATT8SCRMAT", "ATT8SCREBAC", "ATT8SCROPEN", "ATT8SCROPENG", "ATT8SCROPENNG"
-    ];
-
     // One row per school with KS4 pupils, with a value for every column of the schema, in schema
     // order. The values are worked out from the school's included pupils, so the summary agrees
     // with the pupil file. Prior attainment and progress 8 are null in 2025 and 2026, so those
@@ -399,6 +391,13 @@ public static class SeedKs4AutumnSamples
     {
         using var doc = JsonDocument.Parse(schema);
         var columns = doc.RootElement.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToList();
+        // The fields of the independent summary CSV, from the schema, so the seed does not keep a
+        // second copy of the list.
+        var independentFields = doc.RootElement.GetProperty("properties").EnumerateObject()
+            .Where(p => p.Value.TryGetProperty("x-summary-csv", out var summaryCsvs) &&
+                        summaryCsvs.EnumerateArray().Any(v => v.GetString() == "independent"))
+            .Select(p => p.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         return SeedExerciseFixtures.WriteCsv(pupils
             .GroupBy(p => p.Laestab)
@@ -408,7 +407,7 @@ public static class SeedKs4AutumnSamples
                 var cohort = school.Where(p => p.Pincl is { } code && includedCodes.Contains(code)).ToList();
                 var values = SummaryValues(school.Key, cohort);
                 return (IReadOnlyDictionary<string, string>)columns.ToDictionary(c => c, c =>
-                    school.Key == IndependentLaestab && c != "LAESTAB" && !IndependentFields.Contains(c)
+                    school.Key == IndependentLaestab && c != "LAESTAB" && !independentFields.Contains(c)
                         ? string.Empty
                         : values.TryGetValue(c, out var value)
                             ? value

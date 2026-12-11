@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Web.Controllers;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Web;
@@ -35,6 +36,34 @@ public sealed class ImpersonationViewModelTests
             Urn = urn,
             LowestAge = lowestAge,
             HighestAge = highestAge
+        };
+        var results = new List<ValidationResult>();
+
+        var valid = Validator.TryValidateObject(model, new ValidationContext(model), results, validateAllProperties: true);
+
+        Assert.Equal(expected, valid);
+    }
+
+    [Fact]
+    public void The_report_type_defaults_to_no_report()
+    {
+        var model = new ImpersonationViewModel();
+
+        Assert.Equal(SummaryCsv.None, model.ReportType);
+    }
+
+    [Theory]
+    [InlineData(SummaryCsv.State, true)]
+    [InlineData(SummaryCsv.Independent, true)]
+    [InlineData(SummaryCsv.FeCollege, true)]
+    [InlineData(SummaryCsv.NonMaintainedSpecial, true)]
+    [InlineData(SummaryCsv.None, true)]
+    [InlineData("unknown-report", false)]
+    public void A_report_type_must_be_a_summary_csv_key(string reportType, bool expected)
+    {
+        var model = new ImpersonationViewModel
+        {
+            Laestab = "1230456", Urn = "876543", LowestAge = 3, HighestAge = 19, ReportType = reportType
         };
         var results = new List<ValidationResult>();
 

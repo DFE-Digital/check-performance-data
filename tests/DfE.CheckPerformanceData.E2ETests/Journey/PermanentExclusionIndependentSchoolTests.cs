@@ -23,8 +23,10 @@ public sealed class PermanentExclusionIndependentSchoolTests(PlaywrightFixture f
     // PermanentExclusionCopyTests and Ks4JourneyTests).
     private static readonly Guid SeededWindowId = Guid.Parse("F34D285B-8660-4D12-9C30-787328DEAA0A");
 
-    // Kingsmead School included pupil — Pincl 401, not an add-back, so the pupil is eligible for
-    // the standard removal reasons and the only thing hiding permanent-exclusion is the school type.
+    // Abingdon School included pupil — the independent session signs in as Abingdon (URN 123312,
+    // laestab 931/6095), and the generated pupil names are identical per school, so the journey
+    // resolves the same pupil. Pincl 401, not an add-back, so the pupil is eligible for the
+    // standard removal reasons and the only thing hiding permanent-exclusion is the school type.
     private const string PupilSurname = "Smith";
     private const string PupilFirstName = "Alice";
 

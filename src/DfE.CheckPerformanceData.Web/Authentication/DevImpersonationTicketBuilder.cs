@@ -48,6 +48,13 @@ public static class DevImpersonationTicketBuilder
     // exercise either one. Only the IndependentUserValue cookie claims it.
     private const string IndependentOrganisationTypeId = "11";
 
+    // Abingdon School: the seeded independent school (SeedPupilData.cs). The independent
+    // session signs in as this school, so its own data resolves. Its generated pupil names
+    // match Kingsmead's, so journeys that search for a pupil resolve the same pupil.
+    private const string AbingdonOrganisationName = "Abingdon School";
+    private const string AbingdonOrganisationUrn = "123312";
+    private const string AbingdonOrganisationLaestab = "931/6095";
+
     // emailOverride is the address a developer chose on the Email settings page, so that the
     // emails this synthetic user is sent reach a real inbox. It arrives in a cookie, so anything
     // that is not a bare address is ignored and the synthetic one kept.
@@ -69,9 +76,9 @@ public static class DevImpersonationTicketBuilder
             new(ClaimTypes.Name, SyntheticName),
             new(ClaimTypes.Email, email),
             new("organisation_id", SyntheticOrganisationId),
-            new("organisation_name", SyntheticOrganisationName),
-            new("organisation_urn", SyntheticOrganisationUrn),
-            new("organisation_laestab", SyntheticOrganisationLaestab),
+            new("organisation_name", isIndependent ? AbingdonOrganisationName : SyntheticOrganisationName),
+            new("organisation_urn", isIndependent ? AbingdonOrganisationUrn : SyntheticOrganisationUrn),
+            new("organisation_laestab", isIndependent ? AbingdonOrganisationLaestab : SyntheticOrganisationLaestab),
             new("organisation_type_id",
                 isIndependent ? IndependentOrganisationTypeId : SyntheticOrganisationTypeId)
         };

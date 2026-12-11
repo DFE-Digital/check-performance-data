@@ -79,6 +79,22 @@ public class RetentionJobCancellationTests
     }
 
     [Fact]
+    public async Task RateLimitPurge_CancelledBetweenBatches_StopsAndLeavesTheRest()
+    {
+        var rows = NewRows();
+        var purge = Substitute.For<IRateLimitPurgeService>();
+        purge.PurgeEndedWindowsAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(call => rows.PurgeAsync(call.Arg<CancellationToken>()));
+
+        var job = new RateLimitPurgeJob(Scopes, new TestLogger<RateLimitPurgeJob>(_logger));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => job.RunOnceAsync(purge, new NotificationAbuseSettings(), _clock, _cts.Token));
+
+        AssertStoppedBetweenBatches(rows);
+    }
+
+    [Fact]
     public async Task ContentStagingSessionRetention_CancelledBetweenBatches_StopsAndLeavesTheRest()
     {
         var rows = NewRows();

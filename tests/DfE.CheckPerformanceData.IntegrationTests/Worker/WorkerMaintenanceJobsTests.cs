@@ -57,6 +57,7 @@ public sealed class WorkerMaintenanceJobsTests(PostgresFixture fixture)
         ContentStagingSessionRetentionJob j => j.RunOnceAsync,
         EmailLogRetentionJob j => j.RunOnceAsync,
         UnconfirmedSignupPurgeJob j => j.RunOnceAsync,
+        RateLimitPurgeJob j => j.RunOnceAsync,
         NotificationOutboxJob => (services, ct) => NotificationOutboxJob.RunOnceAsync(services, ct),
         NotificationStatusReconcileJob => (services, ct) => NotificationStatusReconcileJob.RunOnceAsync(services, ct),
         _ => null,

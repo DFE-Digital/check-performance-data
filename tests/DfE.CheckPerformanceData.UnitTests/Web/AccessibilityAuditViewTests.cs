@@ -459,7 +459,6 @@ public sealed class AccessibilityAuditViewTests
 	[Theory]
 	[InlineData("_ExerciseTable.cshtml")]
 	[InlineData("_VerticalSummary.cshtml")]
-	[InlineData("_RawExerciseTable.cshtml")]
 	public void ExerciseTabPartials_HaveNoPlaceholderLinks(string partial)
 	{
 		var view = ReadView("Views", "CheckYourPupilData", partial);
@@ -490,7 +489,6 @@ public sealed class AccessibilityAuditViewTests
 
 	[Theory]
 	[InlineData("_ExerciseTable.cshtml")]
-	[InlineData("_RawExerciseTable.cshtml")]
 	public void ExerciseTabPartials_ScrollRegionCarriesRoleAndLabel(string partial)
 	{
 		// A wide table otherwise pushes the page off-screen on a small viewport; the region has

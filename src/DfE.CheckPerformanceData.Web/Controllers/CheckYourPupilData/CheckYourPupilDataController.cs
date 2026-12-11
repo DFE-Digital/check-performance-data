@@ -31,7 +31,7 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
     private string EstablishmentLaestab => viewContext?.OrganisationLaestab ?? currentUserService.OrganisationLaestab;
     private string EstablishmentUrn => viewContext?.OrganisationUrn ?? currentUserService.OrganisationUrn;
     // The school's summary CSV (state, independent, fe-college, non-maintained-special or none),
-    // which the tab builder uses to filter the Summary tab, its CSV and its raw JSON. An
+    // which the tab builder uses to filter the Summary tab and its CSV. An
     // impersonated establishment has no sign-in type, so it uses the report type the admin chose.
     // A missing or unknown choice gives none, so the page shows no fields.
     private string EstablishmentSummaryCsv =>
@@ -148,28 +148,6 @@ public sealed class CheckYourPupilDataController(ICheckYourPupilDataService chec
         if (selected is null) return NotFound();
 
         return File(display.Csv(selected), "text/csv", await GenerateCsvFileName(windowId, CsvPrefix(selected)));
-    }
-
-    // The raw JSON the ingress run wrote, unshaped by any schema. This is the endpoint the POC put
-    // on /check-data; that page is not ported, so it lives here with the tabs it belongs to.
-    [Route("CheckYourPupilData/{windowId}/download/exercise/{exerciseId:guid}/json")]
-    [RequiresNoStore]
-    public async Task<IActionResult> DownloadExerciseJson(Guid windowId, Guid exerciseId,
-        CancellationToken cancellationToken)
-    {
-        Response.NoStore();
-        if (string.IsNullOrWhiteSpace(EstablishmentLaestab)) return Forbid();
-
-        var model = await BuildIndexModelAsync(windowId, 0, 0, 0, null, null, null);
-        // The raw file is the whole exercise's, so either of an exercise's inclusion tabs serves it.
-        var tab = model.CheckingExerciseTabs.FirstOrDefault(t => t.Exercise.Id == exerciseId);
-        if (tab is null) return NotFound();
-
-        // Re-read rather than re-serialise the parsed rows: the file a school downloads must be
-        // the data the run produced (with a release, each dataset's file under its name).
-        var bytes = await tabBuilder.ReadRawAsync(tab, EstablishmentLaestab, cancellationToken);
-
-        return bytes is null ? NotFound() : File(bytes, "application/json", $"{tab.Exercise.TabName}.json");
     }
 
     // A dataset's file name, less ".csv", is the prefix. GenerateCsvFileName adds the school, the

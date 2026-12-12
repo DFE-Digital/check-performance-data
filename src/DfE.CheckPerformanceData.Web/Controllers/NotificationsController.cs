@@ -2,6 +2,7 @@ using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
+using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Session;
@@ -777,11 +778,8 @@ public sealed class NotificationsController : Controller
         && list is { IsActive: true }
         && !await _sourceCheck.AllowsOpenListSignupAsync(from, list.Key, cancellationToken);
 
-    // Identifies the caller for rate-limiting purposes only, and is hashed before it is stored.
-    // Falls back to a constant when there is no remote address, which makes every such caller share
-    // one bucket — the safe direction, since an unknown source should not get its own allowance.
-    private string ClientKey() =>
-        HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown-client";
+    // Identifies the caller for rate-limiting purposes only. See ClientNetworkKey.
+    private string ClientKey() => ClientNetworkKey.For(HttpContext?.Connection?.RemoteIpAddress);
 
     private string? UserSub()
     {

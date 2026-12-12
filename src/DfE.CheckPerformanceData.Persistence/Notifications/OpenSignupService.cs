@@ -244,20 +244,33 @@ public sealed class OpenSignupService : IOpenSignupService
         if (!nameValidation.IsValid) return OpenSignupOutcome.InvalidName;
         var validatedNames = nameValidation.Names ?? SubscriberNames.None;
 
-        // Two limits, because they stop different things. The per-address limit stops one person's
+        // Two limits, because they stop different things. The per-address limits stop one person's
         // inbox being used as a target; the per-client limit stops one source enumerating many
         // addresses. Either alone leaves the other attack open. List sign-ups and page follows use
         // the same buckets, so offering both adds no mail to one inbox.
+        //
+        // The client is checked first. A source over its own limit then cannot use up the
+        // allowance of an address it names, which would stop the owner signing up themselves.
         if (!await _rateLimiter.TryAcquireAsync(
-                $"signup:addr:{normalised}", _abuse.SignupsPerAddressPerWindow,
+                $"signup:client:{clientKey}", _abuse.SignupsPerClientPerWindow,
+                _abuse.SignupWindow, cancellationToken))
+        {
+            return OpenSignupOutcome.RateLimited;
+        }
+
+        // The address limits count against the mailbox, not the address as typed: jane+1@ and
+        // jane+2@ reach one inbox. The subscriber row still keeps the address as typed.
+        var mailbox = EmailAddressNormaliser.MailboxKey(normalised);
+        if (!await _rateLimiter.TryAcquireAsync(
+                $"signup:addr:{mailbox}", _abuse.SignupsPerAddressPerWindow,
                 _abuse.SignupWindow, cancellationToken))
         {
             return OpenSignupOutcome.RateLimited;
         }
 
         if (!await _rateLimiter.TryAcquireAsync(
-                $"signup:client:{clientKey}", _abuse.SignupsPerClientPerWindow,
-                _abuse.SignupWindow, cancellationToken))
+                $"signup:addr-day:{mailbox}", _abuse.SignupsPerAddressPerDay,
+                _abuse.SignupDayWindow, cancellationToken))
         {
             return OpenSignupOutcome.RateLimited;
         }
@@ -291,6 +304,14 @@ public sealed class OpenSignupService : IOpenSignupService
         // the one now signing up, with nothing to ever clear it. The fresh token supersedes it.
         await ClearSupersededPendingNamesAsync(subscriber.Id, target, cancellationToken);
 
+        // A link that still works was already emailed for this subscriber and target, so a repeat
+        // request sends nothing. Otherwise each request mails the inbox again. The latest names go
+        // on that link, as they would go on a fresh one. The page is the same either way.
+        if (await KeepLiveLinkAsync(subscriber.Id, target, validatedNames, cancellationToken))
+        {
+            return OpenSignupOutcome.Accepted;
+        }
+
         var token = await ConfirmAddressToken.MintAsync(
             _dbContext, _tokens, _abuse.ConfirmationLifetime, subscriber.Id,
             target.MailingListId, target.PageNodeId, validatedNames, cancellationToken);
@@ -309,14 +330,16 @@ public sealed class OpenSignupService : IOpenSignupService
 
         if (!queued)
         {
-            // Logged without the address, as the sender does for a failed send.
+            // No email holds this link, so it is revoked. Otherwise it would count as a live link
+            // and stop a repeat request sending one. Logged without the address, as the sender does
+            // for a failed send.
+            await RevokeUnsentLinkAsync(token, cancellationToken);
             _logger.LogWarning(
-                "Could not queue a sign-up confirmation for {Target}; the subscriber and token were " +
-                "written, so the person can be sent a fresh link.", target.Description);
+                "Could not queue a sign-up confirmation for {Target}; the link was revoked, so a " +
+                "repeat request sends a fresh one.", target.Description);
         }
 
-        // Accepted either way. A full queue or a Notify outage is ours, not the visitor's, and the
-        // row and token already exist so a re-send costs nothing.
+        // Accepted either way. A full queue or a Notify outage is ours, not the visitor's.
         return OpenSignupOutcome.Accepted;
     }
 
@@ -442,6 +465,47 @@ public sealed class OpenSignupService : IOpenSignupService
         }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    // True when the subscriber has a confirm link for the target that is unused, unrevoked and not
+    // expired. The live links then get the latest validated names.
+    private async Task<bool> KeepLiveLinkAsync(
+        Guid subscriberId, PendingTarget target, SubscriberNames names, CancellationToken cancellationToken)
+    {
+        var scope = SubscriberTokenScope.ConfirmAddress.ToString();
+        var now = DateTime.UtcNow;
+        var live = await _dbContext.SubscriberTokens
+            .Where(t => t.SubscriberId == subscriberId
+                && t.MailingListId == target.MailingListId && t.PageNodeId == target.PageNodeId
+                && t.Scope == scope
+                && t.UsedAtUtc == null && t.RevokedAtUtc == null
+                && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > now))
+            .ToListAsync(cancellationToken);
+
+        if (live.Count == 0) return false;
+
+        foreach (var row in live)
+        {
+            row.PendingFirstName = names.First;
+            row.PendingLastName = names.Last;
+        }
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation(
+            "A sign-up request for {Target} matched a confirm link that still works; no email was sent.",
+            target.Description);
+        return true;
+    }
+
+    private async Task RevokeUnsentLinkAsync(string token, CancellationToken cancellationToken)
+    {
+        var hash = SubscriberTokenService.HashForLookup(token);
+        await _dbContext.SubscriberTokens
+            .Where(t => t.TokenHash == hash)
+            .ExecuteUpdateAsync(u => u
+                .SetProperty(t => t.RevokedAtUtc, DateTime.UtcNow)
+                .SetProperty(t => t.PendingFirstName, (string?)null)
+                .SetProperty(t => t.PendingLastName, (string?)null), cancellationToken);
     }
 
     private static string BuildConfirmUrl(string token) => $"/notifications/confirm/{token}";

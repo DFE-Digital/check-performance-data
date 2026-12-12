@@ -17,6 +17,17 @@ public sealed class NotificationAbuseSettings
     /// <summary>How many signup requests one address may cause in the fixed window.</summary>
     public int SignupsPerAddressPerWindow { get; set; } = 3;
 
+    /// <summary>
+    /// How many signup requests one mailbox may cause in the fixed 24-hour window
+    /// (<see cref="SignupDayWindow"/>). The hourly limit alone lets one inbox get a confirmation
+    /// email every 20 minutes, every day.
+    /// </summary>
+    public int SignupsPerAddressPerDay { get; set; } = 6;
+
+    /// <summary>The fixed window the daily signup cap applies over. It opens at the first request and
+    /// resets once it has elapsed.</summary>
+    public TimeSpan SignupDayWindow { get; set; } = TimeSpan.FromHours(24);
+
     /// <summary>How many signup requests one client address may make in the fixed window.</summary>
     public int SignupsPerClientPerWindow { get; set; } = 10;
 

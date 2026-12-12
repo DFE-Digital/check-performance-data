@@ -285,6 +285,21 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task ARepeatRequestWhileTheLinkStillWorks_IsAccepted_ButSentNothing()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        var sentBefore = ConfirmationsSent();
+
+        var again = await sut.RequestPageFollowAsync(address, Source(), NewClient());
+
+        Assert.Equal(OpenSignupOutcome.Accepted, again);
+        Assert.Equal(sentBefore, ConfirmationsSent());
+    }
+
+    [Fact]
     public async Task ASuppressedAddress_IsAccepted_ButSentNothing()
     {
         var address = NewAddress();

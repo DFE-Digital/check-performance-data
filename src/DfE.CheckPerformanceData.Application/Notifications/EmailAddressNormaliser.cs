@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Mail;
 
 namespace DfE.CheckPerformanceData.Application.Notifications;
@@ -38,6 +39,60 @@ public static class EmailAddressNormaliser
         catch (FormatException)
         {
             return false;
+        }
+    }
+
+    private static readonly IdnMapping Idn = new();
+
+    /// <summary>
+    /// The key that sign-up rate limits count against, so that every form of one mailbox shares one
+    /// allowance. It is never stored as the address: the subscriber row keeps the address as typed.
+    /// <list type="bullet">
+    /// <item>Lower-cases the whole address.</item>
+    /// <item>Removes a <c>+tag</c> from the local part, for every domain. Most mail providers deliver
+    /// <c>jane+anything@</c> to <c>jane@</c>.</item>
+    /// <item>For gmail.com and googlemail.com only, removes the dots from the local part and uses
+    /// gmail.com. Gmail ignores the dots, and the two domains are one mailbox.</item>
+    /// <item>Converts a Unicode domain to its ASCII (punycode) form.</item>
+    /// </list>
+    /// A quoted local part, or one that the rules would make empty, stays as it is. The function never
+    /// throws. If the value is not an address, it returns the value lower-cased.
+    /// </summary>
+    public static string MailboxKey(string? address)
+    {
+        if (string.IsNullOrWhiteSpace(address)) return string.Empty;
+
+        var lowered = address.Trim().ToLowerInvariant();
+        var at = lowered.LastIndexOf('@');
+        if (at <= 0 || at == lowered.Length - 1) return lowered;
+
+        var local = lowered[..at];
+        var domain = AsciiDomain(lowered[(at + 1)..]);
+
+        if (local.StartsWith('"')) return $"{local}@{domain}";
+
+        var plus = local.IndexOf('+');
+        if (plus > 0) local = local[..plus];
+
+        if (domain is "gmail.com" or "googlemail.com")
+        {
+            domain = "gmail.com";
+            var undotted = local.Replace(".", string.Empty, StringComparison.Ordinal);
+            if (undotted.Length > 0) local = undotted;
+        }
+
+        return $"{local}@{domain}";
+    }
+
+    private static string AsciiDomain(string domain)
+    {
+        try
+        {
+            return Idn.GetAscii(domain);
+        }
+        catch (ArgumentException)
+        {
+            return domain;
         }
     }
 }

@@ -39,6 +39,16 @@ public class RateLimitPurgeJobTests
     }
 
     [Fact]
+    public async Task RunOnce_WhenTheDailySignupWindowIsTheLongest_UsesThatWindow()
+    {
+        var settings = new NotificationAbuseSettings { SignupDayWindow = TimeSpan.FromDays(2) };
+
+        await NewJob().RunOnceAsync(_purge, settings, _clock, CancellationToken.None);
+
+        await _purge.Received(1).PurgeEndedWindowsAsync(Now.UtcDateTime.AddDays(-2), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task RunOnce_WhenRowsWereDeleted_LogsHowMany()
     {
         _purge.PurgeEndedWindowsAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>()).Returns(12);
@@ -164,7 +174,8 @@ public class RateLimitPurgeJobTests
         var shortWindow = TimeSpan.FromMinutes(10);
         var settings = new NotificationAbuseSettings
         {
-            SignupWindow = shortWindow, TestSendWindow = shortWindow, TestSendDayWindow = shortWindow
+            SignupWindow = shortWindow, SignupDayWindow = shortWindow,
+            TestSendWindow = shortWindow, TestSendDayWindow = shortWindow
         };
 
         await NewJob().RunOnceAsync(_purge, settings, _clock, CancellationToken.None);

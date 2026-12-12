@@ -39,4 +39,59 @@ public sealed class EmailAddressNormaliserTests
 
         Assert.False(EmailAddressNormaliser.TryNormalise(tooLong, out _));
     }
+    // ── The mailbox key, for sign-up limits only ────────────────────────────
+
+    [Theory]
+    [InlineData("jane@example.com", "jane@example.com")]
+    [InlineData("jane+news@example.com", "jane@example.com")]
+    [InlineData("jane+a+b@example.com", "jane@example.com")]
+    [InlineData("jane+@example.com", "jane@example.com")]
+    [InlineData("jane.smith@example.com", "jane.smith@example.com")]
+    [InlineData("j.a.n.e@gmail.com", "jane@gmail.com")]
+    [InlineData("j.a.n.e+x@gmail.com", "jane@gmail.com")]
+    [InlineData("jane@googlemail.com", "jane@gmail.com")]
+    [InlineData("j.ane+y@googlemail.com", "jane@gmail.com")]
+    [InlineData("Jane.Smith+Tag@Example.COM", "jane.smith@example.com")]
+    [InlineData("J.A.N.E@GMAIL.COM", "jane@gmail.com")]
+    public void MailboxKey_GivesOneKeyForEveryFormOfTheSameMailbox(string address, string expected)
+    {
+        Assert.Equal(expected, EmailAddressNormaliser.MailboxKey(address));
+    }
+
+    [Theory]
+    [InlineData("+news@example.com", "+news@example.com")]
+    [InlineData("...@gmail.com", "...@gmail.com")]
+    [InlineData("\"jane+x\"@example.com", "\"jane+x\"@example.com")]
+    [InlineData("jane.smith@mail.gmail.com", "jane.smith@mail.gmail.com")]
+    [InlineData("jane.smith@notgmail.com", "jane.smith@notgmail.com")]
+    public void MailboxKey_KeepsALocalPartThatCannotBeSafelyShortened(string address, string expected)
+    {
+        Assert.Equal(expected, EmailAddressNormaliser.MailboxKey(address));
+    }
+
+    [Fact]
+    public void MailboxKey_GivesAUnicodeDomainAndItsAsciiFormOneKey()
+    {
+        Assert.Equal(
+            EmailAddressNormaliser.MailboxKey("jane@xn--bcher-kva.example"),
+            EmailAddressNormaliser.MailboxKey("jane+x@Bücher.example"));
+        Assert.Equal("jane@xn--bcher-kva.example", EmailAddressNormaliser.MailboxKey("jane@bücher.example"));
+    }
+
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("", "")]
+    [InlineData("  ", "")]
+    [InlineData("Not An Address", "not an address")]
+    [InlineData("jane@", "jane@")]
+    public void MailboxKey_NeverThrows_AndReturnsTheInputWhenItIsNotAnAddress(string? address, string expected)
+    {
+        Assert.Equal(expected, EmailAddressNormaliser.MailboxKey(address));
+    }
+
+    [Fact]
+    public void MailboxKey_UsesTheLastAtSign()
+    {
+        Assert.Equal("\"a@b\"@example.com", EmailAddressNormaliser.MailboxKey("\"a@b\"@example.com"));
+    }
 }

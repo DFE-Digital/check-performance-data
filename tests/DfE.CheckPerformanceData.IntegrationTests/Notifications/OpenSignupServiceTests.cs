@@ -85,6 +85,17 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
 
     private static string TokenFrom(string confirmUrl) => confirmUrl.Split('/').Last();
 
+    // A repeat request sends nothing while a link is live, so a second live link for the same address
+    // and list comes from the path an admin resend uses.
+    private async Task<string> MintSecondLinkAsync(string address, Guid listId)
+    {
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = (await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
+        return await ConfirmAddressToken.MintAsync(
+            ctx, new SubscriberTokenService(ctx), TimeSpan.FromDays(7), subscriberId, listId, null,
+            SubscriberNames.None, CancellationToken.None);
+    }
+
     // ── Nothing joins before the link is clicked ────────────────────────────
 
     [Fact]
@@ -182,7 +193,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     [Fact]
     public async Task Confirm_TwoDifferentLinksSubmittedAtOnce_BothReportConfirmed_ButOnlyOneMembershipRow()
     {
-        // Two sign-up requests for one address mail two links. A person who opens both at once makes
+        // An admin resend gives one address a second live link. A person who opens both at once makes
         // two confirmations with different tokens: neither can fail, and only one membership row can
         // exist.
         var address = NewAddress();
@@ -190,8 +201,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var seedSut = Sut(seed);
         await seedSut.RequestAsync(address, _listKey, NewClient());
         var tokenA = TokenFrom(CapturedUrl(_mailer));
-        await seedSut.RequestAsync(address, _listKey, NewClient());
-        var tokenB = TokenFrom(CapturedUrl(_mailer));
+        var tokenB = await MintSecondLinkAsync(address, _listId);
         Assert.NotEqual(tokenA, tokenB);
         var subscriberId = (await seed.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
 
@@ -503,7 +513,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     [Fact]
-    public async Task Request_WhenTheQueueIsFull_IsStillAccepted_AndKeepsTheToken()
+    public async Task Request_WhenTheQueueIsFull_IsStillAccepted_AndRevokesTheUnsentLink()
     {
         var address = NewAddress();
         await using var ctx = fixture.CreateContext();
@@ -514,8 +524,9 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Equal(OpenSignupOutcome.Accepted, outcome);
         Assert.Empty(_mailer.ReceivedCalls());
         await using var verify = fixture.CreateContext();
-        Assert.True(await verify.SubscriberTokens.AnyAsync(
-            t => t.Subscriber.EmailNormalised == address && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress)));
+        var link = await verify.SubscriberTokens.SingleAsync(
+            t => t.Subscriber.EmailNormalised == address && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress));
+        Assert.NotNull(link.RevokedAtUtc);
     }
 
     [Fact]
@@ -885,6 +896,218 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(NewAddress(), _listKey, client));
     }
 
+    private string NewGmailLocal()
+    {
+        var local = $"o{Guid.NewGuid():N}"[..20];
+        return $"{local[..6]}.{local[6..]}";
+    }
+
+    private string Track(string address)
+    {
+        _addresses.Add(address);
+        return address;
+    }
+
+    [Fact]
+    public async Task Request_PlusAndDotFormsOfOneMailbox_ShareTheAddressLimit_ButAreStoredAsTyped()
+    {
+        var local = NewGmailLocal();
+        var bare = local.Replace(".", "");
+        var first = Track($"{local}+one@gmail.com");
+        var second = Track($"{bare}+two@googlemail.com");
+        var third = Track($"{bare[..3]}.{bare[3..]}@gmail.com");
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings { SignupsPerAddressPerWindow = 2 });
+
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(first, _listKey, NewClient()));
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(second, _listKey, NewClient()));
+        Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(third, _listKey, NewClient()));
+
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == first));
+        Assert.True(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == second));
+    }
+
+    [Fact]
+    public async Task Request_PlusFormsOnAnyDomain_ShareTheAddressLimit()
+    {
+        var local = $"open-{Guid.NewGuid():N}";
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings { SignupsPerAddressPerWindow = 1 });
+
+        Assert.Equal(OpenSignupOutcome.Accepted,
+            await sut.RequestAsync(Track($"{local}+a@example.test"), _listKey, NewClient()));
+        Assert.Equal(OpenSignupOutcome.RateLimited,
+            await sut.RequestAsync(Track($"{local}+b@example.test"), _listKey, NewClient()));
+    }
+
+    [Fact]
+    public async Task Request_StopsAtTheDailyCap_WhenTheHourlyLimitStillHasRoom()
+    {
+        var local = $"open-{Guid.NewGuid():N}";
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings
+        {
+            SignupsPerAddressPerWindow = 100, SignupsPerAddressPerDay = 2
+        });
+
+        Assert.Equal(OpenSignupOutcome.Accepted,
+            await sut.RequestAsync(Track($"{local}+1@example.test"), _listKey, NewClient()));
+        Assert.Equal(OpenSignupOutcome.Accepted,
+            await sut.RequestAsync(Track($"{local}+2@example.test"), _listKey, NewClient()));
+        Assert.Equal(OpenSignupOutcome.RateLimited,
+            await sut.RequestAsync(Track($"{local}+3@example.test"), _listKey, NewClient()));
+    }
+
+    [Fact]
+    public void Settings_HaveADailyCapAboveTheHourlyLimit_AndADayLongWindow()
+    {
+        var defaults = new NotificationAbuseSettings();
+
+        Assert.True(defaults.SignupsPerAddressPerDay > defaults.SignupsPerAddressPerWindow);
+        Assert.Equal(TimeSpan.FromHours(24), defaults.SignupDayWindow);
+    }
+
+    [Fact]
+    public async Task Request_FromAClientOverItsLimit_DoesNotUseTheAddressAllowance()
+    {
+        var target = NewAddress();
+        var client = NewClient();
+        await using var ctx = fixture.CreateContext();
+        var limitedClient = Sut(ctx, new NotificationAbuseSettings
+        {
+            SignupsPerClientPerWindow = 1, SignupsPerAddressPerWindow = 1
+        });
+
+        Assert.Equal(OpenSignupOutcome.Accepted, await limitedClient.RequestAsync(NewAddress(), _listKey, client));
+        Assert.Equal(OpenSignupOutcome.RateLimited, await limitedClient.RequestAsync(target, _listKey, client));
+
+        // The owner of the address, from their own network, still gets a link.
+        Assert.Equal(OpenSignupOutcome.Accepted, await limitedClient.RequestAsync(target, _listKey, NewClient()));
+    }
+
+    // ── One live confirm link at a time ─────────────────────────────────────
+
+    private static Task<int> ConfirmLinkCountAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, string address) =>
+        ctx.SubscriberTokens.CountAsync(t => t.Subscriber.EmailNormalised == address
+            && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress));
+
+    [Fact]
+    public async Task Request_WhileALiveLinkExists_SendsNoSecondEmail_ButIsAccepted()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        var sut = Sut(ctx, queue: queue);
+
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(address, _listKey, NewClient()));
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(address, _listKey, NewClient()));
+
+        Assert.Single(queue.Queued);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await ConfirmLinkCountAsync(verify, address));
+    }
+
+    [Fact]
+    public async Task Request_WhileALiveLinkExists_PutsTheLatestNamesOnThatLink()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Rude", "Name"));
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        await sut.RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Jane", "Smith"));
+
+        var preview = await Sut(Fresh()).PreviewConfirmAsync(token);
+        Assert.Equal("Jane", preview!.FirstName);
+        Assert.Equal("Smith", preview.LastName);
+    }
+
+    [Fact]
+    public async Task Request_AfterTheLinkHasExpired_SendsAFreshOne()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        await Sut(ctx, new NotificationAbuseSettings { ConfirmationLifetime = TimeSpan.FromMinutes(-1) }, queue)
+            .RequestAsync(address, _listKey, NewClient());
+
+        await Sut(ctx, queue: queue).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Equal(2, queue.Queued.Count);
+    }
+
+    [Fact]
+    public async Task Request_AfterTheLinkWasRevoked_SendsAFreshOne()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        var sut = Sut(ctx, queue: queue);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        await using (var revoke = fixture.CreateContext())
+        {
+            await revoke.SubscriberTokens
+                .Where(t => t.Subscriber.EmailNormalised == address)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAtUtc, DateTime.UtcNow));
+        }
+
+        await Sut(Fresh(), queue: queue).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Equal(2, queue.Queued.Count);
+    }
+
+    [Fact]
+    public async Task Request_AfterConfirmingAndThenLeaving_SendsAFreshOne()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        var sut = Sut(ctx, queue: queue);
+        await sut.RequestAsync(address, _listKey, NewClient());
+        await sut.ConfirmAsync(TokenFrom(queue.Queued[0].ConfirmUrl), null, null);
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var tokens = new SubscriberTokenService(ctx);
+        Assert.True(await tokens.RedeemAsync(await tokens.MintAsync(
+            subscriber.Id, SubscriberTokenScope.UnsubscribeList, mailingListId: _listId)));
+
+        await Sut(Fresh(), queue: queue).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Equal(2, queue.Queued.Count);
+    }
+
+    [Fact]
+    public async Task Request_WithALiveLinkForAnotherList_StillSendsOneForThisList()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var otherKey = await AddOtherListAsync(ctx);
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        var sut = Sut(ctx, queue: queue);
+
+        await sut.RequestAsync(address, otherKey, NewClient());
+        await sut.RequestAsync(address, _listKey, NewClient());
+
+        Assert.Equal(2, queue.Queued.Count);
+    }
+
+    [Fact]
+    public async Task Request_WhenTheQueueIsFull_RevokesTheLink_SoARepeatSendsAFreshOne()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx, queue: new ImmediateSignupConfirmationQueue(_mailer, accept: false))
+            .RequestAsync(address, _listKey, NewClient());
+
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        await Sut(Fresh(), queue: queue).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Single(queue.Queued);
+    }
+
     // ── A list that requires names enforces them at the confirm step too ────
 
     private async Task<string> RequestOnRequiredListAsync(string address)
@@ -970,8 +1193,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var sut = Sut(ctx);
         await sut.RequestAsync(address, _listKey, NewClient());
         var older = TokenFrom(CapturedUrl(_mailer));
-        await sut.RequestAsync(address, _listKey, NewClient());
-        var newer = TokenFrom(CapturedUrl(_mailer));
+        var newer = await MintSecondLinkAsync(address, _listId);
 
         Assert.Equal(ConfirmSignupResult.Confirmed, (await sut.ConfirmAsync(newer, null, null)).Result);
 
@@ -1009,8 +1231,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var sut = Sut(ctx);
         await sut.RequestAsync(address, _listKey, NewClient());
         var older = TokenFrom(CapturedUrl(_mailer));
-        await sut.RequestAsync(address, _listKey, NewClient());
-        var newer = TokenFrom(CapturedUrl(_mailer));
+        var newer = await MintSecondLinkAsync(address, _listId);
 
         var outcome = await sut.ConfirmAsync(newer, "<script>", null);
 

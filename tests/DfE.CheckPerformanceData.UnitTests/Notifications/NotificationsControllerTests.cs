@@ -561,6 +561,34 @@ public class NotificationsControllerTests
             Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:2:ffff::9")]
+    [InlineData("203.0.113.7", "::ffff:203.0.113.7")]
+    public async Task RequestJoinList_GivesTheServiceOneClientKeyForOneNetwork(string first, string second)
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.None
+        });
+        var keys = new List<string>();
+        _openSignup.RequestAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Do<string>(keys.Add), Arg.Any<SubscriberNames?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(OpenSignupOutcome.Accepted);
+        AllowOpenSignupFromTheSourcePage();
+
+        foreach (var address in new[] { first, second })
+        {
+            var sut = Sut(signedIn: false);
+            sut.HttpContext.Connection.RemoteIpAddress = System.Net.IPAddress.Parse(address);
+            await sut.RequestJoinList("ks4", "someone@example.test", null, null, CancellationToken.None, SourcePage);
+        }
+
+        Assert.Equal(2, keys.Count);
+        Assert.Equal(keys[0], keys[1]);
+    }
+
     [Fact]
     public async Task RequestJoinList_InvalidName_ReRendersWithFieldErrors()
     {

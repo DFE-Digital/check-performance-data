@@ -76,7 +76,7 @@ public sealed class RateLimitPurgeJob : BackgroundService
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        var longest = new[] { FixedWindow, settings.SignupWindow, settings.TestSendWindow, settings.TestSendDayWindow }.Max();
+        var longest = new[] { FixedWindow, settings.SignupWindow, settings.SignupDayWindow, settings.TestSendWindow, settings.TestSendDayWindow }.Max();
         var cutoff = clock.GetUtcNow().UtcDateTime - longest;
 
         var deleted = await purge.PurgeEndedWindowsAsync(cutoff, cancellationToken);

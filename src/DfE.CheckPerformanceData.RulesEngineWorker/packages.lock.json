@@ -23,6 +23,15 @@
           "System.IO.Hashing": "10.0.9"
         }
       },
+      "Community.Microsoft.Extensions.Caching.PostgreSql": {
+        "type": "Direct",
+        "requested": "[6.0.2, )",
+        "resolved": "6.0.2",
+        "contentHash": "98GaA0+J+QlSyjrk8Gu9H2/NHtlA3pDGwBJ+poMLWJZ31b3rPecMpG6oj6RJka6OlQds2PBbMfCCH+gQkkW/qg==",
+        "dependencies": {
+          "Npgsql": "10.0.0"
+        }
+      },
       "Microsoft.VisualStudio.Azure.Containers.Tools.Targets": {
         "type": "Direct",
         "requested": "[1.23.0, )",

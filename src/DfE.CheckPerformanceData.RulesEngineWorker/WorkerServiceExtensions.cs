@@ -1,3 +1,4 @@
+using Community.Microsoft.Extensions.Caching.PostgreSql;
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.ContentStaging;
 using DfE.CheckPerformanceData.Application.CurrentUser;
@@ -77,6 +78,18 @@ public static class WorkerServiceExtensions
             requireRealClient: !ZendeskServiceRegistration.ShouldUseFake(configuration));
         services.AddInfrastructureDependencies(configuration);
         services.AddNotifyService(configuration);
+
+        // The same PostgreSQL cache table the web host uses for its session store. Only the
+        // development capture of the console fake uses it here: it writes the page-change emails
+        // this process sends, and the web host reads them back. The cache is built only when the
+        // capture is on, so a host with the capture off never touches the table.
+        services.AddDistributedPostgreSqlCache(options =>
+        {
+            options.ConnectionString = configuration.GetConnectionString("Postgres");
+            options.SchemaName = "public";
+            options.TableName = "session_cache";
+            options.CreateInfrastructure = true;
+        });
 
         // The delivery-status reader is worker-only (the web host never polls Notify), so it is
         // added here rather than by AddNotifyService. FakeNotifyDeliveryStatusClient is always

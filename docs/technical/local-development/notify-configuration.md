@@ -97,6 +97,27 @@ address moves the subscriber back to the role's synthetic address. The setting n
 who is signed in with DfE Sign-in. The section is not shown on hosts without development
 impersonation.
 
+### The development capture
+
+The email log hides each token in a link. An end-to-end test must follow the real links. For this
+reason, the console fake also keeps the emails it receives in a development capture. Use
+`GET /dev/notify/emails?address=` to read the emails for an address, newest first. Each email has
+its personalisation values, its client reference and its one-click unsubscribe link.
+
+The capture keeps live links, so it has these limits:
+
+- It is on only when `Dev:ToolsEnabled` is on, the host is not Production, and `Notify:UseFake`
+  is on.
+- It is off while a real Notify key is in use. A key typed in the admin area counts as a real key.
+- It keeps only addresses on the reserved `.test` domain. It never keeps an email to a real person.
+- It keeps the last 10 emails for each address, for one hour after the newest.
+- The endpoint is for administrators with the email settings section. It returns 404 when the
+  capture is off.
+
+The web app sends the confirmation emails and the worker sends the page-change emails. Both hosts
+write to the PostgreSQL cache table that the web app uses for sessions (`session_cache`). So turn
+on `Dev:ToolsEnabled` for the worker too. A host with the capture off does not use that cache.
+
 ## The email log
 
 **Email log** (`/admin/notifications/email-log`, in the Notifications area) records every email

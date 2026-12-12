@@ -314,6 +314,34 @@ Rules:
 
 The admin **rules-editor** tests are the one exception to per-test seeding. The rules they render come from the `rules-config` blobs (`rules.json` / `country-languages.json`), not from an HTTP seed. The web app self-seeds these from its image-bundled seed copies during startup seeding (it runs as `Development` in the harness), so bringing up `web` is enough — no per-test or extra compose step is needed. (When the rules-engine worker is also run locally, the `azurite_init` one-shot seeds the same blobs for it; the E2E stack doesn't run the worker.)
 
+## The email journey that sends
+
+`ContentPages/FollowPublishAndUnsubscribeJourneyE2ETests` is the one test that sends a real
+page-change email through the worker. It uses the links that the email received, never a token
+from the database:
+
+1. A visitor who is not signed in follows a page and confirms with the link from the email.
+2. An administrator turns sending on, publishes the page and notifies its followers.
+3. The test waits until the recipient row is `Sent`. The worker's outbox sends it.
+4. The visitor opens the preferences link from the email.
+5. The test posts the one-click unsubscribe link from the email header, as a mail client does.
+6. The test checks that the follow is gone.
+
+The test reads each link from `GET /dev/notify/emails?address=`. That endpoint returns the emails
+that the console fake received for a `.test` address, newest first. See "The development capture"
+in [notify-configuration.md](../local-development/notify-configuration.md).
+
+The test needs more of the stack than the other tests:
+
+- The worker must run. The `e2e` compose profile does not start it, so start the stack with
+  `--profile all`. Without the worker, the test fails with a message that names the worker.
+- The web app and the worker both need `Dev:ToolsEnabled` and `Notify:UseFake`.
+- When `CPD_E2E_LINK_BASE_URL` is set, each link in the email must start with it. The test follows
+  each link on `CPD_E2E_BASE_URL`, because the runner can reach the stack by another name.
+
+The test changes the global sending setting and puts it back at the end. For this reason it is in
+the `Isolated` collection. It can wait up to two minutes for the outbox, so it has the `Slow` trait.
+
 ## Auth state in tests
 
 Real DfE Sign-In isn't in the harness — the OIDC handshake against the external test IdP is too slow and flaky to run on every pipeline. Instead, `Helpers/AuthHelpers.cs` drives the dev-only impersonation endpoints in `DevImpersonationController`, which set a `cypd-dev-impersonation` cookie that `DevImpersonationClaimsTransformer` reads on every request to overlay the editor role onto the principal.

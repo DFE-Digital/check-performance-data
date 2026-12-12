@@ -37,11 +37,12 @@ public sealed class NotifyRuntimeTests
 
     private static NotifyRuntime BuildScope(
         INotifyServiceSettingsStore store, NotifyClientCache clientCache, bool useFake = false,
-        ILogger<NotifyRuntime>? logger = null) => new(
+        ILogger<NotifyRuntime>? logger = null, IDevNotifyCapture? capture = null) => new(
         store, DataProtection,
         Options.Create(new NotifySettings { LinkBaseUrl = "https://example.gov.uk" }),
         new NotifyUseFakeSetting(useFake),
-        clientCache, logger ?? NullLogger<NotifyRuntime>.Instance, NullLogger<DevConsoleNotifyEmailClient>.Instance);
+        clientCache, logger ?? NullLogger<NotifyRuntime>.Instance, NullLogger<DevConsoleNotifyEmailClient>.Instance,
+        capture ?? DevNotifyCapture.Disabled);
 
     private static NotifyClientCache NewClientCache()
     {
@@ -263,6 +264,41 @@ public sealed class NotifyRuntimeTests
             c.GetMethodInfo().Name == nameof(ILogger.Log) &&
             (LogLevel)c.GetArguments()[0]! == LogLevel.Error);
         Assert.Equal(2, errorLogs);
+    }
+
+    // With no key anywhere, the fake on the delivery channel records what it is given, so a test
+    // can follow the real links.
+    [Fact]
+    public async Task Delivery_WithNoKey_GivesTheFakeTheDevelopmentCapture()
+    {
+        var store = Substitute.For<INotifyServiceSettingsStore>();
+        store.GetAsync(Arg.Any<CancellationToken>()).Returns(NoKeySnapshot());
+        var capture = Substitute.For<IDevNotifyCapture>();
+        var channel = await BuildScope(store, NewClientCache(), useFake: true, capture: capture)
+            .GetChannelAsync(NotifyChannelPurpose.Delivery);
+
+        await channel.Client.SendEmailAsync("e2e@example.test", "t");
+
+        Assert.True(channel.IsMocked);
+        await capture.ReceivedWithAnyArgs(1).RecordAsync(default!, default!, default, default, default, default);
+    }
+
+    // A real key is in use, but delivery is mocked because sending is off. The fake then records
+    // nothing: the capture is never on while a real key is in use.
+    [Fact]
+    public async Task Delivery_MockedWhileARealKeyIsInUse_DoesNotCapture()
+    {
+        var store = Substitute.For<INotifyServiceSettingsStore>();
+        var key = $"my-service-{Guid.NewGuid()}-{Guid.NewGuid()}";
+        store.GetAsync(Arg.Any<CancellationToken>()).Returns(AdminKeySnapshot(key, sendingEnabled: false));
+        var capture = Substitute.For<IDevNotifyCapture>();
+        var channel = await BuildScope(store, NewClientCache(), useFake: true, capture: capture)
+            .GetChannelAsync(NotifyChannelPurpose.Delivery);
+
+        await channel.Client.SendEmailAsync("e2e@example.test", "t");
+
+        Assert.True(channel.IsMocked);
+        await capture.DidNotReceiveWithAnyArgs().RecordAsync(default!, default!, default, default, default, default);
     }
 
     private static void ResetProcessLoggedMode()

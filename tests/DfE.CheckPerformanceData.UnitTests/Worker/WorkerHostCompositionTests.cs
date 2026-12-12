@@ -144,6 +144,27 @@ public sealed class WorkerHostCompositionTests
             provider.GetRequiredService<IOptions<NotificationAbuseSettings>>().Value.SignupWindow);
     }
 
+    // The page-change emails go out from this process. The development capture of the console
+    // fake writes them to the shared cache, so the web host can read them back. The cache is
+    // registered here and resolved only when the capture is on.
+    [Fact]
+    public void AddWorkerServices_RegistersTheSharedDistributedCache()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddWorkerServices(SyntheticConfig());
+
+        Assert.Contains(services, d => d.ServiceType == typeof(Microsoft.Extensions.Caching.Distributed.IDistributedCache));
+    }
+
+    [Fact]
+    public void AddWorkerServices_TheCaptureIsOff_WithNoHostEnvironment()
+    {
+        using var provider = BuildWorkerServices();
+
+        Assert.False(provider.GetRequiredService<IDevNotifyCapture>().IsEnabled);
+    }
+
     private static ServiceProvider BuildWorkerServices()
     {
         var configuration = SyntheticConfig();

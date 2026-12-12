@@ -13,13 +13,17 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
 {
     private readonly ILogger<DevConsoleNotifyEmailClient> _logger;
+    private readonly IDevNotifyCapture? _capture;
 
-    public DevConsoleNotifyEmailClient(ILogger<DevConsoleNotifyEmailClient> logger)
+    /// <param name="capture">The development capture, or null. NotifyRuntime gives it only while
+    /// no real key is in use, on a host where <see cref="DevNotifyCapture.IsAllowed"/> is true.</param>
+    public DevConsoleNotifyEmailClient(ILogger<DevConsoleNotifyEmailClient> logger, IDevNotifyCapture? capture = null)
     {
         _logger = logger;
+        _capture = capture;
     }
 
-    public Task<NotifySendResult> SendEmailAsync(
+    public async Task<NotifySendResult> SendEmailAsync(
         string email,
         string templateId,
         Dictionary<string, object>? personalisation = null,
@@ -59,7 +63,21 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
         personalisation.TryGetValue("subject", out var subjectValue);
         personalisation.TryGetValue("body", out var bodyValue);
 
-        return Task.FromResult(new NotifySendResult
+        if (_capture is not null)
+        {
+            // A test aid only: a fault here must never fail the send.
+            try
+            {
+                await _capture.RecordAsync(
+                    email, templateId, personalisation, clientReference, oneClickUnsubscribeUrl, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[Notify:Fake] The development capture did not keep an email for {Domain}.", domain);
+            }
+        }
+
+        return new NotifySendResult
         {
             Id = Guid.NewGuid().ToString(),
             Reference = clientReference,
@@ -67,7 +85,7 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
             RenderedBody = bodyValue as string,
             SanitisedContent = null,
             IsMocked = true
-        });
+        };
     }
 
     public Task<NotifyPreviewResult> GeneratePreviewAsync(

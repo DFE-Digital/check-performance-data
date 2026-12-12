@@ -646,11 +646,39 @@ public static class DependencyManager
         services.AddSingleton(new DfE.CheckPerformanceData.Infrastructure.Notify.NotifyUseFakeSetting(
             NotifyServiceRegistration.ShouldUseFake(config)));
         services.AddScoped<INotifyRuntime, DfE.CheckPerformanceData.Infrastructure.Notify.NotifyRuntime>();
+        services.AddDevNotifyCapture(config);
 
         services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
 
         AddJourneyNotifyService(services, config);
 
+        return services;
+    }
+
+    /// <summary>
+    /// The development capture of the console fake's emails. It is on only where
+    /// <see cref="DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture.IsAllowed"/> is
+    /// true and the host registers a shared distributed cache. Anything else gets the disabled
+    /// capture, so a host that cannot decide keeps nothing.
+    /// </summary>
+    public static IServiceCollection AddDevNotifyCapture(this IServiceCollection services, IConfiguration config)
+    {
+        services.AddSingleton<DfE.CheckPerformanceData.Infrastructure.Notify.IDevNotifyCapture>(sp =>
+        {
+            // Decide first: building the PostgreSQL cache opens a connection, so a host with the
+            // capture off never builds it.
+            if (!DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture.IsAllowed(
+                    config, sp.GetService<IHostEnvironment>()))
+            {
+                return DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture.Disabled;
+            }
+
+            var cache = sp.GetService<Microsoft.Extensions.Caching.Distributed.IDistributedCache>();
+            return cache is not null
+                ? new DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture(
+                    cache, sp.GetService<TimeProvider>() ?? TimeProvider.System)
+                : DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture.Disabled;
+        });
         return services;
     }
 

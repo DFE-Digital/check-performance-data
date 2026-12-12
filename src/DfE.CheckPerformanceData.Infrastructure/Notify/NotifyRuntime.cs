@@ -43,6 +43,7 @@ public sealed class NotifyRuntime : INotifyRuntime
     private readonly NotifyClientCache _clientCache;
     private readonly ILogger<NotifyRuntime> _logger;
     private readonly ILogger<DevConsoleNotifyEmailClient> _mockClientLogger;
+    private readonly IDevNotifyCapture _devCapture;
 
     private NotifyRuntimeState? _state;
     private string? _effectiveRawKey;
@@ -54,7 +55,8 @@ public sealed class NotifyRuntime : INotifyRuntime
         NotifyUseFakeSetting useFake,
         NotifyClientCache clientCache,
         ILogger<NotifyRuntime> logger,
-        ILogger<DevConsoleNotifyEmailClient> mockClientLogger)
+        ILogger<DevConsoleNotifyEmailClient> mockClientLogger,
+        IDevNotifyCapture devCapture)
     {
         _settingsStore = settingsStore;
         _dataProtection = dataProtection;
@@ -63,6 +65,7 @@ public sealed class NotifyRuntime : INotifyRuntime
         _clientCache = clientCache;
         _logger = logger;
         _mockClientLogger = mockClientLogger;
+        _devCapture = devCapture;
     }
 
     public async Task<NotifyRuntimeState> GetStateAsync(CancellationToken cancellationToken = default)
@@ -89,7 +92,10 @@ public sealed class NotifyRuntime : INotifyRuntime
 
         if (!useRealClient || _effectiveRawKey is null)
         {
-            var mockClient = new DevConsoleNotifyEmailClient(_mockClientLogger);
+            // The development capture keeps real links, so the fake gets it only while no real
+            // key is in use. A real key with delivery mocked (sending off, say) captures nothing.
+            var capture = state.KeySource == ValueSource.None ? _devCapture : null;
+            var mockClient = new DevConsoleNotifyEmailClient(_mockClientLogger, capture);
             return new NotifyChannel(mockClient, null, IsMocked: true, state.MockReason, state.TemplateId, state.ReplyToId);
         }
 

@@ -86,6 +86,9 @@ services:
     image: cypd_rules_engine:latest
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
+      # Must follow the web app. With the console fake, it turns on the development capture of
+      # the page-change emails this worker sends, which /dev/notify/emails on the web app reads.
+      - Dev__ToolsEnabled=${DEV_TOOLS_ENABLED:-true}
       # Must follow the same flag as the web app: the outbox drain here resolves a Notify channel
       # per send exactly as the web app's request handlers do (see docs/technical/local-development/notify-configuration.md).
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}

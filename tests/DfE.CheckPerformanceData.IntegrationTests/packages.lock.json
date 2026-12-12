@@ -1009,6 +1009,7 @@
         "dependencies": {
           "Azure.Storage.Blobs": "[12.30.1, )",
           "Azure.Storage.Common": "[12.29.0, )",
+          "Community.Microsoft.Extensions.Caching.PostgreSql": "[6.0.2, )",
           "DfE.CheckPerformanceData.Application": "[1.0.0, )",
           "DfE.CheckPerformanceData.Domain": "[1.0.0, )",
           "DfE.CheckPerformanceData.Infrastructure": "[1.0.0, )",

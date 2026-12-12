@@ -152,4 +152,42 @@ public sealed class DevConsoleNotifyEmailClientTests
         Assert.Equal("World", result.Body);
         Assert.Null(result.Html);
     }
+
+    // The development capture lets a test read the real links this fake was given. It gets the
+    // personalisation and the one-click header link, which is not in the personalisation.
+    [Fact]
+    public async Task SendEmailAsync_WithACapture_RecordsTheEmailAndItsHeaderLink()
+    {
+        var capture = Substitute.For<IDevNotifyCapture>();
+        var sut = new DevConsoleNotifyEmailClient(_logger, capture);
+        var personalisation = new Dictionary<string, object> { ["body"] = "Link https://host/x" };
+
+        await sut.SendEmailAsync("e2e@example.test", "template-id", personalisation,
+            clientReference: "ref-1", oneClickUnsubscribeUrl: "https://host/unsubscribe/abc");
+
+        await capture.Received(1).RecordAsync(
+            "e2e@example.test", "template-id", personalisation, "ref-1", "https://host/unsubscribe/abc",
+            Arg.Any<CancellationToken>());
+    }
+
+    // A capture fault must never turn into a failed send: the capture is a test aid only.
+    [Fact]
+    public async Task SendEmailAsync_WhenTheCaptureFails_StillSucceeds_AndLogsAWarning()
+    {
+        var capture = Substitute.For<IDevNotifyCapture>();
+        capture.RecordAsync(default!, default!, default, default, default, default)
+            .ReturnsForAnyArgs(Task.FromException(new InvalidOperationException("cache down")));
+        var sut = new DevConsoleNotifyEmailClient(_logger, capture);
+
+        var result = await sut.SendEmailAsync("e2e@example.test", "template-id", clientReference: "ref-1");
+
+        Assert.Equal("ref-1", result.Reference);
+        Assert.True(result.IsMocked);
+        _logger.Received(1).Log(
+            LogLevel.Warning,
+            Arg.Any<EventId>(),
+            Arg.Is<object>(o => !o.ToString()!.Contains("e2e@")),
+            Arg.Any<InvalidOperationException>(),
+            Arg.Any<Func<object, Exception?, string>>());
+    }
 }

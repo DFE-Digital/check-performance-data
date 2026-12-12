@@ -139,7 +139,8 @@ public sealed class NotificationSendHistory : INotificationSendHistory
             CreatedBy = s.CreatedBy,
             RecipientCount = s.RecipientCount,
             CancelledAtUtc = s.CancelledAtUtc,
-            CancelledBy = s.CancelledBy
+            CancelledBy = s.CancelledBy,
+            RecipientsPurgedAtUtc = s.RecipientsPurgedAtUtc
         };
 
     private async Task<IReadOnlyList<NotificationSendSummary>> BuildSummariesAsync(
@@ -236,7 +237,8 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 RecipientCount = header.RecipientCount,
                 Counts = counts,
                 StoppedAtUtc = header.CancelledAtUtc,
-                StoppedBy = RecipientMask.MaskIdentity(header.CancelledBy)
+                StoppedBy = RecipientMask.MaskIdentity(header.CancelledBy),
+                RecipientsPurgedAtUtc = header.RecipientsPurgedAtUtc
             });
         }
 
@@ -257,5 +259,6 @@ public sealed class NotificationSendHistory : INotificationSendHistory
         public int RecipientCount { get; set; }
         public DateTime? CancelledAtUtc { get; set; }
         public string? CancelledBy { get; set; }
+        public DateTime? RecipientsPurgedAtUtc { get; set; }
     }
 }

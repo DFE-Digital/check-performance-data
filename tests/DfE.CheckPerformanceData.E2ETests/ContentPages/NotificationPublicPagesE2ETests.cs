@@ -446,6 +446,18 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
             "You can still stop emails from your preferences page or by using the link in a newer email.");
     }
 
+    [Fact]
+    public async Task ThePrivacyNotice_SaysTheRecordOfEachEmailIsDeleted400DaysAfterTheSendFinishes()
+    {
+        await using var anonymous = await Browser.NewContextAsync();
+        var visitor = await SignedOutVisitorAsync(anonymous);
+
+        await visitor.GotoAsync($"{Fixture.BaseUrl}/privacy");
+
+        await Assertions.Expect(visitor.Locator("main")).ToContainTextAsync(
+            "We keep a record of each email update we send you for 400 days after the send finishes. We then delete it.");
+    }
+
     // Pages that can show an address or a token tell the browser and any proxy not to keep a copy.
     [Theory]
     [InlineData("/contact")]

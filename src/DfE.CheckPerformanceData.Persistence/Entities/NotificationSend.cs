@@ -50,6 +50,9 @@ public sealed class NotificationSend
 
     public DateTime? CompletedAtUtc { get; set; }
 
+    // When the retention purge deleted the recipient rows of this send. Null while the rows remain.
+    public DateTime? RecipientsPurgedAtUtc { get; set; }
+
     /// <summary>
     /// When this send is next due a delivery-status poll. Null means due now. Also doubles as the
     /// reconciler's lease, so two worker replicas cannot poll the same send at once.

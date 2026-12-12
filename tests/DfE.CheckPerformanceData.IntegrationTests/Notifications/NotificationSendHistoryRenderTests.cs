@@ -115,4 +115,29 @@ public sealed class NotificationSendHistoryRenderTests
         Assert.Contains($"href=\"/admin/notifications/email-log?q={send.Id}\"", allowedHtml);
         Assert.DoesNotContain("/admin/notifications/email-log", deniedHtml);
     }
+
+    // After the retention purge the counts read zero. The drill-in says the details went, on which
+    // date, instead of showing zero delivered.
+    [Fact]
+    public async Task Detail_ForAPurgedSend_SaysTheRecipientDetailsWereDeleted_InsteadOfTheCounts()
+    {
+        NotificationSendDetailViewModel Model(DateTime? purgedAtUtc) => new()
+        {
+            Send = Summary() with { RecipientsPurgedAtUtc = purgedAtUtc },
+            Recipients = new NotificationRecipientPage([], 0),
+            Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 1, PageSize = 50,
+            CanStop = false, CanOpenPages = false, CanOpenTemplates = false,
+            CanOpenRules = false, CanOpenSuppressions = false, CanOpenEmailLog = false
+        };
+
+        var purgedHtml = await RazorPartialRenderer.RenderAsync(
+            DetailPath, Model(new DateTime(2027, 3, 4, 2, 0, 0, DateTimeKind.Utc)));
+        var keptHtml = await RazorPartialRenderer.RenderAsync(DetailPath, Model(null));
+
+        Assert.Contains("Recipient details deleted on 4 Mar 2027 (UTC)", purgedHtml);
+        Assert.DoesNotContain("1 delivered", purgedHtml);
+        Assert.DoesNotContain("Recipient details deleted", keptHtml);
+        Assert.Contains("1 delivered", keptHtml);
+    }
 }

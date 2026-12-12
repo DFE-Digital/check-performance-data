@@ -31,6 +31,8 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
             .HasColumnName("delivery_next_check_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.DeliveryReconciledAtUtc)
             .HasColumnName("delivery_reconciled_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.RecipientsPurgedAtUtc)
+            .HasColumnName("recipients_purged_at_utc").HasColumnType("timestamp with time zone");
 
         builder.HasIndex(x => x.CreatedAtUtc).HasDatabaseName("ix_notification_sends_created_at_utc");
         builder.HasIndex(x => x.PageNodeId).HasDatabaseName("ix_notification_sends_page_node_id");

@@ -6,6 +6,11 @@ namespace DfE.CheckPerformanceData.Web.Models.Notifications;
 public static class NotificationSendDisplay
 {
     /// <summary>One line that says how far the delivery of a send has got.</summary>
+    /// <summary>As <see cref="DeliveryText(NotificationSendCounts)"/>. After the retention purge,
+    /// the counts read zero, so the line says that the recipient details were deleted.</summary>
+    public static string DeliveryText(NotificationSendSummary send) =>
+        send.RecipientsPurgedAtUtc is null ? DeliveryText(send.Counts) : "Recipient details deleted";
+
     public static string DeliveryText(NotificationSendCounts counts)
     {
         if (counts.Delivery.Attempted == 0 && counts.Waiting + counts.InFlight == 0) return "Not started";

@@ -2616,6 +2616,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("recipient_count");
 
+                    b.Property<DateTime?>("RecipientsPurgedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recipients_purged_at_utc");
+
                     b.Property<string>("RuleKey")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")

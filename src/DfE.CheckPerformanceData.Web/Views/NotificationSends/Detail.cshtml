@@ -141,9 +141,16 @@
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Delivery</dt>
         <dd class="govuk-summary-list__value">
-            @send.Counts.Delivery.Delivered.ToString("N0") delivered &middot;
-            @send.Counts.Delivery.Failed.ToString("N0") failed &middot;
-            @send.Counts.Delivery.Unknown.ToString("N0") unknown
+            @if (send.RecipientsPurgedAtUtc is { } purgedAtUtc)
+            {
+                <text>Recipient details deleted on @purgedAtUtc.ToString("d MMM yyyy") (UTC), at the end of the retention period</text>
+            }
+            else
+            {
+                <text>@send.Counts.Delivery.Delivered.ToString("N0") delivered &middot;
+                @send.Counts.Delivery.Failed.ToString("N0") failed &middot;
+                @send.Counts.Delivery.Unknown.ToString("N0") unknown</text>
+            }
         </dd>
     </div>
     <div class="govuk-summary-list__row">

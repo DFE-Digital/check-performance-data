@@ -36,6 +36,9 @@ public sealed record NotificationSendSummary
     public DateTime? StoppedAtUtc { get; init; }
     public string? StoppedBy { get; init; }
 
+    /// <summary>When the retention purge deleted the recipient rows. The counts then read zero.</summary>
+    public DateTime? RecipientsPurgedAtUtc { get; init; }
+
     public NotificationSendProgress Progress => NotificationSendProgresses.Derive(
         StoppedAtUtc, Counts.Waiting, Counts.InFlight, Counts.Processed);
 

@@ -210,4 +210,26 @@ public sealed class SignupConfirmationQueueTests
         Assert.Same(stop, await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(5))));
         Assert.False(queue.TryEnqueue(Email()));
     }
+
+    [Fact]
+    public async Task Service_StopDuringASend_LogsNoError()
+    {
+        var started = new TaskCompletionSource();
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(async ci =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ci.ArgAt<CancellationToken>(4));
+            return true;
+        });
+        var logger = new RecordingLogger<SignupConfirmationBackgroundService>();
+        var (service, queue, _) = Build(mailer, logger);
+        await service.StartAsync(CancellationToken.None);
+        queue.TryEnqueue(Email());
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await service.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Error);
+    }
 }

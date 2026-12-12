@@ -1581,6 +1581,33 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         }
     }
 
+    // The subscriber row still exists, so the log row for the address the email went to stays,
+    // even when the row has moved to a new address since the claim.
+    [Fact]
+    public async Task MarkSent_ForARecipientNotErasedWhoseAddressChanged_KeepsTheEmailLogRow()
+    {
+        var email = $"moved-{Guid.NewGuid():N}@school.test";
+        var subscriberId = await FollowerAsync(email: email);
+        try
+        {
+            await using var ctx = fixture.CreateContext();
+            await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+            var claimed = Assert.Single(await ClaimAsync(Sut(ctx), 10));
+            await ctx.Subscribers.Where(s => s.Id == subscriberId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, $"new-{Guid.NewGuid():N}@school.test"));
+            await WriteEmailLogRowAsync(email);
+
+            Assert.True(await Sut(ctx).MarkSentAsync(claimed, "notify-id", mocked: false));
+
+            await using var verify = Fresh();
+            Assert.True(await verify.EmailLogEntries.AnyAsync(e => e.Recipient == email));
+        }
+        finally
+        {
+            await DeleteEmailLogRowsAsync(email);
+        }
+    }
+
     // The address signed up again after the erasure, so a log row for it now belongs to the new
     // subscriber and stays.
     [Fact]
@@ -1647,7 +1674,9 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         Assert.True(await Sut(ctx).MarkFailedAsync(claimed, "server error", retryable: true));
 
-        await Sut(ctx).SettleAsync();
+        var settled = await Sut(ctx).SettleAsync();
+
+        Assert.True(settled >= 1);
 
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);

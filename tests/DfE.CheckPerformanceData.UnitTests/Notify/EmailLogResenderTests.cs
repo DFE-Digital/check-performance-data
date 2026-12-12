@@ -87,6 +87,21 @@ public sealed class EmailLogResenderTests
     }
 
     [Fact]
+    public async Task AGuardRefusal_OnARowResentBefore_ReleasesBackToTheEarlierResend()
+    {
+        var earlierAt = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        var entry = StoredGeneric(resentAtUtc: earlierAt) with { ResentBy = "earlier@education.gov.uk" };
+        _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
+        _guard.RefuseAsync(entry, Arg.Any<CancellationToken>())
+            .Returns("This address is suppressed, so nothing can be sent to it.");
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, earlierAt, "earlier@education.gov.uk", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task ALostClaim_SpendsNoAllowance_AndReleasesNothing()
     {
         var entry = StoredGeneric();

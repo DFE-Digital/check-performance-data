@@ -387,6 +387,22 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SendToAddresses_SuppressedAddress_IsAuditedAsSuppressed()
+    {
+        var blocked = await AddSuppressedAddressAsync();
+        await using var ctx = _fixture.CreateContext();
+        var sender = Sender();
+
+        await Sut(ctx).SendToAddressesAsync(_templateId, 2, sender, blocked);
+
+        await using var readCtx = _fixture.CreateContext();
+        var row = await readCtx.AuditEntries.SingleAsync(a =>
+            a.EntityType == "EmailTemplateTest" && a.EntityId == _draftVersionRowId.ToString() && a.UserId == sender.UserId);
+        using var doc = System.Text.Json.JsonDocument.Parse(row.NewValues!);
+        Assert.Equal("Suppressed", doc.RootElement.GetProperty("outcome").GetString());
+    }
+
+    [Fact]
     public async Task SendToAddresses_DuplicateAddress_IsSentOnlyOnce()
     {
         await using var ctx = _fixture.CreateContext();

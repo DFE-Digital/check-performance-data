@@ -389,6 +389,25 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Release_resend_claim_puts_back_an_earlier_resend()
+    {
+        var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
+        _clock.Now = Future.AddMinutes(45);
+        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+        var earlier = await Sut().GetAsync(id);
+        _clock.Now = Future.AddMinutes(45) + IEmailLog.ResendCooldown + TimeSpan.FromSeconds(1);
+        Assert.True(await Sut().TryClaimResendAsync(id, "second@example.test"));
+
+        Assert.True(await Sut().ReleaseResendClaimAsync(
+            id, "second@example.test", earlier!.ResentAtUtc, earlier.ResentBy));
+
+        var entry = await Sut().GetAsync(id);
+        Assert.NotNull(entry!.ResentAtUtc);
+        Assert.Equal(earlier.ResentAtUtc, entry.ResentAtUtc);
+        Assert.Equal("first@example.test", entry.ResentBy);
+    }
+
+    [Fact]
     public async Task Release_resend_claim_leaves_a_claim_held_by_someone_else()
     {
         var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));

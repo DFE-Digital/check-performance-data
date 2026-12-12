@@ -82,6 +82,14 @@ public sealed class OpenSignupSourceCheckTests
     }
 
     [Fact]
+    public async Task IsPublishedPage_WhenItsPathServesAnotherPage_IsFalse()
+    {
+        LivePage("[]", liveNodeId: Guid.NewGuid());
+
+        Assert.False(await Sut().IsPublishedPageAsync(PageId));
+    }
+
+    [Fact]
     public async Task AnUntickedWidgetForTheList_OnThePublishedPage_Allows()
     {
         LivePage($"[{Widget("list", "ks4", "false")}]");

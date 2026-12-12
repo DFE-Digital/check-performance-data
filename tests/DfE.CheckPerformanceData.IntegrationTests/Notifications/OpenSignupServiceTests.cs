@@ -3,6 +3,7 @@ using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -61,13 +62,14 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     private OpenSignupService Sut(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
         NotificationAbuseSettings? abuse = null,
-        ISignupConfirmationQueue? queue = null) =>
+        ISignupConfirmationQueue? queue = null,
+        ILogger<OpenSignupService>? logger = null) =>
         new(ctx,
             new SubscriberTokenService(ctx),
             queue ?? new ImmediateSignupConfirmationQueue(_mailer),
             TestRateLimiter.For(ctx),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
-            NullLogger<OpenSignupService>.Instance);
+            logger ?? NullLogger<OpenSignupService>.Instance);
 
     private static string CapturedUrl(INotificationMailer mailer)
     {
@@ -514,6 +516,36 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await using var verify = fixture.CreateContext();
         Assert.True(await verify.SubscriberTokens.AnyAsync(
             t => t.Subscriber.EmailNormalised == address && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress)));
+    }
+
+    [Fact]
+    public async Task Request_WhenTheQueueIsFull_LogsAWarningWithoutTheAddress()
+    {
+        var address = NewAddress();
+        var logger = new WarningLogger();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx, queue: new ImmediateSignupConfirmationQueue(_mailer, accept: false), logger: logger)
+            .RequestAsync(address, _listKey, NewClient());
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("Could not queue a sign-up confirmation", warning);
+        Assert.DoesNotContain(address, warning, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class WarningLogger : ILogger<OpenSignupService>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
+        }
     }
 
     [Fact]

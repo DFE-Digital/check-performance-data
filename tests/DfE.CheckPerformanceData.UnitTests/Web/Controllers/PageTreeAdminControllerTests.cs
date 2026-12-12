@@ -1076,6 +1076,25 @@ public sealed class PageTreeAdminControllerTests
         await _publishNotifier.DidNotReceive().CanNotifyAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(PreviewCopyResult.Sent, "A preview has been sent to editor@example.com. Nothing has been published.")]
+    [InlineData(PreviewCopyResult.Suppressed,
+        "The preview was not sent. editor@example.com is blocked because earlier emails to it bounced or an administrator blocked it. Nothing has been published.")]
+    [InlineData(PreviewCopyResult.NotSent, "The preview could not be sent. Nothing has been published.")]
+    public async Task SendMeACopy_BannerSaysWhatHappenedToThePreview(PreviewCopyResult outcome, string banner)
+    {
+        var id = Guid.NewGuid();
+        _currentUser.Email.Returns("editor@example.com");
+        _publishNotifier.SendMeACopyAsync(id, "editor@example.com", Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(outcome);
+
+        var controller = Sut();
+        var result = await controller.SendMeACopy(id, CancellationToken.None);
+
+        Assert.Equal(nameof(PageTreeAdminController.ConfirmPublishAndNotify), Assert.IsType<RedirectToActionResult>(result).ActionName);
+        Assert.Equal(banner, controller.TempData["NotificationBanner"]);
+    }
+
     [Fact]
     public async Task ConfirmPublishAndNotify_WithNoRule_RendersTheBlockedInterstitial()
     {

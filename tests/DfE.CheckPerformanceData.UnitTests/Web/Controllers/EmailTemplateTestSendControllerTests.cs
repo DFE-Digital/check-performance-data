@@ -342,6 +342,24 @@ public sealed class EmailTemplateTestSendControllerTests
     }
 
     [Fact]
+    public async Task SendToAddresses_Suppressed_ResultRowSaysTheAddressIsBlocked()
+    {
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "target@example.com", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.Sent,
+                Results = [new TemplateTestRecipientResult("t•••@e•••.com", TemplateTestSendStatus.Suppressed, null, null, null)]
+            });
+
+        var result = await Sut().SendToAddresses(_templateId, 2, "target@example.com", CancellationToken.None);
+
+        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(
+            "Not sent: this address is blocked because earlier emails to it bounced or an administrator blocked it",
+            model.AddressesResults[0].Result);
+    }
+
+    [Fact]
     public async Task SendToAddresses_Logged_MockedBannerNamesTheReason()
     {
         _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "target@example.com", Arg.Any<CancellationToken>())

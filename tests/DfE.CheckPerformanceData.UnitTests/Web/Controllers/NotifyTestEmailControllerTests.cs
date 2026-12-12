@@ -238,6 +238,19 @@ public sealed class NotifyTestEmailControllerTests
     }
 
     [Fact]
+    public async Task Post_SuppressedAddress_ResultRowSaysItIsBlocked()
+    {
+        StubSend(TestEmailStatus.Suppressed);
+
+        var result = await Sut().Index("a@example.com", "Subject", "Body", CancellationToken.None);
+
+        var model = Assert.IsType<NotifyTestEmailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(
+            "Not sent: this address is blocked because earlier emails to it bounced or an administrator blocked it",
+            model.Results[0].Result);
+    }
+
+    [Fact]
     public async Task Post_ResultsNeverContainTheRawAddress()
     {
         StubSend(TestEmailStatus.Sent);

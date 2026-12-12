@@ -134,7 +134,8 @@ email, its Failed row becomes Sent, with Notify's message id and a note that it 
 
 The outbox does not fail page-change emails because Notify is unavailable or refuses the key. It
 pauses, and sends them when Notify answers again. The email log shows one Failed row for each
-attempt that reached Notify. See `docs/technical/domain/domain-model.md` for the rules.
+attempt that reached Notify. See `docs/technical/domain/domain-model.md` for the rules. To send a
+send's Failed emails again, use **Retry failed emails** on its send history page.
 
 **Resend** sends an email again through the route that first sent it. It uses the configuration
 of that route as it is now. Examples are the current key, template id and sending switch. It does

@@ -210,6 +210,26 @@ else
     <div class="govuk-inset-text">Emails that have been sent cannot be recalled.</div>
 }
 
+@if (Model.CanRetryFailed)
+{
+    <h2 class="govuk-heading-m">Retry failed emails</h2>
+    <p class="govuk-body">
+        @send.Counts.Failed.ToString("N0") emails failed. Retry them when the cause is fixed, for example
+        after GOV.UK Notify was down or its API key was refused.
+    </p>
+    <p class="govuk-body">
+        Before it sends an email again, the service asks GOV.UK Notify if it already has that email.
+        GOV.UK Notify keeps emails for 7 days. After that, a retry can send a second copy of an email
+        that did arrive.
+    </p>
+    <form method="post" action="/admin/notifications/sends/@send.Id/retry-failed" novalidate>
+        @Html.AntiForgeryToken()
+        <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">
+            Retry failed emails
+        </button>
+    </form>
+}
+
 <h2 class="govuk-heading-m">Recipients</h2>
 <p class="govuk-hint">
     Addresses are partly hidden. This page shows whether each email was sent and delivered, not

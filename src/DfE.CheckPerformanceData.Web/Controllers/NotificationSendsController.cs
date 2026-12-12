@@ -87,6 +87,7 @@ public sealed class NotificationSendsController(
             PageSize = pageSize,
             PageFilterId = ParsePageFilter(pageId),
             CanStop = send.CanBeStopped && await access.CanAccessAsync(User, AdminNavKeys.NotificationSend),
+            CanRetryFailed = send.CanRetryFailed && await access.CanAccessAsync(User, AdminNavKeys.NotificationSend),
             CanOpenPages = await access.CanAccessAsync(User, AdminNavKeys.ContentPages),
             CanOpenTemplates = await access.CanAccessAsync(User, AdminNavKeys.NotificationTemplates),
             CanOpenRules = await access.CanAccessAsync(User, AdminNavKeys.NotificationRules),
@@ -145,6 +146,40 @@ public sealed class NotificationSendsController(
                     message += $" {outcome.AlreadySent:N0} had already been sent and cannot be recalled.";
                 }
                 TempData[ResultBannerKey] = message;
+                TempData[ResultBannerKindKey] = "success";
+                break;
+        }
+
+        return Redirect($"/admin/notifications/sends/{id}");
+    }
+
+    // Puts the send's failed emails back in the queue, for example after GOV.UK Notify was down or
+    // its key was refused. Whoever may start or stop a send may retry it. The outbox asks Notify
+    // for an earlier email before it sends one again, so nobody gets a second copy.
+    [HttpPost("/admin/notifications/sends/{id:guid}/retry-failed")]
+    [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> RetryFailed(Guid id, CancellationToken ct)
+    {
+        var outcome = await outbox.RetryFailedAsync(id, User?.Identity?.Name, ct);
+
+        switch (outcome.Result)
+        {
+            case SendRetryResult.NotFound:
+                return NotFound();
+
+            case SendRetryResult.NothingToRetry:
+                TempData[ResultBannerKey] = "This send has no failed emails to retry.";
+                TempData[ResultBannerKindKey] = "info";
+                break;
+
+            case SendRetryResult.Stopped:
+                TempData[ResultBannerKey] = "This send was stopped, so its failed emails cannot be sent again.";
+                TempData[ResultBannerKindKey] = "info";
+                break;
+
+            default:
+                TempData[ResultBannerKey] = $"{outcome.Retried:N0} failed emails are back in the queue.";
                 TempData[ResultBannerKindKey] = "success";
                 break;
         }

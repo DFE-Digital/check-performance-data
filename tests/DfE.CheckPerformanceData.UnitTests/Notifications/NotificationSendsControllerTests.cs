@@ -45,11 +45,12 @@ public sealed class NotificationSendsControllerTests
     }
 
     private static NotificationSendSummary Send(
-        Guid? id = null, DateTime? cancelledAtUtc = null, int waiting = 0, int inFlight = 0, int processed = 5) => new()
+        Guid? id = null, DateTime? cancelledAtUtc = null, int waiting = 0, int inFlight = 0, int processed = 5,
+        int failed = 0) => new()
         {
             Id = id ?? Guid.NewGuid(), QueuedAtUtc = DateTime.UtcNow, Subject = "Page updated", Kind = "PageChanged",
-            RecipientCount = waiting + inFlight + processed,
-            Counts = new NotificationSendCounts(waiting, inFlight, processed, 0, 0, 0, new DeliveryBreakdown(processed, 0, 0)),
+            RecipientCount = waiting + inFlight + processed + failed,
+            Counts = new NotificationSendCounts(waiting, inFlight, processed, failed, 0, 0, new DeliveryBreakdown(processed, 0, 0)),
             StoppedAtUtc = cancelledAtUtc
         };
 
@@ -64,7 +65,8 @@ public sealed class NotificationSendsControllerTests
     [Theory]
     [InlineData(nameof(NotificationSendsController.ConfirmStop))]
     [InlineData(nameof(NotificationSendsController.Stop))]
-    public void StopActions_AreAdditionallyGatedByTheSendCapability(string methodName)
+    [InlineData(nameof(NotificationSendsController.RetryFailed))]
+    public void StopAndRetryActions_AreAdditionallyGatedByTheSendCapability(string methodName)
     {
         var method = typeof(NotificationSendsController).GetMethod(methodName);
         var gate = method!.GetCustomAttribute<RequireAdminSectionAttribute>();
@@ -81,11 +83,78 @@ public sealed class NotificationSendsControllerTests
         Assert.Null(method!.GetCustomAttribute<RequireAdminSectionAttribute>());
     }
 
-    [Fact]
-    public void Stop_RequiresAntiforgery()
+    [Theory]
+    [InlineData(nameof(NotificationSendsController.Stop))]
+    [InlineData(nameof(NotificationSendsController.RetryFailed))]
+    public void PostActions_RequireAntiforgery(string methodName)
     {
-        var method = typeof(NotificationSendsController).GetMethod(nameof(NotificationSendsController.Stop));
+        var method = typeof(NotificationSendsController).GetMethod(methodName);
         Assert.NotNull(method!.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+        Assert.NotNull(method.GetCustomAttribute<HttpPostAttribute>());
+    }
+
+    [Theory]
+    [InlineData(true, 2, false, true)]   // granted, failed rows, not stopped -> offered
+    [InlineData(false, 2, false, false)] // not granted -> not offered
+    [InlineData(true, 0, false, false)]  // nothing failed -> not offered
+    [InlineData(true, 2, true, false)]   // stopped -> not offered
+    public async Task Detail_OffersRetry_OnlyToHoldersOfTheSendCapability_WhenRowsFailedOnASendNotStopped(
+        bool granted, int failed, bool stopped, bool expected)
+    {
+        var send = Send(failed: failed, cancelledAtUtc: stopped ? DateTime.UtcNow : null);
+        _history.GetAsync(send.Id, Arg.Any<CancellationToken>()).Returns(send);
+        _history.GetRecipientsAsync(send.Id, Arg.Any<RecipientStateFilter>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new NotificationRecipientPage([], 0));
+        _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(granted);
+
+        var result = await Build().Detail(send.Id, null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationSendDetailViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(expected, model.CanRetryFailed);
+    }
+
+    [Fact]
+    public async Task RetryFailed_RetriesAsTheCurrentUser_AndRedirectsWithASuccessBanner()
+    {
+        var sendId = Guid.NewGuid();
+        _outbox.RetryFailedAsync(sendId, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new SendRetryOutcome(SendRetryResult.Retried, 1234));
+
+        var controller = Build();
+        var result = await controller.RetryFailed(sendId, CancellationToken.None);
+
+        await _outbox.Received(1).RetryFailedAsync(sendId, "admin-1", Arg.Any<CancellationToken>());
+        Assert.Equal($"/admin/notifications/sends/{sendId}", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("1,234 failed emails are back in the queue.", controller.TempData["SendHistoryResult"]);
+        Assert.Equal("success", controller.TempData["SendHistoryResultKind"]);
+    }
+
+    [Theory]
+    [InlineData(SendRetryResult.NothingToRetry, "This send has no failed emails to retry.")]
+    [InlineData(SendRetryResult.Stopped, "This send was stopped, so its failed emails cannot be sent again.")]
+    public async Task RetryFailed_WithNothingToDo_ExplainsWhy(SendRetryResult result, string message)
+    {
+        var sendId = Guid.NewGuid();
+        _outbox.RetryFailedAsync(sendId, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new SendRetryOutcome(result, 0));
+
+        var controller = Build();
+        var action = await controller.RetryFailed(sendId, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(action);
+        Assert.Equal(message, controller.TempData["SendHistoryResult"]);
+        Assert.Equal("info", controller.TempData["SendHistoryResultKind"]);
+    }
+
+    [Fact]
+    public async Task RetryFailed_UnknownSend_Returns404()
+    {
+        _outbox.RetryFailedAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new SendRetryOutcome(SendRetryResult.NotFound, 0));
+
+        var result = await Build().RetryFailed(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
     }
 
     [Fact]

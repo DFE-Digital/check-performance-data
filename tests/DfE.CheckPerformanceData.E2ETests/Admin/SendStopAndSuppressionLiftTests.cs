@@ -76,6 +76,60 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
     }
 
     [Fact]
+    public async Task RetryingFailedEmails_PutsThemBackInTheQueue_AndSaysSo()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var send = await SendStopAndSuppressionSeedHelper.SeedFailedSendAsync(conn, "E2E retry send", failed: 2);
+        try
+        {
+            await SignInAsAdminAsync();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/sends/{send.SendId}");
+            await Expect(Page.Locator("main.admin-main")).ToContainTextAsync("2 emails failed.");
+            await AxeChecks.ExpectNoViolationsAsync(Page, "/admin/notifications/sends/{id} with failed emails");
+            Assert.Equal((2L, false), await SendStopAndSuppressionSeedHelper.RetryStateAsync(conn, send.SendId));
+
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Retry failed emails" }).ClickAsync();
+
+            await Page.WaitForURLAsync(new Regex($"/admin/notifications/sends/{send.SendId}$"));
+            await Expect(Page.Locator(".govuk-notification-banner--success"))
+                .ToContainTextAsync("2 failed emails are back in the queue.");
+            await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Retry failed emails" })).ToHaveCountAsync(0);
+            Assert.Equal((0L, true), await SendStopAndSuppressionSeedHelper.RetryStateAsync(conn, send.SendId));
+        }
+        finally
+        {
+            await SendStopAndSuppressionSeedHelper.CleanupSendAsync(conn, send);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    // A post without the form's antiforgery token is refused and changes nothing.
+    [Fact]
+    public async Task RetryingFailedEmails_WithoutTheFormToken_IsRefused()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var send = await SendStopAndSuppressionSeedHelper.SeedFailedSendAsync(conn, "E2E retry no token", failed: 1);
+        try
+        {
+            await SignInAsAdminAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/sends/{send.SendId}");
+
+            var response = await Page.APIRequest.PostAsync(
+                $"{_fixture.BaseUrl}/admin/notifications/sends/{send.SendId}/retry-failed",
+                new() { MaxRedirects = 0 });
+
+            Assert.Equal(400, response.Status);
+            Assert.Equal((1L, false), await SendStopAndSuppressionSeedHelper.RetryStateAsync(conn, send.SendId));
+        }
+        finally
+        {
+            await SendStopAndSuppressionSeedHelper.CleanupSendAsync(conn, send);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
     public async Task LiftingASuppression_AsksFirst_ThenEmailsTheAddressAgain()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();

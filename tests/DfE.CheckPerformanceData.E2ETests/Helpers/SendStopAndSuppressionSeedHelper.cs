@@ -64,6 +64,74 @@ public static class SendStopAndSuppressionSeedHelper
         return new WaitingSend(sendId, subject, subscriberIds);
     }
 
+    /// <summary>
+    /// A finished send with <paramref name="failed"/> failed recipients and one sent. The send has
+    /// no page or template, so a retried row is skipped by the outbox and never reaches Notify.
+    /// </summary>
+    public static async Task<WaitingSend> SeedFailedSendAsync(NpgsqlConnection conn, string subjectPrefix, int failed)
+    {
+        var sendId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        var subject = $"{subjectPrefix} {sendId:N}";
+        var subscriberIds = new List<Guid>();
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT INTO notification_sends
+                    (id, kind, subject, created_at_utc, created_by, recipient_count, completed_at_utc)
+                VALUES (@id, 'PageChanged', @subject, @now, 'e2e@school.test', @count, @now)
+                """;
+            cmd.Parameters.AddWithValue("id", sendId);
+            cmd.Parameters.AddWithValue("subject", subject);
+            cmd.Parameters.AddWithValue("now", now);
+            cmd.Parameters.AddWithValue("count", failed + 1);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        for (var i = 0; i <= failed; i++)
+        {
+            var alreadySent = i == failed;
+            var subscriberId = await InsertSubscriberAsync(conn, $"retry{i}-{Guid.NewGuid():N}@e2e-sends.test", suppressed: false);
+            subscriberIds.Add(subscriberId);
+
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO notification_send_recipients
+                    (id, notification_send_id, subscriber_id, status, notify_message_id, attempts,
+                     created_at_utc, sent_at_utc, last_error)
+                VALUES (@id, @sendId, @subscriberId, @status, @notifyId, 1, @now, @sentAt, @error)
+                """;
+            cmd.Parameters.AddWithValue("id", Guid.NewGuid());
+            cmd.Parameters.AddWithValue("sendId", sendId);
+            cmd.Parameters.AddWithValue("subscriberId", subscriberId);
+            cmd.Parameters.AddWithValue("status", alreadySent ? "Sent" : "Failed");
+            cmd.Parameters.AddWithValue("notifyId", alreadySent ? $"e2e-{Guid.NewGuid():N}" : DBNull.Value);
+            cmd.Parameters.AddWithValue("now", now);
+            cmd.Parameters.AddWithValue("sentAt", alreadySent ? now : DBNull.Value);
+            cmd.Parameters.AddWithValue("error", alreadySent ? DBNull.Value : "Status code 403");
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        return new WaitingSend(sendId, subject, subscriberIds);
+    }
+
+    /// <summary>How many of the send's recipients are Failed, and whether a retry was audited.</summary>
+    public static async Task<(long Failed, bool RetryAudited)> RetryStateAsync(NpgsqlConnection conn, Guid sendId)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT (SELECT count(*) FROM notification_send_recipients WHERE notification_send_id = @id AND status = 'Failed'),
+                   EXISTS (SELECT 1 FROM audit_entries
+                           WHERE entity_type = 'NotificationSend' AND entity_id = @key AND action = 'RetryFailed')
+            """;
+        cmd.Parameters.AddWithValue("id", sendId);
+        cmd.Parameters.AddWithValue("key", sendId.ToString());
+        await using var reader = await cmd.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        return (reader.GetInt64(0), reader.GetBoolean(1));
+    }
+
     public static async Task CleanupSendAsync(NpgsqlConnection conn, WaitingSend send)
     {
         await ExecuteAsync(conn, "DELETE FROM notification_send_recipients WHERE notification_send_id = @id", send.SendId);

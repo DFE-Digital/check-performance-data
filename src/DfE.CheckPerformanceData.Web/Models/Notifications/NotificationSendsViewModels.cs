@@ -23,6 +23,9 @@ public sealed class NotificationSendDetailViewModel
     public required int TotalPages { get; init; }
     public required int PageSize { get; init; }
     public required bool CanStop { get; init; }
+
+    /// <summary>The user may put the send's failed emails back in the queue, and there are some.</summary>
+    public bool CanRetryFailed { get; init; }
     public required bool CanOpenPages { get; init; }
     public required bool CanOpenTemplates { get; init; }
     public bool CanOpenEmailLog { get; init; }

@@ -41,6 +41,10 @@ public sealed record NotificationSendSummary
 
     public bool CanBeStopped => NotificationSendProgresses.CanBeStopped(
         StoppedAtUtc, Counts.Waiting, Counts.InFlight);
+
+    /// <summary>Some emails failed and the send was not stopped, so they can go back in the
+    /// queue. A stopped send stays stopped.</summary>
+    public bool CanRetryFailed => Counts.Failed > 0 && StoppedAtUtc is null;
 }
 
 public sealed record NotificationSendPage(IReadOnlyList<NotificationSendSummary> Sends, int Total);

@@ -74,7 +74,7 @@ For the full timeline of a window, from the supplier's files to the corrections 
 - **Stop at any time.** Every email has an unsubscribe link and a link to a preferences page. Both work without a sign-in. A stopped person receives nothing more.
 - **Blocked addresses.** The service does not send to an address that bounced or that blocked the service.
 
-**What admins can do.** Admins see who follows each page and remove a follower. They edit the wording of each email in a template editor. The editor checks each template before it saves. The email log lists each email, its status and its delivery result. An admin can send an email again from the log, with fresh links.
+**What admins can do.** Admins see who follows each page and remove a follower. They edit the wording of each email in a template editor. The editor checks each template before it saves. The email log lists each email, its status and its delivery result. An admin can send an email again from the log, with fresh links. If GOV.UK Notify is down or refuses the service key, page emails wait and go when Notify is back. An admin can put the failed emails of a send back in the queue from the send history.
 
 ## Current status
 

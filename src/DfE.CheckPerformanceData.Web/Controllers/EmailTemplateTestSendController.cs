@@ -2,7 +2,6 @@ using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
-using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Extensions;

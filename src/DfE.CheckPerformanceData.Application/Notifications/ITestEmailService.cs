@@ -20,6 +20,20 @@ public sealed record TestEmailSendResult
     public NotifyMockReason? MockReason { get; init; }
 }
 
+/// <summary>The outcome of a multi-address submission. When any field fails validation the
+/// matching error is set, nothing was sent and no limiter slot was spent; otherwise
+/// <see cref="Outcomes"/> holds one entry per address, in order, each either sent through the
+/// mailer or refused by a rate limit.</summary>
+public sealed record TestEmailBatchResult
+{
+    public string? ToError { get; init; }
+    public string? SubjectError { get; init; }
+    public string? BodyError { get; init; }
+    public IReadOnlyList<TestSendBatchOutcome<TestEmailSendResult>> Outcomes { get; init; } = [];
+
+    public bool IsValid => ToError is null && SubjectError is null && BodyError is null;
+}
+
 /// <summary>
 /// Sends a plain test email typed into the admin area straight through <see cref="INotificationMailer"/>,
 /// the same interactive, immediate-answer choice <c>TemplateTestSendService</c> makes for template
@@ -30,4 +44,11 @@ public interface ITestEmailService
 {
     Task<TestEmailSendResult> SendAsync(
         TestEmailRequest request, TemplateTestSender sender, CancellationToken cancellationToken = default);
+
+    /// <summary>The admin test-email form's whole send: validates the recipient list, subject and
+    /// body, then sends to each address under the shared test-send rate limits. Callers use this,
+    /// not <see cref="SendAsync"/>, so no path sends without the limits.</summary>
+    Task<TestEmailBatchResult> SendToAddressesAsync(
+        string? to, string? subject, string? body, TemplateTestSender sender,
+        CancellationToken cancellationToken = default);
 }

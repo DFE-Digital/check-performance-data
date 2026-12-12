@@ -1,5 +1,4 @@
 using DfE.CheckPerformanceData.Application.Notifications;
-using DfE.CheckPerformanceData.Persistence.Notifications;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;

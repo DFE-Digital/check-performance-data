@@ -52,7 +52,7 @@ public static class NotificationExtensions
         // The admin test-email form: a plain email to an address the caller chose, gated by the
         // same TestSendRateLimits above so it shares one allowance with template test sends.
         services.AddScoped<ITestEmailService, DfE.CheckPerformanceData.Persistence.Notifications.TestEmailService>();
-        services.AddScoped<DfE.CheckPerformanceData.Persistence.Notifications.TestSendBatchRunner>();
+        services.AddScoped<TestSendBatchRunner>();
 
         // The admin email log's resend. Web only, because its guard spends the same
         // TestSendRateLimits allowance as the two test-send forms above.

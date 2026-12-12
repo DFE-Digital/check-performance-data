@@ -83,10 +83,56 @@ public sealed class TestEmailServiceTests : IAsyncLifetime
     private TestEmailService Sut(
         PortalDbContext ctx, INotifyRuntime? runtime = null, string? environmentName = null,
         ILogger<TestEmailService>? logger = null) =>
-        new(
-            ctx, _mailer, HasherFor(ctx), runtime ?? BuildRuntime(),
-            new NotificationHostEnvironment(environmentName ?? $"env-{Guid.NewGuid():N}", false),
+        BuildSut(ctx, runtime, environmentName, logger, new NotificationAbuseSettings(), AllowingLimiter());
+
+    private static IRateLimiter AllowingLimiter()
+    {
+        var limiter = Substitute.For<IRateLimiter>();
+        limiter.AcquireAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(new RateLimitDecision(true, 1, DateTime.UtcNow, DateTime.UtcNow.AddHours(1)));
+        return limiter;
+    }
+
+    private TestEmailService BuildSut(
+        PortalDbContext ctx, INotifyRuntime? runtime, string? environmentName,
+        ILogger<TestEmailService>? logger, NotificationAbuseSettings abuse, IRateLimiter limiter)
+    {
+        var environment = new NotificationHostEnvironment(environmentName ?? $"env-{Guid.NewGuid():N}", false);
+        var hasher = HasherFor(ctx);
+        var runner = new TestSendBatchRunner(new TestSendRateLimits(limiter, abuse, environment), hasher);
+        return new(
+            ctx, _mailer, hasher, runtime ?? BuildRuntime(), environment, runner,
+            Microsoft.Extensions.Options.Options.Create(abuse),
             TimeProvider.System, logger ?? NullLogger<TestEmailService>.Instance);
+    }
+
+    [Fact]
+    public async Task SendToAddressesAsync_SendsEachAllowedAddress_AuditsEach_AndSkipsTheRefusedOne()
+    {
+        var a = $"{Guid.NewGuid():N}@batch.test";
+        var b = $"{Guid.NewGuid():N}@batch.test";
+        var limiter = AllowingLimiter();
+        // Refuse b's destination only: a is mailed and audited, b is skipped before any send.
+        limiter.AcquireAsync(Arg.Is<string>(k => k.StartsWith("test-send:addr-day:")), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(
+                new RateLimitDecision(true, 1, DateTime.UtcNow, DateTime.UtcNow.AddHours(1)),
+                new RateLimitDecision(false, 0, DateTime.UtcNow, DateTime.UtcNow.AddHours(1)));
+        await using var ctx = _fixture.CreateContext();
+        var sender = Sender();
+
+        var result = await BuildSut(ctx, null, null, null, new NotificationAbuseSettings(), limiter)
+            .SendToAddressesAsync($"{a}, {b}", "Subject", "Body", sender);
+
+        Assert.True(result.IsValid);
+        Assert.Equal(2, result.Outcomes.Count);
+        Assert.Equal(TestEmailStatus.Sent, result.Outcomes[0].Result!.Status);
+        Assert.False(result.Outcomes[1].WasAttempted);
+        Assert.Equal(TemplateTestLimit.Address, result.Outcomes[1].Refusal!.Limit);
+        await _mailer.Received(1).SendRenderedAsync(
+            a, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _mailer.DidNotReceive().SendRenderedAsync(
+            b, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
 
     [Fact]
     public async Task SendAsync_SuppressedAddress_ReturnsSuppressed_AndSendsNothing()

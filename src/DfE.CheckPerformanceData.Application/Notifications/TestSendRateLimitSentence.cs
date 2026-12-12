@@ -1,6 +1,5 @@
-using DfE.CheckPerformanceData.Application.Notifications;
 
-namespace DfE.CheckPerformanceData.Persistence.Notifications;
+namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>The exact "Not sent: …" sentence for one rate-limit refusal, shared by every results
 /// table that lists per-address outcomes: the admin test-email form and the multi-address

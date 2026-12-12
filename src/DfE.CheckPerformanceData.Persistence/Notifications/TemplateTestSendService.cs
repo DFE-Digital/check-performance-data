@@ -101,31 +101,13 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         }
 
         var recipients = RecipientList.Parse(raw, _abuse.TestSendMaxRecipients);
-        if (recipients.IsEmpty)
+        var addressListError = recipients.ErrorMessage(_abuse.TestSendMaxRecipients);
+        if (addressListError is not null)
         {
             return new TemplateTestSendBatchResult
             {
                 Status = TemplateTestSendStatus.InvalidAddress,
-                AddressListError = "Enter at least one email address"
-            };
-        }
-
-        if (recipients.TooMany)
-        {
-            return new TemplateTestSendBatchResult
-            {
-                Status = TemplateTestSendStatus.InvalidAddress,
-                AddressListError = $"Enter no more than {_abuse.TestSendMaxRecipients} email addresses"
-            };
-        }
-
-        if (recipients.Invalid.Count > 0)
-        {
-            return new TemplateTestSendBatchResult
-            {
-                Status = TemplateTestSendStatus.InvalidAddress,
-                AddressListError = "Enter email addresses in the correct format, like name@example.com. Check: " +
-                    string.Join(", ", recipients.Invalid)
+                AddressListError = addressListError
             };
         }
 

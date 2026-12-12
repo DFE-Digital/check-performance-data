@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
@@ -18,6 +19,8 @@ public sealed class TestEmailService(
     IRecipientHasher hasher,
     INotifyRuntime runtime,
     NotificationHostEnvironment environment,
+    TestSendBatchRunner batchRunner,
+    IOptions<NotificationAbuseSettings> abuseOptions,
     TimeProvider clock,
     ILogger<TestEmailService> logger) : ITestEmailService
 {
@@ -25,6 +28,51 @@ public sealed class TestEmailService(
     private const string AuditAction = "SendTest";
     private const string ClientReference = "admin-test-email";
     private const int AuditSubjectMaxLength = 200;
+
+    private const int SubjectMaxLength = 200;
+    private const int BodyMaxLength = 5000;
+
+    public async Task<TestEmailBatchResult> SendToAddressesAsync(
+        string? to, string? subject, string? body, TemplateTestSender sender,
+        CancellationToken cancellationToken = default)
+    {
+        var maxRecipients = abuseOptions.Value.TestSendMaxRecipients;
+        var recipients = RecipientList.Parse(to, maxRecipients);
+
+        string? subjectError = null;
+        if (string.IsNullOrWhiteSpace(subject))
+        {
+            subjectError = "Enter a subject";
+        }
+        else if (subject.Length > SubjectMaxLength)
+        {
+            subjectError = "Subject must be 200 characters or fewer";
+        }
+
+        string? bodyError = null;
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            bodyError = "Enter a body";
+        }
+        else if (body.Length > BodyMaxLength)
+        {
+            bodyError = "Body must be 5,000 characters or fewer";
+        }
+
+        var toError = recipients.ErrorMessage(maxRecipients);
+        if (toError is not null || subjectError is not null || bodyError is not null)
+        {
+            return new TestEmailBatchResult { ToError = toError, SubjectError = subjectError, BodyError = bodyError };
+        }
+
+        var outcomes = await batchRunner.RunAsync(
+            recipients.Addresses,
+            sender.UserId,
+            (address, ct) => SendAsync(new TestEmailRequest(address, subject!, body!), sender, ct),
+            cancellationToken);
+
+        return new TestEmailBatchResult { Outcomes = outcomes };
+    }
 
     public async Task<TestEmailSendResult> SendAsync(
         TestEmailRequest request, TemplateTestSender sender, CancellationToken cancellationToken = default)

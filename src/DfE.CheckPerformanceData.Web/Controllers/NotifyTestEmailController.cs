@@ -2,7 +2,6 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
-using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Models.NotifyTestEmail;
@@ -15,13 +14,12 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 // The admin test-email form: a plain email to up to TestSendMaxRecipients addresses the caller
 // chose, the nearest thing in the codebase to a mail relay — which is why it carries its own
 // grant on top of the settings-area class gate rather than riding along with the key/ids/sending
-// actions. Rate limiting and the sequential, early-stopping batch behaviour are TestSendBatchRunner,
-// shared with the multi-address template test send so the two forms cannot double their allowance
-// between them.
+// actions. Validation, rate limiting and the sequential, early-stopping batch behaviour all live in
+// ITestEmailService.SendToAddressesAsync, which shares its limits with the multi-address template
+// test send so the two forms cannot double their allowance between them.
 [RequireAdminSection(AdminNavKeys.NotificationSettings)]
 public sealed class NotifyTestEmailController(
     ITestEmailService testEmailService,
-    TestSendBatchRunner batchRunner,
     ICurrentUserService currentUser,
     IOptions<NotificationAbuseSettings> abuseOptions,
     ILogger<NotifyTestEmailController> logger) : Controller
@@ -46,61 +44,22 @@ public sealed class NotifyTestEmailController(
         // The page echoes the addresses typed in, so it must not stay in a shared cache.
         Response.NoStore();
 
-        var abuse = abuseOptions.Value;
-        var recipients = RecipientList.Parse(to, abuse.TestSendMaxRecipients);
+        var maxRecipients = abuseOptions.Value.TestSendMaxRecipients;
+        var sender = new TemplateTestSender(currentUser.UserId, currentUser.DisplayName, currentUser.Email);
 
-        string? toError = null;
-        if (recipients.IsEmpty)
-        {
-            toError = "Enter at least one email address";
-        }
-        else if (recipients.TooMany)
-        {
-            toError = $"Enter no more than {abuse.TestSendMaxRecipients} email addresses";
-        }
-        else if (recipients.Invalid.Count > 0)
-        {
-            toError = "Enter email addresses in the correct format, like name@example.com. Check: " +
-                string.Join(", ", recipients.Invalid);
-        }
+        var batch = await testEmailService.SendToAddressesAsync(to, subject, body, sender, cancellationToken);
 
-        string? subjectError = null;
-        if (string.IsNullOrWhiteSpace(subject))
-        {
-            subjectError = "Enter a subject";
-        }
-        else if (subject.Length > 200)
-        {
-            subjectError = "Subject must be 200 characters or fewer";
-        }
-
-        string? bodyError = null;
-        if (string.IsNullOrWhiteSpace(body))
-        {
-            bodyError = "Enter a body";
-        }
-        else if (body.Length > 5000)
-        {
-            bodyError = "Body must be 5,000 characters or fewer";
-        }
-
-        if (toError is not null || subjectError is not null || bodyError is not null)
+        if (!batch.IsValid)
         {
             return View(new NotifyTestEmailViewModel
             {
-                MaxRecipients = abuse.TestSendMaxRecipients,
+                MaxRecipients = maxRecipients,
                 To = to, Subject = subject, Body = body,
-                ToError = toError, SubjectError = subjectError, BodyError = bodyError
+                ToError = batch.ToError, SubjectError = batch.SubjectError, BodyError = batch.BodyError
             });
         }
 
-        var sender = new TemplateTestSender(currentUser.UserId, currentUser.DisplayName, currentUser.Email);
-
-        var outcomes = await batchRunner.RunAsync(
-            recipients.Addresses,
-            sender.UserId,
-            (address, ct) => testEmailService.SendAsync(new TestEmailRequest(address, subject!, body!), sender, ct),
-            cancellationToken);
+        var outcomes = batch.Outcomes;
 
         var rows = outcomes.Select(BuildRow).ToList();
         var total = outcomes.Count;
@@ -134,7 +93,7 @@ public sealed class NotifyTestEmailController(
 
         return View(new NotifyTestEmailViewModel
         {
-            MaxRecipients = abuse.TestSendMaxRecipients,
+            MaxRecipients = maxRecipients,
             BannerHeading = bannerHeading,
             BannerBody = bannerBody,
             BannerIsSuccess = bannerIsSuccess,

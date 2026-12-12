@@ -1,4 +1,4 @@
-using DfE.CheckPerformanceData.Application.Admin;
+﻿using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Repositories;
@@ -83,7 +83,9 @@ public sealed class EmailLogManageGrantMigrationTests : IAsyncLifetime
 
         Assert.Contains(Manage, await SectionsOfAsync(DefaultAdminAccessSeeder.AdminRole));
         // An editor who was hand-granted the read key can still read, but not resend or delete.
-        Assert.Equal(["content-pages", "email-log"], await SectionsOfAsync(DefaultAdminAccessSeeder.EditorRole));
+        // Later migrations add their own keys, so only the keys set up here are compared.
+        Assert.Equal(["content-pages", "email-log"],
+            (await SectionsOfAsync(DefaultAdminAccessSeeder.EditorRole)).Where(s => !s.StartsWith("notification-")));
     }
 
     [Fact]

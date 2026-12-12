@@ -1,4 +1,4 @@
-using DfE.CheckPerformanceData.Application.Admin;
+﻿using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Repositories;
@@ -83,8 +83,10 @@ public sealed class MediaSectionGrantMigrationTests : IAsyncLifetime
 
         Assert.Contains(Media, await SectionsOfAsync(DefaultAdminAccessSeeder.EditorRole));
         Assert.Contains(Media, await SectionsOfAsync(DefaultAdminAccessSeeder.AdminRole));
-        // The editor's other grants are unchanged.
-        Assert.Equal(["content-blocks", "content-pages", Media], await SectionsOfAsync(DefaultAdminAccessSeeder.EditorRole));
+        // The editor's other grants are unchanged. Later migrations add their own keys, so only
+        // the keys that existed before the media grant are compared.
+        Assert.Equal(["content-blocks", "content-pages", Media],
+            (await SectionsOfAsync(DefaultAdminAccessSeeder.EditorRole)).Where(s => !s.StartsWith("notification-")));
     }
 
     [Fact]

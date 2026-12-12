@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Notifications;
@@ -28,6 +29,15 @@ public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : 
     private static readonly string[] ConfirmationReferences =
         [EmailLogTemplateKeys.ListSignupConfirmationReference, EmailLogTemplateKeys.PageFollowConfirmationReference];
 
+    private static Expression<Func<Subscriber, bool>> Doomed(DateTime cutoffUtc) =>
+        s => s.UserSub == null
+            && s.ConfirmedAtUtc == null
+            && s.SuppressedAtUtc == null
+            && s.CreatedAtUtc < cutoffUtc
+            && !s.ListSubscriptions.Any()
+            && !s.PageSubscriptions.Any()
+            && !s.Tokens.Any(t => t.CreatedAtUtc >= cutoffUtc);
+
     public Task<UnconfirmedSignupPurgeResult> PurgeAsync(
         DateTime cutoffUtc, CancellationToken cancellationToken = default) =>
         dbContext.ExecuteInTransactionAsync(async () =>
@@ -37,24 +47,19 @@ public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : 
             // The newest request for an address, not the row's creation time, sets the clock: asking
             // again for a confirmation email starts the wait again.
             var doomed = await dbContext.Subscribers
-                .Where(s => s.UserSub == null
-                    && s.ConfirmedAtUtc == null
-                    && s.SuppressedAtUtc == null
-                    && s.CreatedAtUtc < cutoffUtc
-                    && !s.ListSubscriptions.Any()
-                    && !s.PageSubscriptions.Any()
-                    && !s.Tokens.Any(t => t.CreatedAtUtc >= cutoffUtc))
+                .Where(Doomed(cutoffUtc))
                 .Select(s => new { s.Id, s.EmailNormalised })
                 .ToListAsync(cancellationToken);
 
             var ids = doomed.Select(d => d.Id).ToArray();
 
-            // Tokens go with the subscriber (cascade). The delete repeats the unconfirmed test: a
-            // person who confirms after the select above must not lose their row.
+            // Tokens go with the subscriber (cascade). The delete repeats the whole test: a person
+            // who confirms, or asks again, after the select above must not lose their row.
             var subscribers = ids.Length == 0
                 ? 0
                 : await dbContext.Subscribers
-                    .Where(s => ids.Contains(s.Id) && s.ConfirmedAtUtc == null)
+                    .Where(s => ids.Contains(s.Id))
+                    .Where(Doomed(cutoffUtc))
                     .ExecuteDeleteAsync(cancellationToken);
 
             // Rows that survived keep their confirmation emails.

@@ -98,10 +98,10 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
-    public async Task ADeletedList_StaysInTheDatabase_WithItsMembers_AndWhoDeletedIt()
+    public async Task ADeletedList_StaysInTheDatabase_WithWhoDeletedIt_ButItsMembershipsGo()
     {
         var (id, _) = await NewListAsync();
-        await AddMemberAsync(id);
+        var subscriberId = await AddMemberAsync(id);
         await DeleteAsync(id, "admin-sub");
         await using var ctx = fixture.CreateContext();
 
@@ -109,7 +109,49 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
 
         Assert.NotNull(row.DeletedAtUtc);
         Assert.Equal("admin-sub", row.DeletedBy);
-        Assert.Equal(1, await ctx.ListSubscriptions.IgnoreQueryFilters().CountAsync(s => s.MailingListId == id));
+        // The memberships hold names and nothing can send to a deleted list, so they are not kept.
+        Assert.False(await ctx.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == id));
+        Assert.True(await ctx.Subscribers.AnyAsync(s => s.Id == subscriberId));
+    }
+
+    [Fact]
+    public async Task Deleting_RecordsEachRemovedMembership_AsAListDeletion_NotALeave()
+    {
+        var (id, _) = await NewListAsync();
+        await AddMemberAsync(id);
+        await AddMemberAsync(id);
+
+        await DeleteAsync(id);
+
+        await using var ctx = fixture.CreateContext();
+        var removed = await ctx.SubscriptionEvents
+            .Where(e => e.MailingListId == id && e.Kind == "Removed").ToListAsync();
+        Assert.Equal(2, removed.Count);
+        Assert.All(removed, e => Assert.Equal(SubscriptionEventSources.ListDeleted, e.Source));
+    }
+
+    [Fact]
+    public async Task Deleting_LeavesTheMembershipsOfOtherListsAlone()
+    {
+        var (id, _) = await NewListAsync();
+        var (keptId, _) = await NewListAsync("Kept list");
+        await AddMemberAsync(id);
+        await AddMemberAsync(keptId);
+
+        await DeleteAsync(id);
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Equal(1, await ctx.ListSubscriptions.CountAsync(s => s.MailingListId == keptId));
+    }
+
+    // A membership can still sit on a hidden list, for example one written before the list was
+    // deleted by a request that was already in flight. Hidden directly, so these tests keep
+    // checking the paths that must still reach such a row.
+    private async Task HideListAsync(Guid listId)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.MailingLists.Where(l => l.Id == listId)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.DeletedAtUtc, DateTime.UtcNow));
     }
 
     [Fact]
@@ -285,7 +327,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
     {
         var (id, _) = await NewListAsync();
         var subscriberId = await AddMemberAsync(id, _email);
-        await DeleteAsync(id);
+        await HideListAsync(id);
         await using var ctx = fixture.CreateContext();
         var sut = new SubscriberErasureService(ctx, TestRateLimiter.For(ctx));
 
@@ -320,7 +362,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
             await seed.SaveChangesAsync();
         }
 
-        await DeleteAsync(id);
+        await HideListAsync(id);
         await using var ctx = fixture.CreateContext();
 
         var outcome = await new SubscriberReconciler(ctx, NullLogger<SubscriberReconciler>.Instance)
@@ -336,7 +378,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
     {
         var (id, _) = await NewListAsync();
         var subscriberId = await AddMemberAsync(id, _email, _userSub);
-        await DeleteAsync(id);
+        await HideListAsync(id);
         await using var ctx = fixture.CreateContext();
 
         await new SubscriptionService(ctx).UnsubscribeFromEverythingAsync(_userSub);

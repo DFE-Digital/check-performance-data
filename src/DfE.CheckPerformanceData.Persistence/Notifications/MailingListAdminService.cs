@@ -142,31 +142,44 @@ public sealed class MailingListAdminService : IMailingListAdminService
         var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
         if (list is null) return;
 
-        var memberCount = await _dbContext.ListSubscriptions
-            .CountAsync(s => s.MailingListId == id, cancellationToken);
-
-        list.DeletedAtUtc = DateTime.UtcNow;
-        list.DeletedBy = userId;
-
-        // Name, key and how many people were on it. Never an address: the audit row is append-only,
-        // and the point is a record of what was hidden, not a second copy of who was on it.
-        _dbContext.AuditEntries.Add(new AuditEntry
+        await _dbContext.ExecuteInTransactionAsync(async () =>
         {
-            EntityType = "MailingList",
-            EntityId = id.ToString(),
-            Action = "MailingListDelete",
-            NewValues = JsonSerializer.Serialize(new
-            {
-                listKey = list.Key,
-                listName = list.Name,
-                memberCount,
-                deletedBy = userId
-            }),
-            Timestamp = DateTime.UtcNow,
-            UserId = userId
-        });
+            var memberCount = await _dbContext.ListSubscriptions
+                .CountAsync(s => s.MailingListId == id, cancellationToken);
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+            // The memberships hold names, and nothing sends to a deleted list, so they go with it.
+            // The ledger records each one as a list deletion, which the statistics do not count
+            // as somebody leaving.
+            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT set_config('cpd.subscription_change_source', {SubscriptionEventSources.ListDeleted}, true)",
+                cancellationToken);
+            await _dbContext.ListSubscriptions.IgnoreQueryFilters()
+                .Where(s => s.MailingListId == id)
+                .ExecuteDeleteAsync(cancellationToken);
+
+            list.DeletedAtUtc = DateTime.UtcNow;
+            list.DeletedBy = userId;
+
+            // Name, key and how many people were on it. Never an address: the audit row is append-only,
+            // and the point is a record of what was hidden, not a second copy of who was on it.
+            _dbContext.AuditEntries.Add(new AuditEntry
+            {
+                EntityType = "MailingList",
+                EntityId = id.ToString(),
+                Action = "MailingListDelete",
+                NewValues = JsonSerializer.Serialize(new
+                {
+                    listKey = list.Key,
+                    listName = list.Name,
+                    memberCount,
+                    deletedBy = userId
+                }),
+                Timestamp = DateTime.UtcNow,
+                UserId = userId
+            });
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }, cancellationToken);
     }
 
     public async Task<IReadOnlyList<MailingListMember>> GetMembersAsync(

@@ -19,12 +19,16 @@ public sealed class EmailLog : IEmailLog
     private readonly IServiceScopeFactory _scopes;
     private readonly ILogger<EmailLog> _logger;
     private readonly TimeProvider _clock;
+    private readonly int _purgeBatchSize;
 
-    public EmailLog(IServiceScopeFactory scopes, ILogger<EmailLog> logger, TimeProvider? clock = null)
+    public EmailLog(
+        IServiceScopeFactory scopes, ILogger<EmailLog> logger, TimeProvider? clock = null, int purgeBatchSize = 1000)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(purgeBatchSize, 1);
         _scopes = scopes;
         _logger = logger;
         _clock = clock ?? TimeProvider.System;
+        _purgeBatchSize = purgeBatchSize;
     }
 
     public async Task RecordAsync(EmailLogRecord record, CancellationToken ct = default)
@@ -201,11 +205,27 @@ public sealed class EmailLog : IEmailLog
         return await db.EmailLogEntries.Where(e => e.Recipient == recipient).ExecuteDeleteAsync(ct);
     }
 
+    // In batches, each its own statement, so a backlog after a long gap or a shorter retention
+    // period never becomes one long delete. A stop between batches leaves no row half deleted.
     public async Task<int> PurgeOlderThanAsync(DateTime cutoffUtc, CancellationToken ct = default)
     {
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
-        return await db.EmailLogEntries.Where(e => e.CreatedAtUtc < cutoffUtc).ExecuteDeleteAsync(ct);
+
+        var total = 0;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var batch = db.EmailLogEntries
+                .Where(e => e.CreatedAtUtc < cutoffUtc)
+                .Select(e => e.Id)
+                .Take(_purgeBatchSize);
+            var deleted = await db.EmailLogEntries.Where(e => batch.Contains(e.Id)).ExecuteDeleteAsync(ct);
+
+            total += deleted;
+            if (deleted < _purgeBatchSize) return total;
+        }
     }
 
     // The shared normaliser where the address is a valid one; anything else (a malformed address a

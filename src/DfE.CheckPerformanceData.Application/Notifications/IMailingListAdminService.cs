@@ -153,11 +153,11 @@ public interface IMailingListAdminService
     Task SetActiveAsync(Guid id, bool isActive, string? userId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Hides a list rather than destroying it. The list and its memberships stay in the database
-    /// for the record, but it disappears from every admin page, sign-up widget and preferences
-    /// page, and its key stays taken so it cannot be reused. Writes an audit entry holding the
-    /// name, key and member count, never an address. Does nothing for an unknown or already hidden
-    /// list.
+    /// Hides a list rather than destroying it. The list row stays in the database for the record,
+    /// but it disappears from every admin page, sign-up widget and preferences page, and its key
+    /// stays taken so it cannot be reused. Its memberships are deleted, because they hold names
+    /// and nothing sends to a deleted list. Writes an audit entry holding the name, key and member
+    /// count, never an address. Does nothing for an unknown or already hidden list.
     /// </summary>
     Task DeleteAsync(Guid id, string? userId, CancellationToken cancellationToken = default);
 

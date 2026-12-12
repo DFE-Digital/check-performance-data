@@ -302,6 +302,26 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
         Assert.True(await verify.EmailLogEntries.AnyAsync(e => e.Recipient == email));
     }
 
+    // The purge selects, then deletes. Someone who asks again in between must survive, with the
+    // fresh link they were just sent.
+    [Fact]
+    public async Task Purge_KeepsASubscriberWhoAsksAgainBetweenTheSelectAndTheDelete()
+    {
+        var id = await SeedAsync(Now.AddDays(-9));
+        await SeedTokenAsync(id, Now.AddDays(-9));
+        var interceptor = new BeforeSubscriberDeleteInterceptor(() => SeedTokenAsync(id, Now));
+
+        await using (var ctx = fixture.CreateRetryingContext(interceptor))
+        {
+            await new UnconfirmedSignupPurgeService(ctx).PurgeAsync(Cutoff);
+        }
+
+        Assert.True(interceptor.Fired);
+        Assert.True(await SubscriberExistsAsync(id));
+        // The old link goes with the stale pending requests; the fresh one stays.
+        Assert.Equal(1, await TokenCountAsync(id));
+    }
+
     private sealed class ConfirmBeforeDeleteInterceptor(PostgresFixture fixture, Guid subscriberId)
         : DbCommandInterceptor
     {
@@ -317,6 +337,23 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
                 await using var other = fixture.CreateContext();
                 await other.Subscribers.Where(s => s.Id == subscriberId)
                     .ExecuteUpdateAsync(set => set.SetProperty(s => s.ConfirmedAtUtc, DateTime.UtcNow), cancellationToken);
+            }
+            return result;
+        }
+    }
+
+    private sealed class BeforeSubscriberDeleteInterceptor(Func<Task> act) : DbCommandInterceptor
+    {
+        public bool Fired { get; private set; }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Fired && command.CommandText.Replace("\"", "").Contains("DELETE FROM subscribers", StringComparison.Ordinal))
+            {
+                Fired = true;
+                await act();
             }
             return result;
         }

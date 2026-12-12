@@ -513,6 +513,57 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         Assert.NotNull(await Sut().GetAsync(recent));
     }
 
+    // The purge deletes in batches, each its own statement, so a large backlog never becomes one
+    // long delete.
+    [Fact]
+    public async Task Purge_deletes_in_batches_and_returns_the_total()
+    {
+        var to = NewRecipient();
+        for (var i = 0; i < 5; i++)
+            await RecordAtAsync(Entry(to, subject: $"old {i}"), new DateTimeOffset(1990, 1, 1, 0, i, 0, TimeSpan.Zero));
+        var recent = await RecordAtAsync(Entry(to, subject: "recent"), new DateTimeOffset(1990, 3, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var deletes = new DeleteCounter();
+        var services = new ServiceCollection();
+        services.AddScoped(_ => fixture.CreateRetryingContext(deletes));
+        services.AddScoped<IPortalDbContext>(sp => sp.GetRequiredService<PortalDbContext>());
+        await using var provider = services.BuildServiceProvider();
+        var sut = new EmailLog(
+            provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<EmailLog>.Instance, _clock, purgeBatchSize: 2);
+
+        var purged = await sut.PurgeOlderThanAsync(new DateTime(1990, 2, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal(5, purged);
+        Assert.Equal([2, 2, 1], deletes.Rows);
+        Assert.NotNull(await Sut().GetAsync(recent));
+    }
+
+    [Fact]
+    public async Task Purge_when_cancelled_deletes_nothing()
+    {
+        var to = NewRecipient();
+        var old = await RecordAtAsync(Entry(to, subject: "old"), new DateTimeOffset(1990, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Sut().PurgeOlderThanAsync(new DateTime(1990, 2, 1, 0, 0, 0, DateTimeKind.Utc), new CancellationToken(true)));
+
+        Assert.NotNull(await Sut().GetAsync(old));
+    }
+
+    private sealed class DeleteCounter : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public List<int> Rows { get; } = [];
+
+        public override ValueTask<int> NonQueryExecutedAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandExecutedEventData eventData,
+            int result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Replace("\"", "").Contains("DELETE FROM email_log_entries", StringComparison.OrdinalIgnoreCase))
+                Rows.Add(result);
+            return ValueTask.FromResult(result);
+        }
+    }
+
     // A send that finishes as the host shuts down cancels the log write. That is not a failure of
     // the log, so it writes no "could not write" warning to the shared sinks.
     [Fact]

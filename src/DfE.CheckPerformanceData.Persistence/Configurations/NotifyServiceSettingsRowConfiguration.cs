@@ -24,6 +24,8 @@ internal sealed class NotifyServiceSettingsRowConfiguration : IEntityTypeConfigu
         builder.Property(x => x.ReplyToId).HasColumnName("reply_to_id").HasColumnType("uuid");
 
         builder.Property(x => x.SendingEnabled).HasColumnName("sending_enabled").HasDefaultValue(false);
+        builder.Property(x => x.OutboxPausedUntilUtc)
+            .HasColumnName("outbox_paused_until_utc").HasColumnType("timestamp with time zone");
 
         builder.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.UpdatedBy).HasColumnName("updated_by").HasMaxLength(256);

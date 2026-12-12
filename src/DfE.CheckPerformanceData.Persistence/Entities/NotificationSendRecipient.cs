@@ -60,6 +60,13 @@ public sealed class NotificationSendRecipient
     /// </summary>
     public string? UnconfirmedClientReference { get; set; }
 
+    /// <summary>
+    /// When the first attempt that did not get through happened: GOV.UK Notify was unavailable,
+    /// or a worker stopped while it held the row. The time budget for retries starts here. Null
+    /// while no attempt has failed in this way.
+    /// </summary>
+    public DateTime? FirstFailedAtUtc { get; set; }
+
     public DateTime CreatedAtUtc { get; set; }
     public DateTime? SentAtUtc { get; set; }
 

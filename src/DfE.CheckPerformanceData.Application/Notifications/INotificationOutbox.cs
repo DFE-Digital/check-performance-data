@@ -49,6 +49,24 @@ public sealed record ClaimedRecipient
     /// have given the email to GOV.UK Notify before it stopped, so the drain asks Notify first.
     /// </summary>
     public bool Reclaimed { get; init; }
+
+    /// <summary>
+    /// When the first attempt that did not get through happened, or null. The time budget for
+    /// retries starts here.
+    /// </summary>
+    public DateTime? FirstFailedAtUtc { get; init; }
+
+    /// <summary>
+    /// True when this claim takes the row past the attempt ceiling: workers stopped or failed on
+    /// it too many times. The drain asks GOV.UK Notify for the email and never sends it again.
+    /// </summary>
+    public bool AtCeiling { get; init; }
+
+    /// <summary>
+    /// True when the time budget for retries ran out before this claim. An earlier attempt may
+    /// have gone, so the drain asks GOV.UK Notify for the email and never sends it again.
+    /// </summary>
+    public bool TimeBudgetSpent { get; init; }
 }
 
 /// <summary>
@@ -105,13 +123,35 @@ public interface INotificationOutbox
         ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Records a failure that does not say whether Notify sent the email: a timeout, a network
-    /// error or a 5xx. Backs the row off like a retryable failure, and stores
-    /// <paramref name="clientReference"/>, so the next attempt can ask Notify for the email first.
-    /// Only a sent row clears the stored reference.
+    /// Records that GOV.UK Notify was unavailable: a 5xx, a 429, a timeout, a network error, or a
+    /// failed "does Notify already have it?" lookup. No attempt is spent. The row backs off and
+    /// waits, until the time budget from its first such failure runs out; then it is parked as
+    /// Failed. A non-null <paramref name="clientReference"/> is stored, so the next attempt asks
+    /// Notify for the email first. Null keeps the stored one. Only a sent row clears it.
     /// </summary>
-    Task<bool> MarkFailedMaybeSentAsync(
-        ClaimedRecipient recipient, string error, string clientReference, CancellationToken cancellationToken = default);
+    Task<bool> MarkUnavailableAsync(
+        ClaimedRecipient recipient, string error, string? clientReference, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gives claimed rows back without spending an attempt: rows not yet started when the drain
+    /// stops for a pause or a shutdown. A reclaimed row keeps the send id as its reference, so
+    /// the attempt after it still asks GOV.UK Notify first.
+    /// </summary>
+    Task ReleaseAsync(IReadOnlyList<ClaimedRecipient> recipients, CancellationToken cancellationToken = default);
+
+    /// <summary>True while the outbox is paused because GOV.UK Notify was unavailable or refused
+    /// the key. Nothing is claimed while it is paused.</summary>
+    Task<bool> IsPausedAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Pauses the outbox, for both workers, for the time the reason gives.</summary>
+    Task PauseAsync(OutboxPauseReason reason, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Puts the Failed rows of a send back in the queue, with a fresh attempt count and time
+    /// budget. Each row keeps its stored reference, so GOV.UK Notify is asked for an earlier
+    /// email before anything is sent again. A stopped send is not changed.
+    /// </summary>
+    Task<SendRetryOutcome> RetryFailedAsync(Guid sendId, string? userId, CancellationToken cancellationToken = default);
 
     Task<bool> MarkSkippedAsync(
         ClaimedRecipient recipient, string reason, CancellationToken cancellationToken = default);
@@ -128,12 +168,36 @@ public interface INotificationOutbox
     Task<bool> IsSendCancelledAsync(Guid sendId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Recovers rows the claim will otherwise never offer again on its own: one that has stopped a
-    /// worker too many times, and one left waiting or in flight on a send that has since been
-    /// stopped or whose subscriber was erased. Returns how many rows were settled.
+    /// Recovers rows the claim will otherwise never offer again on its own: one left waiting or in
+    /// flight on a send that has since been stopped or whose subscriber was erased. A row that has
+    /// stopped a worker too many times is left to the claim, so the drain can ask GOV.UK Notify for
+    /// it first. Returns how many rows were settled.
     /// </summary>
     Task<int> SettleAsync(CancellationToken cancellationToken = default);
 }
+
+/// <summary>Why the outbox pauses. Each reason has its own length.</summary>
+public enum OutboxPauseReason
+{
+    /// <summary>GOV.UK Notify gave several service-wide failures in a row.</summary>
+    NotifyUnavailable,
+
+    /// <summary>GOV.UK Notify refused the API key.</summary>
+    KeyRejected
+}
+
+/// <summary>What happened when a retry of a send's failed emails was attempted.</summary>
+public enum SendRetryResult
+{
+    Retried,
+    NothingToRetry,
+    Stopped,
+    NotFound
+}
+
+/// <summary>The outcome of a retry. <paramref name="Retried"/> is the number of rows put back in
+/// the queue.</summary>
+public sealed record SendRetryOutcome(SendRetryResult Result, int Retried);
 
 /// <summary>What happened when a stop was attempted.</summary>
 public enum SendStopResult

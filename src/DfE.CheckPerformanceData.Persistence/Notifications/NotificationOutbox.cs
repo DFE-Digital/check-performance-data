@@ -31,6 +31,24 @@ public sealed class NotificationOutbox : INotificationOutbox
     // a dead worker's row be told apart from a slow but living one.
     internal static readonly TimeSpan SendingLease = TimeSpan.FromMinutes(10);
 
+    // How long a row may wait for GOV.UK Notify to come back, from its first attempt that did not
+    // get through. Long enough for an outage or a daily limit that lasts until midnight. Shorter
+    // than the seven days Notify keeps an email, so a "not found" from Notify is still true when
+    // a row resumes.
+    internal static readonly TimeSpan TimeBudget = TimeSpan.FromHours(72);
+
+    // How long a row waits after Notify was unavailable: as long as it has already waited since
+    // its first failure, so the wait doubles, from one minute up to this cap.
+    internal static readonly TimeSpan MaxUnavailableBackOff = TimeSpan.FromMinutes(30);
+
+    // How long the whole outbox waits after a service-wide failure. A refused key waits longer:
+    // only somebody changing the key can fix it, so a probe every few minutes is enough.
+    internal static TimeSpan PauseFor(OutboxPauseReason reason) => reason switch
+    {
+        OutboxPauseReason.KeyRejected => TimeSpan.FromMinutes(15),
+        _ => TimeSpan.FromMinutes(5)
+    };
+
     // Kept and duplicate rows are merged and sorted by subscriber id, rather than added as two
     // separate groups, so the rows are tracked in the same order the enqueue locks their
     // subscribers in. The lock order itself does not rest on this: EF does not promise to emit
@@ -171,6 +189,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         var now = _clock.GetUtcNow().UtcDateTime;
         var leaseExpiry = now.Subtract(SendingLease);
         var windowStart = now.Subtract(TimeSpan.FromSeconds(60));
+        var budgetStart = now.Subtract(TimeBudget);
 
         return await _dbContext.ExecuteInTransactionAsync(async () =>
         {
@@ -206,10 +225,11 @@ public sealed class NotificationOutbox : INotificationOutbox
             //
             // Two ways into the same claimable set: an ordinary Pending row, or a row left Sending
             // by a worker that never came back — told apart from one a live worker is still holding
-            // by how long ago it was last claimed. Both branches take the attempt ceiling into
-            // account so a row that keeps crashing a worker on every attempt does not crash-loop
-            // both replicas forever; SettleAsync is what turns that row terminal once the claim
-            // stops offering it.
+            // by how long ago it was last claimed. Neither branch stops at the attempt ceiling. A
+            // claim that takes a row past it reports AtCeiling, and the drain then asks Notify for
+            // the email and never sends it again, so a row that keeps crashing a worker cannot
+            // crash-loop both replicas. A reclaimed row records the dead worker's claim time as
+            // its first failure: that attempt may have gone, and the time budget starts there.
             //
             // A Sending row with no claimed_at_utc is not treated as expired here — SettleAsync
             // stamps it first, so it starts a full lease from that point rather than being reclaimed
@@ -229,7 +249,6 @@ public sealed class NotificationOutbox : INotificationOutbox
                         FROM notification_send_recipients r
                         JOIN notification_sends s ON s.id = r.notification_send_id
                         WHERE s.cancelled_at_utc IS NULL
-                          AND r.attempts < {MaxAttempts}
                           AND r.subscriber_id IS NOT NULL
                           AND (
                             (r.status = 'Pending'
@@ -242,7 +261,10 @@ public sealed class NotificationOutbox : INotificationOutbox
                         FOR UPDATE OF r SKIP LOCKED
                     )
                     UPDATE notification_send_recipients r
-                    SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {now}
+                    SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {now},
+                        first_failed_at_utc = CASE WHEN c.reclaimed
+                            THEN COALESCE(r.first_failed_at_utc, r.claimed_at_utc)
+                            ELSE r.first_failed_at_utc END
                     FROM claimed c
                     JOIN notification_sends s ON s.id = (
                         SELECT notification_send_id FROM notification_send_recipients WHERE id = c.id)
@@ -260,6 +282,9 @@ public sealed class NotificationOutbox : INotificationOutbox
                         r.attempts                  AS "Attempts",
                         r.unconfirmed_client_reference AS "UnconfirmedClientReference",
                         c.reclaimed                 AS "Reclaimed",
+                        r.first_failed_at_utc       AS "FirstFailedAtUtc",
+                        r.attempts > {MaxAttempts}  AS "AtCeiling",
+                        COALESCE(r.first_failed_at_utc <= {budgetStart}, FALSE) AS "TimeBudgetSpent",
                         sub.user_sub IS NOT NULL    AS "SignedIn",
                         EXISTS (
                             SELECT 1 FROM subscribers x
@@ -290,7 +315,10 @@ public sealed class NotificationOutbox : INotificationOutbox
                     Suppressed = r.Suppressed,
                     StillFollowing = r.StillFollowing,
                     UnconfirmedClientReference = r.UnconfirmedClientReference,
-                    Reclaimed = r.Reclaimed
+                    Reclaimed = r.Reclaimed,
+                    FirstFailedAtUtc = r.FirstFailedAtUtc,
+                    AtCeiling = r.AtCeiling,
+                    TimeBudgetSpent = r.TimeBudgetSpent
                 })
                 .ToList();
 
@@ -323,9 +351,118 @@ public sealed class NotificationOutbox : INotificationOutbox
         ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default) =>
         MarkFailedCoreAsync(recipient, error, retryable, unconfirmedClientReference: null, cancellationToken);
 
-    public Task<bool> MarkFailedMaybeSentAsync(
-        ClaimedRecipient recipient, string error, string clientReference, CancellationToken cancellationToken = default) =>
-        MarkFailedCoreAsync(recipient, error, retryable: true, clientReference, cancellationToken);
+    // GOV.UK Notify was unavailable. That says nothing about this row, so the attempt the claim
+    // took is given back, and the time budget, not the attempt ceiling, decides when to stop.
+    public async Task<bool> MarkUnavailableAsync(
+        ClaimedRecipient recipient, string error, string? clientReference, CancellationToken cancellationToken = default)
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var firstFailedAtUtc = recipient.FirstFailedAtUtc ?? now;
+        var waited = now - firstFailedAtUtc;
+
+        if (waited >= TimeBudget)
+        {
+            return await ParkAsync(recipient,
+                $"GOV.UK Notify was unavailable for {TimeBudget.TotalHours:0} hours. Last error: {error}",
+                clientReference, cancellationToken);
+        }
+
+        var delay = TimeSpan.FromTicks(Math.Clamp(
+            waited.Ticks, TimeSpan.FromMinutes(1).Ticks, MaxUnavailableBackOff.Ticks));
+        return await RequeueAsync(recipient, Trim(error), clientReference, now.Add(delay),
+            giveAttemptBack: true, firstFailedAtUtc, cancellationToken);
+    }
+
+    // Rows this worker claimed but did not start. One statement per row, because each row has
+    // its own claim; a batch holds at most a few dozen. A reclaimed row keeps the send id as its
+    // reference: the dead worker may have sent it, so the next attempt must ask Notify first.
+    public async Task ReleaseAsync(IReadOnlyList<ClaimedRecipient> recipients, CancellationToken cancellationToken = default)
+    {
+        foreach (var recipient in recipients)
+        {
+            var reference = recipient.Reclaimed
+                ? recipient.UnconfirmedClientReference ?? recipient.SendId.ToString()
+                : null;
+            await StillClaimed(recipient)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Pending")
+                    .SetProperty(r => r.Attempts, r => r.Attempts - 1)
+                    .SetProperty(r => r.UnconfirmedClientReference, r => reference ?? r.UnconfirmedClientReference),
+                    cancellationToken);
+        }
+    }
+
+    // The pause lives on the one Notify settings row, so both workers see it. It is written with
+    // a plain UPDATE: it does not touch the row's concurrency version, so an admin saving the
+    // settings at the same time is not refused, and it is not an admin change, so it is not
+    // audited. A pause only ever moves later, so a short pause cannot cut a long one short.
+    public Task<bool> IsPausedAsync(CancellationToken cancellationToken = default)
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        return _dbContext.NotifyServiceSettings
+            .AnyAsync(x => x.OutboxPausedUntilUtc != null && x.OutboxPausedUntilUtc > now, cancellationToken);
+    }
+
+    public async Task PauseAsync(OutboxPauseReason reason, CancellationToken cancellationToken = default)
+    {
+        var until = _clock.GetUtcNow().UtcDateTime.Add(PauseFor(reason));
+        await _dbContext.NotifyServiceSettings
+            .Where(x => x.OutboxPausedUntilUtc == null || x.OutboxPausedUntilUtc < until)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.OutboxPausedUntilUtc, until), cancellationToken);
+    }
+
+    // The send row is locked first, then its recipient rows: the module's lock order, the same
+    // as CancelAsync, so a stop and a retry cannot cross. A stopped send stays stopped.
+    public async Task<SendRetryOutcome> RetryFailedAsync(
+        Guid sendId, string? userId, CancellationToken cancellationToken = default) =>
+        await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            _dbContext.ChangeTracker.Clear();
+            var now = _clock.GetUtcNow().UtcDateTime;
+
+            var header = await _dbContext.Database
+                .SqlQuery<DateTime?>($"""
+                    SELECT s.cancelled_at_utc AS "Value"
+                    FROM notification_sends s
+                    WHERE s.id = {sendId}
+                    FOR UPDATE OF s
+                    """)
+                .ToListAsync(cancellationToken);
+
+            if (header.Count == 0) return new SendRetryOutcome(SendRetryResult.NotFound, 0);
+            if (header[0] is not null) return new SendRetryOutcome(SendRetryResult.Stopped, 0);
+
+            // A fresh attempt count and time budget. The stored reference stays, so the drain asks
+            // Notify for an earlier email before it sends again. An erased subscriber's row has no
+            // address, so it stays as it is.
+            var retried = await _dbContext.NotificationSendRecipients
+                .Where(r => r.NotificationSendId == sendId && r.Status == "Failed" && r.SubscriberId != null)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Pending")
+                    .SetProperty(r => r.Attempts, 0)
+                    .SetProperty(r => r.NextAttemptAtUtc, (DateTime?)null)
+                    .SetProperty(r => r.FirstFailedAtUtc, (DateTime?)null),
+                    cancellationToken);
+
+            if (retried == 0) return new SendRetryOutcome(SendRetryResult.NothingToRetry, 0);
+
+            await _dbContext.NotificationSends
+                .Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.CompletedAtUtc, (DateTime?)null), cancellationToken);
+
+            _dbContext.AuditEntries.Add(new AuditEntry
+            {
+                EntityType = "NotificationSend",
+                EntityId = sendId.ToString(),
+                Action = "RetryFailed",
+                NewValues = JsonSerializer.Serialize(new { retried }),
+                Timestamp = now,
+                UserId = userId
+            });
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            return new SendRetryOutcome(SendRetryResult.Retried, retried);
+        }, cancellationToken);
 
     // A null reference keeps the one stored. Any failure after an unclear one, a 4xx included,
     // leaves the row marked: Notify may still hold the email that the unclear attempt sent.
@@ -333,35 +470,49 @@ public sealed class NotificationOutbox : INotificationOutbox
         ClaimedRecipient recipient, string error, bool retryable, string? unconfirmedClientReference,
         CancellationToken cancellationToken)
     {
-        // Masked and truncated: an exception message can quote the address, and Notify's error
-        // bodies can be long. The column is for diagnosis rather than for a full transcript.
-        var trimmed = SendErrorText.Redact(error, 900) ?? string.Empty;
-
         // A 400 will fail identically however many times it is retried. Parking it as Failed is
-        // what stops the job spinning on a malformed personalisation until somebody notices. A row
-        // at the attempt ceiling is parked the same way. The claim set the attempt count, so it is
-        // the count to compare.
-        if (!retryable || recipient.Attempts >= MaxAttempts)
-        {
-            var parked = await StillClaimed(recipient)
-                .ExecuteUpdateAsync(set => set
-                    .SetProperty(r => r.Status, "Failed")
-                    .SetProperty(r => r.LastError, trimmed)
-                    .SetProperty(r => r.UnconfirmedClientReference,
-                        r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
-                    cancellationToken) > 0;
+        // what stops the job spinning on a malformed personalisation until somebody notices. A
+        // retryable failure is not parked at the attempt ceiling here: the next claim reports the
+        // ceiling, and the drain asks Notify for the email before the row is failed.
+        if (!retryable) return await ParkAsync(recipient, error, unconfirmedClientReference, cancellationToken);
 
-            if (parked)
-            {
-                await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
-                await ForgetErasedAddressAsync(recipient, cancellationToken);
-            }
-            return parked;
-        }
-
-        // Exponential back-off with the attempt count already incremented by the claim.
+        // Exponential back-off with the attempt count already incremented by the claim. This
+        // failure spends the attempt.
         var delay = TimeSpan.FromMinutes(Math.Pow(2, Math.Max(0, recipient.Attempts - 1)));
         var nextAttemptAtUtc = _clock.GetUtcNow().UtcDateTime.Add(delay);
+        return await RequeueAsync(recipient, Trim(error), unconfirmedClientReference, nextAttemptAtUtc,
+            giveAttemptBack: false, recipient.FirstFailedAtUtc, cancellationToken);
+    }
+
+    // Masked and truncated: an exception message can quote the address, and Notify's error
+    // bodies can be long. The column is for diagnosis rather than for a full transcript.
+    private static string Trim(string error) => SendErrorText.Redact(error, 900) ?? string.Empty;
+
+    private async Task<bool> ParkAsync(
+        ClaimedRecipient recipient, string error, string? unconfirmedClientReference, CancellationToken cancellationToken)
+    {
+        var trimmed = Trim(error);
+        var parked = await StillClaimed(recipient)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Failed")
+                .SetProperty(r => r.LastError, trimmed)
+                .SetProperty(r => r.UnconfirmedClientReference,
+                    r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
+                cancellationToken) > 0;
+
+        if (parked)
+        {
+            await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+            await ForgetErasedAddressAsync(recipient, cancellationToken);
+        }
+        return parked;
+    }
+
+    private async Task<bool> RequeueAsync(
+        ClaimedRecipient recipient, string trimmed, string? unconfirmedClientReference, DateTime nextAttemptAtUtc,
+        bool giveAttemptBack, DateTime? firstFailedAtUtc, CancellationToken cancellationToken)
+    {
+        var attemptsBack = giveAttemptBack ? 1 : 0;
 
         // One transaction, so a stop landing between reading the send's cancelled flag and writing
         // this row cannot leave it re-queued to Pending on a send the claim will never offer again.
@@ -399,8 +550,10 @@ public sealed class NotificationOutbox : INotificationOutbox
             return await StillClaimed(recipient)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.Status, "Pending")
+                    .SetProperty(r => r.Attempts, r => r.Attempts - attemptsBack)
                     .SetProperty(r => r.LastError, trimmed)
                     .SetProperty(r => r.NextAttemptAtUtc, nextAttemptAtUtc)
+                    .SetProperty(r => r.FirstFailedAtUtc, firstFailedAtUtc)
                     .SetProperty(r => r.UnconfirmedClientReference,
                         r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
                     cancellationToken) > 0;
@@ -542,12 +695,10 @@ public sealed class NotificationOutbox : INotificationOutbox
             .Select(s => s.CancelledAtUtc != null)
             .SingleOrDefaultAsync(cancellationToken);
 
-    // Recovers rows the claim will never offer again on its own: one left Sending by a worker that
-    // is not coming back for it, past the same lease the claim uses to tell a dead worker from a
-    // slow one. Two shapes, both idempotent and safe to run from both replicas at once:
+    // Recovers rows the claim will never offer again on its own, past the same lease the claim
+    // uses to tell a dead worker from a slow one. Each shape is idempotent and safe to run from
+    // both replicas at once:
     //
-    //   - it has already used every attempt the claim allows, so it is failed outright rather than
-    //     left Sending for ever;
     //   - it belongs to a send that has since been stopped, so the claim excludes it permanently —
     //     nothing will ever pick it back up, and it is recorded as not sent.
     //   - its subscriber was erased, so the claim skips it; it is recorded as not sent.
@@ -570,17 +721,8 @@ public sealed class NotificationOutbox : INotificationOutbox
             WHERE status = 'Sending' AND claimed_at_utc IS NULL
             """, cancellationToken);
 
-        var failedSendIds = await _dbContext.Database
-            .SqlQuery<Guid>($"""
-                UPDATE notification_send_recipients r
-                SET status = 'Failed',
-                    last_error = 'The worker stopped while sending this email too many times.'
-                WHERE r.status = 'Sending'
-                  AND r.claimed_at_utc <= {leaseExpiry}
-                  AND r.attempts >= {MaxAttempts}
-                RETURNING r.notification_send_id
-                """)
-            .ToListAsync(cancellationToken);
+        // A dead worker's row at the attempt ceiling is not failed here. It may have gone, and only
+        // the drain can ask Notify, so the claim takes it back and reports the ceiling.
 
         var stoppedSendIds = await _dbContext.Database
             .SqlQuery<Guid>($"""
@@ -627,13 +769,12 @@ public sealed class NotificationOutbox : INotificationOutbox
                 """)
             .ToListAsync(cancellationToken);
 
-        foreach (var sendId in failedSendIds.Concat(stoppedSendIds).Concat(strandedSendIds)
-                     .Concat(erasedSendIds).Distinct())
+        foreach (var sendId in stoppedSendIds.Concat(strandedSendIds).Concat(erasedSendIds).Distinct())
         {
             await CompleteSendIfDrainedAsync(sendId, cancellationToken);
         }
 
-        return failedSendIds.Count + stoppedSendIds.Count + strandedSendIds.Count + erasedSendIds.Count;
+        return stoppedSendIds.Count + strandedSendIds.Count + erasedSendIds.Count;
     }
 
     // Stamps the send complete once no row is left to process, so the history can distinguish
@@ -669,6 +810,9 @@ public sealed class NotificationOutbox : INotificationOutbox
         public bool StillFollowing { get; set; }
         public string? UnconfirmedClientReference { get; set; }
         public bool Reclaimed { get; set; }
+        public DateTime? FirstFailedAtUtc { get; set; }
+        public bool AtCeiling { get; set; }
+        public bool TimeBudgetSpent { get; set; }
     }
 
     // Shared with the reconciler's technical-failure re-queue, which needs the same ceiling to

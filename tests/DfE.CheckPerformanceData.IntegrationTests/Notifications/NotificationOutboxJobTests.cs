@@ -47,6 +47,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
         });
         await ctx.SaveChangesAsync();
+        await ClearOutboxPauseAsync();
 
         _pageNodes.GetNodeByIdAsync(_pageId).Returns(new PageNodeDto
         {
@@ -75,6 +76,16 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         await ctx.EmailTemplateVersions.Where(v => v.EmailTemplateId == _templateId).ExecuteDeleteAsync();
         await ctx.EmailTemplates.Where(t => t.Id == _templateId).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
+        await ClearOutboxPauseAsync();
+    }
+
+    // The pause is one row that every drain reads, and the integration database is shared, so a
+    // pause one test sets must not hold the outbox for the next.
+    private async Task ClearOutboxPauseAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotifyServiceSettings.ExecuteUpdateAsync(
+            set => set.SetProperty(s => s.OutboxPausedUntilUtc, (DateTime?)null));
     }
 
     // A minimal container holding exactly what the job resolves, so the drain is exercised through
@@ -85,9 +96,11 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     private ServiceProvider BuildServices(
         string? linkBaseUrl = null, int? sendsPerMinute = null, NotifyMode mode = NotifyMode.Live,
         IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null,
-        int markSentFailures = 0, NotifyChannel? notifyChannel = null, IEmailLog? emailLog = null)
+        int markSentFailures = 0, NotifyChannel? notifyChannel = null, IEmailLog? emailLog = null,
+        TimeProvider? clock = null, bool releaseFails = false)
     {
         var services = new ServiceCollection();
+        if (clock is not null) services.AddSingleton(clock);
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(
             _ => fixture.CreateContext());
         services.AddScoped<DfE.CheckPerformanceData.Persistence.Contexts.IPortalDbContext>(
@@ -95,7 +108,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         services.AddScoped<NotificationOutbox>();
         var failuresLeft = new[] { markSentFailures };
         services.AddScoped<INotificationOutbox>(sp =>
-            new MarkSentFailsOutbox(sp.GetRequiredService<NotificationOutbox>(), failuresLeft));
+            new MarkSentFailsOutbox(sp.GetRequiredService<NotificationOutbox>(), failuresLeft, releaseFails));
         if (templates is null) services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         else services.AddSingleton(templates);
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
@@ -926,27 +939,90 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
     }
 
+    // A row that stopped the worker too many times may have gone on any of those attempts, so
+    // Notify is asked for it before it is failed. It is never sent again.
     [Fact]
-    public async Task EachDrainSettlesAbandonedRowsFirst()
+    public async Task ARowAtTheAttemptCeiling_ThatNotifyDoesNotHave_IsFailedAfterTheLookup_AndNeverSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        await LeaveAtTheCeilingByADeadWorkerAsync(sendId);
+
+        await using var services = BuildServices();
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(1, processed);
+        await _lookup.Received(1).FindAcceptedAsync(
+            sendId.ToString(), await EmailOfAsync(sendId), Arg.Any<CancellationToken>());
+        await MailerReceivedAsync(0);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Equal("The worker stopped while sending this email too many times.", row.LastError);
+    }
+
+    [Fact]
+    public async Task ARowAtTheAttemptCeiling_ThatNotifyHas_IsMarkedSent_AndNotSentAgain()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        _lookup.FindAcceptedAsync(sendId.ToString(), await EmailOfAsync(sendId), Arg.Any<CancellationToken>())
+            .Returns(new NotifyAcceptedMessage("notify-found", "delivered"));
+        await LeaveAtTheCeilingByADeadWorkerAsync(sendId);
+
+        await using var services = BuildServices();
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(0);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-found", row.NotifyMessageId);
+    }
+
+    // No answer is not "not sent": the row waits for an answer rather than being failed.
+    [Fact]
+    public async Task ARowAtTheAttemptCeiling_WhoseLookupFails_IsNotFailed_AndNeverSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        _lookup.FindAcceptedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new HttpRequestException("connection refused"));
+        await LeaveAtTheCeilingByADeadWorkerAsync(sendId);
+
+        await using var services = BuildServices();
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(0);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Pending", row.Status);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+    }
+
+    // A row that a worker failed on too many times with an unexpected error reaches the ceiling
+    // through the queue, not through a dead worker. Notify is asked for it all the same.
+    [Fact]
+    public async Task ARowQueuedAtTheAttemptCeiling_IsLookedUp_AndNeverSent()
     {
         var sendId = await SeedSendAsync(watchers: 1);
         await using (var ctx = fixture.CreateContext())
         {
             await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
-                .ExecuteUpdateAsync(set => set
-                    .SetProperty(r => r.Status, "Sending")
-                    .SetProperty(r => r.Attempts, 5)
-                    .SetProperty(r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-11)));
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.Attempts, 5));
         }
 
         await using var services = BuildServices();
-        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
 
-        Assert.Equal(0, processed);
-        Assert.Empty(_mailer.ReceivedCalls());
-        await using var verify = fixture.CreateContext();
-        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
-        Assert.Equal("Failed", row.Status);
+        await _lookup.Received(1).FindAcceptedAsync(
+            sendId.ToString(), await EmailOfAsync(sendId), Arg.Any<CancellationToken>());
+        await MailerReceivedAsync(0);
+        Assert.Equal("Failed", (await RowAsync(sendId)).Status);
+    }
+
+    private async Task LeaveAtTheCeilingByADeadWorkerAsync(Guid sendId)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sending")
+                .SetProperty(r => r.Attempts, 5)
+                .SetProperty(r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-11)));
     }
 
     [Fact]
@@ -1661,7 +1737,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         var row = await RowAsync(sendId);
         Assert.Equal("Pending", row.Status);
         Assert.True(row.NextAttemptAtUtc > DateTime.UtcNow);
-        Assert.Equal(2, row.Attempts);
+        // Neither the unclear send nor the failed lookup spends an attempt.
+        Assert.Equal(0, row.Attempts);
         Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
         Assert.Contains("GOV.UK Notify", row.LastError);
         Assert.Equal(tokensBefore, await CountLiveAsync());
@@ -1834,8 +1911,359 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         Assert.Equal("notify-accepted", logged.NotifyMessageId);
     }
 
+    // ── GOV.UK Notify unavailable, or the key refused ─────────────────────
+
+    private static NotifySendOutcome RateLimited() =>
+        new() { Succeeded = false, Error = "Status code 429", Retryable = true, NotSent = true };
+
+    private static NotifySendOutcome KeyRejected() =>
+        new() { Succeeded = false, Error = "Status code 403", Retryable = false, NotSent = true, KeyRejected = true };
+
+    private async Task<List<NotificationSendRecipient>> RowsAsync(Guid sendId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId).ToListAsync();
+    }
+
+    private async Task<bool> IsPausedAsync(TimeProvider clock)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await new NotificationOutbox(ctx, clock).IsPausedAsync();
+    }
+
+    private void MailerAnswersWith(Func<NotifySendOutcome> answer) =>
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(answer()));
+
+    // The scenario the outbox must survive: Notify is down for twenty minutes, with 5xx answers and
+    // timeouts. No row is failed, the drain stops hammering Notify while it is down, and every
+    // email goes once Notify is back.
+    [Fact]
+    public async Task ANotifyOutageOfTwentyMinutes_FailsNoRow_AndEveryRowSendsAfterRecovery()
+    {
+        var sendId = await SeedSendAsync(watchers: 10);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        var down = true;
+        var calls = 0;
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (!down) return Task.FromResult(Sent());
+                calls++;
+                return calls % 2 == 0
+                    ? Task.FromException<NotifySendOutcome>(new TimeoutException("timed out"))
+                    : Task.FromResult(Unclear());
+            });
+        _lookup.FindAcceptedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (!down) return Task.FromResult<NotifyAcceptedMessage?>(null);
+                calls++;
+                return Task.FromException<NotifyAcceptedMessage?>(new HttpRequestException("503"));
+            });
+        await using var services = BuildServices(clock: clock);
+
+        for (var minute = 0; minute < 20; minute++)
+        {
+            await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+            Assert.DoesNotContain(await RowsAsync(sendId), r => r.Status == "Failed");
+            clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        // Three calls to find the outage, then a pause: a few probes in twenty minutes, not one
+        // call for every row on every pass.
+        Assert.InRange(calls, 3, 15);
+
+        down = false;
+        for (var minute = 0; minute < 120 && (await RowsAsync(sendId)).Any(r => r.Status != "Sent"); minute++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        }
+
+        Assert.All(await RowsAsync(sendId), r => Assert.Equal("Sent", r.Status));
+    }
+
+    // A 429 is Notify's rate or daily limit. It can last until midnight, so it must not use up
+    // the rows' attempts.
+    [Fact]
+    public async Task A429StormOfTwoHours_FailsNoRow_AndTheRowsSendAfterIt()
+    {
+        var sendId = await SeedSendAsync(watchers: 4);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        var limited = true;
+        MailerAnswersWith(() => limited ? RateLimited() : Sent());
+        await using var services = BuildServices(clock: clock);
+
+        for (var step = 0; step < 24; step++)
+        {
+            await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+            Assert.DoesNotContain(await RowsAsync(sendId), r => r.Status == "Failed");
+            clock.Advance(TimeSpan.FromMinutes(5));
+        }
+
+        limited = false;
+        for (var step = 0; step < 24 && (await RowsAsync(sendId)).Any(r => r.Status != "Sent"); step++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(5));
+            await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        }
+
+        Assert.All(await RowsAsync(sendId), r => Assert.Equal("Sent", r.Status));
+    }
+
+    [Fact]
+    public async Task ThreeUnavailableAnswersInARow_PauseTheOutbox_AndReleaseTheRestWithoutSpendingAnAttempt()
+    {
+        var sendId = await SeedSendAsync(watchers: 5);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        MailerAnswersWith(Unclear);
+        var logger = new ErrorCountingLogger();
+        await using var services = BuildServices(clock: clock, logger: logger);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(3);
+        Assert.True(await IsPausedAsync(clock));
+        Assert.True(logger.Warnings >= 1);
+        var rows = await RowsAsync(sendId);
+        Assert.All(rows, r => Assert.Equal("Pending", r.Status));
+        Assert.All(rows, r => Assert.Equal(0, r.Attempts));
+        Assert.Equal(3, rows.Count(r => r.UnconfirmedClientReference == sendId.ToString()));
+        Assert.Equal(2, rows.Count(r => r.UnconfirmedClientReference is null && r.NextAttemptAtUtc is null));
+
+        // Paused: the next pass asks Notify nothing.
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MailerReceivedAsync(3);
+
+        // The pause ends on its own.
+        clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.False(await IsPausedAsync(clock));
+    }
+
+    // One bad answer among good ones is not an outage.
+    [Fact]
+    public async Task UnavailableAnswersBrokenUpBySends_DoNotPauseTheOutbox()
+    {
+        var sendId = await SeedSendAsync(watchers: 6);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        MailerAnswers(Unclear, Unclear, Sent, Unclear, Unclear, Sent);
+        await using var services = BuildServices(clock: clock);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(6);
+        Assert.False(await IsPausedAsync(clock));
+        Assert.Equal(2, (await RowsAsync(sendId)).Count(r => r.Status == "Sent"));
+    }
+
+    // With no key at all there is no status client, so the lookup cannot run. That is not an
+    // outage at Notify, so it does not pause the outbox.
+    [Fact]
+    public async Task LookupsThatCannotRunWithoutAKey_DoNotPauseTheOutbox()
+    {
+        var sendId = await SeedSendAsync(watchers: 4);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.UnconfirmedClientReference, sendId.ToString()));
+        }
+        _lookup.FindAcceptedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new NotifyStatusUnavailableException());
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        await using var services = BuildServices(clock: clock);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _lookup.ReceivedWithAnyArgs(4).FindAcceptedAsync(default!, default!, default);
+        Assert.False(await IsPausedAsync(clock));
+        Assert.All(await RowsAsync(sendId), r => Assert.Equal("Pending", r.Status));
+    }
+
+    [Fact]
+    public async Task ARejectedKey_FailsNoRow_HoldsTheOutbox_AndLogsAnError()
+    {
+        var sendId = await SeedSendAsync(watchers: 3);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        var rejected = true;
+        MailerAnswersWith(() => rejected ? KeyRejected() : Sent());
+        var logger = new ErrorCountingLogger();
+        await using var services = BuildServices(clock: clock, logger: logger);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        // One call finds the refused key; the rest of the batch is not tried.
+        await MailerReceivedAsync(1);
+        Assert.True(logger.Errors >= 1);
+        Assert.True(await IsPausedAsync(clock));
+        var rows = await RowsAsync(sendId);
+        Assert.All(rows, r => Assert.Equal("Pending", r.Status));
+        Assert.All(rows, r => Assert.Equal(0, r.Attempts));
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MailerReceivedAsync(1);
+
+        // The key is fixed. The hold ends on its own, and every row sends.
+        rejected = false;
+        clock.Advance(TimeSpan.FromMinutes(16));
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        Assert.All(await RowsAsync(sendId), r => Assert.Equal("Sent", r.Status));
+    }
+
+    // The time budget replaces the attempt count for an unavailable Notify. Past it, the row
+    // is failed, and it keeps its reference so a retry still asks Notify first.
+    [Fact]
+    public async Task ARowStillUnavailablePastItsTimeBudget_IsFailed_AndKeepsItsReference()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.FirstFailedAtUtc, clock.GetUtcNow().UtcDateTime.AddHours(-73)));
+        }
+        MailerAnswersWith(Unclear);
+        await using var services = BuildServices(clock: clock);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await RowAsync(sendId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+    }
+
+    [Fact]
+    public async Task ARowUnavailableInsideItsTimeBudget_BacksOff_AndIsNotFailed()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        var now = clock.GetUtcNow().UtcDateTime;
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.FirstFailedAtUtc, now.AddHours(-71)));
+        }
+        MailerAnswersWith(RateLimited);
+        await using var services = BuildServices(clock: clock);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await RowAsync(sendId);
+        Assert.Equal("Pending", row.Status);
+        // The back-off grows with the time since the first failure, up to thirty minutes.
+        Assert.Equal(now.AddMinutes(30), row.NextAttemptAtUtc!.Value, TimeSpan.FromSeconds(1));
+        Assert.Equal(now.AddHours(-71), row.FirstFailedAtUtc!.Value, TimeSpan.FromSeconds(1));
+    }
+
+    // An earlier attempt may have gone, but too long ago to trust a "not found" from Notify for
+    // ever. Past the budget the row is looked up once more and never sent again.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMaybeSentRowPastItsTimeBudget_IsLookedUp_AndNeverSentAgain(bool notifyHasIt)
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.UnconfirmedClientReference, sendId.ToString())
+                    .SetProperty(r => r.FirstFailedAtUtc, clock.GetUtcNow().UtcDateTime.AddDays(-8)));
+        }
+        if (notifyHasIt)
+        {
+            _lookup.FindAcceptedAsync(sendId.ToString(), await EmailOfAsync(sendId), Arg.Any<CancellationToken>())
+                .Returns(new NotifyAcceptedMessage("notify-found", "delivered"));
+        }
+        await using var services = BuildServices(clock: clock);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _lookup.ReceivedWithAnyArgs(1).FindAcceptedAsync(default!, default!, default);
+        await MailerReceivedAsync(0);
+        var row = await RowAsync(sendId);
+        Assert.Equal(notifyHasIt ? "Sent" : "Failed", row.Status);
+        if (!notifyHasIt) Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+    }
+
+    // A shutdown is not a failure. The rows the worker had not started go back at once, with no
+    // attempt spent, rather than waiting for their lease.
+    [Fact]
+    public async Task AShutdownPartWayThroughABatch_ReleasesTheRowsNotStarted_WithoutSpendingAnAttempt()
+    {
+        var sendId = await SeedSendAsync(watchers: 4);
+        using var cts = new CancellationTokenSource();
+        MailerAnswersWith(() =>
+        {
+            cts.Cancel();
+            return Sent();
+        });
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, cts.Token);
+
+        await MailerReceivedAsync(1);
+        var rows = await RowsAsync(sendId);
+        Assert.Single(rows, r => r.Status == "Sent");
+        var released = rows.Where(r => r.Status != "Sent").ToList();
+        Assert.Equal(3, released.Count);
+        Assert.All(released, r => Assert.Equal("Pending", r.Status));
+        Assert.All(released, r => Assert.Equal(0, r.Attempts));
+    }
+
+    // A release that fails must not hide why the pass stopped. The rows wait for their lease.
+    [Fact]
+    public async Task AShutdownWhoseReleaseFails_IsLogged_AndLeavesTheRowsForTheirLease()
+    {
+        var sendId = await SeedSendAsync(watchers: 3);
+        using var cts = new CancellationTokenSource();
+        MailerAnswersWith(() =>
+        {
+            cts.Cancel();
+            return Sent();
+        });
+        var logger = new ErrorCountingLogger();
+        await using var services = BuildServices(logger: logger, releaseFails: true);
+
+        await NotificationOutboxJob.RunOnceAsync(services, cts.Token);
+
+        Assert.True(logger.Warnings >= 1);
+        Assert.Equal(2, (await RowsAsync(sendId)).Count(r => r.Status == "Sending"));
+    }
+
+    // A worker that is stopped in the middle of an email leaves only that row for its lease.
+    [Fact]
+    public async Task AShutdownDuringAnEmail_LeavesThatRowForItsLease_AndReleasesTheRest()
+    {
+        var sendId = await SeedSendAsync(watchers: 3);
+        using var cts = new CancellationTokenSource();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<NotifySendOutcome>>(_ =>
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            });
+        await using var services = BuildServices();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => NotificationOutboxJob.RunOnceAsync(services, cts.Token));
+
+        var rows = await RowsAsync(sendId);
+        Assert.Single(rows, r => r.Status == "Sending");
+        Assert.Equal(2, rows.Count(r => r.Status == "Pending" && r.Attempts == 0));
+    }
+
     // Delegates to the real outbox, except that MarkSentAsync throws while failures are left.
-    private sealed class MarkSentFailsOutbox(NotificationOutbox inner, int[] failuresLeft) : INotificationOutbox
+    private sealed class MarkSentFailsOutbox(NotificationOutbox inner, int[] failuresLeft, bool releaseFails = false)
+        : INotificationOutbox
     {
         public Task<Guid?> EnqueuePageChangeAsync(
             Guid pageNodeId, string subject, Guid? templateVersionId, string? userId, string? ruleKey,
@@ -1863,10 +2291,25 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default) =>
             inner.MarkFailedAsync(recipient, error, retryable, cancellationToken);
 
-        public Task<bool> MarkFailedMaybeSentAsync(
-            ClaimedRecipient recipient, string error, string clientReference,
+        public Task<bool> MarkUnavailableAsync(
+            ClaimedRecipient recipient, string error, string? clientReference,
             CancellationToken cancellationToken = default) =>
-            inner.MarkFailedMaybeSentAsync(recipient, error, clientReference, cancellationToken);
+            inner.MarkUnavailableAsync(recipient, error, clientReference, cancellationToken);
+
+        public Task ReleaseAsync(IReadOnlyList<ClaimedRecipient> recipients, CancellationToken cancellationToken = default) =>
+            releaseFails
+                ? throw new InvalidOperationException("database unavailable")
+                : inner.ReleaseAsync(recipients, cancellationToken);
+
+        public Task<bool> IsPausedAsync(CancellationToken cancellationToken = default) =>
+            inner.IsPausedAsync(cancellationToken);
+
+        public Task PauseAsync(OutboxPauseReason reason, CancellationToken cancellationToken = default) =>
+            inner.PauseAsync(reason, cancellationToken);
+
+        public Task<SendRetryOutcome> RetryFailedAsync(
+            Guid sendId, string? userId, CancellationToken cancellationToken = default) =>
+            inner.RetryFailedAsync(sendId, userId, cancellationToken);
 
         public Task<bool> MarkSkippedAsync(
             ClaimedRecipient recipient, string reason, CancellationToken cancellationToken = default) =>

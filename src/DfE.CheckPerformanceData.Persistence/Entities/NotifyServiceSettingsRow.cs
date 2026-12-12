@@ -20,6 +20,12 @@ public sealed class NotifyServiceSettingsRow
 
     public bool SendingEnabled { get; set; }
 
+    /// <summary>
+    /// The notification outbox claims nothing before this time. The drain sets it when GOV.UK
+    /// Notify is unavailable or refuses the API key. It is not an admin setting.
+    /// </summary>
+    public DateTime? OutboxPausedUntilUtc { get; set; }
+
     public DateTime? UpdatedAtUtc { get; set; }
     public string? UpdatedBy { get; set; }
 

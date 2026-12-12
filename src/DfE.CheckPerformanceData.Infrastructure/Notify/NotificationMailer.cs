@@ -435,7 +435,8 @@ public sealed class NotificationMailer : INotificationMailer
             var code = EmailLogRecording.StatusCodeOf(message);
             return new NotifySendOutcome
             {
-                Succeeded = false, Error = message, Retryable = !permanent, NotSent = code is >= 400 and < 500
+                Succeeded = false, Error = message, Retryable = !permanent, NotSent = code is >= 400 and < 500,
+                KeyRejected = code is 403
             };
         }
         // A rejected key fails identically on every retry until it's re-entered, so this is
@@ -446,7 +447,8 @@ public sealed class NotificationMailer : INotificationMailer
             await Record(EmailLogOutcome.Failed, EmailLogRecording.RejectedKeyDetail, messageId: null);
             return new NotifySendOutcome
             {
-                Succeeded = false, Error = EmailLogRecording.RejectedKeyDetail, Retryable = false, NotSent = true
+                Succeeded = false, Error = EmailLogRecording.RejectedKeyDetail, Retryable = false, NotSent = true,
+                KeyRejected = true
             };
         }
         catch (Exception ex)

@@ -42,6 +42,28 @@ public sealed class NotificationOutboxJob : BackgroundService
 
     private const int BatchSize = 50;
 
+    // Service-wide failures in a row that pause the outbox: a 5xx, a 429, a timeout or a network
+    // error from GOV.UK Notify, on a send or a lookup. One such answer can be about one message;
+    // three in a row, for different people a second or so apart, is Notify itself. Three is also
+    // all an outage costs: three calls for each worker in each pause, and no attempt spent.
+    internal const int UnavailableInARowToPause = 3;
+
+    // What one row's processing says about GOV.UK Notify.
+    private enum RowResult
+    {
+        // Nothing learned about Notify: skipped, parked, or retried for its own reasons.
+        Done,
+
+        // Notify took the email, or already had it.
+        Delivered,
+
+        // Notify was unavailable. Counts towards a pause.
+        NotifyUnavailable,
+
+        // Notify refused the API key. Pauses at once.
+        KeyRejected
+    }
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<NotificationOutboxJob> _logger;
     private readonly TimeSpan? _intervalOverride;
@@ -126,9 +148,8 @@ public sealed class NotificationOutboxJob : BackgroundService
 
         // A stopped send must not be left with rows that still say "waiting", however they got
         // there — a dead worker's abandoned row, or a re-queue that landed on a send stopped in the
-        // same moment. Settling first also fails a row that has crash-looped every worker too many
-        // times before it can be offered again. Settling happens whether or not the outbox is
-        // currently held, so a stop still takes effect on held rows.
+        // same moment. Settling happens whether or not the outbox is held or paused, so a stop
+        // still takes effect on held rows.
         await outbox.SettleAsync(cancellationToken);
 
         // Held: sending is off, or on with no usable key on a host that does not simulate. Rows
@@ -136,6 +157,13 @@ public sealed class NotificationOutboxJob : BackgroundService
         // preserved intact for whenever sending resumes.
         var notifyState = await notifyRuntime.GetStateAsync(cancellationToken);
         if (notifyState.Outbox == OutboxBehaviour.Hold)
+        {
+            return new OutboxClaim([], false);
+        }
+
+        // Paused: Notify was unavailable or refused the key a short time ago. Rows stay Pending
+        // and spend nothing; the first pass after the pause ends is the probe.
+        if (await outbox.IsPausedAsync(cancellationToken))
         {
             return new OutboxClaim([], false);
         }
@@ -149,58 +177,176 @@ public sealed class NotificationOutboxJob : BackgroundService
         var claim = await outbox.ClaimAsync(BatchSize, sendsPerMinute, cancellationToken);
         if (claim.Recipients.Count == 0) return claim;
 
-        foreach (var recipient in claim.Recipients)
+        // Rows not started when the pass stops early, for a pause or a shutdown, are released at
+        // once with no attempt spent. A row already started is not released: if the worker is
+        // stopped part-way through it, Notify may have it, so it waits for its lease and the claim
+        // after it asks Notify first.
+        var started = 0;
+        var unavailableInARow = 0;
+        try
         {
-            if (cancellationToken.IsCancellationRequested) break;
-
-            // A send can be stopped while this batch is being worked through. Checking each row
-            // keeps what goes out after a stop down to the one email already handed to Notify for
-            // the row this worker had already reached, rather than the rest of the batch.
-            if (await outbox.IsSendCancelledAsync(recipient.SendId, cancellationToken))
+            foreach (var recipient in claim.Recipients)
             {
-                await outbox.MarkSkippedAsync(recipient, "SendCancelled", cancellationToken);
-                continue;
-            }
+                if (cancellationToken.IsCancellationRequested) break;
+                started++;
 
-            try
-            {
-                // Notify may already have the email after an attempt that got no clear answer, or
-                // when a worker stopped while it held the row. A reclaimed row has no stored
-                // reference, so it uses the one that every attempt of the send uses.
-                var reference = recipient.UnconfirmedClientReference
-                    ?? (recipient.Reclaimed ? recipient.SendId.ToString() : null);
-                if (reference is not null
-                    && await AlreadyAcceptedAsync(recipient, reference, outbox, notifyLookup, emailLog, logger, cancellationToken))
+                var result = await ProcessOneAsync(
+                    recipient, outbox, templates, tokens, mailer, pages, notifySettings, notifyLookup, emailLog,
+                    logger, cancellationToken);
+
+                if (result == RowResult.KeyRejected)
                 {
-                    continue;
+                    logger.LogError(
+                        "GOV.UK Notify refused the API key. The notification outbox is held and tries again " +
+                        "later; no email is failed. Check the key on the GOV.UK Notify settings page.");
+                    await outbox.PauseAsync(OutboxPauseReason.KeyRejected, CancellationToken.None);
+                    break;
                 }
 
-                await SendOneAsync(
-                    recipient, outbox, templates, tokens, mailer, pages, notifySettings, logger, cancellationToken);
+                unavailableInARow = result switch
+                {
+                    RowResult.NotifyUnavailable => unavailableInARow + 1,
+                    RowResult.Delivered => 0,
+                    _ => unavailableInARow
+                };
+
+                if (unavailableInARow >= UnavailableInARowToPause)
+                {
+                    logger.LogWarning(
+                        "GOV.UK Notify was unavailable {Count} times in a row. The notification outbox is paused " +
+                        "and tries again later; no email is failed.",
+                        unavailableInARow);
+                    await outbox.PauseAsync(OutboxPauseReason.NotifyUnavailable, CancellationToken.None);
+                    break;
+                }
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        }
+        finally
+        {
+            if (started < claim.Recipients.Count)
             {
-                // The worker is told to finish, which is not a failure. The row stays Sending, and
-                // the claim takes it back when its lease expires.
-                throw;
-            }
-            catch (Exception ex)
-            {
-                // A row that throws unexpectedly is backed off rather than left Sending forever,
-                // so one poisonous recipient cannot stall the send it belongs to.
-                logger.LogError(ex, "Unexpected failure sending a notification; it will be retried.");
-                await outbox.MarkFailedAsync(recipient, ex.Message, retryable: true, cancellationToken);
+                await ReleaseAsync(claim.Recipients.Skip(started).ToList(), outbox, logger);
             }
         }
 
         return claim;
     }
 
-    // Asks Notify for the email that an earlier attempt may have sent. True when the row is
-    // settled without a send: Notify has the email, or Notify could not answer and the row is backed
-    // off. Done before anything is minted or rendered, so a found email leaves no new links behind,
-    // and the links in the email that Notify holds stay live.
-    private static async Task<bool> AlreadyAcceptedAsync(
+    // Not cancellable: it runs when the worker is told to stop. A failure is logged, not thrown, so
+    // it cannot hide the error that stopped the pass. The rows are then taken back when their
+    // lease expires, as before.
+    private static async Task ReleaseAsync(
+        IReadOnlyList<ClaimedRecipient> recipients, INotificationOutbox outbox, ILogger logger)
+    {
+        try
+        {
+            await outbox.ReleaseAsync(recipients, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Could not release {Count} notification rows; they are taken back when their lease expires",
+                recipients.Count);
+        }
+    }
+
+    private static async Task<RowResult> ProcessOneAsync(
+        ClaimedRecipient recipient,
+        INotificationOutbox outbox,
+        IEmailTemplateService templates,
+        ISubscriberTokenService tokens,
+        INotificationMailer mailer,
+        Application.PageTree.IPageNodeService pages,
+        IOptions<NotifySettings> notifySettings,
+        INotifyAcceptedLookup notifyLookup,
+        IEmailLog emailLog,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        // A send can be stopped while this batch is being worked through. Checking each row
+        // keeps what goes out after a stop down to the one email already handed to Notify for
+        // the row this worker had already reached, rather than the rest of the batch.
+        if (await outbox.IsSendCancelledAsync(recipient.SendId, cancellationToken))
+        {
+            await outbox.MarkSkippedAsync(recipient, "SendCancelled", cancellationToken);
+            return RowResult.Done;
+        }
+
+        try
+        {
+            // Notify may already have the email after an attempt that got no clear answer, or
+            // when a worker stopped while it held the row. A reclaimed row, or one at the attempt
+            // ceiling, has no stored reference, so it uses the one that every attempt of the send
+            // uses.
+            var reference = recipient.UnconfirmedClientReference
+                ?? (recipient.Reclaimed || recipient.AtCeiling ? recipient.SendId.ToString() : null);
+
+            // The last check: the row reached the attempt ceiling, or an earlier attempt may have
+            // gone and the time budget ran out. Notify is asked, and the row is never sent again.
+            var lastCheck = recipient.AtCeiling || (reference is not null && recipient.TimeBudgetSpent);
+
+            if (reference is not null)
+            {
+                var lookup = await AlreadyAcceptedAsync(
+                    recipient, reference, outbox, notifyLookup, emailLog, logger, cancellationToken);
+                switch (lookup)
+                {
+                    case LookupResult.Found:
+                        return RowResult.Delivered;
+                    case LookupResult.Unavailable:
+                        return RowResult.NotifyUnavailable;
+                    case LookupResult.CannotRun:
+                        return RowResult.Done;
+                }
+
+                if (lastCheck)
+                {
+                    await outbox.MarkFailedAsync(recipient,
+                        recipient.AtCeiling
+                            ? "The worker stopped while sending this email too many times."
+                            : "GOV.UK Notify gave no clear answer for too long. It does not have the email, so it was not sent.",
+                        retryable: false, cancellationToken);
+                    return RowResult.Done;
+                }
+            }
+
+            return await SendOneAsync(
+                recipient, outbox, templates, tokens, mailer, pages, notifySettings, logger, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The worker is told to finish, which is not a failure. The row stays Sending, and
+            // the claim takes it back when its lease expires.
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // A row that throws unexpectedly is backed off rather than left Sending forever,
+            // so one poisonous recipient cannot stall the send it belongs to. It spends the
+            // attempt, so a row that always throws reaches the ceiling.
+            logger.LogError(ex, "Unexpected failure sending a notification; it will be retried.");
+            await outbox.MarkFailedAsync(recipient, ex.Message, retryable: true, cancellationToken);
+            return RowResult.Done;
+        }
+    }
+
+    private enum LookupResult
+    {
+        Found,
+        NotFound,
+
+        // Notify could not answer. Counts towards a pause.
+        Unavailable,
+
+        // The lookup could not run at all: there is no key to read Notify with. Not an outage.
+        CannotRun
+    }
+
+    // Asks Notify for the email that an earlier attempt may have sent. Anything but NotFound
+    // settles the row without a send: Notify has the email, or Notify could not answer and the row
+    // waits, with no attempt spent. Done before anything is minted or rendered, so a found email
+    // leaves no new links behind, and the links in the email that Notify holds stay live.
+    private static async Task<LookupResult> AlreadyAcceptedAsync(
         ClaimedRecipient recipient,
         string reference,
         INotificationOutbox outbox,
@@ -225,13 +371,13 @@ public sealed class NotificationOutboxJob : BackgroundService
             logger.LogWarning(ex,
                 "Could not ask GOV.UK Notify whether recipient {RecipientId} already has the email; it will be asked again",
                 recipient.RecipientId);
-            await outbox.MarkFailedMaybeSentAsync(recipient,
+            await outbox.MarkUnavailableAsync(recipient,
                 $"Could not check with GOV.UK Notify for an earlier attempt: {ex.Message}",
                 reference, cancellationToken);
-            return true;
+            return ex is NotifyStatusUnavailableException ? LookupResult.CannotRun : LookupResult.Unavailable;
         }
 
-        if (accepted is null) return false;
+        if (accepted is null) return LookupResult.NotFound;
 
         // The status stays for the delivery status reconciler, which also suppresses a bad address.
         await RecordSentAsync(
@@ -256,7 +402,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         logger.LogInformation(
             "GOV.UK Notify already had the email for recipient {RecipientId} (message {NotifyMessageId}); it was not sent again",
             recipient.RecipientId, accepted.Id);
-        return true;
+        return LookupResult.Found;
     }
 
     // The links minted for one attempt. Tokens never expire, and a retry mints new ones, so links
@@ -269,7 +415,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         public bool MayHaveGone { get; set; }
     }
 
-    private static async Task SendOneAsync(
+    private static async Task<RowResult> SendOneAsync(
         ClaimedRecipient recipient,
         INotificationOutbox outbox,
         IEmailTemplateService templates,
@@ -283,7 +429,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         var minted = new MintedLinks();
         try
         {
-            await SendOneCoreAsync(
+            return await SendOneCoreAsync(
                 recipient, outbox, templates, tokens, mailer, pages, notifySettings, logger, minted, cancellationToken);
         }
         finally
@@ -307,7 +453,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         }
     }
 
-    private static async Task SendOneCoreAsync(
+    private static async Task<RowResult> SendOneCoreAsync(
         ClaimedRecipient recipient,
         INotificationOutbox outbox,
         IEmailTemplateService templates,
@@ -326,13 +472,13 @@ public sealed class NotificationOutboxJob : BackgroundService
         if (recipient.Suppressed)
         {
             await outbox.MarkSkippedAsync(recipient, "Suppressed", cancellationToken);
-            return;
+            return RowResult.Done;
         }
 
         if (recipient.EmailTemplateVersionId is null || recipient.PageNodeId is null)
         {
             await outbox.MarkSkippedAsync(recipient, "NoTemplate", cancellationToken);
-            return;
+            return RowResult.Done;
         }
 
         // The person stopped following the page after the rows of this send were written. The
@@ -340,7 +486,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         if (!recipient.StillFollowing)
         {
             await outbox.MarkSkippedAsync(recipient, "Unsubscribed", cancellationToken);
-            return;
+            return RowResult.Done;
         }
 
         // IgnoreQueryFilters is not available through the service, so a page deleted between
@@ -350,7 +496,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         if (page is null)
         {
             await outbox.MarkSkippedAsync(recipient, "PageRemoved", cancellationToken);
-            return;
+            return RowResult.Done;
         }
 
         // Minted before rendering so the link guard sees the real unsubscribe URL rather than a
@@ -382,7 +528,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         if (rendered is null)
         {
             await outbox.MarkSkippedAsync(recipient, "TemplateMissing", cancellationToken);
-            return;
+            return RowResult.Done;
         }
 
         if (!rendered.IsSendable)
@@ -391,7 +537,7 @@ public sealed class NotificationOutboxJob : BackgroundService
             await outbox.MarkFailedAsync(recipient,
                 $"Link rejected: {string.Join(", ", rendered.RejectedLinks)} does not point at this service",
                 retryable: false, cancellationToken);
-            return;
+            return RowResult.Done;
         }
 
         minted.MayHaveGone = true;
@@ -430,19 +576,31 @@ public sealed class NotificationOutboxJob : BackgroundService
         if (outcome.Succeeded)
         {
             await RecordSentAsync(recipient, outbox, outcome, logger);
-            return;
+            return RowResult.Delivered;
         }
 
-        if (minted.MayHaveGone && outcome.Retryable)
+        // The key is refused, so no email can go out. The row is given back unchanged, and the
+        // drain holds the outbox.
+        if (outcome.KeyRejected)
         {
-            // A timeout, a network error or a 5xx: Notify may have the email. The next attempt
-            // asks Notify first. A failure that is not worth a retry parks the row.
-            await outbox.MarkFailedMaybeSentAsync(
-                recipient, outcome.Error ?? "Unknown error", clientReference, cancellationToken);
-            return;
+            await outbox.ReleaseAsync([recipient], CancellationToken.None);
+            return RowResult.KeyRejected;
         }
 
-        await outbox.MarkFailedAsync(recipient, outcome.Error ?? "Unknown error", outcome.Retryable, cancellationToken);
+        if (outcome.Retryable)
+        {
+            // A 5xx, a 429, a timeout or a network error: Notify is unavailable. No attempt is
+            // spent. After anything but a 4xx Notify may have the email, so the reference is
+            // stored and the next attempt asks Notify first.
+            await outbox.MarkUnavailableAsync(
+                recipient, outcome.Error ?? "Unknown error", minted.MayHaveGone ? clientReference : null,
+                cancellationToken);
+            return RowResult.NotifyUnavailable;
+        }
+
+        // A 400: this email fails the same way every time, so the row is parked.
+        await outbox.MarkFailedAsync(recipient, outcome.Error ?? "Unknown error", retryable: false, cancellationToken);
+        return RowResult.Done;
     }
 
     // Notify has accepted the email, so the row must never go back to Pending: the next attempt

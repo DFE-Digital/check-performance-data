@@ -81,6 +81,289 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         return id;
     }
 
+    // ── Notify unavailable: no attempt spent, a time budget, a pause ───────
+
+    private async Task<(NotificationOutbox Sut, ClaimedRecipient Claimed, Guid SendId)> ClaimOneAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, TimeProvider clock)
+    {
+        await FollowerAsync();
+        var sut = Sut(ctx, clock);
+        var sendId = (await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null))!.Value;
+        var claimed = Assert.Single(await ClaimAsync(sut, 10));
+        return (sut, claimed, sendId);
+    }
+
+    [Fact]
+    public async Task MarkUnavailable_SpendsNoAttempt_StampsTheFirstFailure_AndBacksOff()
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var (sut, claimed, sendId) = await ClaimOneAsync(ctx, new SteppableTimeProvider(now));
+
+        Assert.True(await sut.MarkUnavailableAsync(claimed, "Status code 503", sendId.ToString()));
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+        Assert.Equal("Pending", row.Status);
+        Assert.Equal(0, row.Attempts);
+        Assert.Equal(now.UtcDateTime, row.FirstFailedAtUtc!.Value, TimeSpan.FromMilliseconds(1));
+        Assert.Equal(now.UtcDateTime.AddMinutes(1), row.NextAttemptAtUtc!.Value, TimeSpan.FromMilliseconds(1));
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+    }
+
+    [Fact]
+    public async Task MarkUnavailable_OnAStoppedSend_RecordsTheRowAsNotSent()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sut, claimed, sendId) = await ClaimOneAsync(ctx, TimeProvider.System);
+        await sut.CancelAsync(sendId, "admin");
+
+        await sut.MarkUnavailableAsync(claimed, "Status code 503", null);
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("SendCancelled", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task MarkUnavailable_AfterTheClaimWasLost_ChangesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sut, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
+        await sut.MarkSentAsync(claimed, "notify-1", mocked: false);
+
+        Assert.False(await sut.MarkUnavailableAsync(claimed, "Status code 503", null));
+        await using var verify = Fresh();
+        Assert.Equal("Sent", (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).Status);
+    }
+
+    [Fact]
+    public async Task Release_GivesTheRowBack_WithNoAttemptSpent()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sut, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
+
+        await sut.ReleaseAsync([claimed]);
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+        Assert.Equal("Pending", row.Status);
+        Assert.Equal(0, row.Attempts);
+        Assert.Null(row.UnconfirmedClientReference);
+        Assert.Null(row.FirstFailedAtUtc);
+        Assert.Single(await ClaimAsync(sut, 10));
+    }
+
+    // The dead worker may have sent it, so the released row must still ask Notify first.
+    [Fact]
+    public async Task Release_OfAReclaimedRow_KeepsTheSendIdAsItsReference()
+    {
+        await FollowerAsync();
+        var now = DateTimeOffset.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new SteppableTimeProvider(now));
+        var sendId = (await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null))!.Value;
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, "Sending")
+                .SetProperty(r => r.Attempts, 1)
+                .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-11)));
+        var claimed = Assert.Single(await ClaimAsync(sut, 10));
+        Assert.True(claimed.Reclaimed);
+
+        await sut.ReleaseAsync([claimed]);
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+        Assert.Equal("Pending", row.Status);
+        Assert.Equal(1, row.Attempts);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+    }
+
+    [Fact]
+    public async Task Release_AfterTheClaimWasLost_ChangesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sut, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
+        await sut.MarkSentAsync(claimed, "notify-1", mocked: false);
+
+        await sut.ReleaseAsync([claimed]);
+
+        await using var verify = Fresh();
+        Assert.Equal("Sent", (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).Status);
+    }
+
+    [Fact]
+    public async Task Pause_HoldsTheOutboxForBothWorkers_UntilItEnds()
+    {
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        try
+        {
+            await using var ctx = fixture.CreateContext();
+            await Sut(ctx, clock).PauseAsync(OutboxPauseReason.NotifyUnavailable);
+
+            await using var other = fixture.CreateContext();
+            Assert.True(await Sut(other, clock).IsPausedAsync());
+            clock.Advance(TimeSpan.FromMinutes(5).Add(TimeSpan.FromSeconds(1)));
+            Assert.False(await Sut(other, clock).IsPausedAsync());
+        }
+        finally
+        {
+            await ClearPauseAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Pause_ForARejectedKey_IsLonger_AndAShorterPauseDoesNotCutItShort()
+    {
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        try
+        {
+            await using var ctx = fixture.CreateContext();
+            var sut = Sut(ctx, clock);
+            await sut.PauseAsync(OutboxPauseReason.KeyRejected);
+            await sut.PauseAsync(OutboxPauseReason.NotifyUnavailable);
+
+            clock.Advance(TimeSpan.FromMinutes(14));
+            Assert.True(await sut.IsPausedAsync());
+            clock.Advance(TimeSpan.FromMinutes(1).Add(TimeSpan.FromSeconds(1)));
+            Assert.False(await sut.IsPausedAsync());
+        }
+        finally
+        {
+            await ClearPauseAsync();
+        }
+    }
+
+    private async Task ClearPauseAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotifyServiceSettings.ExecuteUpdateAsync(
+            set => set.SetProperty(s => s.OutboxPausedUntilUtc, (DateTime?)null));
+    }
+
+    // Notify keeps an email for seven days. The budget must end before that, so a "not found"
+    // from Notify is still true when a row resumes.
+    [Fact]
+    public void TheTimeBudget_EndsBeforeNotifyForgetsTheEmail() =>
+        Assert.True(NotificationOutbox.TimeBudget < TimeSpan.FromDays(7));
+
+    // ── Retry the failed emails of a send ───────────────────────────────────
+
+    private async Task<(Guid SendId, Guid FailedId)> SeedSendWithAFailedRowAsync(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx)
+    {
+        await FollowerAsync();
+        await FollowerAsync();
+        var sut = Sut(ctx);
+        var sendId = (await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null))!.Value;
+        var claimed = await ClaimAsync(sut, 10);
+        await sut.MarkSentAsync(claimed[0], "notify-1", mocked: false);
+        await sut.MarkFailedAsync(claimed[1], "Status code 403", retryable: false);
+        await ctx.NotificationSendRecipients.Where(r => r.Id == claimed[1].RecipientId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.UnconfirmedClientReference, sendId.ToString())
+                .SetProperty(r => r.FirstFailedAtUtc, DateTime.UtcNow.AddHours(-80)));
+        return (sendId, claimed[1].RecipientId);
+    }
+
+    [Fact]
+    public async Task RetryFailed_PutsFailedRowsBackInTheQueue_KeepingTheirReference()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sendId, failedId) = await SeedSendWithAFailedRowAsync(ctx);
+
+        var outcome = await Sut(ctx).RetryFailedAsync(sendId, "admin");
+
+        Assert.Equal(new SendRetryOutcome(SendRetryResult.Retried, 1), outcome);
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == failedId);
+        Assert.Equal("Pending", row.Status);
+        Assert.Equal(0, row.Attempts);
+        Assert.Null(row.NextAttemptAtUtc);
+        Assert.Null(row.FirstFailedAtUtc);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+        Assert.Equal(1, await verify.NotificationSendRecipients.CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent"));
+        Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+        var claimed = Assert.Single(await ClaimAsync(Sut(verify), 10));
+        Assert.Equal(failedId, claimed.RecipientId);
+    }
+
+    [Fact]
+    public async Task RetryFailed_WritesAnAuditEntry_WithTheCountAndNoAddress()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sendId, _) = await SeedSendWithAFailedRowAsync(ctx);
+
+        await Sut(ctx).RetryFailedAsync(sendId, "admin");
+
+        await using var verify = Fresh();
+        var audit = await verify.AuditEntries
+            .SingleAsync(a => a.EntityType == "NotificationSend" && a.EntityId == sendId.ToString() && a.Action == "RetryFailed");
+        Assert.Equal("admin", audit.UserId);
+        Assert.Contains("\"retried\":1", audit.NewValues);
+        Assert.DoesNotContain("@", audit.NewValues);
+    }
+
+    [Fact]
+    public async Task RetryFailed_OnAStoppedSend_ChangesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sendId, failedId) = await SeedSendWithAFailedRowAsync(ctx);
+        await ctx.NotificationSends.Where(s => s.Id == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.CancelledAtUtc, DateTime.UtcNow));
+
+        var outcome = await Sut(ctx).RetryFailedAsync(sendId, "admin");
+
+        Assert.Equal(new SendRetryOutcome(SendRetryResult.Stopped, 0), outcome);
+        await using var verify = Fresh();
+        Assert.Equal("Failed", (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == failedId)).Status);
+        Assert.False(await verify.AuditEntries.AnyAsync(a => a.EntityId == sendId.ToString() && a.Action == "RetryFailed"));
+    }
+
+    [Fact]
+    public async Task RetryFailed_WithNoFailedRows_ReportsNothingToRetry_AndWritesNothing()
+    {
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sendId = (await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null))!.Value;
+        var claimed = Assert.Single(await ClaimAsync(sut, 10));
+        await sut.MarkSentAsync(claimed, "notify-1", mocked: false);
+
+        var outcome = await sut.RetryFailedAsync(sendId, "admin");
+
+        Assert.Equal(new SendRetryOutcome(SendRetryResult.NothingToRetry, 0), outcome);
+        await using var verify = Fresh();
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+        Assert.False(await verify.AuditEntries.AnyAsync(a => a.EntityId == sendId.ToString() && a.Action == "RetryFailed"));
+    }
+
+    // An erased subscriber's row has no address to send to, so it is not put back.
+    [Fact]
+    public async Task RetryFailed_LeavesAFailedRowWithNoSubscriberAlone()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sendId, failedId) = await SeedSendWithAFailedRowAsync(ctx);
+        await ctx.NotificationSendRecipients.Where(r => r.Id == failedId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.SubscriberId, (Guid?)null));
+
+        var outcome = await Sut(ctx).RetryFailedAsync(sendId, "admin");
+
+        Assert.Equal(SendRetryResult.NothingToRetry, outcome.Result);
+    }
+
+    [Fact]
+    public async Task RetryFailed_UnknownSend_ReportsNotFound()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).RetryFailedAsync(Guid.NewGuid(), "admin");
+
+        Assert.Equal(new SendRetryOutcome(SendRetryResult.NotFound, 0), outcome);
+    }
+
     // ── Enqueue ─────────────────────────────────────────────────────────────
 
     [Fact]
@@ -731,8 +1014,10 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal(2, only.Attempts);
     }
 
+    // The drain asks GOV.UK Notify for such a row before it fails it, so the settle leaves it to
+    // the claim rather than failing it unasked.
     [Fact]
-    public async Task Settle_FailsARowThatHasStoppedTheWorkerTooManyTimes()
+    public async Task ARowThatHasStoppedTheWorkerTooManyTimes_IsClaimedAtTheCeiling_NotFailedBySettle()
     {
         await FollowerAsync();
         var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
@@ -748,17 +1033,35 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                 .SetProperty(r => r.Attempts, 5)
                 .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-11)));
 
-        Assert.Empty(await ClaimAsync(sut, 10));
-        var settled = await sut.SettleAsync();
+        await sut.SettleAsync();
+        await using (var verify = Fresh())
+        {
+            Assert.Equal("Sending", (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId)).Status);
+        }
 
-        Assert.True(settled >= 1);
-        await using var verify = Fresh();
-        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
-        Assert.Equal("Failed", row.Status);
-        Assert.Equal(
-            "The worker stopped while sending this email too many times.", row.LastError);
-        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
-        Assert.NotNull(send.CompletedAtUtc);
+        var only = Assert.Single(await ClaimAsync(sut, 10));
+        Assert.True(only.AtCeiling);
+        Assert.True(only.Reclaimed);
+        // The dead worker's claim time is when that attempt may have gone.
+        Assert.Equal(now.UtcDateTime.AddMinutes(-11), only.FirstFailedAtUtc);
+    }
+
+    [Fact]
+    public async Task AClaimInsideTheAttemptCeiling_IsNotAtTheCeiling()
+    {
+        await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Attempts, 4));
+
+        var only = Assert.Single(await ClaimAsync(sut, 10));
+
+        Assert.Equal(5, only.Attempts);
+        Assert.False(only.AtCeiling);
+        Assert.False(only.Reclaimed);
+        Assert.Null(only.FirstFailedAtUtc);
     }
 
     [Fact]
@@ -1047,29 +1350,28 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Empty(await ClaimAsync(sut, 10));
     }
 
+    // Unexpected failures spend attempts. The claim after the last one reports the ceiling, and
+    // the drain then asks GOV.UK Notify rather than sending again.
     [Fact]
-    public async Task RetriesStopAfterTheAttemptCeiling()
+    public async Task UnexpectedFailures_ReachTheAttemptCeiling()
     {
         await FollowerAsync();
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx);
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
 
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 5; i++)
         {
             var batch = await ClaimAsync(sut, 10);
-            if (batch.Count == 0) break;
-            await sut.MarkFailedAsync(batch[0], "timeout", retryable: true);
+            Assert.False(Assert.Single(batch).AtCeiling);
+            await sut.MarkFailedAsync(batch[0], "unexpected", retryable: true);
             // Clear the back-off so the loop can claim again without waiting.
             await ctx.NotificationSendRecipients
                 .Where(r => r.Id == batch[0].RecipientId)
                 .ExecuteUpdateAsync(s => s.SetProperty(r => r.NextAttemptAtUtc, (DateTime?)null));
         }
 
-        await using var verify = Fresh();
-        var row = await verify.NotificationSendRecipients
-            .SingleAsync(r => r.NotificationSend.PageNodeId == _pageId);
-        Assert.Equal("Failed", row.Status);
+        Assert.True(Assert.Single(await ClaimAsync(sut, 10)).AtCeiling);
     }
 
     [Fact]
@@ -1546,7 +1848,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             await using var ctx = fixture.CreateContext();
 
             Assert.True(maybeSent
-                ? await Sut(ctx).MarkFailedMaybeSentAsync(claimed, "timeout", claimed.SendId.ToString())
+                ? await Sut(ctx).MarkUnavailableAsync(claimed, "timeout", claimed.SendId.ToString())
                 : await Sut(ctx).MarkFailedAsync(claimed, "bad request", retryable: false));
 
             await using var verify = Fresh();

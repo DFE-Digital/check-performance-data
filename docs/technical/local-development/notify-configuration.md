@@ -132,6 +132,10 @@ A page-change email can fail with no clear answer from Notify: a timeout, a netw
 Notify may still have accepted it. Before the outbox tries again, it asks Notify. If Notify has the
 email, its Failed row becomes Sent, with Notify's message id and a note that it was not sent again.
 
+The outbox does not fail page-change emails because Notify is unavailable or refuses the key. It
+pauses, and sends them when Notify answers again. The email log shows one Failed row for each
+attempt that reached Notify. See `docs/technical/domain/domain-model.md` for the rules.
+
 **Resend** sends an email again through the route that first sent it. It uses the configuration
 of that route as it is now. Examples are the current key, template id and sending switch. It does
 not use the configuration of the first attempt. The new attempt is a row of its own with its own

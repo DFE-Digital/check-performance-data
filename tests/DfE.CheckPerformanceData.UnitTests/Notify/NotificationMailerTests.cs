@@ -242,6 +242,53 @@ public sealed class NotificationMailerTests
         Assert.Equal(notSent, outcome.NotSent);
     }
 
+    // Only a refused key holds the whole outbox. Any other answer is about this email or is
+    // a passing fault.
+    [Theory]
+    [InlineData("Status code 403. AuthError: Invalid token", true)]
+    [InlineData("Status code 400. ValidationError: bad", false)]
+    [InlineData("Status code 429. RateLimitError: Exceeded rate limit", false)]
+    [InlineData("Status code 500. Exception: internal error", false)]
+    [InlineData("Something went wrong (code 403)", false)]
+    public async Task SendRenderedAsync_MarksOnlyA403AsKeyRejected(string message, bool keyRejected)
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new global::Notify.Exceptions.NotifyClientException(message));
+
+        var outcome = await Sut(RealSettings()).SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.Equal(keyRejected, outcome.KeyRejected);
+    }
+
+    [Fact]
+    public async Task SendRenderedAsync_AuthException_IsKeyRejected()
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new global::Notify.Exceptions.NotifyAuthException(
+                "Invalid secret or serviceId"));
+
+        var outcome = await Sut(RealSettings()).SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.True(outcome.KeyRejected);
+    }
+
+    [Fact]
+    public async Task SendRenderedAsync_UnexpectedException_IsNotKeyRejected()
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new TimeoutException("timed out"));
+
+        var outcome = await Sut(RealSettings()).SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.False(outcome.KeyRejected);
+    }
+
     [Fact]
     public async Task SendRenderedAsync_UnexpectedException_IsNotMarkedNotSent()
     {

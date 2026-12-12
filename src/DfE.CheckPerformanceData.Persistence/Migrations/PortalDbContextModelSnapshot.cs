@@ -2677,6 +2677,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("delivery_status_at_utc");
 
+                    b.Property<DateTime?>("FirstFailedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("first_failed_at_utc");
+
                     b.Property<string>("LastError")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)")
@@ -2784,6 +2788,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<Guid?>("GenericEmailTemplateId")
                         .HasColumnType("uuid")
                         .HasColumnName("generic_email_template_id");
+
+                    b.Property<DateTime?>("OutboxPausedUntilUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("outbox_paused_until_utc");
 
                     b.Property<Guid?>("ReplyToId")
                         .HasColumnType("uuid")

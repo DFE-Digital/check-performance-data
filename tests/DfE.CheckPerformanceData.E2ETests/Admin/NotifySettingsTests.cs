@@ -62,6 +62,56 @@ public sealed class NotifySettingsTests(PlaywrightFixture fixture) : PageTest
         await Expect(Page.Locator("#days-error")).ToBeVisibleAsync();
     }
 
+    // A wait saved before the minimum went up to the life of the confirm link is shown, and used,
+    // as the minimum. The form hint says why fewer days are not allowed.
+    [Fact]
+    public async Task UnconfirmedSignups_AWaitSavedBelowTheMinimum_IsShownAsTheMinimum_AndTheHintSaysWhy()
+    {
+        const string key = "Notifications:UnconfirmedSignupPurgeDays";
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        string? original;
+        await using (var read = conn.CreateCommand())
+        {
+            read.CommandText = "SELECT \"Value\" FROM \"Settings\" WHERE \"Key\" = @key";
+            read.Parameters.AddWithValue("key", key);
+            original = (string?)await read.ExecuteScalarAsync();
+        }
+
+        try
+        {
+            await using (var save = conn.CreateCommand())
+            {
+                save.CommandText = """
+                    INSERT INTO "Settings" ("Key", "Value") VALUES (@key, '3')
+                    ON CONFLICT ("Key") DO UPDATE SET "Value" = '3'
+                    """;
+                save.Parameters.AddWithValue("key", key);
+                await save.ExecuteNonQueryAsync();
+            }
+
+            await SignInAsAdminAsync();
+            await Page.GotoAsync(Url("/admin/notifications/settings"));
+            var waitRow = Page.Locator(".govuk-summary-list__row", new() { HasText = "Days to wait before deleting" });
+            await Expect(waitRow.Locator(".govuk-summary-list__value")).ToHaveTextAsync("7");
+
+            await waitRow.GetByRole(AriaRole.Link, new() { Name = "Change days to wait before deleting" }).ClickAsync();
+            await Expect(Page.Locator("#days")).ToHaveValueAsync("7");
+            await Expect(Page.Locator("#days-hint")).ToContainTextAsync("Enter a whole number from 7 to 365.");
+            await Expect(Page.Locator("#days-hint")).ToContainTextAsync(
+                "The confirmation link stops working after 7 days, so you cannot wait fewer days than that.");
+        }
+        finally
+        {
+            await using var restore = conn.CreateCommand();
+            restore.CommandText = original is null
+                ? "DELETE FROM \"Settings\" WHERE \"Key\" = @key"
+                : "UPDATE \"Settings\" SET \"Value\" = @value WHERE \"Key\" = @key";
+            restore.Parameters.AddWithValue("key", key);
+            if (original is not null) restore.Parameters.AddWithValue("value", original);
+            await restore.ExecuteNonQueryAsync();
+        }
+    }
+
     [Fact]
     public async Task AMalformedApiKey_IsRefusedWithAnErrorSummary_AndNothingIsSaved()
     {

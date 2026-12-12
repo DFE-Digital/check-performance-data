@@ -1018,6 +1018,51 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
             default!, default!, default!, default, default, default);
     }
 
+    // A blocked address is refused before the test-send limits are counted, so the editor's
+    // hourly and daily allowance is not spent on a copy that was never going to be sent.
+    [Fact]
+    public async Task SendMeACopy_ToASuppressedAddress_SpendsNoTestSendAllowance()
+    {
+        await PublishTemplateAsync();
+        var email = await SeedSuppressedAddressAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).SendMeACopyAsync(_pageId, email, userId: "editor-1");
+
+        Assert.Equal(PreviewCopyResult.Suppressed, result);
+        await _rateLimiter.DidNotReceiveWithAnyArgs().AcquireAsync(default!, default, default, default);
+    }
+
+    // A blocked address is refused before the preview is built. With nothing to preview the
+    // editor still learns that the address is blocked, not only that the copy was not sent.
+    [Fact]
+    public async Task SendMeACopy_ToASuppressedAddress_SaysSuppressed_EvenWhenThereIsNothingToPreview()
+    {
+        var email = await SeedSuppressedAddressAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).SendMeACopyAsync(_pageId, email, userId: "editor-1");
+
+        Assert.Equal(PreviewCopyResult.Suppressed, result);
+        await _rateLimiter.DidNotReceiveWithAnyArgs().AcquireAsync(default!, default, default, default);
+    }
+
+    private async Task<string> SeedSuppressedAddressAsync()
+    {
+        var id = Guid.NewGuid();
+        _subscriberIds.Add(id);
+        var email = $"blocked-{id:N}@school.test";
+        await using var seed = fixture.CreateContext();
+        seed.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = null, EmailNormalised = email, Origin = "Anonymous",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+        });
+        await seed.SaveChangesAsync();
+        return email;
+    }
+
     [Fact]
     public async Task SendMeACopy_CarriesNoUnsubscribeLink()
     {

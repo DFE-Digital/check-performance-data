@@ -129,6 +129,62 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
         }
     }
 
+    // Single curly brackets and a placeholder with no name are refused on save, each with its own
+    // message, and the draft keeps its old text.
+    [Fact]
+    public async Task StrayCurlyBrackets_AndAPlaceholderWithNoName_AreRefusedOnSave()
+    {
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            var editPath = await FindMailingListConfirmationEditUrlAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}{editPath}");
+
+            var bodyField = Page.Locator("#Body");
+            var original = await bodyField.InputValueAsync();
+            await bodyField.FillAsync(original + "\n\nHello {ListName} and {{}}");
+            await Page.Locator("form[action$='/save'] button[type=submit]").First.ClickAsync();
+
+            var summary = Page.Locator(".govuk-error-summary");
+            await Expect(summary).ToContainTextAsync("Use exactly two curly brackets on each side of a placeholder");
+            await Expect(summary).ToContainTextAsync("A placeholder needs a name between the curly brackets");
+            await Expect(summary.Locator("a").First).ToHaveAttributeAsync("href", "#Body");
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}{editPath}");
+            Assert.Equal(original, await Page.Locator("#Body").InputValueAsync());
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    // The sign-up confirmation email never gets the name typed on the form, so its name
+    // placeholders are described as always blank.
+    [Fact]
+    public async Task TheSignUpConfirmationPlaceholderHelp_SaysTheNamesAreAlwaysBlank()
+    {
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}{await FindMailingListConfirmationEditUrlAsync()}");
+
+            await Page.Locator(".govuk-details__summary", new() { HasText = "Placeholders you can use in this email" }).ClickAsync();
+
+            foreach (var name in new[] { "FirstName", "LastName" })
+            {
+                var row = Page.Locator("tr", new() { Has = Page.Locator("code", new() { HasTextString = $"{{{{{name}}}}}" }) });
+                await Expect(row).ToHaveCountAsync(1);
+                await Expect(row).ToContainTextAsync("Always blank at the moment");
+                await Expect(row).ToContainTextAsync($"{{{{{name}|there}}}}");
+            }
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
     [Fact]
     public async Task SaveAndPreview_ShowsThePreviewPage()
     {

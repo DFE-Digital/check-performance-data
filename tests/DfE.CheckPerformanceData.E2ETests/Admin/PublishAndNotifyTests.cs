@@ -169,6 +169,51 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
+    // The editor's own address is blocked (the developer email override points the sign-in at a
+    // suppressed address). The preview copy is not sent, the banner says why, and nothing is published.
+    [Fact]
+    public async Task SendMeACopy_WhenMyAddressIsBlocked_SaysItWasNotSentAndWhy()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E pn blocked copy", 1);
+        var (blockedId, blockedEmail) = await SendStopAndSuppressionSeedHelper.SeedSuppressedSubscriberAsync(conn);
+        var ruleName = UniqueName("E2E pn rule");
+        try
+        {
+            await SignInAsAdminAsync();
+            var templateName = await CreateAndPublishTemplateAsync();
+            await CreateRuleAsync(ruleName, PathOf(seeded), templateName);
+
+            await Page.Context.AddCookiesAsync([new Microsoft.Playwright.Cookie
+            {
+                Name = "cypd-dev-impersonation-email", Value = blockedEmail, Url = _fixture.BaseUrl
+            }]);
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{seeded.PageId}/publish-and-notify");
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Send me a copy first" }).ClickAsync();
+
+            await Page.WaitForURLAsync($"**/admin/pages/{seeded.PageId}/publish-and-notify");
+            await Expect(Page.Locator(".govuk-notification-banner")).ToContainTextAsync(
+                $"The preview was not sent. {blockedEmail} is blocked because earlier emails to it bounced or an administrator blocked it. Nothing has been published.");
+            await using var logged = conn.CreateCommand();
+            logged.CommandText = "SELECT count(*) FROM email_log_entries WHERE recipient = @email";
+            logged.Parameters.AddWithValue("email", blockedEmail);
+            Assert.Equal(0L, (long)(await logged.ExecuteScalarAsync())!);
+            await using var sends = conn.CreateCommand();
+            sends.CommandText = "SELECT count(*) FROM notification_sends WHERE page_node_id = @id";
+            sends.Parameters.AddWithValue("id", seeded.PageId);
+            Assert.Equal(0L, (long)(await sends.ExecuteScalarAsync())!);
+        }
+        finally
+        {
+            await Page.Context.ClearCookiesAsync(new() { Name = "cypd-dev-impersonation-email" });
+            try { await DeleteRuleIfPresentAsync(ruleName); } catch (PlaywrightException) { }
+            await DeleteSendsForPageAsync(conn, seeded.PageId);
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+            await SendStopAndSuppressionSeedHelper.CleanupSubscriberAsync(conn, blockedId);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
     [Fact]
     public async Task PublishAndNotify_ShowsTheAudienceAndPreview_ThenQueuesASendThatAppearsInTheSendsList()
     {

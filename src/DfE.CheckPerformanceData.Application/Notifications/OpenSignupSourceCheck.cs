@@ -11,8 +11,16 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// </summary>
 public sealed class OpenSignupSourceCheck(IPageNodeService pageNodes, TimeProvider timeProvider) : IOpenSignupSourceCheck
 {
-    public async Task<bool> AllowsOpenListSignupAsync(
-        Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default)
+    public Task<bool> AllowsOpenListSignupAsync(
+        Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default) =>
+        HasListWidgetAsync(sourcePageId, listKey, w => !SubscribeWidgetSettings.RequiresSignIn(w));
+
+    public Task<bool> OffersListAsync(
+        Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default) =>
+        HasListWidgetAsync(sourcePageId, listKey, _ => true);
+
+    // True when the published page has a list-mode widget for the key that also passes the filter.
+    private async Task<bool> HasListWidgetAsync(Guid? sourcePageId, string listKey, Func<WidgetNode, bool> filter)
     {
         if (string.IsNullOrWhiteSpace(listKey)) return false;
 
@@ -20,7 +28,7 @@ public sealed class OpenSignupSourceCheck(IPageNodeService pageNodes, TimeProvid
         return await ReadPublishedWidgetsAsync(sourcePageId, (_, widgets) => widgets.Any(w =>
             SubscribeModes.Parse(w.GetString("mode")) == SubscribeMode.List
             && string.Equals(w.GetString("listKey")?.Trim(), key, StringComparison.OrdinalIgnoreCase)
-            && !SubscribeWidgetSettings.RequiresSignIn(w)));
+            && filter(w)));
     }
 
     public Task<OpenPageFollowSource?> GetOpenPageFollowAsync(

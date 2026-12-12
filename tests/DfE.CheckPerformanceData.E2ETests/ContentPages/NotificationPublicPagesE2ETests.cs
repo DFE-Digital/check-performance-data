@@ -181,9 +181,9 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
         await StopEverythingAsync();
         try
         {
-            // The widget's link opens the join page.
+            // The widget's button posts the join, which answers with the names form.
             await Page.GotoAsync($"{Fixture.BaseUrl}{FixtureContent.WidgetsPath}/{SignUpPagePath}");
-            await Page.Locator($".cpb-content a[href='/notifications/lists/{NamesListKey}/join']").ClickAsync();
+            await Page.Locator($".cpb-content form[action='/notifications/list/join']:has(input[name=listKey][value='{NamesListKey}']) button").ClickAsync();
             await ExpectTheSignedInNameFormAsync();
 
             // A join form posted for the same list, as a widget set to it would post.
@@ -208,6 +208,100 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
         {
             await StopEverythingAsync();
         }
+    }
+
+    // ---- a signed-in visitor joins a list only when they ask to ----------------------------------
+
+    private const string SuiteUserSub = "00000000-0000-0000-0000-000000000001";
+
+    private const string DevelopmentListMembershipSql = """
+        SELECT count(*) FROM list_subscriptions ls
+        JOIN subscribers s ON s.id = ls.subscriber_id
+        JOIN mailing_lists l ON l.id = ls.mailing_list_id
+        WHERE s.user_sub = @id AND l.key = 'development-testing'
+        """;
+
+    // A direct visit to the join page shows a page that asks. Only its button, a POST with an
+    // antiforgery token, joins.
+    [Fact]
+    public async Task SignedIn_ADirectVisitToTheJoinPage_AsksFirst_AndOnlyTheButtonJoins()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        await StopEverythingAsync();
+        try
+        {
+            var response = await Page.GotoAsync(
+                $"{Fixture.BaseUrl}/notifications/lists/development-testing/join?from={SignUpPageId}");
+
+            Assert.Equal(200, response!.Status);
+            ExpectNoStore(response);
+            await Expect(Page.Locator("h1")).ToHaveTextAsync("Get emails about Development testing list");
+            var join = Page.GetByRole(AriaRole.Button, new() { Name = "Join this list" });
+            await Expect(join).ToBeVisibleAsync();
+            await Expect(Page.Locator("form[action='/notifications/list/join'] input[name=__RequestVerificationToken]")).ToHaveCountAsync(1);
+            await Expect(Page.Locator("input[name=email]")).ToHaveCountAsync(0);
+            await AxeChecks.ExpectNoViolationsAsync(Page, "/notifications/lists/{key}/join (signed in)");
+            Assert.Equal(0L, await CountAsync(conn, DevelopmentListMembershipSql, SuiteUserSub));
+
+            await join.ClickAsync();
+
+            await Page.WaitForURLAsync(new Regex("/notifications/?$"));
+            await Expect(Page.Locator(".govuk-notification-banner")).ToContainTextAsync("You have been added to the mailing list.");
+            Assert.Equal(1L, await CountAsync(conn, DevelopmentListMembershipSql, SuiteUserSub));
+        }
+        finally
+        {
+            await StopEverythingAsync();
+        }
+    }
+
+    // A page on another site links to the join page and to the sign-in route, with and without a
+    // made-up one-time value. None of these joins the signed-in visitor.
+    [Fact]
+    public async Task SignedIn_AGetFromAnotherSite_JoinsNothing()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        await StopEverythingAsync();
+        const string otherSite = "https://another-site.test";
+        try
+        {
+            foreach (var path in new[]
+                     {
+                         $"/notifications/lists/development-testing/join?from={SignUpPageId}",
+                         $"/notifications/lists/development-testing/join?from={SignUpPageId}&intent=0123456789ABCDEF",
+                         $"/notifications/lists/development-testing/sign-in?from={SignUpPageId}&intent=0123456789ABCDEF"
+                     })
+            {
+                await Page.RouteAsync($"{otherSite}/**", route => route.FulfillAsync(new RouteFulfillOptions
+                {
+                    ContentType = "text/html",
+                    Body = $"<!DOCTYPE html><title>Elsewhere</title><a id=\"go\" href=\"{Fixture.BaseUrl}{path}\">Free prize</a>"
+                }));
+                await Page.GotoAsync($"{otherSite}/");
+                await Page.Locator("#go").ClickAsync();
+                await Page.WaitForURLAsync(new Regex("/notifications/lists/development-testing/join"));
+                await Page.UnrouteAsync($"{otherSite}/**");
+
+                await Expect(Page.Locator("h1")).ToHaveTextAsync("Get emails about Development testing list");
+                await Expect(Page.Locator(".govuk-notification-banner")).ToHaveCountAsync(0);
+                Assert.Equal(0L, await CountAsync(conn, DevelopmentListMembershipSql, SuiteUserSub));
+            }
+        }
+        finally
+        {
+            await StopEverythingAsync();
+        }
+    }
+
+    // A list that no published page offers cannot be joined by a signed-in visitor.
+    [Fact]
+    public async Task SignedIn_TheJoinPage_WithoutAPageThatOffersTheList_SaysItIsNotAvailable()
+    {
+        await Page.GotoAsync($"{Fixture.BaseUrl}/notifications/lists/development-testing/join");
+
+        await Expect(Page.Locator("h1")).ToHaveTextAsync("This mailing list is not available");
+        await Expect(Page.Locator("main")).ToContainTextAsync("Use the sign-up button on the page that offers this mailing list.");
+        await Expect(Page.Locator("form[action*='/join']")).ToHaveCountAsync(0);
     }
 
     private async Task ExpectTheSignedInNameFormAsync()

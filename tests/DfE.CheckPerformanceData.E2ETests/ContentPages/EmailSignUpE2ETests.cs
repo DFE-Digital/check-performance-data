@@ -177,11 +177,15 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
     private static async Task ExpectSignInOnlyAsync(IPage visitor)
     {
         await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Get emails about Development testing list");
+        // The sign-in link carries the page, when there is one, and a one-time value for the return.
         await Assertions.Expect(visitor.GetByRole(AriaRole.Button, new() { Name = "Sign in to join this list" }))
-            .ToHaveAttributeAsync("href", "/notifications/lists/development-testing/sign-in");
+            .ToHaveAttributeAsync("href", SignInHref);
         await Assertions.Expect(visitor.Locator("input[name=email]")).ToHaveCountAsync(0);
         await Assertions.Expect(visitor.Locator("form[action='/notifications/lists/development-testing/join']")).ToHaveCountAsync(0);
     }
+
+    private static readonly Regex SignInHref =
+        new(@"^/notifications/lists/development-testing/sign-in\?(from=[0-9a-f-]{36}&)?intent=[0-9A-F]{64}$");
 
     [Fact]
     public async Task SignedOut_AListWidgetThatNeedsASignIn_LeadsToSignInOnly()
@@ -192,7 +196,8 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
         await visitor.Locator(".cpb-content a", new() { HasTextString = "Get list emails after you sign in" }).ClickAsync();
 
-        await Assertions.Expect(visitor).ToHaveURLAsync(new Regex("/notifications/lists/development-testing/join$"));
+        await Assertions.Expect(visitor).ToHaveURLAsync(
+            new Regex(@"/notifications/lists/development-testing/join\?from=[0-9a-f-]{36}&signIn=true$"));
         await ExpectSignInOnlyAsync(visitor);
     }
 
@@ -211,7 +216,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
         await Assertions.Expect(visitor.Locator("form input[type=hidden][name=from]")).ToHaveCountAsync(1);
         await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/lists/{key}/join?from={page}");
         await Assertions.Expect(visitor.GetByRole(AriaRole.Link, new() { Name = "Sign in instead" }))
-            .ToHaveAttributeAsync("href", "/notifications/lists/development-testing/sign-in");
+            .ToHaveAttributeAsync("href", SignInHref);
     }
 
     // The join page is a URL anyone can type. Without a published page that opens the list to

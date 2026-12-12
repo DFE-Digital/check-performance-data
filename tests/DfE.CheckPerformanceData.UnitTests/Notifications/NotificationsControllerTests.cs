@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
+using DfE.CheckPerformanceData.Web.Session;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
@@ -12,6 +13,7 @@ using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
@@ -31,6 +33,8 @@ public class NotificationsControllerTests
     private readonly IOpenSignupSourceCheck _sourceCheck = Substitute.For<IOpenSignupSourceCheck>();
     private readonly ITokenPreferencesService _tokenPreferences = Substitute.For<ITokenPreferencesService>();
     private readonly IPageFollowWelcomeService _welcome = Substitute.For<IPageFollowWelcomeService>();
+    private readonly ListJoinIntents _joinIntents = new(new FakeTimeProvider(DateTimeOffset.UtcNow));
+    private readonly ISession _session = new DfE.CheckPerformanceData.Application.UnitTests.Web.Session.ListJoinIntentsTests.FakeSession();
     private readonly CapturingLogger _logger = new();
 
     // The page an Email sign-up widget sent the visitor from. The source check is a substitute that
@@ -39,6 +43,11 @@ public class NotificationsControllerTests
 
     private void AllowOpenSignupFromTheSourcePage() =>
         _sourceCheck.AllowsOpenListSignupAsync(SourcePage, "ks4", Arg.Any<CancellationToken>()).Returns(true);
+
+    // The source page has a published Email sign-up widget for the list, so a signed-in visitor may
+    // join it from there. The substitute refuses every other page and list.
+    private void OfferTheListOnTheSourcePage(string listKey = "ks4") =>
+        _sourceCheck.OffersListAsync(SourcePage, listKey, Arg.Any<CancellationToken>()).Returns(true);
 
     private NotificationsController Sut(bool signedIn = true, string? givenName = null, string? familyName = null)
     {
@@ -50,8 +59,8 @@ public class NotificationsControllerTests
 
         var controller = new NotificationsController(
             _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck, _tokenPreferences,
-            _welcome, _logger);
-        var httpContext = new DefaultHttpContext();
+            _welcome, _joinIntents, _logger);
+        var httpContext = new DefaultHttpContext { Session = _session };
         if (signedIn)
         {
             var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, UserSub) };
@@ -188,17 +197,14 @@ public class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task JoinListPage_PassesTheSignedInUsersOrganisationSegments()
+    public async Task JoinList_PassesTheSignedInUsersOrganisationSegments()
     {
-        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
-        {
-            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
-        });
+        OfferTheListOnTheSourcePage();
         _currentUser.OrganisationUrn.Returns("100000");
         _currentUser.OrganisationLaestab.Returns("9334070");
         _currentUser.OrganisationTypeId.Returns("11");
 
-        await Sut().JoinListPage("ks4", CancellationToken.None);
+        await Sut().JoinList("ks4", null, CancellationToken.None, SourcePage);
 
         await _subscriptions.Received(1).JoinListAsync(
             Arg.Is<SubscriberIdentity>(i =>
@@ -209,17 +215,14 @@ public class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task JoinListPage_BlankOrganisationClaims_BecomeNull()
+    public async Task JoinList_BlankOrganisationClaims_BecomeNull()
     {
-        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
-        {
-            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
-        });
+        OfferTheListOnTheSourcePage();
         _currentUser.OrganisationUrn.Returns(string.Empty);
         _currentUser.OrganisationLaestab.Returns(string.Empty);
         _currentUser.OrganisationTypeId.Returns(string.Empty);
 
-        await Sut().JoinListPage("ks4", CancellationToken.None);
+        await Sut().JoinList("ks4", null, CancellationToken.None, SourcePage);
 
         await _subscriptions.Received(1).JoinListAsync(
             Arg.Is<SubscriberIdentity>(i =>
@@ -308,9 +311,10 @@ public class NotificationsControllerTests
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
             NameCollection = NameCollection.Required
         });
+        OfferTheListOnTheSourcePage();
         var sut = Sut();
 
-        var result = await sut.JoinList("ks4", "/guidance/ks4", CancellationToken.None);
+        var result = await sut.JoinList("ks4", "/guidance/ks4", CancellationToken.None, SourcePage);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<JoinListViewModel>(view.Model);
@@ -318,17 +322,57 @@ public class NotificationsControllerTests
         Assert.Equal("ks4", model.ListKey);
         Assert.True(model.IsSignedIn);
         Assert.Equal(NameCollection.Required, model.NameCollection);
+        // The names form posts again, so it keeps the page that offers the list.
+        Assert.Equal(SourcePage, model.From);
         Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
     }
 
     [Fact]
     public async Task JoinList_WhenJoined_ShowsTheBanner()
     {
+        OfferTheListOnTheSourcePage();
         var sut = Sut();
 
-        await sut.JoinList("ks4", null, CancellationToken.None);
+        await sut.JoinList("ks4", null, CancellationToken.None, SourcePage);
 
         Assert.True(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
+    // A form can be posted from anywhere that has a token, so the POST checks the page again: a
+    // list that no published page offers is not joined.
+    [Fact]
+    public async Task JoinList_WithoutAPageThatOffersTheList_JoinsNothing_AndSaysItIsNotAvailable()
+    {
+        var sut = Sut();
+
+        var result = await sut.JoinList("ks4", "/guidance/ks4", CancellationToken.None, SourcePage);
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.ListName);
+        Assert.True(model.NotOffered);
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
+    [Fact]
+    public async Task JoinList_WithNoSourcePage_JoinsNothing()
+    {
+        OfferTheListOnTheSourcePage();
+
+        await Sut().JoinList("ks4", null, CancellationToken.None);
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task JoinList_WhenSignedOut_Challenges_AndJoinsNothing()
+    {
+        OfferTheListOnTheSourcePage();
+
+        var result = await Sut(signedIn: false).JoinList("ks4", null, CancellationToken.None, SourcePage);
+
+        Assert.IsType<ChallengeResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
     }
 
     [Theory]
@@ -340,7 +384,9 @@ public class NotificationsControllerTests
     {
         // returnPath is the only caller-supplied redirect target in the controller, so it is the
         // only open-redirect surface. Anything that is not a local rooted path falls back.
-        var result = await Sut().JoinList("a-list", hostile, CancellationToken.None);
+        OfferTheListOnTheSourcePage("a-list");
+
+        var result = await Sut().JoinList("a-list", hostile, CancellationToken.None, SourcePage);
 
         Assert.Equal(nameof(NotificationsController.Index),
             Assert.IsType<RedirectToActionResult>(result).ActionName);
@@ -349,7 +395,9 @@ public class NotificationsControllerTests
     [Fact]
     public async Task JoinList_HonoursALocalReturnPath()
     {
-        var result = await Sut().JoinList("a-list", "/guidance/ks4", CancellationToken.None);
+        OfferTheListOnTheSourcePage("a-list");
+
+        var result = await Sut().JoinList("a-list", "/guidance/ks4", CancellationToken.None, SourcePage);
 
         Assert.Equal("/guidance/ks4", Assert.IsType<RedirectResult>(result).Url);
     }
@@ -581,24 +629,6 @@ public class NotificationsControllerTests
         Assert.Equal(SourcePage, model.From);
     }
 
-    [Fact]
-    public async Task JoinListPage_WhenSignedIn_JoinsDirectlyWithoutAskingForAnAddress()
-    {
-        // Their address is already known and already proven by the identity provider, so asking for
-        // it again and emailing a confirmation would be pure friction.
-        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
-        {
-            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
-        });
-
-        var result = await Sut().JoinListPage("ks4", CancellationToken.None);
-
-        await _subscriptions.Received(1).JoinListAsync(
-            Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), "ks4",
-            Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
-        Assert.IsType<RedirectToActionResult>(result);
-    }
-
     // ── Who may give an address ─────────────────────────────────────────────
     //
     // The address form is offered only when the page the visitor came from has a published Email
@@ -674,36 +704,6 @@ public class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task JoinListPage_SignedIn_JoinsWithoutAskingTheSourceCheck()
-    {
-        ActiveList();
-        _reader.IsOnListAsync(UserSub, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(false);
-
-        var result = await Sut().JoinListPage("ks4", CancellationToken.None);
-
-        Assert.IsType<RedirectToActionResult>(result);
-        await _sourceCheck.DidNotReceiveWithAnyArgs().AllowsOpenListSignupAsync(default, default!, default);
-    }
-
-    [Fact]
-    public void SignInToJoinList_WhenSignedOut_Challenges_AndComesBackToTheJoinPage()
-    {
-        var result = Sut(signedIn: false).SignInToJoinList("ks4 list");
-
-        var challenge = Assert.IsType<ChallengeResult>(result);
-        Assert.Equal("/notifications/lists/ks4%20list/join", challenge.Properties!.RedirectUri);
-    }
-
-    [Fact]
-    public void SignInToJoinList_WhenSignedIn_GoesToTheJoinPage()
-    {
-        var result = Sut().SignInToJoinList("ks4");
-
-        var redirect = Assert.IsType<LocalRedirectResult>(result);
-        Assert.Equal("/notifications/lists/ks4/join", redirect.Url);
-    }
-
-    [Fact]
     public async Task JoinListPage_SignedIn_ForAClosedList_DoesNotClaimTheyWereAdded()
     {
         // JoinListAsync silently no-ops for a closed list (SubscriptionService), so claiming success
@@ -722,59 +722,250 @@ public class NotificationsControllerTests
         Assert.True(model.IsClosed);
     }
 
+    // ── A signed-in visitor joins only after they ask to ────────────────────
+    //
+    // A GET never joins on its own. A link from another site can open the join page in a signed-in
+    // browser, so the page asks first, and the join is a POST with an antiforgery token. The one
+    // exception is the return from a sign-in that this site started: the join page issued a
+    // one-time value with its sign-in link, and only that value joins on the way back.
+
     [Fact]
-    public async Task JoinListPage_SignedIn_RequiredListWithoutClaimNames_ShowsTheNamesForm()
+    public async Task JoinListPage_SignedIn_ShowsTheJoinThisListPage_AndJoinsNothing()
     {
-        // The list needs a name, and DfE Sign-in gave none. Joining straight away would silently
-        // store a nameless membership, so the person is asked instead of the list being joined.
+        ActiveList();
+        OfferTheListOnTheSourcePage();
+        var sut = Sut();
+
+        var result = await sut.JoinListPage("ks4", CancellationToken.None, SourcePage);
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Contains("JoinList", view.ViewName);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.True(model.ConfirmJoin);
+        Assert.Equal("KS4 updates", model.ListName);
+        Assert.Equal(SourcePage, model.From);
+        Assert.Equal("head@school.test", model.Email);
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_ShowsTheSignedInPersonsAddress_SoItIsNoStore()
+    {
+        ActiveList();
+        OfferTheListOnTheSourcePage();
+        var sut = Sut();
+
+        await sut.JoinListPage("ks4", CancellationToken.None, SourcePage);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+        Assert.NotNull(typeof(NotificationsController).GetMethod(nameof(NotificationsController.JoinListPage))!
+            .GetCustomAttribute<DfE.CheckPerformanceData.Web.Extensions.RequiresNoStoreAttribute>());
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_WithAWrongValue_ShowsTheJoinThisListPage_AndJoinsNothing()
+    {
+        ActiveList();
+        OfferTheListOnTheSourcePage();
+        _joinIntents.Issue(_session, "ks4");
+
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None, SourcePage, intent: "forged");
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+        Assert.True(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model).ConfirmJoin);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_BackFromTheSignInThisPageStarted_JoinsOnce()
+    {
+        ActiveList();
+        OfferTheListOnTheSourcePage();
+        var value = _joinIntents.Issue(_session, "ks4");
+        var sut = Sut();
+
+        var first = await sut.JoinListPage("ks4", CancellationToken.None, SourcePage, intent: value);
+        var second = await sut.JoinListPage("ks4", CancellationToken.None, SourcePage, intent: value);
+
+        await _subscriptions.Received(1).JoinListAsync(
+            Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), "ks4",
+            Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
+        Assert.Equal(nameof(NotificationsController.Index), Assert.IsType<RedirectToActionResult>(first).ActionName);
+        Assert.Equal("You have been added to the mailing list.", sut.TempData["NotificationBanner"]);
+        Assert.True(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(second).Model).ConfirmJoin);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_BackFromSignIn_WhenNamesAreNeeded_ShowsTheNamesForm_AndNoBanner()
+    {
         _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
             NameCollection = NameCollection.Required
         });
+        OfferTheListOnTheSourcePage();
+        _subscriptions.JoinListAsync(
+                Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(JoinListResult.NamesNeeded);
+        var value = _joinIntents.Issue(_session, "ks4");
+        var sut = Sut();
 
-        var result = await Sut().JoinListPage("ks4", CancellationToken.None);
+        var result = await sut.JoinListPage("ks4", CancellationToken.None, SourcePage, intent: value);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.IsSignedIn);
+        Assert.False(model.ConfirmJoin);
+        Assert.Equal(SourcePage, model.From);
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedIn_BackFromSignIn_ForAListNoPageOffers_JoinsNothing()
+    {
+        ActiveList();
+        var value = _joinIntents.Issue(_session, "ks4");
+
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None, SourcePage, intent: value);
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+        Assert.True(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model).NotOffered);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task JoinListPage_SignedIn_WithoutAPageThatOffersTheList_SaysItIsNotAvailable(bool withSource)
+    {
+        ActiveList();
+
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None, withSource ? SourcePage : null);
 
         await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
         var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.True(model.IsSignedIn);
-        Assert.Equal("KS4 updates", model.ListName);
+        Assert.True(model.NotOffered);
+        Assert.Null(model.ListName);
+        Assert.False(model.ConfirmJoin);
+        Assert.Null(model.Email);
     }
 
     [Fact]
-    public async Task JoinListPage_SignedIn_RequiredListWithClaimNames_JoinsDirectly()
+    public async Task JoinListPage_SignedIn_AlreadyOnTheList_GoesToTheirPreferences_AndJoinsNothing()
     {
-        // The claims already carry a name, so there is nothing to ask for.
-        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
-        {
-            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
-            NameCollection = NameCollection.Required
-        });
-
-        var result = await Sut(givenName: "Zebedee", familyName: "Quennell").JoinListPage("ks4", CancellationToken.None);
-
-        await _subscriptions.Received(1).JoinListAsync(
-            Arg.Is<SubscriberIdentity>(i => i.FirstName == "Zebedee"), "ks4",
-            Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
-        Assert.IsType<RedirectToActionResult>(result);
-    }
-
-    [Fact]
-    public async Task JoinListPage_SignedIn_AlreadyOnARequiredList_DoesNotReAskForANameEachVisit()
-    {
-        // A member who joined before this form existed may already have blank names. Re-showing the
-        // form on every visit to the link would be a nagging loop, not a one-time gap-fill.
         var listId = Guid.NewGuid();
         _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
         {
-            Id = listId, Key = "ks4", Name = "KS4 updates", IsActive = true,
-            NameCollection = NameCollection.Required
+            Id = listId, Key = "ks4", Name = "KS4 updates", IsActive = true
         });
+        OfferTheListOnTheSourcePage();
         _reader.IsOnListAsync(UserSub, listId, Arg.Any<CancellationToken>()).Returns(true);
 
-        var result = await Sut().JoinListPage("ks4", CancellationToken.None);
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None, SourcePage);
 
-        Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(NotificationsController.Index), Assert.IsType<RedirectToActionResult>(result).ActionName);
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+    }
+
+    // The sign-in link carries the one-time value. A visitor who is not signed in gets a fresh one
+    // each time the page shows the link; nobody else can read it from the page.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task JoinListPage_SignedOut_IssuesTheValueForTheSignInLink(bool openForm)
+    {
+        ActiveList();
+        if (openForm) AllowOpenSignupFromTheSourcePage();
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(string.IsNullOrEmpty(model.SignInIntent));
+        Assert.True(_joinIntents.TryConsume(_session, "ks4", model.SignInIntent));
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedOut_ForAClosedList_IssuesNoValue()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
+        });
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
+
+        Assert.Null(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model).SignInIntent);
+        Assert.Empty(_session.Keys);
+    }
+
+    // A ticked widget sends "signIn" so the visitor sees the sign-in page, even when the same page
+    // also has an unticked widget for the list.
+    [Fact]
+    public async Task JoinListPage_SignedOut_AskedForTheSignInPage_OffersSignInOnly_EvenFromAnOpenPage()
+    {
+        ActiveList();
+        AllowOpenSignupFromTheSourcePage();
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage, signIn: true);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.SignInOnly);
+        Assert.Equal(SourcePage, model.From);
+    }
+
+    [Fact]
+    public void SignInToJoinList_WhenSignedOut_Challenges_AndComesBackToTheJoinPage_WithTheSourceAndTheValue()
+    {
+        var result = Sut(signedIn: false).SignInToJoinList("ks4 list", SourcePage, "abc+/=");
+
+        var challenge = Assert.IsType<ChallengeResult>(result);
+        Assert.Equal(
+            $"/notifications/lists/ks4%20list/join?from={SourcePage}&intent=abc%2B%2F%3D",
+            challenge.Properties!.RedirectUri);
+    }
+
+    [Fact]
+    public void SignInToJoinList_WithNothingToCarry_ComesBackToTheBareJoinPage()
+    {
+        var result = Sut(signedIn: false).SignInToJoinList("ks4", null, null);
+
+        Assert.Equal("/notifications/lists/ks4/join", Assert.IsType<ChallengeResult>(result).Properties!.RedirectUri);
+    }
+
+    [Fact]
+    public void SignInToJoinList_WhenSignedIn_GoesToTheJoinPage()
+    {
+        var result = Sut().SignInToJoinList("ks4", SourcePage, "abc");
+
+        var redirect = Assert.IsType<LocalRedirectResult>(result);
+        Assert.Equal($"/notifications/lists/ks4/join?from={SourcePage}&intent=abc", redirect.Url);
+    }
+
+    // A link from another site to the sign-in route carries no value this browser was given, so
+    // the return from sign-in shows the page that asks.
+    [Fact]
+    public async Task AForgedSignInLink_ComesBackToTheJoinThisListPage_AndJoinsNothing()
+    {
+        ActiveList();
+        OfferTheListOnTheSourcePage();
+        var redirect = Assert.IsType<ChallengeResult>(
+            Sut(signedIn: false).SignInToJoinList("ks4", SourcePage, null)).Properties!.RedirectUri;
+        Assert.DoesNotContain("intent=", redirect);
+
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None, SourcePage);
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+        Assert.True(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model).ConfirmJoin);
+    }
+
+    [Fact]
+    public void TheJoinThisListPage_IsAGet_AndTheJoinIsAPostWithAntiforgery()
+    {
+        var page = typeof(NotificationsController).GetMethod(nameof(NotificationsController.JoinListPage))!;
+        Assert.NotNull(page.GetCustomAttribute<HttpGetAttribute>());
+        var join = typeof(NotificationsController).GetMethod(nameof(NotificationsController.JoinList))!;
+        Assert.NotNull(join.GetCustomAttribute<HttpPostAttribute>());
+        Assert.NotNull(join.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+        var names = typeof(NotificationsController).GetMethod(nameof(NotificationsController.JoinListWithNames))!;
+        Assert.NotNull(names.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
     }
 
     [Fact]
@@ -785,8 +976,9 @@ public class NotificationsControllerTests
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
             NameCollection = NameCollection.Required
         });
+        OfferTheListOnTheSourcePage();
 
-        var result = await Sut().JoinListWithNames("ks4", "Zebedee", "Quennell", CancellationToken.None);
+        var result = await Sut().JoinListWithNames("ks4", "Zebedee", "Quennell", CancellationToken.None, SourcePage);
 
         await _subscriptions.Received(1).JoinListAsync(
             Arg.Any<SubscriberIdentity>(), "ks4",
@@ -803,13 +995,30 @@ public class NotificationsControllerTests
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
             NameCollection = NameCollection.Required
         });
+        OfferTheListOnTheSourcePage();
 
-        var result = await Sut().JoinListWithNames("ks4", null, null, CancellationToken.None);
+        var result = await Sut().JoinListWithNames("ks4", null, null, CancellationToken.None, SourcePage);
 
         await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
         var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.NotEmpty(model.NameErrors);
         Assert.True(model.IsSignedIn);
+        Assert.Equal(SourcePage, model.From);
+    }
+
+    [Fact]
+    public async Task JoinListWithNames_WithoutAPageThatOffersTheList_JoinsNothing()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+
+        var result = await Sut().JoinListWithNames("ks4", "Zebedee", "Quennell", CancellationToken.None, SourcePage);
+
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
+        Assert.True(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model).NotOffered);
     }
 
     [Fact]

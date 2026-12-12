@@ -41,6 +41,25 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         return key;
     }
 
+    // A signed-in person joins a list only from a published page that offers it, by the widget's
+    // button. This makes such a page, joins from it as the browser's user, and returns the page id
+    // for cleanup.
+    private async Task<Guid> JoinFromAPublishedPageAsync(string key)
+    {
+        var segment = $"e2e-join-{Guid.NewGuid():N}";
+        var pageId = await CmsSeedHelpers.CreatePageNodeAsync(
+            _fixture.SeedClient, FixtureContent.RootId, "content", segment, "E2E join a list");
+        await CmsSeedHelpers.AddWidgetAsync(_fixture.SeedClient, pageId, "0.0", "subscribe");
+        await CmsSeedHelpers.UpdateWidgetAsync(_fixture.SeedClient, pageId, "0.0", "subscribe",
+            new Dictionary<string, string> { ["mode"] = "list", ["listKey"] = key });
+        await CmsSeedHelpers.PublishDraftAsync(_fixture.SeedClient, pageId);
+
+        await Page.GotoAsync($"{_fixture.BaseUrl}{FixtureContent.RootPath}/{segment}");
+        await Page.Locator($"form[action='/notifications/list/join']:has(input[name=listKey][value='{key}']) button").ClickAsync();
+        await Page.WaitForURLAsync($"**{FixtureContent.RootPath}/{segment}");
+        return pageId;
+    }
+
     // Hides a list this test created. Best effort: a failure here must not mask the test's own result.
     private async Task TryDeleteListAsync(string? key)
     {
@@ -96,11 +115,12 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
     public async Task TheMemberTable_ShowsNameAndJoinDate_FiltersByDateAndSearch_AndExplainsABadDate()
     {
         string? key = null;
+        Guid? pageId = null;
         try
         {
             await SignInAsAdminOnThePageAsync();
             key = await CreateListAsync("filter");
-            await Page.GotoAsync($"{_fixture.BaseUrl}/notifications/lists/{key}/join");
+            pageId = await JoinFromAPublishedPageAsync(key);
 
             var detail = $"{_fixture.BaseUrl}/admin/notifications/lists/{key}";
             await Page.GotoAsync($"{detail}?status=all");
@@ -137,6 +157,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
         finally
         {
+            if (pageId is { } page) await CmsSeedHelpers.TryDeletePageAsync(_fixture.SeedClient, page);
             await TryDeleteListAsync(key);
             await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
         }
@@ -228,6 +249,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
     [Fact]
     public async Task SignedInJoin_ShowsUpInTheMemberTable_AndInTheExport()
     {
+        Guid? pageId = null;
         try
         {
             await SignInAsAdminOnThePageAsync();
@@ -239,8 +261,8 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
             await Page.Locator("form[action$='/new'] button[type=submit]").ClickAsync();
             await Page.WaitForURLAsync($"**/admin/notifications/lists/{key}");
 
-            // Signed in, so this joins directly rather than showing the address form.
-            await Page.GotoAsync($"{_fixture.BaseUrl}/notifications/lists/{key}/join");
+            // Signed in, so the widget's button joins without the address form.
+            pageId = await JoinFromAPublishedPageAsync(key);
 
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists/{key}?status=all");
             var memberRows = Page.Locator("table.govuk-table tbody tr");
@@ -263,6 +285,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
         finally
         {
+            if (pageId is { } page) await CmsSeedHelpers.TryDeletePageAsync(_fixture.SeedClient, page);
             await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
         }
     }

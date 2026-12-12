@@ -161,6 +161,8 @@ public sealed class SubscribeWidgetRenderTests
 
         Assert.Contains(action, html);
         Assert.Contains($"name=\"returnPath\" value=\"{HostPagePath}\"", html);
+        // The join checks that this page offers the list, so the form carries the page.
+        if (!onList) Assert.Contains($"name=\"from\" value=\"{PageId}\"", html);
     }
 
     [Fact]
@@ -226,12 +228,13 @@ public sealed class SubscribeWidgetRenderTests
         Assert.Contains($"/notifications/lists/ks4-updates/join?from={PageId}", html);
     }
 
-    // A ticked widget does not pass its page on. Without this, a ticked and an unticked widget for
-    // the same list on one page would both lead to the address form.
+    // A ticked widget passes its page on, for the check after sign-in, and asks for the sign-in
+    // page. Without "signIn", a ticked and an unticked widget for the same list on one page would
+    // both lead to the address form.
     [Theory]
     [InlineData("true")]
     [InlineData(null)]
-    public async Task ListMode_SignedOut_SignInOnly_LinksToTheJoinPageWithoutThisPage(string? requireSignIn)
+    public async Task ListMode_SignedOut_SignInOnly_LinksToTheSignInJoinPageWithThisPage(string? requireSignIn)
     {
         var reader = Reader(following: false, list: new MailingListDto
         {
@@ -243,8 +246,7 @@ public sealed class SubscribeWidgetRenderTests
 
         var html = await RenderAsync(widget, false, reader);
 
-        Assert.Contains("href=\"/notifications/lists/ks4-updates/join\"", html);
-        Assert.DoesNotContain("from=", html);
+        Assert.Contains($"href=\"/notifications/lists/ks4-updates/join?from={PageId}&amp;signIn=true\"", html);
     }
 
     [Fact]
@@ -262,10 +264,10 @@ public sealed class SubscribeWidgetRenderTests
     }
 
     [Fact]
-    public async Task SignedIn_RequiredNamesList_NotJoined_RoutesToTheJoinPageInsteadOfPostingDirectly()
+    public async Task SignedIn_RequiredNamesList_NotJoined_PostsTheJoinForm()
     {
-        // The claims may be blank, and there is nowhere on this control to type a name — so a
-        // required-names list has to go via the page that can ask for one, not a same-page form.
+        // A GET of the join page never joins, so this control posts. When the sign-in claims do
+        // not give both names, the POST answers with the names form.
         var reader = Reader(following: false, list: new MailingListDto
         {
             Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true,
@@ -274,8 +276,9 @@ public sealed class SubscribeWidgetRenderTests
 
         var html = await RenderAsync(Widget(("mode", "list"), ("listKey", "ks4-updates")), true, reader);
 
-        Assert.Contains("/notifications/lists/ks4-updates/join", html);
-        Assert.DoesNotContain("/notifications/list/join", html);
+        Assert.Contains("action=\"/notifications/list/join\"", html);
+        Assert.Contains($"name=\"from\" value=\"{PageId}\"", html);
+        Assert.DoesNotContain("/notifications/lists/ks4-updates/join", html);
     }
 
     [Fact]

@@ -76,6 +76,9 @@
         var listKey = (Model.GetString("listKey") ?? string.Empty).Trim();
         var list = string.IsNullOrEmpty(listKey) ? null : await Subscriptions.GetListByKeyAsync(listKey);
 
+        // Every join names this page, so the server can check that a published page offers the list.
+        var pageNodeId = ViewData["PageNodeId"] as Guid? ?? Guid.Empty;
+
         // A widget naming a list nobody created, or one that has been closed, renders nothing. A
         // public page must not 500 because an editor mistyped a key, and offering to join a closed
         // list would only produce a refusal.
@@ -83,13 +86,14 @@
         {
             if (!isSignedIn)
             {
-                // Only an unticked widget names its page. A ticked widget beside an unticked one for
-                // the same list must still lead to the sign-in route.
+                // A ticked widget also asks for the sign-in page, so that a ticked widget beside an
+                // unticked one for the same list still leads to the sign-in route.
                 var joinHref = $"/notifications/lists/{Uri.EscapeDataString(list.Key)}/join";
-                var pageNodeId = ViewData["PageNodeId"] as Guid? ?? Guid.Empty;
-                if (pageNodeId != Guid.Empty && !SubscribeWidgetSettings.RequiresSignIn(Model))
+                if (pageNodeId != Guid.Empty)
                 {
-                    joinHref += $"?from={pageNodeId}";
+                    joinHref += SubscribeWidgetSettings.RequiresSignIn(Model)
+                        ? $"?from={pageNodeId}&signIn=true"
+                        : $"?from={pageNodeId}";
                 }
 
                 chrome = new NotificationButtonChrome
@@ -104,24 +108,25 @@
             {
                 var joined = await Subscriptions.IsOnListAsync(userSub!, list.Id);
 
-                // A required-names list cannot be joined straight from this control: the sign-in
-                // claims may be blank, and there is nowhere here to type a name. Route through the
-                // join page instead, which asks for a name when the claims don't supply one.
-                var needsNamePage = !joined && list.NameCollection == NameCollection.Required;
+                // Join and leave are POSTs with an antiforgery token. When a list requires names
+                // and the sign-in claims do not give both, the join answers with the names form.
+                var hiddenFields = new List<(string, string)>
+                {
+                    ("listKey", list.Key),
+                    // Join and leave come back to this page, as following a page does. The
+                    // controller accepts only a local path here.
+                    ("returnPath", $"{Context.Request.PathBase}{Context.Request.Path}")
+                };
+                if (!joined && pageNodeId != Guid.Empty) hiddenFields.Add(("from", pageNodeId.ToString()));
 
                 chrome = new NotificationButtonChrome
                 {
                     Label = joined
                         ? Label(Model, "textSubscribed", $"Stop getting emails about {list.Name}")
                         : Label(Model, "text", $"Get emails about {list.Name}"),
-                    IsForm = !needsNamePage,
+                    IsForm = true,
                     Action = joined ? "/notifications/list/leave" : "/notifications/list/join",
-                    Href = needsNamePage ? $"/notifications/lists/{Uri.EscapeDataString(list.Key)}/join" : null,
-                    // Join and leave come back to this page, as following a page does. The
-                    // controller accepts only a local path here.
-                    HiddenFields = needsNamePage
-                        ? []
-                        : [("listKey", list.Key), ("returnPath", $"{Context.Request.PathBase}{Context.Request.Path}")],
+                    HiddenFields = hiddenFields,
                     ShowBell = showBell,
                     Hint = !joined && list.NameCollection == NameCollection.Required
                         ? "We'll ask for your name if your DfE Sign-in account does not already give it."

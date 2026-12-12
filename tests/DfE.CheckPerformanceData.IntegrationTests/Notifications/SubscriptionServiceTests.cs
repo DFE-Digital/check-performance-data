@@ -413,23 +413,71 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.Equal("Okonkwo", membership.LastName);
     }
 
-    [Fact]
-    public async Task SignedInJoin_WithAnOverlongNameClaim_ClampsRatherThanFailing()
+    // A name from the sign-in claims passes the same rules as a typed name: letters, spaces,
+    // hyphens, apostrophes and full stops, at most 50 characters. On a list that requires names, a
+    // missing or refused name means the person is asked. On an optional list, a refused name is
+    // left out.
+
+    [Theory]
+    [InlineData("Zebedee", null)]
+    [InlineData(null, "Quennell")]
+    [InlineData("Zebedee", " ")]
+    public async Task SignedInJoin_RequiredNames_WithOneClaimNameMissing_AsksForNames_AndStoresNothing(
+        string? first, string? last)
     {
-        // DfE Sign-in imposes no length limit of its own on given_name/family_name; the column
-        // does (varchar(50)) — a longer claim must not turn a sign-in into a 500 from Postgres's
-        // own truncation error.
-        var key = await SeedListAsync(nameCollection: DfE.CheckPerformanceData.Application.Notifications.NameCollection.Required);
-        var overlong = new string('Z', 80);
-        var identity = Identity() with { FirstName = overlong, LastName = overlong };
+        var key = await SeedListAsync(nameCollection: NameCollection.Required);
+        var identity = Identity() with { FirstName = first, LastName = last };
         await using var ctx = fixture.CreateContext();
 
-        await Sut(ctx).JoinListAsync(identity, key);
+        var result = await Sut(ctx).JoinListAsync(identity, key);
 
+        Assert.Equal(JoinListResult.NamesNeeded, result);
+        Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+        Assert.Equal(0, await ctx.Subscribers.CountAsync(s => s.UserSub == _userSub));
+    }
+
+    [Fact]
+    public async Task SignedInJoin_RequiredNames_WithOneTypedNameMissing_AsksForNames()
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Required);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).JoinListAsync(Identity(), key, new SubscriberNames("Zebedee", null));
+
+        Assert.Equal(JoinListResult.NamesNeeded, result);
+        Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    [Theory]
+    [InlineData("Zebedee2", "Quennell")]
+    [InlineData("Zebedee", "<a href=x>Quennell</a>")]
+    [InlineData("Zebedee", "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ")]
+    [InlineData("ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ😀tail", "Quennell")]
+    public async Task SignedInJoin_RequiredNames_WithAClaimNameTheRulesRefuse_AsksForNames(string first, string last)
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Required);
+        var identity = Identity() with { FirstName = first, LastName = last };
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).JoinListAsync(identity, key);
+
+        Assert.Equal(JoinListResult.NamesNeeded, result);
+        Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
+    }
+
+    [Fact]
+    public async Task SignedInJoin_OptionalNames_LeavesOutAClaimNameTheRulesRefuse_AndKeepsTheOther()
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Optional);
+        var identity = Identity() with { FirstName = "  Zebedee  ", LastName = new string('Z', 80) };
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).JoinListAsync(identity, key);
+
+        Assert.Equal(JoinListResult.Done, result);
         var membership = await ctx.ListSubscriptions.SingleAsync(s => s.MailingList.Key == key);
-        Assert.Equal(50, membership.FirstName!.Length);
-        Assert.Equal(50, membership.LastName!.Length);
-        Assert.Equal(new string('Z', 50), membership.FirstName);
+        Assert.Equal("Zebedee", membership.FirstName);
+        Assert.Null(membership.LastName);
     }
 
     [Fact]
@@ -732,20 +780,4 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.Equal(1, await ctx.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId));
     }
 
-    [Fact]
-    public async Task SignedInJoin_WithANameClaimWhoseLastCharacterStraddlesTheLimit_DoesNotSplitIt()
-    {
-        // A character outside the basic plane takes two UTF-16 units; cutting between them leaves
-        // a lone surrogate, which Postgres refuses to store.
-        var key = await SeedListAsync(nameCollection: DfE.CheckPerformanceData.Application.Notifications.NameCollection.Required);
-        var straddling = new string('Z', 49) + "😀" + "tail";
-        var identity = Identity() with { FirstName = straddling, LastName = straddling };
-        await using var ctx = fixture.CreateContext();
-
-        await Sut(ctx).JoinListAsync(identity, key);
-
-        var membership = await ctx.ListSubscriptions.SingleAsync(s => s.MailingList.Key == key);
-        Assert.Equal(new string('Z', 49), membership.FirstName);
-        Assert.Equal(new string('Z', 49), membership.LastName);
-    }
 }

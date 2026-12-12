@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
+using DfE.CheckPerformanceData.Web.Session;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -34,6 +35,7 @@ public sealed class NotificationsController : Controller
     private readonly IOpenSignupSourceCheck _sourceCheck;
     private readonly ITokenPreferencesService _tokenPreferences;
     private readonly IPageFollowWelcomeService _welcome;
+    private readonly ListJoinIntents _joinIntents;
     private readonly ILogger<NotificationsController> _logger;
 
     public NotificationsController(
@@ -46,6 +48,7 @@ public sealed class NotificationsController : Controller
         IOpenSignupSourceCheck sourceCheck,
         ITokenPreferencesService tokenPreferences,
         IPageFollowWelcomeService welcome,
+        ListJoinIntents joinIntents,
         ILogger<NotificationsController> logger)
     {
         _subscriptions = subscriptions;
@@ -57,6 +60,7 @@ public sealed class NotificationsController : Controller
         _sourceCheck = sourceCheck;
         _tokenPreferences = tokenPreferences;
         _welcome = welcome;
+        _joinIntents = joinIntents;
         _logger = logger;
     }
 
@@ -247,33 +251,52 @@ public sealed class NotificationsController : Controller
 
     // ── Mailing lists ───────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The signed-in join: posted by the Email sign-up widget and by the "join this list" page.
+    /// <paramref name="from"/> is the page that offers the list, and is checked again here, because
+    /// a form can be posted without the page.
+    /// </summary>
     [HttpPost("list/join")]
     [ValidateAntiForgeryToken]
     [RequiresNoStore]
-    public async Task<IActionResult> JoinList(string listKey, string? returnPath, CancellationToken cancellationToken)
+    public async Task<IActionResult> JoinList(
+        string listKey, string? returnPath, CancellationToken cancellationToken, Guid? from = null)
     {
         // The names-needed re-render belongs to the signed-in person.
         Response.NoStore();
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
+        if (!await _sourceCheck.OffersListAsync(from, listKey, cancellationToken)) return NotOfferedView(listKey);
+
+        return await JoinSignedInAsync(userSub, listKey, from, returnPath, cancellationToken);
+    }
+
+    // Joins the signed-in person. A list that requires names, with names on the sign-in that do not
+    // pass the rules, gets the names form instead, with no banner.
+    private async Task<IActionResult> JoinSignedInAsync(
+        string userSub, string listKey, Guid? from, string? returnPath, CancellationToken cancellationToken)
+    {
         var joined = await _subscriptions.JoinListAsync(
             await IdentityAsync(userSub), listKey, cancellationToken: cancellationToken);
 
-        // A list that requires names, and no names on the sign-in: ask, as the join page does.
         if (joined == JoinListResult.NamesNeeded)
         {
             var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
             return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
             {
                 ListKey = listKey, ListName = list?.Name, NameCollection = list?.NameCollection ?? NameCollection.Required,
-                IsSignedIn = true
+                IsSignedIn = true, From = from
             });
         }
 
         TempData["NotificationBanner"] = "You have been added to the mailing list.";
         return RedirectToLocal(returnPath);
     }
+
+    // A signed-in visitor asked to join a list that no published page offers.
+    private ViewResult NotOfferedView(string listKey) =>
+        View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel { ListKey = listKey, NotOffered = true });
 
     [HttpPost("list/leave")]
     [ValidateAntiForgeryToken]
@@ -449,43 +472,42 @@ public sealed class NotificationsController : Controller
     [HttpGet("lists/{listKey}/join")]
     [AllowAnonymous]
     [RequiresNoStore]
-    public async Task<IActionResult> JoinListPage(string listKey, CancellationToken cancellationToken, Guid? from = null)
+    public async Task<IActionResult> JoinListPage(
+        string listKey, CancellationToken cancellationToken, Guid? from = null, string? intent = null, bool signIn = false)
     {
         // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
         Response.NoStore();
 
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
 
-        // A signed-in visitor never needs the address form — their address is already known and
-        // already proven — so an active list joins them directly and sends them back with a banner.
-        // JoinListAsync silently no-ops on a closed list, so a closed or missing list falls through
-        // to the same page an anonymous visitor sees below, rather than claiming they were added
-        // when nothing happened.
+        // A signed-in visitor never needs the address form: their address is already known and
+        // already proven. A GET never joins on its own, because a link from another site can open
+        // this page in a signed-in browser. The page asks first, and the join is an antiforgery
+        // POST. The one exception is the return from a sign-in that this page started: its link
+        // carried a one-time value from this browser's session (ListJoinIntents).
+        // A closed or missing list falls through to the page an anonymous visitor sees below.
         if (UserSub() is { } userSub && list is { IsActive: true })
         {
-            var alreadyOn = await _reader.IsOnListAsync(userSub, list.Id, cancellationToken);
-            var identity = await IdentityAsync(userSub);
+            // Used up first, so a value never works twice, even when a check below refuses.
+            var asked = _joinIntents.TryConsume(HttpContext.Session, list.Key, intent);
 
-            // A list that requires a name cannot join silently on blank claims — that would store a
-            // membership with nobody's name on it and nobody to tell. Ask, once, on first join only.
-            if (!alreadyOn && list.NameCollection == NameCollection.Required
-                && string.IsNullOrWhiteSpace(identity.FirstName) && string.IsNullOrWhiteSpace(identity.LastName))
+            if (!await _sourceCheck.OffersListAsync(from, list.Key, cancellationToken)) return NotOfferedView(listKey);
+
+            if (await _reader.IsOnListAsync(userSub, list.Id, cancellationToken)) return RedirectToAction(nameof(Index));
+
+            if (asked) return await JoinSignedInAsync(userSub, list.Key, from, null, cancellationToken);
+
+            return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
             {
-                return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
-                {
-                    ListKey = listKey, ListName = list.Name, NameCollection = list.NameCollection,
-                    IsSignedIn = true
-                });
-            }
-
-            await _subscriptions.JoinListAsync(identity, listKey, cancellationToken: cancellationToken);
-            TempData["NotificationBanner"] = "You have been added to the mailing list.";
-            return RedirectToAction(nameof(Index));
+                ListKey = list.Key, ListName = list.Name, NameCollection = list.NameCollection,
+                ConfirmJoin = true, From = from, Email = _currentUser.Email
+            });
         }
 
         // A list nobody created gets the generic "not available" page; a closed one gets a page
         // that says so — either way, ListName stays null so the view never renders the form for a
-        // list that would refuse the submission anyway.
+        // list that would refuse the submission anyway. An open list gets a new one-time value for
+        // its sign-in link.
         return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
         {
             ListKey = listKey,
@@ -493,20 +515,27 @@ public sealed class NotificationsController : Controller
             IsClosed = list is { IsActive: false },
             NameCollection = list?.NameCollection ?? NameCollection.None,
             From = from,
-            SignInOnly = await SignInOnlyAsync(list, from, cancellationToken)
+            SignInOnly = list is { IsActive: true } && (signIn || await SignInOnlyAsync(list, from, cancellationToken)),
+            SignInIntent = list is { IsActive: true } ? _joinIntents.Issue(HttpContext.Session, list.Key) : null
         });
     }
 
     /// <summary>
     /// The "Sign in to join this list" link. The join page itself is anonymous and never asks the
     /// identity provider, so this action does. After sign-in the visitor comes back to the join
-    /// page, which joins a signed-in visitor directly.
+    /// page with the same source page and one-time value. The join page joins only when the value
+    /// matches the one it issued to this browser. Without it, the join page asks first.
     /// </summary>
     [HttpGet("lists/{listKey}/sign-in")]
     [AllowAnonymous]
-    public IActionResult SignInToJoinList(string listKey)
+    public IActionResult SignInToJoinList(string listKey, Guid? from = null, string? intent = null)
     {
-        var joinPage = $"/notifications/lists/{Uri.EscapeDataString(listKey)}/join";
+        var query = new List<string>();
+        if (from is { } page) query.Add($"from={page}");
+        if (!string.IsNullOrEmpty(intent)) query.Add($"intent={Uri.EscapeDataString(intent)}");
+
+        var joinPage = $"/notifications/lists/{Uri.EscapeDataString(listKey)}/join"
+                       + (query.Count > 0 ? "?" + string.Join('&', query) : string.Empty);
         if (UserSub() is not null) return LocalRedirect(joinPage);
 
         return Challenge(new Microsoft.AspNetCore.Authentication.AuthenticationProperties
@@ -599,7 +628,7 @@ public sealed class NotificationsController : Controller
     [ValidateAntiForgeryToken]
     [RequiresNoStore]
     public async Task<IActionResult> JoinListWithNames(
-        string listKey, string? firstName, string? lastName, CancellationToken cancellationToken)
+        string listKey, string? firstName, string? lastName, CancellationToken cancellationToken, Guid? from = null)
     {
         // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
         Response.NoStore();
@@ -610,6 +639,8 @@ public sealed class NotificationsController : Controller
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
         if (list is not { IsActive: true }) return RedirectToAction(nameof(Index));
 
+        if (!await _sourceCheck.OffersListAsync(from, list.Key, cancellationToken)) return NotOfferedView(listKey);
+
         var validation = SubscriberNameRules.Validate(list.NameCollection, firstName, lastName);
         if (!validation.IsValid)
         {
@@ -617,7 +648,7 @@ public sealed class NotificationsController : Controller
             {
                 ListKey = listKey, ListName = list.Name, NameCollection = list.NameCollection,
                 IsSignedIn = true, FirstName = firstName, LastName = lastName,
-                Outcome = OpenSignupOutcome.InvalidName, NameErrors = validation.Errors
+                Outcome = OpenSignupOutcome.InvalidName, NameErrors = validation.Errors, From = from
             });
         }
 

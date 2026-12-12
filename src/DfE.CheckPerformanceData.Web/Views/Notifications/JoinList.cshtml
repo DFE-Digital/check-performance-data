@@ -11,7 +11,13 @@
     ViewData["HasError"] = invalid || limited || invalidName;
     var firstNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "FirstName")?.Message;
     var lastNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "LastName")?.Message;
-    var signInHref = $"/notifications/lists/{Uri.EscapeDataString(Model.ListKey)}/sign-in";
+    // The sign-in link carries the page that offers the list and the one-time value, so the
+    // return from sign-in can join without asking again.
+    var signInQuery = new List<string>();
+    if (Model.From is { } fromPage) { signInQuery.Add($"from={fromPage}"); }
+    if (!string.IsNullOrEmpty(Model.SignInIntent)) { signInQuery.Add($"intent={Uri.EscapeDataString(Model.SignInIntent)}"); }
+    var signInHref = $"/notifications/lists/{Uri.EscapeDataString(Model.ListKey)}/sign-in"
+                     + (signInQuery.Count > 0 ? "?" + string.Join("&", signInQuery) : "");
 }
 <div class="govuk-grid-row">
     <div class="govuk-grid-column-two-thirds">
@@ -21,6 +27,11 @@
             {
                 <h1 class="govuk-heading-xl">This mailing list is closed</h1>
                 <p class="govuk-body">It is not taking new sign-ups.</p>
+            }
+            else if (Model.NotOffered)
+            {
+                <h1 class="govuk-heading-xl">This mailing list is not available</h1>
+                <p class="govuk-body">Use the sign-up button on the page that offers this mailing list.</p>
             }
             else
             {
@@ -73,6 +84,26 @@
                     Sign in to join this list
                 </a>
             }
+            else if (Model.ConfirmJoin)
+            {
+                @* A signed-in visitor joins only when they ask to. A link from another site can
+                   open this page, so the join is a POST with an antiforgery token. *@
+                <p class="govuk-body">
+                    We will send these emails to @Model.Email, the address on your DfE Sign-in account.
+                </p>
+
+                <form method="post" action="/notifications/list/join">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="listKey" value="@Model.ListKey" />
+                    @if (Model.From is { } joinFrom)
+                    {
+                        <input type="hidden" name="from" value="@joinFrom" />
+                    }
+                    <button type="submit" class="govuk-button" data-module="govuk-button">
+                        Join this list
+                    </button>
+                </form>
+            }
             else if (Model.IsSignedIn)
             {
                 <p class="govuk-body">
@@ -81,6 +112,10 @@
 
                 <form method="post" action="/notifications/lists/@Model.ListKey/join-names">
                     @Html.AntiForgeryToken()
+                    @if (Model.From is { } namesFrom)
+                    {
+                        <input type="hidden" name="from" value="@namesFrom" />
+                    }
                     <div class="govuk-form-group @(firstNameError is not null ? "govuk-form-group--error" : null)">
                         <label class="govuk-label" for="firstName">First name</label>
                         @if (firstNameError is not null)

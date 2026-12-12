@@ -58,6 +58,10 @@ public static class SessionServiceCollectionExtensions
         // pinned the UK clock (#535), and this line does nothing.
         services.TryAddSingleton<TimeProvider>(UkTimeProvider.Instance);
 
+        // The one-time value that a sign-in round trip carries to join a mailing list. It lives in
+        // the session, so it is registered with the session.
+        services.AddSingleton<Session.ListJoinIntents>();
+
         return services;
     }
 }

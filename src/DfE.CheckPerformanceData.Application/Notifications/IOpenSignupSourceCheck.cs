@@ -16,6 +16,13 @@ public interface IOpenSignupSourceCheck
         Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// True only when <paramref name="sourcePageId"/> is a content page whose published version
+    /// has an Email sign-up widget for <paramref name="listKey"/> in list mode. The sign-in setting
+    /// of the widget does not matter. A signed-in visitor can join a list only from such a page.
+    /// </summary>
+    Task<bool> OffersListAsync(Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// The page a visitor who is not signed in can follow by email, or null. Not null only when
     /// <paramref name="sourcePageId"/> is a content page whose published version has an Email
     /// sign-up widget in page mode with "Only people signed in with DfE Sign-in can sign up"

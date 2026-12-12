@@ -69,7 +69,7 @@ For the full timeline of a window, from the supplier's files to the corrections 
 **Page and list emails.** Anyone can ask for email about the service's content.
 
 - **Follow a page.** A visitor follows one page and receives an email when an editor publishes a change to it. A signed-in person follows with one click and receives a welcome email.
-- **Join a mailing list.** A list groups people who want the same news. An admin creates and names each list.
+- **Join a mailing list.** A list groups people who want the same news. An admin creates and names each list. A person joins a list from a published page that offers it. A signed-in person joins only when they press a join button, so a link from another site cannot add them.
 - **Confirm by email.** A visitor who is not signed in enters an email address. The service sends a link. The visitor must open the link before any email starts. This is double opt-in.
 - **Stop at any time.** Every email has an unsubscribe link and a link to a preferences page. Both work without a sign-in. A stopped person receives nothing more.
 - **Blocked addresses.** The service does not send to an address that bounced or that blocked the service.

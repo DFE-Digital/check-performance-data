@@ -614,29 +614,33 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
 
     // The mailing-list buttons use the lists the development data creates. The suite's browser is
     // signed in, so each button for an open list is a form that joins (or leaves) in one click. That
-    // includes the one that needs a sign-in, because this browser has signed in. The list
-    // that asks for a name links to its join page so a name can be given, and the closed list shows
-    // no button at all. Nothing here is clicked, so the run never joins a list.
+    // includes the one that needs a sign-in, because this browser has signed in, and the list that
+    // asks for a name. The closed list shows no button at all. Nothing here is clicked, so the run
+    // never joins a list.
     [Fact]
     public async Task EmailSignUp_ListButtons_JoinTheDevelopmentLists_AndAClosedListShowsNothing()
     {
         await OpenAsync("email-sign-up-test-page");
 
         await Expect(Content.Locator("form:has(input[name=listKey][value='development-testing'])")).ToHaveCountAsync(3);
-        await Expect(Content.Locator("a[href='/notifications/lists/development-testing-with-names/join']")).ToHaveCountAsync(1);
+        await Expect(Content.Locator("form[action='/notifications/list/join']:has(input[name=listKey][value='development-testing-with-names'])")).ToHaveCountAsync(1);
+        await Expect(Content.Locator("a[href*='/notifications/lists/']")).ToHaveCountAsync(0);
         await Expect(Content.Locator("input[name=listKey][value='development-testing-closed']")).ToHaveCountAsync(0);
         await Expect(Content.Locator("a[href*='development-testing-closed']")).ToHaveCountAsync(0);
     }
 
+    // The suite's user has no names on the sign-in, so the join answers with the names form and
+    // joins nothing.
     [Fact]
-    public async Task EmailSignUp_TheListThatAsksForAName_LeadsToItsJoinPage()
+    public async Task EmailSignUp_TheListThatAsksForAName_AsksForTheNameBeforeItJoins()
     {
         await OpenAsync("email-sign-up-test-page");
 
-        await Content.Locator("a[href='/notifications/lists/development-testing-with-names/join']").ClickAsync();
+        await Content.Locator("form[action='/notifications/list/join']:has(input[name=listKey][value='development-testing-with-names']) button").ClickAsync();
 
-        await Expect(Page).ToHaveURLAsync(new Regex("/notifications/lists/development-testing-with-names/join$"));
+        await Expect(Page).ToHaveURLAsync(new Regex("/notifications/list/join$"));
         await Expect(Page.Locator("h1")).ToContainTextAsync("Development testing list that asks for a name");
+        await Expect(Page.Locator("form[action='/notifications/lists/development-testing-with-names/join-names']")).ToHaveCountAsync(1);
     }
 
     // Six widgets, five lists: the last is set to the pages under this page, and there are none.

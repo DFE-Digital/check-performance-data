@@ -43,6 +43,18 @@ public sealed class JoinListViewModel
     /// sign-in link and no address field.</summary>
     public bool SignInOnly { get; init; }
 
+    /// <summary>True for the page that asks a signed-in visitor before it joins them. Its button
+    /// posts the join with an antiforgery token. <see cref="Email"/> holds their sign-in address.</summary>
+    public bool ConfirmJoin { get; init; }
+
+    /// <summary>True when a signed-in visitor asked to join a list that no published page offers.
+    /// The page then says the list is not available and shows no form.</summary>
+    public bool NotOffered { get; init; }
+
+    /// <summary>The one-time value for the sign-in link (see <c>ListJoinIntents</c>). Null when the
+    /// page shows no sign-in link.</summary>
+    public string? SignInIntent { get; init; }
+
     /// <summary>True when the Check your email or confirmed page is about following a page.
     /// <see cref="ListName"/> then holds the page title.</summary>
     public bool ForPage { get; init; }

@@ -92,6 +92,25 @@ public static class SubscriberNameRules
         }
     }
 
+    /// <summary>
+    /// The names to store when a signed-in person joins a list. The names come from the sign-in
+    /// claims or from the names form, and pass the same rules as a typed name. Returns null when the
+    /// list requires names and the two names do not both pass: the person must then type them. On
+    /// an optional list, a name that does not pass is left out, and the other name is kept.
+    /// </summary>
+    public static SubscriberNames? ForSignedInJoin(NameCollection collection, string? first, string? last)
+    {
+        var both = Validate(collection, first, last);
+        if (both.IsValid) return both.Names;
+        if (collection == NameCollection.Required) return null;
+
+        var firstOnly = Validate(NameCollection.Optional, first, null);
+        var lastOnly = Validate(NameCollection.Optional, null, last);
+        return new SubscriberNames(
+            firstOnly.IsValid ? firstOnly.Names!.First : null,
+            lastOnly.IsValid ? lastOnly.Names!.Last : null);
+    }
+
     // Trims, then collapses any run of internal whitespace to a single space.
     private static string Normalise(string? value) =>
         string.IsNullOrWhiteSpace(value) ? string.Empty : Regex.Replace(value.Trim(), @"\s+", " ");

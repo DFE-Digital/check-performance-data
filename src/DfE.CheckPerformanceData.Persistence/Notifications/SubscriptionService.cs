@@ -75,11 +75,15 @@ public sealed class SubscriptionService : ISubscriptionService
         // render and click, and telling the visitor off for that would be perverse.
         if (list is not { IsActive: true } || !HasAddress(identity)) return JoinListResult.Done;
 
-        // A list that requires names cannot take a member with none. Someone already on the list is
-        // never asked again, and nothing is stored (not even a subscriber row) when names are missing.
-        if (list.NameCollection == NameCollection.Required
-            && string.IsNullOrWhiteSpace(typedNames?.First ?? identity.FirstName)
-            && string.IsNullOrWhiteSpace(typedNames?.Last ?? identity.LastName))
+        // A name typed on the names form wins over the sign-in claim. Both pass the same rules as a
+        // name typed on the open sign-up form (SubscriberNameRules).
+        var names = SubscriberNameRules.ForSignedInJoin(
+            list.NameCollection, typedNames?.First ?? identity.FirstName, typedNames?.Last ?? identity.LastName);
+
+        // A list that requires names cannot take a member without both. Someone already on the list
+        // is never asked again, and nothing is stored (not even a subscriber row) when names are
+        // missing.
+        if (names is null)
         {
             var alreadyMember = await _dbContext.ListSubscriptions.AnyAsync(
                 s => s.MailingListId == list.Id && s.Subscriber.UserSub == identity.UserSub, cancellationToken);
@@ -94,21 +98,14 @@ public sealed class SubscriptionService : ISubscriptionService
             return JoinListResult.Done;
         }
 
-        var collectsNames = list.NameCollection != NameCollection.None;
-
-        // A name typed directly on the join form wins over whatever the sign-in claims carried —
-        // the caller only supplies one when the claims came back blank for a list that needs a name.
-        var firstName = typedNames?.First ?? identity.FirstName;
-        var lastName = typedNames?.Last ?? identity.LastName;
-
         _dbContext.ListSubscriptions.Add(new ListSubscription
         {
             Id = Guid.NewGuid(),
             SubscriberId = subscriber.Id,
             MailingListId = list.Id,
             CreatedAtUtc = DateTime.UtcNow,
-            FirstName = collectsNames ? ClampName(firstName) : null,
-            LastName = collectsNames ? ClampName(lastName) : null
+            FirstName = names.First,
+            LastName = names.Last
         });
 
         await SaveToleratingDuplicateAsync(cancellationToken);
@@ -365,26 +362,6 @@ public sealed class SubscriptionService : ISubscriptionService
     // Digits only, so a mailing-list export can match on the first three (the local authority)
     // without caring whether the claim arrived as "933/4070" or "9334070". Blank becomes null
     // rather than an empty string, matching every other optional snapshot field on the entity.
-    private static string? Blank(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
-    // DfE Sign-in's given_name/family_name claims carry no length limit of their own; the column
-    // does (Application.Notifications.SubscriberNameRules.MaxLength) — a claim longer than that
-    // must not turn a routine sign-in into a 500 from Postgres's own truncation error.
-    private static string? ClampName(string? value)
-    {
-        var trimmed = Blank(value);
-        if (trimmed is null) return null;
-
-        var max = Application.Notifications.SubscriberNameRules.MaxLength;
-        if (trimmed.Length <= max) return trimmed;
-
-        // Step back rather than cut between the two halves of a surrogate pair, which would leave
-        // a lone surrogate that Postgres refuses to store.
-        var length = char.IsHighSurrogate(trimmed[max - 1]) ? max - 1 : max;
-        return trimmed[..length];
-    }
-
     private static string? NormaliseLaestab(string? laestab)
     {
         var digits = LaestabNormaliser.Normalise(laestab);

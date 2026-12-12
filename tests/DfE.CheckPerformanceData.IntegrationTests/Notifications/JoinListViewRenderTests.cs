@@ -16,13 +16,13 @@ public sealed class JoinListViewRenderTests
     {
         var html = await MessagesInboxTests.RenderViewAsync(ViewPath, new JoinListViewModel
         {
-            ListKey = "ks4", ListName = "KS4 updates", From = From
+            ListKey = "ks4", ListName = "KS4 updates", From = From, SignInIntent = "abc-123"
         });
 
         Assert.Contains("action=\"/notifications/lists/ks4/join\"", html);
         Assert.Contains($"name=\"from\" value=\"{From}\"", html);
         Assert.Contains("id=\"email\"", html);
-        Assert.Contains("href=\"/notifications/lists/ks4/sign-in\"", html);
+        Assert.Contains($"href=\"/notifications/lists/ks4/sign-in?from={From}&amp;intent=abc-123\"", html);
         Assert.Contains("Sign in instead", html);
     }
 
@@ -31,11 +31,11 @@ public sealed class JoinListViewRenderTests
     {
         var html = await MessagesInboxTests.RenderViewAsync(ViewPath, new JoinListViewModel
         {
-            ListKey = "ks4", ListName = "KS4 updates", SignInOnly = true
+            ListKey = "ks4", ListName = "KS4 updates", SignInOnly = true, SignInIntent = "abc-123"
         });
 
         Assert.Contains("<h1 class=\"govuk-heading-xl\">Get emails about KS4 updates</h1>", html);
-        Assert.Contains("href=\"/notifications/lists/ks4/sign-in\" role=\"button\"", html);
+        Assert.Contains("href=\"/notifications/lists/ks4/sign-in?intent=abc-123\" role=\"button\"", html);
         Assert.Contains("Sign in to join this list", html);
         Assert.DoesNotContain("<form", html);
         Assert.DoesNotContain("id=\"email\"", html);
@@ -70,5 +70,56 @@ public sealed class JoinListViewRenderTests
         Assert.Contains(optional ? "for=\"firstName\">First name (optional)</label>" : "for=\"firstName\">First name</label>", html);
         Assert.Contains(optional ? "for=\"lastName\">Last name (optional)</label>" : "for=\"lastName\">Last name</label>", html);
         Assert.DoesNotContain("optionalSuffix", html);
+    }
+
+    // ── A signed-in visitor ─────────────────────────────────────────────────
+
+    // The page that asks before it joins. It names the list and the address, and the join is a
+    // POST with an antiforgery token that carries the page that offers the list.
+    [Fact]
+    public async Task ConfirmJoin_AsksBeforeJoining_WithAnAntiforgeryProtectedPost()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync(ViewPath, new JoinListViewModel
+        {
+            ListKey = "ks4", ListName = "KS4 updates", From = From, ConfirmJoin = true,
+            Email = "head@school.test"
+        });
+
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">Get emails about KS4 updates</h1>", html);
+        Assert.Contains("head@school.test", html);
+        Assert.Matches("<form method=\"post\" action=\"/notifications/list/join\"[^>]*>", html);
+        Assert.Contains("name=\"__RequestVerificationToken\"", html);
+        Assert.Contains("name=\"listKey\" value=\"ks4\"", html);
+        Assert.Contains($"name=\"from\" value=\"{From}\"", html);
+        Assert.Contains("Join this list", html);
+        Assert.DoesNotContain("id=\"email\"", html);
+        Assert.DoesNotContain("/sign-in", html);
+    }
+
+    [Fact]
+    public async Task TheNamesForm_CarriesThePageThatOffersTheList()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync(ViewPath, new JoinListViewModel
+        {
+            ListKey = "ks4", ListName = "KS4 updates", From = From, IsSignedIn = true,
+            NameCollection = NameCollection.Required
+        });
+
+        Assert.Contains("action=\"/notifications/lists/ks4/join-names\"", html);
+        Assert.Contains($"name=\"from\" value=\"{From}\"", html);
+    }
+
+    [Fact]
+    public async Task NotOffered_SaysTheListIsNotAvailable_AndWhatToDo_WithNoForm()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync(ViewPath, new JoinListViewModel
+        {
+            ListKey = "ks4", NotOffered = true
+        });
+
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">This mailing list is not available</h1>", html);
+        Assert.Contains("Use the sign-up button on the page that offers this mailing list.", html);
+        Assert.DoesNotContain("does not exist", html);
+        Assert.DoesNotContain("<form", html);
     }
 }

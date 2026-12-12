@@ -350,6 +350,20 @@ public class TestFixtureSeedBundleTests
         Assert.All(used, k => Assert.Contains(k!, shipped));
     }
 
+    // A direct visit to the join page by a signed-in visitor asks before it joins, and a join page
+    // with no page that offers the list says the list is not available. The test page links to
+    // both, from itself, so they can be tried by hand.
+    [Fact]
+    public void TheEmailSignUpTestPage_LinksToTheJoinPageDirectly_FromItself_AndWithNoPage()
+    {
+        var page = TestPageFor("Email sign-up");
+        var html = string.Join(" ", ContentTreeWalker.AllWidgets(TreeOf(page))
+            .Where(w => w.Type == "richtext").Select(w => w.GetString("html")));
+
+        Assert.Contains($"href=\"/notifications/lists/development-testing/join?from={page.Id}\"", html);
+        Assert.Contains("href=\"/notifications/lists/development-testing/join\"", html);
+    }
+
     [Fact]
     public void TheEmailSignUpTestPage_JoinsEveryListTheDevelopmentDataCreates()
     {

@@ -284,6 +284,61 @@ public sealed class OpenSignupSourceCheckTests
         LivePage("not json");
         Assert.Null(await Sut().GetOpenPageFollowAsync(PageId));
     }
+
+    // ── A list offered to a signed-in visitor ───────────────────────────────
+    //
+    // A signed-in visitor joins only a list that a published page offers. The sign-in setting does
+    // not matter here: a ticked widget offers the list to signed-in people too.
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    [InlineData(null)]
+    public async Task OffersList_AListWidgetForTheKey_OnThePublishedPage_IsTrue(string? requireSignIn)
+    {
+        LivePage($"[{Widget("list", " KS4 ", requireSignIn)}]");
+
+        Assert.True(await Sut().OffersListAsync(PageId, "ks4"));
+    }
+
+    [Fact]
+    public async Task OffersList_AWidgetForADifferentList_IsFalse()
+    {
+        LivePage($"[{Widget("list", "other", "true")}]");
+
+        Assert.False(await Sut().OffersListAsync(PageId, "ks4"));
+    }
+
+    [Fact]
+    public async Task OffersList_APageModeWidget_IsFalse()
+    {
+        LivePage($"[{Widget("page", "ks4", "true")}]");
+
+        Assert.False(await Sut().OffersListAsync(PageId, "ks4"));
+    }
+
+    [Fact]
+    public async Task OffersList_NoSourcePageOrNoKey_IsFalse()
+    {
+        LivePage($"[{Widget("list", "ks4", "true")}]");
+
+        Assert.False(await Sut().OffersListAsync(null, "ks4"));
+        Assert.False(await Sut().OffersListAsync(Guid.Empty, "ks4"));
+        Assert.False(await Sut().OffersListAsync(PageId, " "));
+    }
+
+    [Fact]
+    public async Task OffersList_APageWithNoLiveVersion_IsFalse()
+    {
+        _pageNodes.GetNodeByIdAsync(PageId).Returns(new PageNodeDto
+        {
+            Id = PageId, Segment = "p", Path = "dev/p", Title = "P", PageType = "content"
+        });
+        _pageNodes.GetLivePageAsync("dev/p", Now.UtcDateTime).Returns((LivePageResult?)null);
+
+        Assert.False(await Sut().OffersListAsync(PageId, "ks4"));
+    }
+
 }
 
 public sealed class SubscribeWidgetSettingsTests

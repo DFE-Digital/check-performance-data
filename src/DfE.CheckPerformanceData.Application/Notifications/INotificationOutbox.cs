@@ -19,6 +19,12 @@ public sealed record ClaimedRecipient
     public required int Attempts { get; init; }
 
     /// <summary>
+    /// The value this claim wrote on the row. Every later write for the row checks it, so a
+    /// worker that lost the row to another claim changes nothing.
+    /// </summary>
+    public Guid ClaimToken { get; init; }
+
+    /// <summary>
     /// True when the subscriber has a DfE Sign-in account. A follower with none gets a link to a
     /// preferences page of their own in place of the signed-in settings page.
     /// </summary>
@@ -104,8 +110,8 @@ public interface INotificationOutbox
         int batchSize, int sendsPerMinute, CancellationToken cancellationToken = default);
 
     // The three Mark methods change a row only while this worker still holds its claim: the row
-    // is Sending, and its attempt count is the one this claim set. Every claim adds one to the
-    // count, so a row that another worker reclaimed after the lease expired has a higher count.
+    // is Sending, and it carries the claim token that this claim wrote. Every claim writes a new
+    // token, so a row that another worker reclaimed after the lease expired no longer matches.
     // Each returns false and changes nothing when the claim is lost. That stops a batch that
     // outlives its lease from writing over the other worker's result, for example putting a Sent
     // row back to Pending.
@@ -124,6 +130,14 @@ public interface INotificationOutbox
     Task<bool> MarkFailedAsync(
         ClaimedRecipient recipient, string error, bool retryable, string? clientReference = null,
         CancellationToken cancellationToken = default);
+
+
+    /// <summary>
+    /// Starts a full lease on the row from now, just before the email goes to GOV.UK Notify.
+    /// Returns false when this worker no longer holds the row: another worker took it back, or it
+    /// is no longer Sending. The caller then does not send.
+    /// </summary>
+    Task<bool> RenewClaimAsync(ClaimedRecipient recipient, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Records that GOV.UK Notify was unavailable: a 5xx, a 429, a timeout, a network error, or a

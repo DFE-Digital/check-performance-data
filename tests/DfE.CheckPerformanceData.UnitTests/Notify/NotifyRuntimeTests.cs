@@ -64,6 +64,22 @@ public sealed class NotifyRuntimeTests
         await store.Received(1).GetAsync(Arg.Any<CancellationToken>());
     }
 
+    // The rest of the state stays fixed for the scope, but the switch is read again each time, so
+    // an outbox pass in flight sees sending turned off.
+    [Fact]
+    public async Task IsSendingEnabledAsync_ReadsTheSwitchAgain_EachTime()
+    {
+        var store = Substitute.For<INotifyServiceSettingsStore>();
+        store.GetAsync(Arg.Any<CancellationToken>()).Returns(NoKeySnapshot(sendingEnabled: true));
+        store.IsSendingEnabledAsync(Arg.Any<CancellationToken>()).Returns(true, false);
+        var sut = BuildScope(store, NewClientCache());
+        await sut.GetStateAsync();
+
+        Assert.True(await sut.IsSendingEnabledAsync());
+        Assert.False(await sut.IsSendingEnabledAsync());
+        Assert.True((await sut.GetStateAsync()).SendingEnabled);
+    }
+
     [Fact]
     public async Task AKeyChangeSeenByTheStore_TakesEffectOnlyOnTheNextScope_NotTheCurrentOne()
     {

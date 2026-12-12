@@ -97,7 +97,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         string? linkBaseUrl = null, int? sendsPerMinute = null, NotifyMode mode = NotifyMode.Live,
         IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null,
         int markSentFailures = 0, NotifyChannel? notifyChannel = null, IEmailLog? emailLog = null,
-        TimeProvider? clock = null, bool releaseFails = false)
+        TimeProvider? clock = null, bool releaseFails = false, Func<bool>? sendingOn = null,
+        INotificationMailer? mailer = null)
     {
         var services = new ServiceCollection();
         if (clock is not null) services.AddSingleton(clock);
@@ -122,7 +123,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         else services.AddSingleton(emailLog);
         if (notifyChannel is null)
         {
-            services.AddSingleton(_mailer);
+            services.AddSingleton(mailer ?? _mailer);
             services.AddSingleton(_lookup);
         }
         else
@@ -155,6 +156,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
                 NotifyMode.NoKey => OutboxBehaviour.Simulate,
                 _ => OutboxBehaviour.Hold
             }));
+        runtime.IsSendingEnabledAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => sendingOn?.Invoke() ?? mode != NotifyMode.SendingOff);
         runtime.GetChannelAsync(Arg.Any<NotifyChannelPurpose>(), Arg.Any<CancellationToken>())
             .Returns(notifyChannel ?? new NotifyChannel(
                 Substitute.For<INotifyEmailClient>(), null, false, null, null, null));
@@ -865,6 +868,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
                 TemplateId: null, TemplateIdSource: ValueSource.None, ReplyToId: null, ReplyToIdSource: ValueSource.None,
                 SendingEnabled: true, ServiceLabel: "Test service", ConfiguredValueWarnings: [],
                 DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
+            runtime.IsSendingEnabledAsync(Arg.Any<CancellationToken>()).Returns(true);
             services.AddSingleton(runtime);
 
             return services.BuildServiceProvider();
@@ -887,6 +891,110 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         await using var verify = fixture.CreateContext();
         Assert.Equal(200, await verify.NotificationSendRecipients
             .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent" && r.Attempts == 1));
+    }
+
+    // A batch that takes longer than the lease: the rows this worker has not reached yet look
+    // abandoned, and the other worker takes them back and sends them. Each row's claim is renewed
+    // just before its send, so this worker then skips them instead of sending them a second time.
+    [Fact]
+    public async Task ABatchSlowerThanTheLease_SendsEachEmailOnce_WhenAnotherWorkerTakesItsTail()
+    {
+        var sendId = await SeedSendAsync(watchers: 4);
+        var sent = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var otherMailer = Substitute.For<INotificationMailer>();
+        otherMailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
+            {
+                sent.Add((string)callInfo[0]);
+                return Task.FromResult(Sent());
+            });
+        await using var other = BuildServices(mailer: otherMailer);
+
+        var otherRan = false;
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(async callInfo =>
+            {
+                var email = (string)callInfo[0];
+                sent.Add(email);
+                if (!otherRan)
+                {
+                    otherRan = true;
+                    var inFlight = Guid.ParseExact(email[..32], "N");
+                    await using (var ctx = fixture.CreateContext())
+                    {
+                        await ctx.NotificationSendRecipients
+                            .Where(r => r.NotificationSendId == sendId && r.Status == "Sending"
+                                        && r.SubscriberId != inFlight)
+                            .ExecuteUpdateAsync(set => set.SetProperty(
+                                r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-11)));
+                    }
+
+                    await NotificationOutboxJob.RunOnceAsync(other, CancellationToken.None);
+                }
+
+                return Sent();
+            });
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.True(otherRan);
+        Assert.Equal(4, sent.Count);
+        Assert.Equal(4, sent.Distinct().Count());
+        Assert.All(await RowsAsync(sendId), r => Assert.Equal("Sent", r.Status));
+    }
+
+    // The switch is read again before each row, so turning sending off stops a batch in flight.
+    [Fact]
+    public async Task SwitchingSendingOffMidBatch_StopsTheRestOfTheBatch_WithNoAttemptSpent()
+    {
+        var sendId = await SeedSendAsync(watchers: 4);
+        var on = true;
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                on = false;
+                return Task.FromResult(Sent());
+            });
+        await using var services = BuildServices(sendingOn: () => on);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(1);
+        var rows = await RowsAsync(sendId);
+        Assert.Single(rows, r => r.Status == "Sent");
+        Assert.Equal(3, rows.Count(r => r.Status == "Pending" && r.Attempts == 0));
+    }
+
+    // A batch starts no new row once it has run for half the lease. The rows it did not reach go
+    // back with no attempt spent, long before another worker could take them as abandoned.
+    [Fact]
+    public async Task ABatchThatRunsForHalfTheLease_StopsAndGivesTheRestBack()
+    {
+        var sendId = await SeedSendAsync(watchers: 4);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                clock.Advance(TimeSpan.FromMinutes(3));
+                return Task.FromResult(Sent());
+            });
+        await using var services = BuildServices(clock: clock);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(2);
+        var rows = await RowsAsync(sendId);
+        Assert.Equal(2, rows.Count(r => r.Status == "Sent"));
+        Assert.Equal(2, rows.Count(r => r.Status == "Pending" && r.Attempts == 0));
     }
 
     [Fact]
@@ -2339,6 +2447,9 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
 
         public Task<OutboxClaim> ClaimAsync(int batchSize, int sendsPerMinute, CancellationToken cancellationToken = default) =>
             inner.ClaimAsync(batchSize, sendsPerMinute, cancellationToken);
+
+        public Task<bool> RenewClaimAsync(ClaimedRecipient recipient, CancellationToken cancellationToken = default) =>
+            inner.RenewClaimAsync(recipient, cancellationToken);
 
         public Task<bool> MarkSentAsync(
             ClaimedRecipient recipient, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default)

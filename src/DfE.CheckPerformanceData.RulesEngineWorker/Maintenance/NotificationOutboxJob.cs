@@ -42,6 +42,12 @@ public sealed class NotificationOutboxJob : BackgroundService
 
     private const int BatchSize = 50;
 
+    // A batch starts no new row after this long: half the ten-minute claim on its rows. The rows
+    // it did not reach go back with no attempt spent, long before another worker could take them
+    // as abandoned. Each row's claim is also renewed just before its send, so this limit keeps the
+    // rows tidy; the renewal is what stops a second send.
+    internal static readonly TimeSpan BatchTimeLimit = TimeSpan.FromMinutes(5);
+
     // Service-wide failures in a row that pause the outbox: a 5xx, a 429, a timeout or a network
     // error from GOV.UK Notify, on a send or a lookup. One such answer can be about one message;
     // three in a row, for different people a second or so apart, is Notify itself. Three is also
@@ -145,6 +151,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         var notifyLookup = services.GetRequiredService<INotifyAcceptedLookup>();
         var emailLog = services.GetRequiredService<IEmailLog>();
         var logger = services.GetRequiredService<ILogger<NotificationOutboxJob>>();
+        var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
 
         // A stopped send must not be left with rows that still say "waiting", however they got
         // there — a dead worker's abandoned row, or a re-queue that landed on a send stopped in the
@@ -176,9 +183,10 @@ public sealed class NotificationOutboxJob : BackgroundService
 
         var claim = await outbox.ClaimAsync(BatchSize, sendsPerMinute, cancellationToken);
         if (claim.Recipients.Count == 0) return claim;
+        var stopStartingAt = clock.GetUtcNow().Add(BatchTimeLimit);
 
-        // Rows not started when the pass stops early, for a pause or a shutdown, are released at
-        // once with no attempt spent. A row already started is not released: if the worker is
+        // Rows not started when the pass stops early, for a pause, a shutdown, sending turned off
+        // or the batch time limit, are released at once with no attempt spent. A row already started is not released: if the worker is
         // stopped part-way through it, Notify may have it, so it waits for its lease and the claim
         // after it asks Notify first.
         var started = 0;
@@ -188,6 +196,16 @@ public sealed class NotificationOutboxJob : BackgroundService
             foreach (var recipient in claim.Recipients)
             {
                 if (cancellationToken.IsCancellationRequested) break;
+                if (clock.GetUtcNow() >= stopStartingAt) break;
+
+                // Read again for each row, so turning sending off stops the rest of the batch.
+                if (!await notifyRuntime.IsSendingEnabledAsync(cancellationToken))
+                {
+                    logger.LogInformation(
+                        "Sending was turned off during a notification outbox pass; the rest of the batch goes back unsent");
+                    break;
+                }
+
                 started++;
 
                 var result = await ProcessOneAsync(
@@ -508,6 +526,17 @@ public sealed class NotificationOutboxJob : BackgroundService
         if (page is null)
         {
             await outbox.MarkSkippedAsync(recipient, "PageRemoved", cancellationToken);
+            return RowResult.Done;
+        }
+
+        // The claim's time covers the whole batch, which can be slow. Renewed here, the lease
+        // covers this send, and each call to Notify ends well inside it. When the renewal finds
+        // that another worker took the row back, that worker sends it, so this one does not.
+        if (!await outbox.RenewClaimAsync(recipient, cancellationToken))
+        {
+            logger.LogWarning(
+                "Notification recipient {RecipientId} was taken back by another worker before it was sent; " +
+                "this worker did not send it", recipient.RecipientId);
             return RowResult.Done;
         }
 

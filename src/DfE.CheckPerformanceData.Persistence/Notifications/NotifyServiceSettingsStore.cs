@@ -49,8 +49,13 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
             SendingEnabled: row.SendingEnabled);
     }
 
-    public async Task<bool> IsSendingEnabledAsync(CancellationToken cancellationToken = default) =>
-        (await RowAsync(cancellationToken)).SendingEnabled;
+    // A projection, not the tracked row: a row already loaded in this scope would give back the
+    // value it had then, and the outbox asks this to see a switch made since.
+    public Task<bool> IsSendingEnabledAsync(CancellationToken cancellationToken = default) =>
+        _dbContext.NotifyServiceSettings
+            .Where(x => x.Id == RowId)
+            .Select(x => x.SendingEnabled)
+            .SingleAsync(cancellationToken);
 
     public async Task<NotifySettingsSaveResult> SetApiKeyAsync(
         string rawApiKey, int expectedVersion, string userId, CancellationToken cancellationToken = default)

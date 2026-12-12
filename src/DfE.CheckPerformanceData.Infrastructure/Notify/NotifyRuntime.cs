@@ -71,6 +71,10 @@ public sealed class NotifyRuntime : INotifyRuntime
         return _state!;
     }
 
+    // Not memoised: the outbox asks before each email, so turning sending off stops a pass in flight.
+    public Task<bool> IsSendingEnabledAsync(CancellationToken cancellationToken = default) =>
+        _settingsStore.IsSendingEnabledAsync(cancellationToken);
+
     public async Task<NotifyChannel> GetChannelAsync(
         NotifyChannelPurpose purpose, CancellationToken cancellationToken = default)
     {

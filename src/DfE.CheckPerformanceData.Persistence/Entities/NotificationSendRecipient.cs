@@ -48,6 +48,13 @@ public sealed class NotificationSendRecipient
     public DateTime? ClaimedAtUtc { get; set; }
 
     /// <summary>
+    /// A new random value at each claim. A worker owns the row only while the row is Sending with
+    /// the value its own claim returned. The attempt count cannot do this, because it goes down
+    /// as well as up.
+    /// </summary>
+    public Guid? ClaimToken { get; set; }
+
+    /// <summary>
     /// When this row may next be claimed. Used to back a failed attempt off rather than have the
     /// job spin on it.
     /// </summary>

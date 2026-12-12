@@ -262,6 +262,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                     )
                     UPDATE notification_send_recipients r
                     SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {now},
+                        claim_token = gen_random_uuid(),
                         first_failed_at_utc = CASE WHEN c.reclaimed
                             THEN COALESCE(r.first_failed_at_utc, r.claimed_at_utc)
                             ELSE r.first_failed_at_utc END
@@ -280,6 +281,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                         s.page_node_id              AS "PageNodeId",
                         s.created_by                AS "SentBy",
                         r.attempts                  AS "Attempts",
+                        r.claim_token               AS "ClaimToken",
                         r.unconfirmed_client_reference AS "UnconfirmedClientReference",
                         c.reclaimed                 AS "Reclaimed",
                         r.first_failed_at_utc       AS "FirstFailedAtUtc",
@@ -311,6 +313,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                     PageNodeId = r.PageNodeId,
                     SentBy = r.SentBy,
                     Attempts = r.Attempts,
+                    ClaimToken = r.ClaimToken,
                     SignedIn = r.SignedIn,
                     Suppressed = r.Suppressed,
                     StillFollowing = r.StillFollowing,
@@ -345,6 +348,16 @@ public sealed class NotificationOutbox : INotificationOutbox
             await ForgetErasedAddressAsync(recipient, cancellationToken);
         }
         return changed;
+    }
+
+    // The claim stamps one time for the whole batch, and a batch can take a while. Renewing each
+    // row just before its send means the lease covers that send, not the batch, so another worker
+    // cannot take the row back while this one hands it to Notify.
+    public async Task<bool> RenewClaimAsync(ClaimedRecipient recipient, CancellationToken cancellationToken = default)
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        return await StillClaimed(recipient)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.ClaimedAtUtc, now), cancellationToken) > 0;
     }
 
     public Task<bool> MarkFailedAsync(
@@ -602,12 +615,14 @@ public sealed class NotificationOutbox : INotificationOutbox
         return changed;
     }
 
-    // The row while this worker's claim on it holds: still Sending, with the attempt count that
-    // this claim set. A reclaim after the lease expired adds one to the count, so it no longer
-    // matches. See the comment on the Mark methods in INotificationOutbox.
+    // The row while this worker's claim on it holds: still Sending, with the token that this claim
+    // wrote. Every claim writes a new token, so a reclaim after the lease expired no longer
+    // matches. The attempt count is not used: it goes down as well as up (an attempt given back,
+    // or a retry that sets it to zero), so a later claim can have the same count as a lost one.
+    // See the comment on the Mark methods in INotificationOutbox.
     private IQueryable<NotificationSendRecipient> StillClaimed(ClaimedRecipient recipient) =>
         _dbContext.NotificationSendRecipients.Where(r =>
-            r.Id == recipient.RecipientId && r.Status == "Sending" && r.Attempts == recipient.Attempts);
+            r.Id == recipient.RecipientId && r.Status == "Sending" && r.ClaimToken == recipient.ClaimToken);
 
     // Stopping cannot recall what has already gone. The header is stamped first, and only when the
     // send has not already been stopped or finished, so no worker claims anything more the moment
@@ -805,6 +820,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         public Guid? PageNodeId { get; set; }
         public string? SentBy { get; set; }
         public int Attempts { get; set; }
+        public Guid ClaimToken { get; set; }
         public bool SignedIn { get; set; }
         public bool Suppressed { get; set; }
         public bool StillFollowing { get; set; }

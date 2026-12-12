@@ -38,6 +38,10 @@ public interface INotifyRuntime
 {
     Task<NotifyRuntimeState> GetStateAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>The sending switch as it is now, read again on each call. The rest of the state
+    /// stays fixed for the scope.</summary>
+    Task<bool> IsSendingEnabledAsync(CancellationToken cancellationToken = default);
+
     Task<NotifyChannel> GetChannelAsync(
         NotifyChannelPurpose purpose, CancellationToken cancellationToken = default);
 }

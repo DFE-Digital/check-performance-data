@@ -59,6 +59,29 @@ public sealed class NotifyServiceSettingsStoreTests(PostgresFixture fixture) : I
         return new NotifyServiceSettingsStore(ctx, provider.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System);
     }
 
+    // The outbox asks before each email whether sending is still on. The row is already loaded in
+    // the same scope, so the answer must come from the database, not from that loaded row.
+    [Fact]
+    public async Task IsSendingEnabled_SeesASwitchMadeElsewhere_AfterTheRowWasLoaded()
+    {
+        var store = BuildStore(out var provider);
+        await using var _ = provider;
+        Assert.False((await store.GetAsync()).SendingEnabled);
+        Assert.False(await store.IsSendingEnabledAsync());
+
+        await using (var other = fixture.CreateContext())
+        {
+            await other.Database.ExecuteSqlRawAsync("UPDATE notify_service_settings SET sending_enabled = true WHERE id = 1");
+        }
+        Assert.True(await store.IsSendingEnabledAsync());
+
+        await using (var other = fixture.CreateContext())
+        {
+            await other.Database.ExecuteSqlRawAsync("UPDATE notify_service_settings SET sending_enabled = false WHERE id = 1");
+        }
+        Assert.False(await store.IsSendingEnabledAsync());
+    }
+
     // Another admin saves between this read and this write. The save reports a conflict, and the
     // refused change (the bumped version and its audit row) must not stay tracked for the next save.
     [Fact]

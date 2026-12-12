@@ -194,6 +194,98 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal("Sent", (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).Status);
     }
 
+    // ── Renewing a claim just before the send ──────────────────────────────
+
+    [Fact]
+    public async Task RenewClaim_StartsAFullLeaseFromNow_SoAnotherWorkerCannotTakeTheRow()
+    {
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        await using var ctx = fixture.CreateContext();
+        var (sut, claimed, _) = await ClaimOneAsync(ctx, clock);
+
+        clock.Advance(TimeSpan.FromMinutes(8));
+        Assert.True(await sut.RenewClaimAsync(claimed));
+
+        await using (var verify = Fresh())
+        {
+            var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+            Assert.Equal("Sending", row.Status);
+            Assert.Equal(1, row.Attempts);
+            Assert.Equal(clock.GetUtcNow().UtcDateTime, row.ClaimedAtUtc!.Value, TimeSpan.FromMilliseconds(1));
+        }
+
+        // Eleven minutes after the claim, but three after the renewal: the lease still holds.
+        clock.Advance(TimeSpan.FromMinutes(3));
+        await using var other = Fresh();
+        Assert.DoesNotContain(await ClaimAsync(Sut(other, clock), 10), r => r.RecipientId == claimed.RecipientId);
+        Assert.True(await sut.MarkSentAsync(claimed, "notify-1", mocked: false));
+    }
+
+    [Fact]
+    public async Task RenewClaim_AfterAnotherWorkerReclaimedTheRow_ChangesNothing()
+    {
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        await using var ctx = fixture.CreateContext();
+        var (sut, claimed, _) = await ClaimOneAsync(ctx, clock);
+
+        clock.Advance(TimeSpan.FromMinutes(11));
+        await using var other = Fresh();
+        var reclaimed = Assert.Single(
+            await ClaimAsync(Sut(other, clock), 10), r => r.RecipientId == claimed.RecipientId);
+        DateTime? reclaimedAt;
+        await using (var before = Fresh())
+        {
+            reclaimedAt = (await before.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).ClaimedAtUtc;
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.False(await sut.RenewClaimAsync(claimed));
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+        Assert.Equal(reclaimedAt, row.ClaimedAtUtc);
+        Assert.True(await Sut(other, clock).RenewClaimAsync(reclaimed));
+    }
+
+    [Fact]
+    public async Task RenewClaim_OfARowThatIsNoLongerSending_ChangesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sut, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
+        await sut.ReleaseAsync([claimed]);
+
+        Assert.False(await sut.RenewClaimAsync(claimed));
+
+        await using var verify = Fresh();
+        Assert.Equal("Pending", (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).Status);
+    }
+
+    // The attempt count goes down as well as up: a retry sets it back to zero, so a later claim can
+    // give the row the same count that an old, lost claim had. The old claim must not match it.
+    [Fact]
+    public async Task AClaimLostBeforeARetry_DoesNotMatchTheClaimAfterIt_EvenWithTheSameAttemptCount()
+    {
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        await using var ctx = fixture.CreateContext();
+        var (sut, lost, sendId) = await ClaimOneAsync(ctx, clock);
+
+        clock.Advance(TimeSpan.FromMinutes(11));
+        await using var other = Fresh();
+        var reclaimed = Assert.Single(await ClaimAsync(Sut(other, clock), 10), r => r.RecipientId == lost.RecipientId);
+        await Sut(other, clock).MarkFailedAsync(reclaimed, "Status code 400", retryable: false);
+        await Sut(other, clock).RetryFailedAsync(sendId, "admin");
+        var current = Assert.Single(await ClaimAsync(Sut(other, clock), 10), r => r.RecipientId == lost.RecipientId);
+        Assert.Equal(lost.Attempts, current.Attempts);
+
+        Assert.False(await sut.RenewClaimAsync(lost));
+        Assert.False(await sut.MarkSentAsync(lost, "notify-stale", mocked: false));
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == lost.RecipientId);
+        Assert.Equal("Sending", row.Status);
+        Assert.Null(row.NotifyMessageId);
+    }
+
     [Fact]
     public async Task Pause_HoldsTheOutboxForBothWorkers_UntilItEnds()
     {

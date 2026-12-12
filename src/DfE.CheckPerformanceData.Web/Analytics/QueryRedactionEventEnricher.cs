@@ -3,7 +3,7 @@ using Dfe.Analytics.AspNetCore;
 namespace DfE.CheckPerformanceData.Web.Analytics;
 
 /// <summary>
-/// Masks pupil-name query-string values (AB#286387 R3) and notification token
+/// Masks pupil-name query-string values and notification token
 /// path segments on the <c>web_request</c> event before it reaches BigQuery.
 /// <c>Event.RequestPath</c> and the path of <c>Event.RequestReferer</c> go through
 /// <see cref="QueryRedaction.RedactPath(string?)"/>. <c>Event.RequestQuery</c> is populated by the

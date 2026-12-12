@@ -6,7 +6,7 @@ namespace DfE.CheckPerformanceData.Web.Analytics;
 
 /// <summary>
 /// Masks the values of query-string parameters that carry pupil names or an
-/// email address before the web_request analytics event is sent (AB#286387 R3),
+/// email address before the web_request analytics event is sent,
 /// masks the token segment of the notification token paths, and says which pages
 /// must not run third-party analytics. The custom events already omit the term;
 /// this closes the request_query side channel.

@@ -287,7 +287,7 @@ public sealed class EmailTemplatesAdminController(
                     fromUtc = null;
                     break;
                 case "at":
-                    if (EmailTemplateScheduleForm.TryParseLondon(form.StartAt, out var parsedFrom, out var startError))
+                    if (EmailTemplateScheduleForm.TryParseUtc(form.StartAt, out var parsedFrom, out var startError))
                     {
                         fromUtc = parsedFrom;
                     }
@@ -306,7 +306,7 @@ public sealed class EmailTemplatesAdminController(
         DateTime? toUtc = null;
         if (!string.IsNullOrWhiteSpace(form.EndAt))
         {
-            if (EmailTemplateScheduleForm.TryParseLondon(form.EndAt, out var parsedTo, out var endError))
+            if (EmailTemplateScheduleForm.TryParseUtc(form.EndAt, out var parsedTo, out var endError))
             {
                 toUtc = parsedTo;
             }
@@ -334,10 +334,10 @@ public sealed class EmailTemplatesAdminController(
         TempData[ResultBannerKey] = versionDto.IsLive
             ? (toUtc is null
                 ? $"Version {version} will keep being used with no end date."
-                : $"Version {version} will stop being used at {toUtc.Value.ToLondonString(LondonTime.Friendly)} (UK time).")
+                : $"Version {version} will stop being used at {toUtc.Value.ToUtcString()}.")
             : (fromUtc is null
                 ? $"Version {version} is now in use."
-                : $"Version {version} will be used from {fromUtc.Value.ToLondonString(LondonTime.Friendly)} (UK time).");
+                : $"Version {version} will be used from {fromUtc.Value.ToUtcString()}.");
         return Redirect($"/admin/notifications/templates/{id}/versions");
     }
 
@@ -586,7 +586,7 @@ public sealed class EmailTemplatesAdminController(
         string? noSuccessorWarning = null;
         if (versionDto.IsLive)
         {
-            var proposedEnd = form?.EndAt is { Length: > 0 } text && EmailTemplateScheduleForm.TryParseLondon(text, out var parsed, out _)
+            var proposedEnd = form?.EndAt is { Length: > 0 } text && EmailTemplateScheduleForm.TryParseUtc(text, out var parsed, out _)
                 ? parsed
                 : versionDto.PublishToUtc;
 

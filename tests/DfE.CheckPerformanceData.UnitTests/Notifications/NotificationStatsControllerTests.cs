@@ -25,6 +25,10 @@ public sealed class NotificationStatsControllerTests
     private NotificationStatsController Sut(bool notifyIsFake = true, DateTime? now = null)
     {
         StubEmpties();
+        var at = now ?? DateTime.UtcNow;
+        _stats.ResolveWindow(Arg.Any<string?>(), Arg.Any<DateTime?>(), Arg.Any<DateTime?>())
+            .Returns(c => new ResolvedStatsWindow(
+                NotificationStatsWindow.Resolve(c.ArgAt<string?>(0), c.ArgAt<DateTime?>(1), c.ArgAt<DateTime?>(2), at), at));
         var runtime = Substitute.For<INotifyRuntime>();
         runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
             Mode: notifyIsFake ? NotifyMode.NoKey : NotifyMode.Live,
@@ -37,9 +41,7 @@ public sealed class NotificationStatsControllerTests
             ConfiguredValueWarnings: [],
             DirectSends: notifyIsFake ? DirectSendBehaviour.Mock : DirectSendBehaviour.Send,
             Outbox: notifyIsFake ? OutboxBehaviour.Simulate : OutboxBehaviour.Send));
-        var controller = new NotificationStatsController(
-            _stats, _health, _rules, _access, runtime,
-            now is { } n ? new FixedTimeProvider(n) : null);
+        var controller = new NotificationStatsController(_stats, _health, _rules, _access, runtime);
         controller.ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) }
@@ -106,6 +108,27 @@ public sealed class NotificationStatsControllerTests
     }
 
     [Fact]
+    public void TheController_TakesNoTimeProvider()
+    {
+        // The stats service owns the clock, so the controller stays thin.
+        Assert.All(typeof(NotificationStatsController).GetConstructors(), c =>
+            Assert.DoesNotContain(c.GetParameters(), p => typeof(TimeProvider).IsAssignableFrom(p.ParameterType)));
+    }
+
+    [Fact]
+    public async Task Index_UsesTheServicesWindowAndNow()
+    {
+        var now = new DateTime(2026, 6, 15, 12, 0, 0, DateTimeKind.Utc);
+
+        var result = await Sut(now: now).Index("30d", null, null, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationStatsViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(now, model.NowUtc);
+        Assert.Equal("30d", model.Window.RangeKey);
+        _stats.Received(1).ResolveWindow("30d", null, null);
+    }
+
+    [Fact]
     public async Task Index_MalformedDates_FallBackToTheDefault()
     {
         var now = DateTime.UtcNow;
@@ -115,6 +138,7 @@ public sealed class NotificationStatsControllerTests
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<NotificationStatsViewModel>(view.Model);
         Assert.Equal("90d", model.Window.RangeKey);
+        _stats.Received(1).ResolveWindow("custom", null, null);
     }
 
     [Fact]
@@ -176,10 +200,5 @@ public sealed class NotificationStatsControllerTests
 
         var model = Assert.IsType<NotificationStatsViewModel>(((ViewResult)result).Model);
         Assert.False(model.NotifyIsFake);
-    }
-
-    private sealed class FixedTimeProvider(DateTime now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => new(now, TimeSpan.Zero);
     }
 }

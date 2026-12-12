@@ -788,7 +788,7 @@ public sealed class EmailTemplatesAdminControllerTests
     }
 
     [Fact]
-    public async Task SaveSchedule_ConvertsUkTimeToUtc_BeforeCallingTheService()
+    public async Task SaveSchedule_TreatsTheTypedTimeAsUtc()
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
@@ -796,7 +796,7 @@ public sealed class EmailTemplatesAdminControllerTests
         _templates.ScheduleVersionAsync(id, 1, Arg.Any<DateTime?>(), Arg.Any<DateTime?>(), "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
 
-        // A BST date found relative to today, so the test keeps passing however far in the future it runs.
+        // A date in British Summer Time: the typed value is UTC, so it is not moved by an hour.
         var bstDate = Enumerable.Range(1, 400)
             .Select(o => DateTime.UtcNow.Date.AddDays(o))
             .First(d => DfE.CheckPerformanceData.Web.Extensions.LondonTime.Zone.IsDaylightSavingTime(d.AddHours(9)));
@@ -806,8 +806,24 @@ public sealed class EmailTemplatesAdminControllerTests
         await Sut().SaveSchedule(id, 1, form, CancellationToken.None);
 
         await _templates.Received(1).ScheduleVersionAsync(
-            id, 1, new DateTime(bstDate.Year, bstDate.Month, bstDate.Day, 8, 0, 0, DateTimeKind.Utc),
+            id, 1, new DateTime(bstDate.Year, bstDate.Month, bstDate.Day, 9, 0, 0, DateTimeKind.Utc),
             null, "admin-1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SaveSchedule_TheBanner_ShowsTheStartInUtc()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.ScheduleVersionAsync(id, 1, Arg.Any<DateTime?>(), Arg.Any<DateTime?>(), "admin-1", Arg.Any<CancellationToken>())
+            .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
+        var sut = Sut();
+
+        await sut.SaveSchedule(
+            id, 1, new EmailTemplateScheduleForm { StartOption = "at", StartAt = "2036-07-01T09:00" }, CancellationToken.None);
+
+        Assert.Equal("Version 1 will be used from 1 Jul 2036 09:00 UTC.", sut.TempData["EmailTemplateResult"]);
     }
 
     [Fact]

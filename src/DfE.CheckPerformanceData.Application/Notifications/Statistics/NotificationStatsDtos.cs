@@ -47,10 +47,17 @@ public sealed record RecentSendRow(
 public sealed record StaleWatchedPageRow(
     Guid PageNodeId, string Title, string Path, bool IsDeleted, int Watchers, DateTime? LastPublishedUtc);
 
+/// <summary>The reporting window for one dashboard request, and the instant it was worked out at.</summary>
+public sealed record ResolvedStatsWindow(NotificationStatsWindow Window, DateTime NowUtc);
+
 /// <summary>Reads notification statistics. One method per query, so a perf test can time each read
 /// independently.</summary>
 public interface INotificationStatsService
 {
+    /// <summary>Works out the reporting window from the query values and the service's clock.
+    /// Unusable values give the default window.</summary>
+    ResolvedStatsWindow ResolveWindow(string? range, DateTime? from, DateTime? to);
+
     Task<NotificationStatsTiles> GetTilesAsync(CancellationToken ct = default);
 
     Task<IReadOnlyList<SubscriptionTrendPoint>> GetSubscriptionTrendAsync(

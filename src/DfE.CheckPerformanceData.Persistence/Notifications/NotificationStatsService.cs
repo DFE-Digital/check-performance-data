@@ -63,6 +63,12 @@ public sealed class NotificationStatsService : INotificationStatsService
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
+    public ResolvedStatsWindow ResolveWindow(string? range, DateTime? from, DateTime? to)
+    {
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        return new ResolvedStatsWindow(NotificationStatsWindow.Resolve(range, from, to, now), now);
+    }
+
     public async Task<NotificationStatsTiles> GetTilesAsync(CancellationToken ct = default)
     {
         var now = _timeProvider.GetUtcNow().UtcDateTime;

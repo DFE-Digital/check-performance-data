@@ -64,16 +64,16 @@
             {
                 @if (Model.CurrentToUtc is null)
                 {
-                    @($"In use from {Model.CurrentFromUtc.ToLondonString(LondonTime.Friendly)} (UK time), with no end date")
+                    @($"In use from {Model.CurrentFromUtc.ToUtcString()}, with no end date")
                 }
                 else
                 {
-                    @($"In use from {Model.CurrentFromUtc.ToLondonString(LondonTime.Friendly)} (UK time), until {Model.CurrentToUtc.ToLondonString(LondonTime.Friendly)} (UK time)")
+                    @($"In use from {Model.CurrentFromUtc.ToUtcString()}, until {Model.CurrentToUtc.ToUtcString()}")
                 }
             }
             else
             {
-                @($"Scheduled from {Model.CurrentFromUtc.ToLondonString(LondonTime.Friendly)} (UK time)")
+                @($"Scheduled from {Model.CurrentFromUtc.ToUtcString()}")
             }
         </dd>
     </div>
@@ -110,7 +110,7 @@
                                aria-describedby="StartOption-2-item-hint"
                                value="at" @(Model.Form.StartOption == "at" ? "checked" : "") />
                         <label class="govuk-label govuk-radios__label" for="StartOption-2">At a date and time</label>
-                        <div class="govuk-hint govuk-radios__hint" id="StartOption-2-item-hint">Use UK time.</div>
+                        <div class="govuk-hint govuk-radios__hint" id="StartOption-2-item-hint">Use UTC.</div>
                     </div>
                 </div>
             </fieldset>
@@ -118,7 +118,7 @@
 
         <div class="govuk-form-group @(startAtError is not null ? "govuk-form-group--error" : "")">
             <label class="govuk-label" for="StartAt">Start date and time</label>
-            <div class="govuk-hint" id="StartAt-hint">Only needed if you choose ‘At a date and time’. Use UK time.</div>
+            <div class="govuk-hint" id="StartAt-hint">Only needed if you choose ‘At a date and time’. Use UTC.</div>
             @if (startAtError is not null)
             {
                 <p class="govuk-error-message" id="StartAt-error">
@@ -141,7 +141,7 @@
     <div class="govuk-form-group @(endError is not null ? "govuk-form-group--error" : "")">
         <label class="govuk-label" for="EndAt">Stop using it (optional)</label>
         <div class="govuk-hint" id="EndAt-hint">
-            Use UK time. Leave this empty to keep using it until a newer version starts. If you set an
+            Use UTC. Leave this empty to keep using it until a newer version starts. If you set an
             end, the version that was in use before it will be used again afterwards, if it has not ended.
         </div>
         @if (endError is not null)

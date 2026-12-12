@@ -38,7 +38,7 @@ public sealed class EmailTemplateScheduleViewRenderTests
 
     [Theory]
     [InlineData("StartOption", "StartOption-item-hint", "It replaces the version in use now")]
-    [InlineData("StartOption-2", "StartOption-2-item-hint", "Use UK time.")]
+    [InlineData("StartOption-2", "StartOption-2-item-hint", "Use UTC.")]
     public async Task EachStartRadio_IsDescribedByItsOwnHint(string radioId, string hintId, string hintText)
     {
         var html = await RazorPartialRenderer.RenderAsync(ViewPath, Model());
@@ -47,6 +47,22 @@ public sealed class EmailTemplateScheduleViewRenderTests
         Assert.Matches(
             new Regex($"<div[^>]*id=\"{hintId}\"[^>]*>\\s*{Regex.Escape(hintText)}", RegexOptions.Singleline),
             html);
+    }
+
+    // An admin page, so the dates are shown in UTC and say so.
+    [Fact]
+    public async Task TheCurrentDates_AreShownInUtc()
+    {
+        var model = Model(isLive: true) with
+        {
+            CurrentFromUtc = new DateTime(2026, 7, 1, 9, 0, 0, DateTimeKind.Utc),
+            CurrentToUtc = new DateTime(2026, 7, 8, 17, 30, 0, DateTimeKind.Utc)
+        };
+
+        var html = await RazorPartialRenderer.RenderAsync(ViewPath, model);
+
+        Assert.Contains("In use from 1 Jul 2026 09:00 UTC, until 8 Jul 2026 17:30 UTC", html);
+        Assert.DoesNotContain("UK time", html);
     }
 
     [Fact]

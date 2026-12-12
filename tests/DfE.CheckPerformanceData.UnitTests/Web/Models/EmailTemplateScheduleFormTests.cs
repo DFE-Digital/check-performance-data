@@ -1,36 +1,29 @@
-using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.EmailTemplates;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Web.Models;
 
+// The schedule page is an admin page, so it takes and shows UTC.
 public sealed class EmailTemplateScheduleFormTests
 {
     [Fact]
-    public void ParsesTheDateTimeLocalFormat()
+    public void ParsesTheDateTimeLocalFormat_AsUtc()
     {
-        var future = NextGmtDate();
-        var input = $"{future:yyyy-MM-dd}T09:00";
-
-        var ok = EmailTemplateScheduleForm.TryParseLondon(input, out var utc, out var error);
+        var ok = EmailTemplateScheduleForm.TryParseUtc("2026-07-01T09:00", out var utc, out var error);
 
         Assert.True(ok);
         Assert.Null(error);
-        Assert.Equal(new DateTime(future.Year, future.Month, future.Day, 9, 0, 0, DateTimeKind.Unspecified),
-            DateTime.SpecifyKind(utc, DateTimeKind.Unspecified));
+        Assert.Equal(new DateTime(2026, 7, 1, 9, 0, 0, DateTimeKind.Utc), utc);
+        Assert.Equal(DateTimeKind.Utc, utc.Kind);
     }
 
     [Fact]
-    public void ParsesATypedDayMonthYearTime()
+    public void ParsesATypedDayMonthYearTime_AsUtc()
     {
-        var future = NextGmtDate();
-        var input = $"{future.Day}/{future.Month}/{future.Year} 09:00";
-
-        var ok = EmailTemplateScheduleForm.TryParseLondon(input, out var utc, out var error);
+        var ok = EmailTemplateScheduleForm.TryParseUtc("1/7/2026 09:00", out var utc, out var error);
 
         Assert.True(ok);
         Assert.Null(error);
-        Assert.Equal(new DateTime(future.Year, future.Month, future.Day, 9, 0, 0, DateTimeKind.Unspecified),
-            DateTime.SpecifyKind(utc, DateTimeKind.Unspecified));
+        Assert.Equal(new DateTime(2026, 7, 1, 9, 0, 0, DateTimeKind.Utc), utc);
     }
 
     [Fact]
@@ -39,67 +32,44 @@ public sealed class EmailTemplateScheduleFormTests
         // A datetime-local input only posts seconds when its step attribute allows them (this form's
         // inputs don't set one), but a value that includes them must still be accepted rather than
         // refused with "Enter a date and time".
-        var future = NextGmtDate();
-        var input = $"{future:yyyy-MM-dd}T09:00:30";
-
-        var ok = EmailTemplateScheduleForm.TryParseLondon(input, out var utc, out var error);
+        var ok = EmailTemplateScheduleForm.TryParseUtc("2026-07-01T09:00:30", out var utc, out var error);
 
         Assert.True(ok);
         Assert.Null(error);
-        Assert.Equal(new DateTime(future.Year, future.Month, future.Day, 9, 0, 30, DateTimeKind.Unspecified),
-            DateTime.SpecifyKind(utc, DateTimeKind.Unspecified));
+        Assert.Equal(new DateTime(2026, 7, 1, 9, 0, 30, DateTimeKind.Utc), utc);
     }
 
     [Fact]
-    public void ParsesABritishSummerTimeValue_AsOneHourBeforeInUtc()
+    public void ATimeInTheUkSpringForwardGap_IsAnOrdinaryUtcTime()
     {
-        var ok = EmailTemplateScheduleForm.TryParseLondon("2026-07-01T13:00", out var utc, out var error);
+        // 01:30 on 29 March 2026 does not exist in UK time, but it is a real UTC instant.
+        var ok = EmailTemplateScheduleForm.TryParseUtc("2026-03-29T01:30", out var utc, out var error);
 
         Assert.True(ok);
         Assert.Null(error);
-        Assert.Equal(new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Utc), utc);
+        Assert.Equal(new DateTime(2026, 3, 29, 1, 30, 0, DateTimeKind.Utc), utc);
     }
 
-    [Fact]
-    public void ParsesATimeInTheRepeatedAutumnHour_AsItsFirstOccurrence()
+    [Theory]
+    [InlineData("not a date")]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    [InlineData("2031-02-30T09:00")]
+    public void RejectsAnythingElse_WithTheExampleMessage(string? input)
     {
-        // The clocks go back at 02:00 BST on 25 October 2026, so 01:30 happens twice. The first one is BST.
-        var ok = EmailTemplateScheduleForm.TryParseLondon("2026-10-25T01:30", out var utc, out var error);
-
-        Assert.True(ok);
-        Assert.Null(error);
-        Assert.Equal(new DateTime(2026, 10, 25, 0, 30, 0, DateTimeKind.Utc), utc);
-    }
-
-    [Fact]
-    public void RejectsText_WithTheExampleMessage()
-    {
-        var ok = EmailTemplateScheduleForm.TryParseLondon("not a date", out _, out var error);
+        var ok = EmailTemplateScheduleForm.TryParseUtc(input, out _, out var error);
 
         Assert.False(ok);
-        Assert.Equal("Enter a date and time, for example 25/12/2026 09:00", error);
+        Assert.Equal("Enter a date and time in UTC, for example 25/12/2026 09:00", error);
     }
 
     [Fact]
-    public void ANonExistentUkTime_GetsTheClocksGoForwardMessage()
+    public void DateTimeLocalValue_ShowsUtc()
     {
-        var gap = NextSpringForwardGap();
-        var input = $"{gap:yyyy-MM-dd}T{gap:HH:mm}";
+        var utc = new DateTime(2026, 6, 24, 12, 0, 0, DateTimeKind.Utc);
 
-        var ok = EmailTemplateScheduleForm.TryParseLondon(input, out _, out var error);
-
-        Assert.False(ok);
-        Assert.Equal(
-            "Enter a time that exists in UK time. The clocks go forward that night, so times from 1am to 1:59am do not exist",
-            error);
-    }
-
-    [Fact]
-    public void DateTimeLocalValue_ShowsUkTime()
-    {
-        var utc = new DateTime(2026, 6, 24, 12, 0, 0, DateTimeKind.Utc); // BST: 13:00 local
-
-        Assert.Equal("2026-06-24T13:00", EmailTemplateScheduleForm.DateTimeLocalValue(utc));
+        Assert.Equal("2026-06-24T12:00", EmailTemplateScheduleForm.DateTimeLocalValue(utc));
     }
 
     [Fact]
@@ -107,14 +77,4 @@ public sealed class EmailTemplateScheduleFormTests
     {
         Assert.Equal(string.Empty, EmailTemplateScheduleForm.DateTimeLocalValue(null));
     }
-
-    private static DateTime NextGmtDate() =>
-        Enumerable.Range(1, 400)
-            .Select(offset => DateTime.UtcNow.Date.AddDays(offset))
-            .First(d => !LondonTime.Zone.IsDaylightSavingTime(d.AddHours(9)));
-
-    private static DateTime NextSpringForwardGap() =>
-        Enumerable.Range(0, 400)
-            .Select(offset => DateTime.UtcNow.Date.AddDays(offset).AddHours(1).AddMinutes(30))
-            .First(d => LondonTime.Zone.IsInvalidTime(DateTime.SpecifyKind(d, DateTimeKind.Unspecified)));
 }

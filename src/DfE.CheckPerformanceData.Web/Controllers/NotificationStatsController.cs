@@ -20,8 +20,7 @@ public sealed class NotificationStatsController(
     INotificationHealthService healthService,
     INotificationRuleService ruleService,
     IAdminAccessPolicy accessPolicy,
-    INotifyRuntime notifyRuntime,
-    TimeProvider? clock = null) : Controller
+    INotifyRuntime notifyRuntime) : Controller
 {
     private const int TableRowLimit = 10;
     private const int UnsubscribeRateLimit = 50;
@@ -30,8 +29,7 @@ public sealed class NotificationStatsController(
     [HttpGet("admin/notifications/stats")]
     public async Task<IActionResult> Index(string? range, string? from, string? to, CancellationToken ct)
     {
-        var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        var window = NotificationStatsWindow.Resolve(range, ParseDate(from), ParseDate(to), now);
+        var (window, now) = statsService.ResolveWindow(range, ParseDate(from), ParseDate(to));
 
         var tiles = await statsService.GetTilesAsync(ct);
         var trend = await statsService.GetSubscriptionTrendAsync(window, ct);

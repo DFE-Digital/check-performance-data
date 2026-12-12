@@ -275,10 +275,9 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
 
             await Page.WaitForURLAsync("**/schedule");
 
+            // The schedule page is an admin page, so it takes UTC.
             var future = DateTime.UtcNow.AddDays(30);
-            var londonZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
-            var ukTime = TimeZoneInfo.ConvertTimeFromUtc(future, londonZone);
-            var typed = ukTime.ToString("yyyy-MM-ddTHH:mm");
+            var typed = future.ToString("yyyy-MM-ddTHH:mm", System.Globalization.CultureInfo.InvariantCulture);
 
             await Page.Locator("#StartOption-2").CheckAsync();
             await Page.Locator("#StartAt").FillAsync(typed);

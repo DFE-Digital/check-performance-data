@@ -56,6 +56,33 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     // report a failure that is not there — so every verification goes through a fresh context.
     private DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext Fresh() => fixture.CreateContext();
 
+    // The lease and the rate window use the database clock, so a test moves time for them by
+    // ageing the claim stamps of this class's rows. The pod clock (TimeProvider) still drives the
+    // back-off, the pause and the time budget.
+    private async Task AgeClaimsAsync(TimeSpan by, Guid? recipientId = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        var sendIds = await ctx.NotificationSends.Where(s => s.PageNodeId == _pageId).Select(s => s.Id).ToListAsync();
+        await ctx.NotificationSendRecipients
+            .Where(r => sendIds.Contains(r.NotificationSendId) && r.ClaimedAtUtc != null
+                && (recipientId == null || r.Id == recipientId))
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.ClaimedAtUtc, r => r.ClaimedAtUtc!.Value - by));
+    }
+
+    // Rows other test classes claimed in the last minute share the rate window. Moved an hour back
+    // so a rate test starts with the whole budget.
+    private async Task ClearTheRateWindowAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.Database.ExecuteSqlRawAsync(
+            "UPDATE notification_send_recipients SET claimed_at_utc = claimed_at_utc - interval '1 hour' " +
+            "WHERE claimed_at_utc > now() - interval '2 minutes'");
+    }
+
+    // A stamp from the database clock: close to real time, whatever the pod clock says.
+    private static void AssertDatabaseTime(DateTime? stamped) =>
+        Assert.Equal(DateTime.UtcNow, stamped!.Value, TimeSpan.FromSeconds(30));
+
     // Every earlier test here only cares about which rows a claim took, not the throttle. A
     // ceiling far above anything a test seeds keeps their meaning unchanged.
     private static async Task<IReadOnlyList<ClaimedRecipient>> ClaimAsync(NotificationOutbox sut, int n) =>
@@ -197,6 +224,51 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal("Sent", (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).Status);
     }
 
+    // ── Pods whose clocks differ ───────────────────────────────────────────
+
+    // Two replicas can disagree about the time. The lease and the rate window use the database
+    // clock, so a pod's own clock cannot make it take a live row or skip the rate limit.
+    [Fact]
+    public async Task Claim_ByAPodWhoseClockIsAhead_DoesNotTakeARowClaimedJustNow()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (_, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
+
+        await using var other = Fresh();
+        var ahead = new SteppableTimeProvider(DateTimeOffset.UtcNow.AddMinutes(15));
+        Assert.DoesNotContain(await ClaimAsync(Sut(other, ahead), 10), r => r.RecipientId == claimed.RecipientId);
+    }
+
+    [Fact]
+    public async Task Claim_ByAPodWhoseClockIsBehind_StillTakesARowPastItsLease()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (_, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
+        await AgeClaimsAsync(NotificationOutbox.SendingLease + TimeSpan.FromMinutes(1));
+
+        await using var other = Fresh();
+        var behind = new SteppableTimeProvider(DateTimeOffset.UtcNow.AddMinutes(-15));
+        Assert.Contains(await ClaimAsync(Sut(other, behind), 10), r => r.RecipientId == claimed.RecipientId);
+    }
+
+    [Fact]
+    public async Task Claim_ByAPodWhoseClockIsAhead_StillCountsTheSendsOfTheLastMinute()
+    {
+        const int limit = 10;
+        for (var i = 0; i < 20; i++) await FollowerAsync();
+        await ClearTheRateWindowAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            var sut = Sut(ctx, TimeProvider.System);
+            await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+            Assert.Equal(limit, (await sut.ClaimAsync(10, limit)).Recipients.Count);
+        }
+
+        await using var other = Fresh();
+        var ahead = new SteppableTimeProvider(DateTimeOffset.UtcNow.AddMinutes(2));
+        Assert.Empty((await Sut(other, ahead).ClaimAsync(10, limit)).Recipients);
+    }
+
     // ── Renewing a claim just before the send ──────────────────────────────
 
     [Fact]
@@ -206,7 +278,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var (sut, claimed, _) = await ClaimOneAsync(ctx, clock);
 
-        clock.Advance(TimeSpan.FromMinutes(8));
+        await AgeClaimsAsync(TimeSpan.FromMinutes(8));
         Assert.True(await sut.RenewClaimAsync(claimed));
 
         await using (var verify = Fresh())
@@ -214,11 +286,11 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
             Assert.Equal("Sending", row.Status);
             Assert.Equal(1, row.Attempts);
-            Assert.Equal(clock.GetUtcNow().UtcDateTime, row.ClaimedAtUtc!.Value, TimeSpan.FromMilliseconds(1));
+            AssertDatabaseTime(row.ClaimedAtUtc);
         }
 
         // Eleven minutes after the claim, but three after the renewal: the lease still holds.
-        clock.Advance(TimeSpan.FromMinutes(3));
+        await AgeClaimsAsync(TimeSpan.FromMinutes(3));
         await using var other = Fresh();
         Assert.DoesNotContain(await ClaimAsync(Sut(other, clock), 10), r => r.RecipientId == claimed.RecipientId);
         Assert.True(await sut.MarkSentAsync(claimed, "notify-1", mocked: false));
@@ -231,7 +303,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var (sut, claimed, _) = await ClaimOneAsync(ctx, clock);
 
-        clock.Advance(TimeSpan.FromMinutes(11));
+        await AgeClaimsAsync(TimeSpan.FromMinutes(11));
         await using var other = Fresh();
         var reclaimed = Assert.Single(
             await ClaimAsync(Sut(other, clock), 10), r => r.RecipientId == claimed.RecipientId);
@@ -241,7 +313,6 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             reclaimedAt = (await before.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).ClaimedAtUtc;
         }
 
-        clock.Advance(TimeSpan.FromMinutes(1));
         Assert.False(await sut.RenewClaimAsync(claimed));
 
         await using var verify = Fresh();
@@ -272,7 +343,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var ctx = fixture.CreateContext();
         var (sut, lost, sendId) = await ClaimOneAsync(ctx, clock);
 
-        clock.Advance(TimeSpan.FromMinutes(11));
+        await AgeClaimsAsync(TimeSpan.FromMinutes(11));
         await using var other = Fresh();
         var reclaimed = Assert.Single(await ClaimAsync(Sut(other, clock), 10), r => r.RecipientId == lost.RecipientId);
         await Sut(other, clock).MarkFailedAsync(reclaimed, "Status code 400", retryable: false);
@@ -949,7 +1020,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var sut = Sut(ctx, clock);
         await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
         var stale = Assert.Single(await ClaimAsync(sut, 10));
-        clock.Advance(NotificationOutbox.SendingLease + TimeSpan.FromSeconds(1));
+        await AgeClaimsAsync(NotificationOutbox.SendingLease + TimeSpan.FromSeconds(1));
         var fresh = Assert.Single(await ClaimAsync(sut, 10));
         Assert.Equal(stale.RecipientId, fresh.RecipientId);
         return (stale, fresh, sut);
@@ -1018,7 +1089,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed[0].RecipientId);
-        Assert.Equal(now.UtcDateTime, row.ClaimedAtUtc);
+        AssertDatabaseTime(row.ClaimedAtUtc);
     }
 
     [Fact]
@@ -1045,7 +1116,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal(2, only.Attempts);
         await using var verify = Fresh();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
-        Assert.Equal(now.UtcDateTime, row.ClaimedAtUtc);
+        AssertDatabaseTime(row.ClaimedAtUtc);
     }
 
     [Fact]
@@ -1063,7 +1134,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.Status, "Sending")
                 .SetProperty(r => r.Attempts, 1)
-                .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-2)));
+                .SetProperty(r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-2)));
 
         Assert.Empty(await ClaimAsync(sut, 10));
     }
@@ -1096,12 +1167,12 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await using var afterSettle = Fresh();
         var stamped = await afterSettle.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
         Assert.Equal("Sending", stamped.Status);
-        Assert.Equal(now.UtcDateTime, stamped.ClaimedAtUtc);
+        AssertDatabaseTime(stamped.ClaimedAtUtc);
 
         // Still not reclaimed immediately after the stamp — it owns a fresh lease from here.
         Assert.Empty(await ClaimAsync(sut, 10));
 
-        clock.Advance(NotificationOutbox.SendingLease + TimeSpan.FromSeconds(1));
+        await AgeClaimsAsync(NotificationOutbox.SendingLease + TimeSpan.FromSeconds(1));
         var claimed = await ClaimAsync(sut, 10);
 
         var only = Assert.Single(claimed);
@@ -1273,19 +1344,25 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             Assert.NotNull(sendId);
         }
 
+        // The window uses the database clock. Each pass ages every stamp by one second, so the
+        // time a claim sees is the real time plus the ageing so far.
+        await ClearTheRateWindowAsync();
         var claimTimes = new List<DateTime>();
         var totalClaimed = 0;
         var emptyPassesWhileRowsRemained = 0;
+        var aged = TimeSpan.Zero;
         for (var second = 0; second < 240 && totalClaimed < totalRows; second++)
         {
             await using var ctx = fixture.CreateContext();
             var sut = Sut(ctx, clock);
+            var claimedAt = DateTime.UtcNow + aged;
             var claim = await sut.ClaimAsync(batchSize, limit);
             if (claim.Recipients.Count == 0) emptyPassesWhileRowsRemained++;
-            foreach (var _ in claim.Recipients) claimTimes.Add(clock.GetUtcNow().UtcDateTime);
+            foreach (var _ in claim.Recipients) claimTimes.Add(claimedAt);
             foreach (var r in claim.Recipients) await sut.MarkSentAsync(r, "notify-x", mocked: false);
             totalClaimed += claim.Recipients.Count;
-            clock.Advance(TimeSpan.FromSeconds(1));
+            await AgeClaimsAsync(TimeSpan.FromSeconds(1));
+            aged += TimeSpan.FromSeconds(1);
         }
 
         // No starvation: every row was eventually claimed rather than stuck behind the budget
@@ -1312,6 +1389,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     {
         const int limit = 10;
         for (var i = 0; i < 20; i++) await FollowerAsync();
+        await ClearTheRateWindowAsync();
         var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
         var clock = new SteppableTimeProvider(now);
         await using (var ctx = fixture.CreateContext())
@@ -1329,12 +1407,12 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal(10, await ClaimCountAsync());
 
         // Still inside the same 60s window as the first claim: nothing left to give.
-        clock.Advance(TimeSpan.FromSeconds(30));
+        await AgeClaimsAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(0, await ClaimCountAsync());
 
         // Past 60s since the first claim: the window has slid clear of it, and the budget is whole
         // again.
-        clock.Advance(TimeSpan.FromSeconds(31));
+        await AgeClaimsAsync(TimeSpan.FromSeconds(31));
         Assert.Equal(10, await ClaimCountAsync());
     }
 
@@ -1343,6 +1421,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     {
         const int limit = 60;
         for (var i = 0; i < 200; i++) await FollowerAsync();
+        await ClearTheRateWindowAsync();
         var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
         var clock = new SteppableTimeProvider(now);
         await using (var ctx = fixture.CreateContext())

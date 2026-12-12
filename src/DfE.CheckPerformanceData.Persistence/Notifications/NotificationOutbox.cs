@@ -187,13 +187,18 @@ public sealed class NotificationOutbox : INotificationOutbox
     {
         if (batchSize <= 0) return new OutboxClaim([], false);
         var now = _clock.GetUtcNow().UtcDateTime;
-        var leaseExpiry = now.Subtract(SendingLease);
-        var windowStart = now.Subtract(TimeSpan.FromSeconds(60));
         var budgetStart = now.Subtract(TimeBudget);
 
         return await _dbContext.ExecuteInTransactionAsync(async () =>
         {
             _dbContext.ChangeTracker.Clear();
+
+            // The lease and the rate window use the database clock, not this pod's: two replicas
+            // whose clocks differ must still agree when a claim has expired and how many sends
+            // went in the last minute.
+            var claimedAt = await DatabaseNowAsync(cancellationToken);
+            var leaseExpiry = claimedAt.Subtract(SendingLease);
+            var windowStart = claimedAt.Subtract(TimeSpan.FromSeconds(60));
 
             // Transaction-scoped, not session-scoped: released automatically at commit, on the same
             // connection that took it. A session-scoped lock would be silently granted to whichever
@@ -266,7 +271,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                         FOR UPDATE OF r SKIP LOCKED
                     )
                     UPDATE notification_send_recipients r
-                    SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {now},
+                    SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {claimedAt},
                         claim_token = gen_random_uuid(),
                         first_failed_at_utc = CASE WHEN c.reclaimed
                             THEN COALESCE(r.first_failed_at_utc, r.claimed_at_utc)
@@ -360,7 +365,7 @@ public sealed class NotificationOutbox : INotificationOutbox
     // cannot take the row back while this one hands it to Notify.
     public async Task<bool> RenewClaimAsync(ClaimedRecipient recipient, CancellationToken cancellationToken = default)
     {
-        var now = _clock.GetUtcNow().UtcDateTime;
+        var now = await DatabaseNowAsync(cancellationToken);
         return await StillClaimed(recipient)
             .ExecuteUpdateAsync(set => set.SetProperty(r => r.ClaimedAtUtc, now), cancellationToken) > 0;
     }
@@ -716,6 +721,19 @@ public sealed class NotificationOutbox : INotificationOutbox
             .Select(s => s.CancelledAtUtc != null)
             .SingleOrDefaultAsync(cancellationToken);
 
+    // The database clock, for everything that writes or compares claimed_at_utc. Every pod then
+    // judges a lease by the same clock, whatever its own clock says. The back-off, the pause and
+    // the time budget stay on the injected clock: each is written and read by the same pod's
+    // clock family, and a small skew only moves a wait by that skew.
+    internal static async Task<DateTime> DatabaseNowAsync(IPortalDbContext dbContext, CancellationToken cancellationToken) =>
+        DateTime.SpecifyKind(
+            await dbContext.Database.SqlQuery<DateTime>($"SELECT now() AT TIME ZONE 'UTC' AS \"Value\"")
+                .SingleAsync(cancellationToken),
+            DateTimeKind.Utc);
+
+    private Task<DateTime> DatabaseNowAsync(CancellationToken cancellationToken) =>
+        DatabaseNowAsync(_dbContext, cancellationToken);
+
     // Recovers rows the claim will never offer again on its own, past the same lease the claim
     // uses to tell a dead worker from a slow one. Each shape is idempotent and safe to run from
     // both replicas at once:
@@ -728,7 +746,7 @@ public sealed class NotificationOutbox : INotificationOutbox
     // "abandoned" for longer than one lease plus one pass.
     public async Task<int> SettleAsync(CancellationToken cancellationToken = default)
     {
-        var now = _clock.GetUtcNow().UtcDateTime;
+        var now = await DatabaseNowAsync(cancellationToken);
         var leaseExpiry = now.Subtract(SendingLease);
 
         // A Sending row can reach this column-less: a row a pre-upgrade pod claimed before

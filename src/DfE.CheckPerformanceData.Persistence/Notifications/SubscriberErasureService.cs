@@ -140,7 +140,8 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             // belongs to a live worker and is left to finish. When that worker records the outcome,
             // the outbox removes the log row the mailer wrote for the erased address; if the worker
             // dies, the outbox's settle pass ends the row once its lease has passed.
-            var leaseExpiry = DateTime.UtcNow.Subtract(NotificationOutbox.SendingLease);
+            var leaseExpiry = (await NotificationOutbox.DatabaseNowAsync(_dbContext, cancellationToken))
+                .Subtract(NotificationOutbox.SendingLease);
             skippedSendIds.AddRange(await _dbContext.Database.SqlQuery<Guid>($"""
                 UPDATE notification_send_recipients SET status = 'Skipped', skip_reason = 'Erased'
                 WHERE subscriber_id = ANY({ids}) AND status = 'Sending' AND claimed_at_utc <= {leaseExpiry}

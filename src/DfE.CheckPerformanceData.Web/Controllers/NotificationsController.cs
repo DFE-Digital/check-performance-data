@@ -7,6 +7,7 @@ using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Session;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
@@ -37,6 +38,7 @@ public sealed class NotificationsController : Controller
     private readonly ITokenPreferencesService _tokenPreferences;
     private readonly IPageFollowWelcomeService _welcome;
     private readonly ListJoinIntents _joinIntents;
+    private readonly IDataProtector _manageTokenProtector;
     private readonly ILogger<NotificationsController> _logger;
 
     public NotificationsController(
@@ -50,6 +52,7 @@ public sealed class NotificationsController : Controller
         ITokenPreferencesService tokenPreferences,
         IPageFollowWelcomeService welcome,
         ListJoinIntents joinIntents,
+        IDataProtectionProvider dataProtection,
         ILogger<NotificationsController> logger)
     {
         _subscriptions = subscriptions;
@@ -62,6 +65,7 @@ public sealed class NotificationsController : Controller
         _tokenPreferences = tokenPreferences;
         _welcome = welcome;
         _joinIntents = joinIntents;
+        _manageTokenProtector = dataProtection.CreateProtector(ManageTokenPurpose);
         _logger = logger;
     }
 
@@ -722,7 +726,9 @@ public sealed class NotificationsController : Controller
         // redirect that follows.
         TempData["ConfirmedListName"] = outcome.List?.Name ?? outcome.Page?.Title;
         TempData["ConfirmedPagePath"] = outcome.Page is { } page ? "/" + page.Path.TrimStart('/') : null;
-        TempData["ConfirmedManagePath"] = outcome.ManageToken is { } manage ? $"/notifications/preferences/{manage}" : null;
+        // TempData is kept in the session store in the database. The preferences token is a live
+        // credential, so it goes there only in protected form.
+        TempData[ConfirmedManageTokenKey] = outcome.ManageToken is { } manage ? _manageTokenProtector.Protect(manage) : null;
         TempData["ConfirmedSuccess"] = outcome.Result == ConfirmSignupResult.Confirmed;
         return RedirectToAction(nameof(SignupConfirmed));
     }
@@ -759,12 +765,32 @@ public sealed class NotificationsController : Controller
             ListName = TempData["ConfirmedListName"] as string,
             PagePath = pagePath,
             ForPage = pagePath is not null,
-            ManagePath = TempData["ConfirmedManagePath"] as string,
+            ManagePath = UnprotectManageToken(TempData[ConfirmedManageTokenKey] as string) is { } manage
+                ? $"/notifications/preferences/{manage}"
+                : null,
             Confirmed = TempData["ConfirmedSuccess"] as bool? ?? false
         });
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    private const string ConfirmedManageTokenKey = "ConfirmedManageToken";
+    private const string ManageTokenPurpose = "Notifications.ConfirmedManageToken";
+
+    // A value that cannot be read (changed, from an old key, or empty) shows no link rather than
+    // failing the page: the person still has the link in their email.
+    private string? UnprotectManageToken(string? stored)
+    {
+        if (string.IsNullOrEmpty(stored)) return null;
+        try
+        {
+            return _manageTokenProtector.Unprotect(stored);
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            return null;
+        }
+    }
 
     // GetListByKeyAsync does not filter on IsActive, so the name of a closed list still comes back —
     // this is the one place that decides whether a visitor-facing page is allowed to show it.

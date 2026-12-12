@@ -34,6 +34,8 @@ public class NotificationsControllerTests
     private readonly ITokenPreferencesService _tokenPreferences = Substitute.For<ITokenPreferencesService>();
     private readonly IPageFollowWelcomeService _welcome = Substitute.For<IPageFollowWelcomeService>();
     private readonly ListJoinIntents _joinIntents = new(new FakeTimeProvider(DateTimeOffset.UtcNow));
+    private readonly Microsoft.AspNetCore.DataProtection.IDataProtectionProvider _protection =
+        new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
     private readonly ISession _session = new DfE.CheckPerformanceData.Application.UnitTests.Web.Session.ListJoinIntentsTests.FakeSession();
     private readonly CapturingLogger _logger = new();
 
@@ -59,7 +61,7 @@ public class NotificationsControllerTests
 
         var controller = new NotificationsController(
             _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck, _tokenPreferences,
-            _welcome, _joinIntents, _logger);
+            _welcome, _joinIntents, _protection, _logger);
         var httpContext = new DefaultHttpContext { Session = _session };
         if (signedIn)
         {
@@ -1502,6 +1504,40 @@ public class NotificationsControllerTests
 
         var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(sut.SignupConfirmed()).Model);
         Assert.Equal("/notifications/preferences/manage-tok", model.ManagePath);
+    }
+
+    [Fact]
+    public async Task DoConfirmSignup_Post_NeverPutsTheRawPreferencesTokenInTempData()
+    {
+        // TempData lives in the session store in the database. A live token there would let a
+        // reader of the database or a backup open the person's preferences.
+        _openSignup.ConfirmAsync("tok", null, null, Arg.Any<CancellationToken>())
+            .Returns(new ConfirmSignupOutcome(ConfirmSignupResult.Confirmed, null, [])
+            {
+                Page = new ConfirmedPage(SourcePage, "KS4 guidance", "guidance/ks4"),
+                ManageToken = "manage-tok"
+            });
+        var sut = Sut(signedIn: false);
+
+        await sut.DoConfirmSignup("tok", null, null, CancellationToken.None);
+
+        Assert.All(sut.TempData.Values, v => Assert.DoesNotContain("manage-tok", v?.ToString() ?? string.Empty));
+    }
+
+    [Theory]
+    [InlineData("not-a-protected-value")]
+    [InlineData("")]
+    public void SignupConfirmed_WithAProtectedTokenThatCannotBeRead_ShowsNoPreferencesLink(string stored)
+    {
+        var sut = Sut(signedIn: false);
+        sut.TempData["ConfirmedListName"] = "KS4 updates";
+        sut.TempData["ConfirmedSuccess"] = true;
+        sut.TempData["ConfirmedManageToken"] = stored;
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(sut.SignupConfirmed()).Model);
+
+        Assert.True(model.Confirmed);
+        Assert.Null(model.ManagePath);
     }
 
     // ── Spam trap on the two forms a visitor who is not signed in can post ──

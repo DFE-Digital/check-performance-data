@@ -1,4 +1,5 @@
 using System.Reflection;
+using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -15,11 +16,12 @@ public sealed class NotificationSuppressionsControllerTests
 {
     private readonly ISuppressionService _suppressions = Substitute.For<ISuppressionService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly IAdminAccessPolicy _access = Substitute.For<IAdminAccessPolicy>();
 
     private NotificationSuppressionsController Sut()
     {
         _currentUser.UserId.Returns("admin-sub");
-        var controller = new NotificationSuppressionsController(_suppressions, _currentUser);
+        var controller = new NotificationSuppressionsController(_suppressions, _currentUser, _access);
         var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = httpContext };
         controller.TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>());
@@ -37,6 +39,33 @@ public sealed class NotificationSuppressionsControllerTests
         var gate = typeof(NotificationSuppressionsController).GetCustomAttribute<RequireAdminSectionAttribute>();
         Assert.NotNull(gate);
         Assert.Equal(AdminNavKeys.MailingLists, gate!.SectionKey);
+    }
+
+    [Theory]
+    [InlineData(nameof(NotificationSuppressionsController.ConfirmLift))]
+    [InlineData(nameof(NotificationSuppressionsController.Lift))]
+    public void Lifting_IsAlsoGatedOnTheSubscribersSection(string action)
+    {
+        // Lifting turns email to an address back on, which is what the Subscribers key controls.
+        var gate = typeof(NotificationSuppressionsController).GetMethod(action)!
+            .GetCustomAttribute<RequireAdminSectionAttribute>();
+        Assert.NotNull(gate);
+        Assert.Equal(AdminNavKeys.Subscribers, gate!.SectionKey);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Index_OffersTheLiftLink_OnlyToAUserWithTheSubscribersSection(bool granted)
+    {
+        _suppressions.ListAsync(1, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([Row()]);
+        _access.CanAccessAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), AdminNavKeys.Subscribers)
+            .Returns(granted);
+
+        var result = await Sut().Index(0, CancellationToken.None);
+
+        var model = Assert.IsType<SuppressionsIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(granted, model.CanLift);
     }
 
     [Fact]

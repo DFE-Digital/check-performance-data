@@ -231,6 +231,46 @@ public sealed class NotificationMailerEmailLogTests
         Assert.Equal("message-xyz", row.NotifyMessageId);
     }
 
+    // An administrator types the list name. On the interim template it goes into a Markdown body,
+    // so a name such as "[Click](https://evil.test)" must reach Notify escaped. The log keeps the
+    // name as typed, because a resend rebuilds the email from it.
+    private const string MarkdownListName = "[Click](https://evil.test)";
+
+    [Fact]
+    public async Task ListConfirmationFallback_SendsTheListNameEscaped_AndLogsItAsTyped()
+    {
+        ClientReturns();
+
+        await Sut().SendListConfirmationAsync("alice@example.org", MarkdownListName, "/confirm/abc");
+
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org", ListTemplateId,
+            Arg.Is<Dictionary<string, object>>(p =>
+                (string)p["list name"] == NotifyMarkdownEscaper.Escape(MarkdownListName)),
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
+        Assert.Equal(MarkdownListName, Assert.Single(_rows).Personalisation["list name"]);
+    }
+
+    [Fact]
+    public async Task ResendListConfirmation_Fallback_SendsTheStoredListNameEscaped_AndLogsItAsTyped()
+    {
+        ClientReturns();
+        var stored = new Dictionary<string, string?>
+        {
+            ["list name"] = MarkdownListName,
+            ["confirm url"] = "https://cpd.example.gov.uk/confirm/new"
+        };
+
+        await Sut().ResendListConfirmationAsync("alice@example.org", stored);
+
+        await _client.Received(1).SendEmailAsync(
+            "alice@example.org", ListTemplateId,
+            Arg.Is<Dictionary<string, object>>(p =>
+                (string)p["list name"] == NotifyMarkdownEscaper.Escape(MarkdownListName)),
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
+        Assert.Equal(MarkdownListName, Assert.Single(_rows).Personalisation["list name"]);
+    }
+
     [Fact]
     public async Task ListConfirmationFallback_NoTemplateId_RecordsNotSentNamingTheSetting()
     {

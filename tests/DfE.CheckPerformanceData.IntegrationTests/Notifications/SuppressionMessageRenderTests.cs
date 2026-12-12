@@ -41,6 +41,17 @@ public sealed class SuppressionMessageRenderTests
         Assert.Contains(expected, VisibleText(html));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AdminPage_ShowsTheLiftLink_OnlyWhenTheUserCanLift(bool canLift)
+    {
+        var html = await RazorPartialRenderer.RenderAsync(
+            "/Views/NotificationSuppressions/Index.cshtml", AdminModel(1, 0) with { CanLift = canLift });
+
+        Assert.Equal(canLift, html.Contains("/lift\""));
+    }
+
     private static NotificationPreferencesViewModel PreferencesModel(string? reason) => new()
     {
         Email = "person@example.test",

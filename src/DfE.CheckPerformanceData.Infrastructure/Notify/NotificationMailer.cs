@@ -324,12 +324,18 @@ public sealed class NotificationMailer : INotificationMailer
             return (false, new EmailResendResult(EmailLogOutcome.NotSent, detail));
         }
 
+        // An administrator types the list name, and the interim template puts it into a Markdown
+        // body. So it goes to Notify escaped, and the log keeps it as typed for a later resend.
+        var toSend = new Dictionary<string, object>(personalisation);
+        if (toSend.TryGetValue("list name", out var listName))
+            toSend["list name"] = NotifyMarkdownEscaper.Escape(listName?.ToString());
+
         try
         {
             var response = await channel.Client.SendEmailAsync(
                 email,
                 templateId,
-                personalisation,
+                toSend,
                 clientReference: ListSignupClientReference,
                 emailReplyToId: NullIfBlank(channel.ReplyToId),
                 sanitiseContentFor: null);

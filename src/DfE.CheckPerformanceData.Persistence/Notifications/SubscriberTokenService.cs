@@ -178,16 +178,20 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
     // ── Internals ───────────────────────────────────────────────────────────
 
-    // A confirmation link or a preferences link is not an unsubscribe link. Posted to the
-    // unsubscribe endpoint, it must stop nothing and must not be marked used.
+    // Only the three unsubscribe scopes, spelled exactly as stored, are unsubscribe links. A
+    // confirmation link, a preferences link, or a scope this build does not know stops nothing
+    // and is not marked used.
+    private static readonly HashSet<string> UnsubscribeScopes = new(StringComparer.Ordinal)
+    {
+        nameof(SubscriberTokenScope.UnsubscribePage),
+        nameof(SubscriberTokenScope.UnsubscribeList),
+        nameof(SubscriberTokenScope.UnsubscribeAll)
+    };
+
     private async Task<SubscriberToken?> FindUnsubscribeAsync(string token, CancellationToken cancellationToken)
     {
         var row = await FindAsync(token, cancellationToken);
-        return row is not null
-               && row.Scope != nameof(SubscriberTokenScope.ConfirmAddress)
-               && row.Scope != nameof(SubscriberTokenScope.ManagePreferences)
-            ? row
-            : null;
+        return row is not null && UnsubscribeScopes.Contains(row.Scope) ? row : null;
     }
 
     private async Task<SubscriberToken?> FindAsync(string token, CancellationToken cancellationToken)
@@ -246,12 +250,10 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         }
     }
 
-    // Persisted as a name, so an unknown value means a row written by a newer build. Treated as
-    // "stop everything", which is the safe reading of an unsubscribe request we cannot parse.
+    // Called only on a row that FindUnsubscribeAsync let through, so the name is always one of
+    // the unsubscribe scopes.
     private static SubscriberTokenScope ParseScope(string stored) =>
-        Enum.TryParse<SubscriberTokenScope>(stored, ignoreCase: true, out var scope)
-            ? scope
-            : SubscriberTokenScope.UnsubscribeAll;
+        Enum.Parse<SubscriberTokenScope>(stored);
 
     private static string Hash(string token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));

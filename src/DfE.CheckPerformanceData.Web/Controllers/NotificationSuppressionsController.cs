@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -9,12 +10,13 @@ using Microsoft.AspNetCore.Mvc;
 namespace DfE.CheckPerformanceData.Web.Controllers;
 
 // Reviewing and lifting the addresses the delivery-status reconciler has automatically suppressed.
-// Gated by the mailing-lists grant, not a key of its own: the people who manage list membership are
-// the people who deal with an address that stops working. The route sits outside
+// The list is gated by the mailing-lists grant: the people who manage list membership are the people
+// who deal with an address that stops working. Lifting also needs the Subscribers grant, because it
+// turns email to an address back on, which is what that key controls. The route sits outside
 // /admin/notifications/lists/... on purpose — a list keyed "suppressed" would otherwise shadow it.
 [RequireAdminSection(AdminNavKeys.MailingLists)]
 public sealed class NotificationSuppressionsController(
-    ISuppressionService suppressions, ICurrentUserService currentUser) : Controller
+    ISuppressionService suppressions, ICurrentUserService currentUser, IAdminAccessPolicy access) : Controller
 {
     private const int PageSize = 50;
     private const string ResultBannerKey = "SuppressionsResult";
@@ -38,12 +40,14 @@ public sealed class NotificationSuppressionsController(
             Total = totalRows,
             AddressCount = addressCount,
             ManualCount = manualCount,
+            CanLift = await access.CanAccessAsync(User, AdminNavKeys.Subscribers),
             Page = pageNumber,
             PageSize = PageSize
         });
     }
 
     [HttpGet("admin/notifications/suppressions/{subscriberId:guid}/lift")]
+    [RequireAdminSection(AdminNavKeys.Subscribers)]
     [RequiresNoStore]
     public async Task<IActionResult> ConfirmLift(Guid subscriberId, CancellationToken cancellationToken)
     {
@@ -63,6 +67,7 @@ public sealed class NotificationSuppressionsController(
     }
 
     [HttpPost("admin/notifications/suppressions/{subscriberId:guid}/lift")]
+    [RequireAdminSection(AdminNavKeys.Subscribers)]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Lift(Guid subscriberId, CancellationToken cancellationToken)
     {

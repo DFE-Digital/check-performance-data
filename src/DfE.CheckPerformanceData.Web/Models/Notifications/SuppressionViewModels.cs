@@ -16,6 +16,10 @@ public sealed record SuppressionsIndexViewModel
     /// turned them off manually rather than because of a delivery failure.</summary>
     public required int ManualCount { get; init; }
 
+    /// <summary>True when the user also holds the Subscribers section, which lifting needs. The
+    /// page then offers the lift link on each row.</summary>
+    public bool CanLift { get; init; }
+
     public required int Page { get; init; }
     public required int PageSize { get; init; }
 

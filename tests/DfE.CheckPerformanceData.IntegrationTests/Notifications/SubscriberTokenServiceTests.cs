@@ -131,6 +131,30 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         Assert.Null((await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == _subscriberId && t.Scope == scope.ToString())).UsedAtUtc);
     }
 
+    // Only the three unsubscribe scopes, spelled exactly as stored, act as an unsubscribe link. A
+    // scope this build does not know, or a mis-cased one, stops nothing.
+    [Theory]
+    [InlineData("SomeFutureScope")]
+    [InlineData("confirmaddress")]
+    [InlineData("unsubscribeall")]
+    public async Task AStoredScopeOutsideTheUnsubscribeScopes_IsNotAcceptedAsAnUnsubscribeLink(string stored)
+    {
+        var pageId = await SeedFollowedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+        await ctx.SubscriberTokens.Where(t => t.SubscriberId == _subscriberId)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.Scope, stored));
+
+        await using var describe = fixture.CreateContext();
+        Assert.Null(await Sut(describe).DescribeAsync(token));
+        await using var redeem = fixture.CreateContext();
+        Assert.False(await Sut(redeem).RedeemAsync(token));
+
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
+        Assert.Null((await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == _subscriberId)).UsedAtUtc);
+    }
+
     // ── The token itself ────────────────────────────────────────────────────
 
     [Fact]

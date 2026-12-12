@@ -139,11 +139,13 @@ public sealed class MailingListAdminService : IMailingListAdminService
 
     public async Task DeleteAsync(Guid id, string? userId, CancellationToken cancellationToken = default)
     {
-        var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
-        if (list is null) return;
-
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
+            // Cleared and read inside the delegate, so a retried transaction starts clean.
+            _dbContext.ChangeTracker.Clear();
+            var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
+            if (list is null) return;
+
             var memberCount = await _dbContext.ListSubscriptions
                 .CountAsync(s => s.MailingListId == id, cancellationToken);
 

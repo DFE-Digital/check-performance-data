@@ -200,6 +200,27 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         Assert.DoesNotContain(email, entry.NewValues);
     }
 
+    // A retried transaction must not write the audit entry twice or leave the memberships.
+    [Fact]
+    public async Task Deleting_WhenTheFirstCommitIsRetried_WritesOneAuditEntry_AndRemovesTheMemberships()
+    {
+        var (id, _) = await NewListAsync();
+        await AddMemberAsync(id);
+        var interceptor = new FailFirstCommitInterceptor();
+
+        await using (var ctx = fixture.CreateRetryingContext(interceptor))
+        {
+            await Admin(ctx).DeleteAsync(id, "admin-sub");
+        }
+
+        Assert.Equal(2, interceptor.Commits);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.AuditEntries.CountAsync(a =>
+            a.EntityType == "MailingList" && a.EntityId == id.ToString() && a.Action == "MailingListDelete"));
+        Assert.False(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == id));
+        Assert.NotNull((await verify.MailingLists.IgnoreQueryFilters().SingleAsync(l => l.Id == id)).DeletedAtUtc);
+    }
+
     [Fact]
     public async Task DeletingAnUnknownOrAlreadyDeletedList_DoesNothing()
     {

@@ -88,8 +88,14 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
                 .ToListAsync(cancellationToken);
 
             var mine = candidates.FirstOrDefault(s => s.UserSub == identity.UserSub);
+
+            // A "Blocked" row is the bare row an erasure leaves when the person asked never to be
+            // contacted again. It is never claimed or merged: either would move its suppression
+            // onto an account row, or delete the row that makes the suppressions page refuse to
+            // lift the block. It stays on its address, so the address stays suppressed for every
+            // row on it, the account's own row included.
             var byAddress = candidates
-                .Where(s => s.EmailNormalised == email && s.UserSub is null)
+                .Where(s => s.EmailNormalised == email && s.UserSub is null && s.Origin != "Blocked")
                 .ToList();
 
             // Case 4 — two DfE Sign-in accounts on one address. Not merged: two accounts are two

@@ -30,7 +30,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     {
         await using var ctx = fixture.CreateContext();
         var ids = await ctx.Subscribers
-            .Where(s => s.EmailNormalised == _email).Select(s => s.Id).ToListAsync();
+            .Where(s => s.EmailNormalised == _email || s.UserSub == _sub).Select(s => s.Id).ToListAsync();
         await ctx.NotificationSendRecipients.Where(r => _sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => ids.Contains(s.SubscriberId)).ExecuteDeleteAsync();
@@ -489,6 +489,148 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         // A dead List-Unsubscribe link is exactly what GOV.UK Notify's terms allow them to stop a
         // service over, so a claim must never revoke one.
         Assert.NotNull(await tokens.DescribeAsync(token));
+    }
+
+    // ── A "keep blocked" row left by an erasure ─────────────────────────────
+
+    // The bare, suppressed row that an erasure leaves when the person asked never to be contacted
+    // again. It has no subject, so the reconciler sees it as an anonymous row on the address.
+    private async Task<Guid> BlockedAsync()
+    {
+        var id = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = null, EmailNormalised = _email, Origin = "Blocked",
+            SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = SuppressionReasons.Manual,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> SignedInElsewhereAsync(string email)
+    {
+        var id = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = _sub, EmailNormalised = email, Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task AssertBlockedRowUnchangedAsync(Guid blockedId)
+    {
+        await using var verify = fixture.CreateContext();
+        var row = await verify.Subscribers.SingleAsync(s => s.Id == blockedId);
+        Assert.Null(row.UserSub);
+        Assert.Equal("Blocked", row.Origin);
+        Assert.Equal(_email, row.EmailNormalised);
+        Assert.NotNull(row.SuppressedAtUtc);
+        Assert.Equal(SuppressionReasons.Manual, row.SuppressionReason);
+    }
+
+    private async Task<UnsuppressOutcome> TryLiftAsync(Guid subscriberId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return (await new SuppressionService(ctx).UnsuppressAsync(subscriberId, "admin-sub")).Outcome;
+    }
+
+    [Fact]
+    public async Task Claim_LeavesABlockedRowAlone_AndTheAccountsOwnRowIsStillSuppressed()
+    {
+        var blockedId = await BlockedAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            var outcome = await Sut(ctx).ReconcileAsync(Identity());
+            Assert.Equal(ReconcileOutcome.NothingToDo, outcome);
+        }
+
+        await AssertBlockedRowUnchangedAsync(blockedId);
+
+        // The account gets a fresh row of its own when it first subscribes.
+        var listId = Guid.NewGuid();
+        _listIds.Add(listId);
+        var listKey = $"recon-{listId:N}"[..30];
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.MailingLists.Add(new MailingList
+            {
+                Id = listId, Key = listKey, Name = "List", IsActive = true, CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+            await new SubscriptionService(ctx).JoinListAsync(Identity(), listKey);
+        }
+
+        await using var verify = fixture.CreateContext();
+        var fresh = await verify.Subscribers.SingleAsync(s => s.UserSub == _sub);
+        Assert.NotEqual(blockedId, fresh.Id);
+        Assert.Equal(_email, fresh.EmailNormalised);
+        // Suppression is per address, so the blocked row still stops every email to the account.
+        Assert.True(await verify.Subscribers
+            .AnyAsync(s => s.EmailNormalised == _email && s.SuppressedAtUtc != null));
+        Assert.Equal(UnsuppressOutcome.RefusedBlocked, await TryLiftAsync(fresh.Id));
+        Assert.Equal(UnsuppressOutcome.RefusedBlocked, await TryLiftAsync(blockedId));
+    }
+
+    [Fact]
+    public async Task Merge_OfAnAccountOnTheBlockedAddress_KeepsTheBlockedRow()
+    {
+        var blockedId = await BlockedAsync();
+        var mineId = await SignedInAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            var outcome = await Sut(ctx).ReconcileAsync(Identity());
+            Assert.Equal(ReconcileOutcome.Refreshed, outcome);
+        }
+
+        await AssertBlockedRowUnchangedAsync(blockedId);
+        Assert.Equal(UnsuppressOutcome.RefusedBlocked, await TryLiftAsync(mineId));
+    }
+
+    [Fact]
+    public async Task Refresh_OntoTheBlockedAddress_KeepsTheBlockedRow_AndTheLiftIsRefused()
+    {
+        var oldEmail = $"old-{Guid.NewGuid():N}@school.test";
+        var blockedId = await BlockedAsync();
+        var mineId = await SignedInElsewhereAsync(oldEmail);
+        await using (var ctx = fixture.CreateContext())
+        {
+            var outcome = await Sut(ctx).ReconcileAsync(Identity());
+            Assert.Equal(ReconcileOutcome.Refreshed, outcome);
+        }
+
+        await AssertBlockedRowUnchangedAsync(blockedId);
+        await using var verify = fixture.CreateContext();
+        var mine = await verify.Subscribers.SingleAsync(s => s.Id == mineId);
+        Assert.Equal(_email, mine.EmailNormalised);
+        // The suppression stays on the blocked address and is not copied onto the account's row.
+        Assert.Null(mine.SuppressedAtUtc);
+        Assert.Equal(UnsuppressOutcome.RefusedBlocked, await TryLiftAsync(mineId));
+    }
+
+    [Fact]
+    public async Task Refresh_OffTheBlockedAddress_LeavesTheBlockedRowBehind()
+    {
+        var newEmail = $"new-{Guid.NewGuid():N}@school.test";
+        var blockedId = await BlockedAsync();
+        var mineId = await SignedInAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            var outcome = await Sut(ctx).ReconcileAsync(Identity() with { Email = newEmail });
+            Assert.Equal(ReconcileOutcome.Refreshed, outcome);
+        }
+
+        await AssertBlockedRowUnchangedAsync(blockedId);
+        await using var verify = fixture.CreateContext();
+        var mine = await verify.Subscribers.SingleAsync(s => s.Id == mineId);
+        Assert.Equal(newEmail, mine.EmailNormalised);
+        Assert.Null(mine.SuppressedAtUtc);
+        Assert.False(await verify.Subscribers
+            .AnyAsync(s => s.EmailNormalised == newEmail && s.SuppressedAtUtc != null));
     }
 
     // ── Case 3 — merge ──────────────────────────────────────────────────────

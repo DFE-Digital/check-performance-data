@@ -20,6 +20,7 @@ public sealed class OpenSignupService : IOpenSignupService
     private readonly ISubscriberTokenService _tokens;
     private readonly ISignupConfirmationQueue _confirmations;
     private readonly IRateLimiter _rateLimiter;
+    private readonly IOpenSignupSourceCheck _sourceCheck;
     private readonly NotificationAbuseSettings _abuse;
     private readonly ILogger<OpenSignupService> _logger;
 
@@ -28,6 +29,7 @@ public sealed class OpenSignupService : IOpenSignupService
         ISubscriberTokenService tokens,
         ISignupConfirmationQueue confirmations,
         IRateLimiter rateLimiter,
+        IOpenSignupSourceCheck sourceCheck,
         IOptions<NotificationAbuseSettings> abuse,
         ILogger<OpenSignupService> logger)
     {
@@ -35,6 +37,7 @@ public sealed class OpenSignupService : IOpenSignupService
         _tokens = tokens;
         _confirmations = confirmations;
         _rateLimiter = rateLimiter;
+        _sourceCheck = sourceCheck;
         _abuse = abuse.Value;
         _logger = logger;
     }
@@ -325,6 +328,7 @@ public sealed class OpenSignupService : IOpenSignupService
             Email = normalised,
             Title = target.Title,
             ConfirmUrl = BuildConfirmUrl(token),
+            TokenHash = SubscriberTokenService.HashForLookup(token)!,
             Target = target.Description
         });
 
@@ -377,7 +381,14 @@ public sealed class OpenSignupService : IOpenSignupService
                 .Where(p => p.Id == pageId)
                 .Select(p => new ConfirmedPage(p.Id, p.Title, p.Path))
                 .SingleOrDefaultAsync(cancellationToken);
-            return page is null ? null : (row, null, page);
+            if (page is null) return null;
+
+            // The page must still take sign-up without sign-in. An editor can turn on "sign-in only"
+            // or unpublish the page after the link was sent, and the link must not follow it then.
+            // Nothing is spent: the link works again if the page opens again.
+            return await _sourceCheck.GetOpenPageFollowAsync(pageId, cancellationToken) is null
+                ? null
+                : (row, null, page);
         }
 
         if (row.MailingListId is not { } listId) return null;

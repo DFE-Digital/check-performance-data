@@ -193,7 +193,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await using var ctx = fixture.CreateContext();
         var sut = new OpenSignupService(
             ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(Substitute.For<INotificationMailer>()),
-            TestRateLimiter.For(ctx), Options.Create(new NotificationAbuseSettings()),
+            TestRateLimiter.For(ctx), new FakeSourceCheck(), Options.Create(new NotificationAbuseSettings()),
             NullLogger<OpenSignupService>.Instance);
 
         var outcome = await sut.RequestAsync(_email, key, $"client-{Guid.NewGuid():N}");

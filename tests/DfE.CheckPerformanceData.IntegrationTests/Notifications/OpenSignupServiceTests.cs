@@ -67,7 +67,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         new(ctx,
             new SubscriberTokenService(ctx),
             queue ?? new ImmediateSignupConfirmationQueue(_mailer),
-            TestRateLimiter.For(ctx),
+            TestRateLimiter.For(ctx), new FakeSourceCheck(),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
             logger ?? NullLogger<OpenSignupService>.Instance);
 
@@ -97,6 +97,22 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     // ── Nothing joins before the link is clicked ────────────────────────────
+
+    [Fact]
+    public async Task Request_QueuesTheEmailWithTheHashOfItsOwnLiveToken()
+    {
+        // The send-time gate finds the link by this hash, so it must be the hash of the token in the
+        // link, and the real gate must accept the email it was queued with.
+        var address = NewAddress();
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx, queue: queue).RequestAsync(address, _listKey, NewClient());
+
+        var queued = Assert.Single(queue.Queued);
+        Assert.Equal(SubscriberTokenService.HashForLookup(queued.ConfirmUrl.Split('/').Last()), queued.TokenHash);
+        Assert.True(await new SignupConfirmationGate(ctx).IsStillWantedAsync(queued, CancellationToken.None));
+    }
 
     [Fact]
     public async Task Request_CreatesAnUnconfirmedSubscriber_AndJoinsNothingYet()

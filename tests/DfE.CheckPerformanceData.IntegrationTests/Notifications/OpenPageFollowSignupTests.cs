@@ -59,11 +59,12 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
 
     private OpenSignupService Sut(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
-        NotificationAbuseSettings? abuse = null) =>
+        NotificationAbuseSettings? abuse = null,
+        IOpenSignupSourceCheck? sourceCheck = null) =>
         new(ctx,
             new SubscriberTokenService(ctx),
             new ImmediateSignupConfirmationQueue(_mailer),
-            TestRateLimiter.For(ctx),
+            TestRateLimiter.For(ctx), sourceCheck ?? new FakeSourceCheck(),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
             NullLogger<OpenSignupService>.Instance);
 
@@ -116,6 +117,62 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
             address, "KS4 guidance", Arg.Is<string>(u => u.StartsWith("/notifications/confirm/")),
             Arg.Any<CancellationToken>());
         await _mailer.DidNotReceiveWithAnyArgs().SendListConfirmationAsync(default!, default!, default!);
+    }
+
+    // ── The page must still take sign-up without sign-in when the link is used ──
+
+    [Fact]
+    public async Task Confirm_WhenThePageNoLongerAllowsOpenSignUp_RefusesTheLinkAndFollowsNothing()
+    {
+        var address = NewAddress();
+        var sourceCheck = new FakeSourceCheck();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, sourceCheck: sourceCheck);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        var token = CapturedToken();
+
+        sourceCheck.Open = false;
+        var outcome = await sut.ConfirmAsync(token, null, null);
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, outcome.Result);
+        var subscriber = await ctx.Subscribers.AsNoTracking().SingleAsync(s => s.EmailNormalised == address);
+        Assert.Null(subscriber.ConfirmedAtUtc);
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+    }
+
+    [Fact]
+    public async Task Preview_WhenThePageNoLongerAllowsOpenSignUp_ShowsNothing()
+    {
+        var address = NewAddress();
+        var sourceCheck = new FakeSourceCheck();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, sourceCheck: sourceCheck);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        var token = CapturedToken();
+
+        sourceCheck.Open = false;
+
+        Assert.Null(await sut.PreviewConfirmAsync(token));
+    }
+
+    [Fact]
+    public async Task Confirm_WhenThePageOpensAgain_TheSameLinkWorks()
+    {
+        // A refused click spends nothing: the link is not used up, so it works again once the
+        // editor turns open sign-up back on.
+        var address = NewAddress();
+        var sourceCheck = new FakeSourceCheck();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, sourceCheck: sourceCheck);
+        await sut.RequestPageFollowAsync(address, Source(), NewClient());
+        var token = CapturedToken();
+        sourceCheck.Open = false;
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await sut.ConfirmAsync(token, null, null)).Result);
+
+        sourceCheck.Open = true;
+        var outcome = await sut.ConfirmAsync(token, null, null);
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
     }
 
     [Fact]
@@ -424,7 +481,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
             runtime, settings, templates, log, NullLogger<DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>.Instance);
         var queue = new ImmediateSignupConfirmationQueue(mailer);
         var sut = new OpenSignupService(
-            ctx, new SubscriberTokenService(ctx), queue, TestRateLimiter.For(ctx),
+            ctx, new SubscriberTokenService(ctx), queue, TestRateLimiter.For(ctx), new FakeSourceCheck(),
             Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
 
         await sut.RequestPageFollowAsync(address, Source(), NewClient());

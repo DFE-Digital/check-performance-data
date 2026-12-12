@@ -24,7 +24,8 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// preferences token, as the outbox mints them. A row with no masked link goes as it is.
 /// </summary>
 public sealed class EmailLinkRenewer(
-    IPortalDbContext dbContext, ISubscriberTokenService tokens, IOptions<NotificationAbuseSettings> abuse)
+    IPortalDbContext dbContext, ISubscriberTokenService tokens, IOptions<NotificationAbuseSettings> abuse,
+    IOpenSignupSourceCheck sourceCheck)
     : IEmailLinkRenewer
 {
     // How long before its log row the first send can have minted its token or started its follow.
@@ -41,6 +42,9 @@ public sealed class EmailLinkRenewer(
     private const string AlreadyConfirmedRefusal = "This address has already confirmed. There is nothing to resend.";
 
     private const string SignupGoneRefusal = "The sign-up no longer exists. The person can sign up again.";
+
+    private const string PageNotOpenRefusal =
+        "The page no longer takes sign-up without sign-in. The person can sign up again.";
 
     private const string OtherRefusal =
         "This email holds a personal link, and the email log does not keep live links. " +
@@ -198,6 +202,14 @@ public sealed class EmailLinkRenewer(
             ? await dbContext.MailingLists.AnyAsync(l => l.Id == listId && l.IsActive, ct)
             : await dbContext.PageNodes.AnyAsync(p => p.Id == source.PageNodeId, ct);
         if (!targetExists) return new Plan(SignupGoneRefusal);
+
+        // A page follow also needs the page to be open for sign-up without sign-in, as the confirm
+        // page checks. A fresh link to a page that has turned sign-in on would only be refused.
+        if (source.PageNodeId is { } followedPageId
+            && await sourceCheck.GetOpenPageFollowAsync(followedPageId, ct) is null)
+        {
+            return new Plan(PageNotOpenRefusal);
+        }
 
         // Another link can have confirmed the same sign-up. A sign-up request sends nothing then.
         var confirmed = await dbContext.Subscribers.AsNoTracking()

@@ -30,6 +30,12 @@ public sealed class SignupConfirmationEmail
     /// <summary>The confirmation link, relative to the site root. It holds the raw token.</summary>
     public required string ConfirmUrl { get; init; }
 
+    /// <summary>
+    /// The lookup hash of the confirm token in <see cref="ConfirmUrl"/>. The sender asks
+    /// <see cref="ISignupConfirmationGate"/> with it whether the link still works.
+    /// </summary>
+    public required string TokenHash { get; init; }
+
     /// <summary>The list or page, for logs. It holds no address.</summary>
     public required string Target { get; init; }
 
@@ -48,4 +54,17 @@ public interface ISignupConfirmationQueue
     /// email was not queued (the queue is full or closed); the caller logs that and carries on.
     /// </summary>
     bool TryEnqueue(SignupConfirmationEmail email);
+}
+
+/// <summary>
+/// Decides at send time whether a queued confirmation is still wanted. An email can wait in the
+/// queue while an admin erases the address, or the link is revoked or used.
+/// </summary>
+public interface ISignupConfirmationGate
+{
+    /// <summary>
+    /// True only when the confirm token still works (it exists, and is unused, not revoked and not
+    /// expired) and the address is not suppressed.
+    /// </summary>
+    Task<bool> IsStillWantedAsync(SignupConfirmationEmail email, CancellationToken cancellationToken);
 }

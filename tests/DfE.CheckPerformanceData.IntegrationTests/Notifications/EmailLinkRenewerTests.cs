@@ -84,8 +84,9 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
             .ExecuteDeleteAsync();
     }
 
-    private static EmailLinkRenewer Sut(PortalDbContext ctx) =>
-        new(ctx, new SubscriberTokenService(ctx), Options.Create(new NotificationAbuseSettings()));
+    private static EmailLinkRenewer Sut(PortalDbContext ctx, IOpenSignupSourceCheck? sourceCheck = null) =>
+        new(ctx, new SubscriberTokenService(ctx), Options.Create(new NotificationAbuseSettings()),
+            sourceCheck ?? new FakeSourceCheck());
 
     private static string NewAddress() => $"{Guid.NewGuid():N}@school.test";
 
@@ -252,7 +253,7 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     // --- Confirmations: a fresh confirm link for the same pending sign-up ---
 
     private OpenSignupService Signups(PortalDbContext ctx) =>
-        new(ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(_mailer), TestRateLimiter.For(ctx),
+        new(ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(_mailer), TestRateLimiter.For(ctx), new FakeSourceCheck(),
             Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
 
     private string NewSignupAddress()
@@ -360,6 +361,39 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
         Assert.True(await ctx.PageSubscriptions.AnyAsync(
             s => s.PageNodeId == _pageId && s.Subscriber.EmailNormalised == email));
+    }
+
+    [Fact]
+    public async Task APageFollowConfirmation_IsRefused_WhenThePageNoLongerAllowsOpenSignUp()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestPageFollowAsync(email);
+        var entry = PageConfirmationRow(email, original, notSent: false);
+        var closed = new FakeSourceCheck { Open = false };
+
+        await using var ctx = fixture.CreateContext();
+        var tokensBefore = await ctx.SubscriberTokens.CountAsync(t => t.Subscriber.EmailNormalised == email);
+
+        Assert.Equal(
+            "The page no longer takes sign-up without sign-in. The person can sign up again.",
+            await Sut(ctx, closed).RefuseAsync(entry));
+        Assert.Null(await Sut(ctx, closed).RenewAsync(entry));
+        Assert.Equal(tokensBefore, await ctx.SubscriberTokens.CountAsync(t => t.Subscriber.EmailNormalised == email));
+    }
+
+    [Fact]
+    public async Task AListConfirmation_IsStillRenewed_WhenPagesTakeNoOpenSignUp()
+    {
+        // The page check is for page follows only. A list sign-up has no page.
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        var entry = ListConfirmationRow(email, original, fallback: false);
+        var closed = new FakeSourceCheck { Open = false };
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx, closed).RefuseAsync(entry));
+        Assert.NotNull(await Sut(ctx, closed).RenewAsync(entry));
     }
 
     [Fact]

@@ -24,6 +24,7 @@ public sealed class SignupConfirmationQueueTests
         Email = Address,
         Title = title,
         ConfirmUrl = "/notifications/confirm/abc",
+        TokenHash = "hash-abc",
         Target = "list ks4-updates"
     };
 
@@ -40,12 +41,54 @@ public sealed class SignupConfirmationQueueTests
 
     // ── Sender ──────────────────────────────────────────────────────────────
 
+    private static ISignupConfirmationGate AllowAll()
+    {
+        var gate = Substitute.For<ISignupConfirmationGate>();
+        gate.IsStillWantedAsync(default!, default).ReturnsForAnyArgs(true);
+        return gate;
+    }
+
+    [Theory]
+    [InlineData(SignupConfirmationKind.List)]
+    [InlineData(SignupConfirmationKind.Page)]
+    public async Task Sender_WhenTheGateRefuses_SendsNothing_AndLogsWithoutTheAddress(SignupConfirmationKind kind)
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        var gate = Substitute.For<ISignupConfirmationGate>();
+        gate.IsStillWantedAsync(default!, default).ReturnsForAnyArgs(false);
+        var logger = new RecordingLogger<SignupConfirmationSender>();
+        var sut = new SignupConfirmationSender(mailer, gate, logger);
+
+        await sut.SendAsync(Email(kind), CancellationToken.None);
+
+        await mailer.DidNotReceiveWithAnyArgs().SendListConfirmationAsync(default!, default!, default!);
+        await mailer.DidNotReceiveWithAnyArgs().SendPageFollowConfirmationAsync(default!, default!, default!);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.Contains("list ks4-updates", entry.Message);
+        Assert.DoesNotContain(Address, entry.Message);
+    }
+
+    [Fact]
+    public async Task Sender_AsksTheGateAboutTheQueuedEmail()
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
+        var gate = AllowAll();
+        var sut = new SignupConfirmationSender(mailer, gate, NullLogger<SignupConfirmationSender>.Instance);
+        var email = Email();
+
+        await sut.SendAsync(email, CancellationToken.None);
+
+        await gate.Received(1).IsStillWantedAsync(email, Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task Sender_ListEmail_SendsAListConfirmationWithNoNames()
     {
         var mailer = Substitute.For<INotificationMailer>();
         mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
-        var sut = new SignupConfirmationSender(mailer, NullLogger<SignupConfirmationSender>.Instance);
+        var sut = new SignupConfirmationSender(mailer, AllowAll(), NullLogger<SignupConfirmationSender>.Instance);
 
         await sut.SendAsync(Email(), CancellationToken.None);
 
@@ -59,7 +102,7 @@ public sealed class SignupConfirmationQueueTests
     {
         var mailer = Substitute.For<INotificationMailer>();
         mailer.SendPageFollowConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
-        var sut = new SignupConfirmationSender(mailer, NullLogger<SignupConfirmationSender>.Instance);
+        var sut = new SignupConfirmationSender(mailer, AllowAll(), NullLogger<SignupConfirmationSender>.Instance);
 
         await sut.SendAsync(Email(SignupConfirmationKind.Page, "KS4 guidance"), CancellationToken.None);
 
@@ -74,7 +117,7 @@ public sealed class SignupConfirmationQueueTests
         var mailer = Substitute.For<INotificationMailer>();
         mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(false);
         var logger = new RecordingLogger<SignupConfirmationSender>();
-        var sut = new SignupConfirmationSender(mailer, logger);
+        var sut = new SignupConfirmationSender(mailer, AllowAll(), logger);
 
         await sut.SendAsync(Email(), CancellationToken.None);
 
@@ -131,7 +174,7 @@ public sealed class SignupConfirmationQueueTests
         services.AddScoped(_ =>
         {
             Interlocked.Increment(ref scopes);
-            return new SignupConfirmationSender(mailer, NullLogger<SignupConfirmationSender>.Instance);
+            return new SignupConfirmationSender(mailer, AllowAll(), NullLogger<SignupConfirmationSender>.Instance);
         });
         var provider = services.BuildServiceProvider();
         var queue = new SignupConfirmationQueue();

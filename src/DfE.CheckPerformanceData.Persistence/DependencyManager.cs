@@ -119,6 +119,8 @@ public static class DependencyManager
 
         services.AddScoped<Application.Notifications.IOpenSignupService,
             Notifications.OpenSignupService>();
+        services.AddScoped<Application.Notifications.ISignupConfirmationGate,
+            Notifications.SignupConfirmationGate>();
         services.AddScoped<Application.Notifications.ITokenPreferencesService,
             Notifications.TokenPreferencesService>();
 

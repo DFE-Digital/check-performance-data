@@ -7,10 +7,21 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// writes the email log row. A background service resolves this in a new scope for each email.
 /// </summary>
 public sealed class SignupConfirmationSender(
-    INotificationMailer mailer, ILogger<SignupConfirmationSender> logger)
+    INotificationMailer mailer, ISignupConfirmationGate gate, ILogger<SignupConfirmationSender> logger)
 {
     public async Task SendAsync(SignupConfirmationEmail email, CancellationToken cancellationToken)
     {
+        // The email may have waited in the queue. If the link has stopped working, or the address
+        // has been suppressed or erased since, nothing is sent and no email log row is written.
+        // Logged without the address.
+        if (!await gate.IsStillWantedAsync(email, cancellationToken))
+        {
+            logger.LogInformation(
+                "Skipped a queued sign-up confirmation for {Target}; the link no longer works or the " +
+                "address is suppressed.", email.Target);
+            return;
+        }
+
         // An anonymous request's confirmation email never renders the name it was typed with. The
         // mailbox owner has not proved anything yet, so a stranger cannot put a name in their inbox.
         var sent = email.Kind switch

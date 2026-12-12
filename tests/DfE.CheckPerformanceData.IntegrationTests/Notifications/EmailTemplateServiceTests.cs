@@ -1078,8 +1078,7 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
 
         // End the window first so the version is neither live nor scheduled — isolating the
         // used-by-send refusal from the live-version refusal.
-        await sut.ScheduleVersionAsync(_templateId, 1, version.PublishFromUtc, DateTime.UtcNow.AddSeconds(1), "admin");
-        await Task.Delay(TimeSpan.FromSeconds(1.2));
+        await TemplateWindowTestHelper.EndWindowAsync(sut, _templateId, 1, version.PublishFromUtc);
 
         var sendId = Guid.NewGuid();
         ctx.NotificationSends.Add(new NotificationSend

@@ -568,6 +568,41 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == pageId));
     }
 
+    // Memberships of a deleted list are hidden by a query filter. An old unsubscribe link must
+    // still remove them, so the person is not emailed again if the list is ever restored.
+    private async Task DeleteListAsync(Guid listId)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.MailingLists.Where(l => l.Id == listId)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.DeletedAtUtc, DateTime.UtcNow));
+    }
+
+    [Fact]
+    public async Task Redeem_ForAListScope_StillRemovesTheMembershipOfADeletedList()
+    {
+        var listId = await SeedJoinedListAsync();
+        await DeleteListAsync(listId);
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribeList, mailingListId: listId);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.False(await ctx.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == listId));
+    }
+
+    [Fact]
+    public async Task Redeem_ForAnAllScope_StillRemovesTheMembershipOfADeletedList()
+    {
+        var listId = await SeedJoinedListAsync();
+        await DeleteListAsync(listId);
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.False(await ctx.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == listId));
+    }
     [Fact]
     public async Task Redeem_ForAnAllScope_RemovesEverything_ButKeepsTheSubscriber()
     {

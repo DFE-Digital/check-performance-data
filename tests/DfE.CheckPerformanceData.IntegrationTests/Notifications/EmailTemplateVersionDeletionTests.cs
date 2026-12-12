@@ -55,9 +55,7 @@ public sealed class EmailTemplateVersionDeletionTests(PostgresFixture fixture) :
 
         // Ends its window so the version is not live — isolating this test's proof (the row lock)
         // from the separate, already-covered "a live version cannot be deleted" refusal.
-        await sut.ScheduleVersionAsync(
-            _templateId, version.VersionId, version.PublishFromUtc, DateTime.UtcNow.AddMilliseconds(200), "admin");
-        await Task.Delay(TimeSpan.FromMilliseconds(400));
+        await TemplateWindowTestHelper.EndWindowAsync(sut, _templateId, version.VersionId, version.PublishFromUtc);
 
         // A plain ADO.NET connection holds the lock: EF's own retrying execution strategy refuses a
         // user-managed transaction, so this goes around it, the same way the codebase's other

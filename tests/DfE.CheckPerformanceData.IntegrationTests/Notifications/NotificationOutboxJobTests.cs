@@ -613,9 +613,24 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         }
 
         var before = await CountLiveAsync();
+        var callsBefore = _mailer.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync));
         await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
-        Assert.True(await CountLiveAsync() >= before);
         Assert.True(before > 0);
+
+        // The attempt that timed out minted a new link, and that link is still live.
+        Assert.True(await CountLiveAsync() > before);
+        var timedOutCall = _mailer.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync))
+            .Skip(callsBefore).Single();
+        var unsubscribeUrl = (string?)timedOutCall.GetArguments()[3];
+        Assert.NotNull(unsubscribeUrl);
+        var token = unsubscribeUrl!.Split('/').Last();
+
+        // The link that went out in the email that may have been delivered still works.
+        await using var ctx = fixture.CreateContext();
+        Assert.True(await new SubscriberTokenService(ctx).RedeemAsync(token));
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(
+            s => s.PageNodeId == _pageId && _subscriberIds.Contains(s.SubscriberId)));
     }
 
     private async Task<int> CountLiveAsync()
@@ -1348,9 +1363,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
 
         // End v1's window and publish v2 before the drain runs — the recipient row already records
         // v1.Id, and that must be what gets rendered whatever the window says by drain time.
-        await templates.ScheduleVersionAsync(
-            _templateId, v1.VersionId, v1.PublishFromUtc, DateTime.UtcNow.AddMilliseconds(200), "admin");
-        await Task.Delay(TimeSpan.FromMilliseconds(400));
+        await TemplateWindowTestHelper.EndWindowAsync(templates, _templateId, v1.VersionId, v1.PublishFromUtc);
         await templates.GetOrCreateDraftAsync(_templateId, "admin");
         await templates.SaveDraftAsync(_templateId, "V2 subject", "V2 body {{UnsubscribeUrl}}", "admin");
         await templates.PublishDraftAsync(_templateId, "admin");

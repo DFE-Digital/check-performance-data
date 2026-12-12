@@ -1247,9 +1247,7 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
 
         var templates = new EmailTemplateService(ctx);
         var version = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
-        await templates.ScheduleVersionAsync(
-            _templateId, version.VersionId, version.PublishFromUtc, DateTime.UtcNow.AddMilliseconds(200), "admin");
-        await Task.Delay(TimeSpan.FromMilliseconds(400));
+        await TemplateWindowTestHelper.EndWindowAsync(templates, _templateId, version.VersionId, version.PublishFromUtc);
 
         var result = await Sut(ctx).PublishAndNotifyAsync(
             _pageId, approved!.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");

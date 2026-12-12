@@ -158,6 +158,119 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         Assert.Null(await Sut(ctx).GetAsync(token));
     }
 
+    private async Task SetExpiryAsync(DateTime expiresAtUtc)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.SubscriberTokens.Where(t => t.SubscriberId == _subscriberId)
+            .ExecuteUpdateAsync(t => t.SetProperty(x => x.ExpiresAtUtc, expiresAtUtc));
+    }
+
+    private async Task RevokeAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.SubscriberTokens.Where(t => t.SubscriberId == _subscriberId)
+            .ExecuteUpdateAsync(t => t.SetProperty(x => x.RevokedAtUtc, DateTime.UtcNow));
+    }
+
+    [Fact]
+    public async Task Get_ForAnExpiredToken_IsNull()
+    {
+        await FollowAsync("Page");
+        var token = await ManageTokenAsync();
+        await SetExpiryAsync(DateTime.UtcNow.AddSeconds(-1));
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).GetAsync(token));
+    }
+
+    [Fact]
+    public async Task Get_ForATokenJustInsideItsExpiry_StillWorks()
+    {
+        var page = await FollowAsync("Page");
+        var token = await ManageTokenAsync();
+        await SetExpiryAsync(DateTime.UtcNow.AddMinutes(5));
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Equal([page], (await Sut(ctx).GetAsync(token))!.Pages.Select(p => p.Id));
+    }
+
+    [Fact]
+    public async Task StopPage_WithAnExpiredToken_ChangesNothing()
+    {
+        var page = await FollowAsync("Page");
+        var token = await ManageTokenAsync();
+        await SetExpiryAsync(DateTime.UtcNow.AddSeconds(-1));
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).StopPageAsync(token, page));
+
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == page));
+    }
+
+    [Fact]
+    public async Task StopPage_WithATokenJustInsideItsExpiry_StopsThePage()
+    {
+        var page = await FollowAsync("Page");
+        var token = await ManageTokenAsync();
+        await SetExpiryAsync(DateTime.UtcNow.AddMinutes(5));
+        await using var ctx = fixture.CreateContext();
+
+        Assert.True(await Sut(ctx).StopPageAsync(token, page));
+
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == page));
+    }
+
+    [Fact]
+    public async Task LeaveList_WithAnExpiredToken_ChangesNothing()
+    {
+        var list = await JoinAsync("KS4 updates");
+        var token = await ManageTokenAsync();
+        await SetExpiryAsync(DateTime.UtcNow.AddSeconds(-1));
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).LeaveListAsync(token, list));
+
+        Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.MailingListId == list));
+    }
+
+    [Fact]
+    public async Task LeaveList_WithATokenJustInsideItsExpiry_LeavesTheList()
+    {
+        var list = await JoinAsync("KS4 updates");
+        var token = await ManageTokenAsync();
+        await SetExpiryAsync(DateTime.UtcNow.AddMinutes(5));
+        await using var ctx = fixture.CreateContext();
+
+        Assert.True(await Sut(ctx).LeaveListAsync(token, list));
+
+        Assert.False(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.MailingListId == list));
+    }
+
+    [Fact]
+    public async Task StopPage_WithARevokedToken_ChangesNothing()
+    {
+        var page = await FollowAsync("Page");
+        var token = await ManageTokenAsync();
+        await RevokeAsync();
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).StopPageAsync(token, page));
+
+        Assert.True(await ctx.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == page));
+    }
+
+    [Fact]
+    public async Task LeaveList_WithARevokedToken_ChangesNothing()
+    {
+        var list = await JoinAsync("KS4 updates");
+        var token = await ManageTokenAsync();
+        await RevokeAsync();
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).LeaveListAsync(token, list));
+
+        Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.MailingListId == list));
+    }
     [Fact]
     public async Task StopPage_StopsThatPageForTheHolderOnly_AndTheLinkKeepsWorking()
     {

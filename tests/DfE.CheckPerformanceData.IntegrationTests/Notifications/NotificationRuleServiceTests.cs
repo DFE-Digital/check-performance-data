@@ -1029,8 +1029,7 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
 
         var templates = new EmailTemplateService(ctx);
         var v1 = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == templateId);
-        await templates.ScheduleVersionAsync(templateId, v1.VersionId, v1.PublishFromUtc, DateTime.UtcNow.AddMilliseconds(200), "admin");
-        await Task.Delay(TimeSpan.FromMilliseconds(400));
+        await TemplateWindowTestHelper.EndWindowAsync(templates, templateId, v1.VersionId, v1.PublishFromUtc);
 
         await templates.GetOrCreateDraftAsync(templateId, "admin");
         await templates.SaveDraftAsync(templateId, "S2 {{PageTitle}}", "B2 {{UnsubscribeUrl}}", "admin");
@@ -1061,9 +1060,7 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
 
         var templates = new EmailTemplateService(ctx);
         var version = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == templateId);
-        await templates.ScheduleVersionAsync(
-            templateId, version.VersionId, version.PublishFromUtc, DateTime.UtcNow.AddMilliseconds(200), "admin");
-        await Task.Delay(TimeSpan.FromMilliseconds(400));
+        await TemplateWindowTestHelper.EndWindowAsync(templates, templateId, version.VersionId, version.PublishFromUtc);
 
         var view = await sut.GetAsync(rule.Id!.Value);
 

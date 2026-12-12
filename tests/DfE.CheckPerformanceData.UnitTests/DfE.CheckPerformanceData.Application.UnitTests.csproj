@@ -32,6 +32,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- A pure helper of the E2E suite, compiled here so its decision has a unit test. -->
+    <Compile Include="..\DfE.CheckPerformanceData.E2ETests\Helpers\EmailJourneyPreconditions.cs" Link="E2ESource\EmailJourneyPreconditions.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\DfE.CheckPerformanceData.Application\DfE.CheckPerformanceData.Application.csproj" />
     <ProjectReference Include="..\..\src\DfE.CheckPerformanceData.Infrastructure\DfE.CheckPerformanceData.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\DfE.CheckPerformanceData.RulesEngineWorker\DfE.CheckPerformanceData.RulesEngineWorker.csproj" />

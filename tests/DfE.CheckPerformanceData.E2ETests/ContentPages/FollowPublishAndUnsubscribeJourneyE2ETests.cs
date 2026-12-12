@@ -20,8 +20,10 @@ namespace DfE.CheckPerformanceData.E2ETests.ContentPages;
 // Nothing reads or plants a token in the database. So the test fails if the worker does not
 // drain the outbox, if a link has the wrong host, or if a token does not match its stored hash.
 //
-// The stack must run the worker (compose profile "all"). The web host must have Dev:ToolsEnabled
-// and Notify:UseFake on, and the worker must have them too. When CPD_E2E_LINK_BASE_URL is set, every
+// The test skips, with the reason, where the environment lacks a part: /dev/notify/emails answers
+// 404 (no development capture), or CPD_E2E_WORKER_HEALTH_URL is set and the worker does not answer
+// there (the compose "e2e" profile starts no worker). Otherwise it runs, and a worker that never
+// sends the email fails it. The web host and the worker need Dev:ToolsEnabled and Notify:UseFake. When CPD_E2E_LINK_BASE_URL is set, every
 // link must start with it. The test turns sending on and restores the original choice at the end.
 // That is a global setting, so the class is in the Isolated collection.
 [Trait("Category", "FullRegression")]
@@ -45,7 +47,7 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
     private ILocator BannerWith(string text) =>
         Page.Locator(".govuk-notification-banner__heading", new() { HasText = text });
 
-    [Fact]
+    [SkippableFact]
     public async Task AVisitorFollowsAPage_GetsThePageChangeEmail_UsesItsPreferencesLink_AndUnsubscribesInOneClick()
     {
         var address = $"e2e-journey-{Guid.NewGuid():N}@example.test";
@@ -59,8 +61,10 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
         {
             // The dev endpoint is for administrators, so the admin's browser reads the emails.
             await SignInAsAdminAsync();
-            var emails = await ReadEmailsAsync(address);
-            Assert.Empty(emails);
+            var captureStatus = (await GetEmailsAsync(address)).Status;
+            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, await WorkerAnswersAsync());
+            Skip.If(skip is not null, skip);
+            Assert.Empty(await ReadEmailsAsync(address));
 
             // 1. Follow the page without signing in, and confirm with the link from the email.
             await using var anonymous = await Browser.NewContextAsync();
@@ -143,10 +147,31 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
 
     private sealed record CapturedEmail(string Body, string? OneClickUnsubscribeUrl);
 
+    private Task<IAPIResponse> GetEmailsAsync(string address) =>
+        Page.Context.APIRequest.GetAsync($"{Fixture.BaseUrl}/dev/notify/emails?address={Uri.EscapeDataString(address)}");
+
+    // Null when no worker address is set: a deployed environment is taken to run a worker. Any
+    // HTTP answer means the worker process is up; only a failed connection means it is not.
+    private static async Task<bool?> WorkerAnswersAsync()
+    {
+        var url = Environment.GetEnvironmentVariable(EmailJourneyPreconditions.WorkerHealthUrlVariable);
+        if (string.IsNullOrWhiteSpace(url)) return null;
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        try
+        {
+            using var _ = await http.GetAsync(url);
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return false;
+        }
+    }
+
     private async Task<IReadOnlyList<CapturedEmail>> ReadEmailsAsync(string address)
     {
-        var response = await Page.Context.APIRequest.GetAsync(
-            $"{Fixture.BaseUrl}/dev/notify/emails?address={Uri.EscapeDataString(address)}");
+        var response = await GetEmailsAsync(address);
         Assert.True(response.Status == 200,
             $"/dev/notify/emails answered {response.Status}. It needs Dev:ToolsEnabled and Notify:UseFake on, " +
             "a host that is not Production, and an administrator.");

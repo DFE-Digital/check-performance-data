@@ -333,9 +333,15 @@ in [notify-configuration.md](../local-development/notify-configuration.md).
 
 The test needs more of the stack than the other tests:
 
+- The web app and the worker both need `Dev:ToolsEnabled` and `Notify:UseFake`. Without them,
+  `/dev/notify/emails` answers 404 and the test skips with that reason.
 - The worker must run. The `e2e` compose profile does not start it, so start the stack with
-  `--profile all`. Without the worker, the test fails with a message that names the worker.
-- The web app and the worker both need `Dev:ToolsEnabled` and `Notify:UseFake`.
+  `--profile all` to run the test. The compose runner sets `CPD_E2E_WORKER_HEALTH_URL` to the
+  worker's liveness address. When the worker does not answer there, the test skips with that reason.
+- When `CPD_E2E_WORKER_HEALTH_URL` is not set, the test takes the environment to run a worker. A
+  deployed review app runs one.
+- When the capture and the worker are both there, the test does not skip. A worker that does not
+  send the email within two minutes fails the test.
 - When `CPD_E2E_LINK_BASE_URL` is set, each link in the email must start with it. The test follows
   each link on `CPD_E2E_BASE_URL`, because the runner can reach the stack by another name.
 

@@ -187,10 +187,10 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             // here, on this context and inside this transaction, rather than through IEmailLog
             // (which opens its own scope and commits on its own): a retried or failed erasure must
             // never leave the log half-cleared while the subscriber rows survive, or the reverse.
-            // Compared lower-cased so a row written before addresses were normalised still goes;
-            // erasure is rare, so the scan this costs does not matter.
+            // The log stores each recipient lower-cased, as the subscriber address is, so a plain
+            // comparison matches and can use the recipient index.
             var emailLogRows = await _dbContext.EmailLogEntries
-                .Where(e => e.Recipient.ToLower() == email)
+                .Where(e => e.Recipient == email)
                 .ExecuteDeleteAsync(cancellationToken);
 
             await _rateLimiter.ForgetAsync($"signup:addr:{email}", cancellationToken);

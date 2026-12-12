@@ -2735,9 +2735,6 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ClaimedAtUtc")
-                        .HasDatabaseName("ix_notification_send_recipients_claimed_at_utc");
-
                     b.HasIndex("NotifyMessageId")
                         .HasDatabaseName("ix_notification_send_recipients_notify_message_id");
 
@@ -2755,6 +2752,11 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 
                     b.HasIndex("SubscriberId", "SentAtUtc")
                         .HasDatabaseName("ix_notification_send_recipients_subscriber_sent");
+
+                    b.HasIndex(new[] { "ClaimedAtUtc" }, "ix_notification_send_recipients_claimed_at_utc");
+
+                    b.HasIndex(new[] { "ClaimedAtUtc" }, "ix_notification_send_recipients_sending")
+                        .HasFilter("status = 'Sending'");
 
                     b.ToTable("notification_send_recipients", (string)null);
                 });
@@ -3323,11 +3325,6 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("EmailNormalised")
-                        .IsUnique()
-                        .HasDatabaseName("ix_subscribers_email_normalised")
-                        .HasFilter("user_sub IS NULL");
-
                     b.HasIndex("SuppressedAtUtc")
                         .HasDatabaseName("ix_subscribers_suppressed_at_utc");
 
@@ -3335,6 +3332,12 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ux_subscribers_user_sub")
                         .HasFilter("user_sub IS NOT NULL");
+
+                    b.HasIndex(new[] { "EmailNormalised" }, "ix_subscribers_email_normalised");
+
+                    b.HasIndex(new[] { "EmailNormalised" }, "ux_subscribers_email_anonymous")
+                        .IsUnique()
+                        .HasFilter("user_sub IS NULL");
 
                     b.ToTable("subscribers", (string)null);
                 });

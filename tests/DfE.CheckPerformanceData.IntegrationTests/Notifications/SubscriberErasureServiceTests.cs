@@ -324,11 +324,12 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
-    public async Task Erase_DeletesTheAddressesEmailLogRows_WhateverTheirCase_AndLeavesOtherAddresses()
+    public async Task Erase_DeletesTheAddressesEmailLogRows_AndLeavesOtherAddresses()
     {
         var (id, email) = await SeedSubscriberAsync();
         var otherEmail = $"erase-other-{Guid.NewGuid():N}@example.test";
-        var mine = new[] { email, email.ToUpperInvariant() };
+        // The email log stores each recipient lower-cased (EmailLogTests pins this), as here.
+        var mine = new[] { email, email };
         await using (var ctx = fixture.CreateContext())
         {
             foreach (var recipient in mine.Append(otherEmail))

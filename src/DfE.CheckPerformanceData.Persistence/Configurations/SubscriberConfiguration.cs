@@ -56,14 +56,14 @@ internal sealed class SubscriberConfiguration : IEntityTypeConfiguration<Subscri
         // One anonymous address is one row. Scoped to rows with no UserSub deliberately: a global
         // unique index on the address would make a second DfE Sign-in account sharing an address
         // fail to sign in, turning somebody else's identity-provider quirk into an outage here.
-        builder.HasIndex(x => x.EmailNormalised)
-            .HasDatabaseName("ux_subscribers_email_anonymous")
+        builder.HasIndex(x => x.EmailNormalised, "ux_subscribers_email_anonymous")
             .IsUnique()
             .HasFilter("user_sub IS NULL");
 
         // Not unique: used to find every row for an address during an identity merge, and to
-        // de-duplicate an audience at send time.
-        builder.HasIndex(x => x.EmailNormalised).HasDatabaseName("ix_subscribers_email_normalised");
+        // de-duplicate an audience at send time. Both indexes on this column pass a name to
+        // HasIndex. Without a name, EF treats the two calls as one index.
+        builder.HasIndex(x => x.EmailNormalised, "ix_subscribers_email_normalised");
 
         // The send path's first question is "may this address be emailed at all?".
         builder.HasIndex(x => x.SuppressedAtUtc).HasDatabaseName("ix_subscribers_suppressed_at_utc");

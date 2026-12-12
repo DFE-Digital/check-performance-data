@@ -208,7 +208,7 @@ Rows older than `Notifications:EmailLogRetentionDays` (default 90, editable on t
 page) are deleted by an hourly worker job. A zero or negative value is refused and nothing is
 purged until it is set to a positive number of days.
 
-Erasing a subscriber also deletes every email log row for their address, whatever its case, in
+Erasing a subscriber also deletes every email log row for their address in
 the same transaction as the rest of the erasure. The erasure's audit entry records how many rows
 went, never the address.
 

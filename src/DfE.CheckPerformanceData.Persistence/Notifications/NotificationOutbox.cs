@@ -242,6 +242,11 @@ public sealed class NotificationOutbox : INotificationOutbox
             //
             // Cancelled sends are excluded in the same statement: a cancel must stop the remainder
             // even if a drain is already in flight.
+            //
+            // Each branch of the OR matches one partial index (Pending rows, Sending rows), and
+            // PostgreSQL combines them in one bitmap scan, so the claim never reads finished rows.
+            // One statement, not a UNION ALL: FOR UPDATE cannot lock the rows of a UNION, and two
+            // locking sub-selects would each need their own LIMIT and lose the shared ORDER BY.
             var claimed = await _dbContext.Database
                 .SqlQuery<ClaimedRow>($"""
                     WITH claimed AS (
@@ -587,7 +592,8 @@ public sealed class NotificationOutbox : INotificationOutbox
     // the outcome of the attempt removes it again. Called after the row is updated: that update
     // waits for an erasure holding the row lock, so the subscriber id read here is the committed
     // one. When the address has signed up again since, its log rows belong to the new subscriber
-    // and stay. Compared lower-cased, as the erasure does.
+    // and stay. The email log stores each recipient lower-cased, so a plain comparison matches and
+    // can use the recipient index.
     private async Task ForgetErasedAddressAsync(ClaimedRecipient recipient, CancellationToken cancellationToken)
     {
         var erased = await _dbContext.NotificationSendRecipients
@@ -598,7 +604,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         if (await _dbContext.Subscribers.AnyAsync(s => s.EmailNormalised == email, cancellationToken)) return;
 
         await _dbContext.EmailLogEntries
-            .Where(e => e.Recipient.ToLower() == email)
+            .Where(e => e.Recipient == email)
             .ExecuteDeleteAsync(cancellationToken);
     }
 

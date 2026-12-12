@@ -3,7 +3,10 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -1909,7 +1912,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var otherEmail = $"kept-{Guid.NewGuid():N}@school.test";
         try
         {
-            await WriteEmailLogRowAsync(email.ToUpperInvariant());
+            await WriteEmailLogRowAsync(email);
             await WriteEmailLogRowAsync(otherEmail);
             await using var ctx = fixture.CreateContext();
 
@@ -2077,5 +2080,84 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal("Skipped", row.Status);
         Assert.Equal("Erased", row.SkipReason);
         Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == claimed.SendId)).CompletedAtUtc);
+    }
+
+    // ── The claim reaches only the work queue through its partial indexes ──
+
+    private sealed class ClaimCommandCapture : DbCommandInterceptor
+    {
+        public string? Sql { get; private set; }
+        public List<NpgsqlParameter> Parameters { get; } = [];
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("WITH claimed AS", StringComparison.Ordinal))
+            {
+                Sql = command.CommandText;
+                Parameters.Clear();
+                Parameters.AddRange(command.Parameters.Cast<NpgsqlParameter>().Select(p => p.Clone()));
+            }
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task Claim_ReadsTheWaitingAndInProgressRowsThroughTheirPartialIndexes()
+    {
+        // History that the claim must not scan: many finished rows with an old claim time, one
+        // per past send, which the full claimed_at_utc index would match for the in-progress branch.
+        var follower = await FollowerAsync();
+        await using (var seed = fixture.CreateContext())
+        {
+            await Sut(seed).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+            await seed.Database.ExecuteSqlInterpolatedAsync($"""
+                WITH history AS (
+                    INSERT INTO notification_sends
+                        (id, kind, page_node_id, subject, created_at_utc, recipient_count, completed_at_utc)
+                    SELECT gen_random_uuid(), 'PageChange', {_pageId}, 'Old send',
+                           now() - interval '30 days', 1, now() - interval '30 days'
+                    FROM generate_series(1, 2000)
+                    RETURNING id)
+                INSERT INTO notification_send_recipients
+                    (id, notification_send_id, subscriber_id, status, attempts, created_at_utc,
+                     claimed_at_utc, sent_at_utc)
+                SELECT gen_random_uuid(), h.id, {follower}, 'Sent', 1, now() - interval '30 days',
+                       now() - interval '30 days', now() - interval '30 days'
+                FROM history h
+                """);
+            await seed.Database.ExecuteSqlRawAsync("ANALYZE notification_send_recipients");
+        }
+
+        var capture = new ClaimCommandCapture();
+        await using (var ctx = fixture.CreateRetryingContext(capture))
+        {
+            await Sut(ctx).ClaimAsync(10, int.MaxValue);
+        }
+        Assert.NotNull(capture.Sql);
+
+        // Sequential scans off, so the plan shows which index each branch can use. A branch with
+        // no usable index would fall back to a scan of the whole table or of the full index.
+        await using var conn = new NpgsqlConnection(fixture.ConnectionString);
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var off = new NpgsqlCommand("SET LOCAL enable_seqscan = off", conn, tx))
+        {
+            await off.ExecuteNonQueryAsync();
+        }
+        await using var explain = new NpgsqlCommand("EXPLAIN " + capture.Sql, conn, tx);
+        explain.Parameters.AddRange(capture.Parameters.ToArray());
+        var plan = new List<string>();
+        await using (var reader = await explain.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync()) plan.Add(reader.GetString(0));
+        }
+        await tx.RollbackAsync();
+        var text = string.Join(Environment.NewLine, plan);
+
+        Assert.True(text.Contains("ix_notification_send_recipients_claimable"), text);
+        Assert.Contains("ix_notification_send_recipients_sending", text);
+        Assert.DoesNotContain("ix_notification_send_recipients_claimed_at_utc", text);
     }
 }

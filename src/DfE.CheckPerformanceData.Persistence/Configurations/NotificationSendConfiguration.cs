@@ -96,8 +96,15 @@ internal sealed class NotificationSendRecipientConfiguration
         builder.Property(x => x.FirstFailedAtUtc)
             .HasColumnName("first_failed_at_utc").HasColumnType("timestamp with time zone");
 
-        builder.HasIndex(x => x.ClaimedAtUtc)
-            .HasDatabaseName("ix_notification_send_recipients_claimed_at_utc");
+        // All rows: the claim counts the claims of the last minute across every status.
+        builder.HasIndex(x => x.ClaimedAtUtc, "ix_notification_send_recipients_claimed_at_utc");
+
+        // In-progress rows only. The claim takes back a row whose lease has passed, and the settle
+        // pass ends in-progress rows of stopped sends and erased subscribers. Without this partial
+        // index, those statements would read the full claimed_at_utc index, which holds a row for
+        // every email ever sent. Named, so EF keeps it apart from the index above on the same column.
+        builder.HasIndex(x => x.ClaimedAtUtc, "ix_notification_send_recipients_sending")
+            .HasFilter("status = 'Sending'");
 
         // One row per person per send. Makes the fan-out re-runnable: a retry of the row-writing
         // step cannot double up an audience.

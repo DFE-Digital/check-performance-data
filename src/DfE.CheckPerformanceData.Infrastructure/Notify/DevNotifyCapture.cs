@@ -54,6 +54,7 @@ public sealed class DevNotifyCapture : IDevNotifyCapture
 
     public DevNotifyCapture(IDistributedCache cache, TimeProvider clock)
     {
+        ArgumentNullException.ThrowIfNull(cache);
         _cache = cache;
         _clock = clock;
     }

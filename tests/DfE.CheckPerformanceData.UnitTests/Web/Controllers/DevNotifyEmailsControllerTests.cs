@@ -1,4 +1,5 @@
 using System.Reflection;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -20,9 +21,20 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Web.Controllers;
 public sealed class DevNotifyEmailsControllerTests
 {
     private readonly IDevNotifyCapture _capture = Substitute.For<IDevNotifyCapture>();
+    private readonly INotifyRuntime _runtime = Substitute.For<INotifyRuntime>();
 
-    private DevNotifyEmailsController Sut(bool devTools = true, string environment = "Development", bool captureOn = true)
+    private static NotifyRuntimeState State(ValueSource keySource) => new(
+        Mode: NotifyMode.NoKey, KeySource: keySource, KeyName: null, KeyLast4: null,
+        TemplateId: null, TemplateIdSource: ValueSource.None, ReplyToId: null, ReplyToIdSource: ValueSource.None,
+        SendingEnabled: true, ServiceLabel: "Test", ConfiguredValueWarnings: [],
+        DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Simulate, LinkBaseValid: true,
+        AdminKeyUnreadable: false);
+
+    private DevNotifyEmailsController Sut(
+        bool devTools = true, string environment = "Development", bool captureOn = true,
+        ValueSource keySource = ValueSource.None)
     {
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State(keySource));
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -33,7 +45,7 @@ public sealed class DevNotifyEmailsControllerTests
         env.EnvironmentName.Returns(environment);
         _capture.IsEnabled.Returns(captureOn);
 
-        return new DevNotifyEmailsController(config, env, _capture)
+        return new DevNotifyEmailsController(config, env, _capture, _runtime)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
@@ -51,6 +63,19 @@ public sealed class DevNotifyEmailsControllerTests
         bool devTools, string environment, bool captureOn)
     {
         var result = await Sut(devTools, environment, captureOn).Emails("e2e@example.test", CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _capture.DidNotReceiveWithAnyArgs().ReadAsync(default!, default);
+    }
+
+    // A key typed in the admin area makes the host able to send for real. The endpoint then
+    // refuses, so a test that reads it first stops before it turns sending on.
+    [Theory]
+    [InlineData(ValueSource.Admin)]
+    [InlineData(ValueSource.Configuration)]
+    public async Task Emails_IsNotFound_WhileARealKeyIsInUse(ValueSource keySource)
+    {
+        var result = await Sut(keySource: keySource).Emails("e2e@example.test", CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
         await _capture.DidNotReceiveWithAnyArgs().ReadAsync(default!, default);

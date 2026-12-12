@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -13,13 +14,16 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 //
 // The capture holds live links, so this is gated three ways: Dev:ToolsEnabled AND a hard
 // production guard, like the other Dev*Controller classes; the capture itself is on (see
-// DevNotifyCapture.IsAllowed); and the caller is an administrator with the notification settings
-// section. Each refusal is a 404.
+// DevNotifyCapture.IsAllowed); no real Notify key is in use, including one typed in the admin
+// area; and the caller is an administrator with the notification settings section. Each refusal
+// is a 404. A test reads this endpoint before it turns sending on, so a host that could really
+// send refuses the test before it emails anyone.
 [RequireAdminSection(AdminNavKeys.NotificationSettings)]
 public sealed class DevNotifyEmailsController(
     IConfiguration configuration,
     IHostEnvironment environment,
-    IDevNotifyCapture capture) : Controller
+    IDevNotifyCapture capture,
+    INotifyRuntime runtime) : Controller
 {
     private bool IsAllowed =>
         configuration.GetValue<bool>(SettingKeys.DevToolsEnabled)
@@ -34,6 +38,7 @@ public sealed class DevNotifyEmailsController(
         Response.NoStore();
 
         if (!IsAllowed) return NotFound();
+        if ((await runtime.GetStateAsync(cancellationToken)).KeySource != ValueSource.None) return NotFound();
         if (string.IsNullOrWhiteSpace(address)) return BadRequest();
 
         return Json(await capture.ReadAsync(address, cancellationToken));

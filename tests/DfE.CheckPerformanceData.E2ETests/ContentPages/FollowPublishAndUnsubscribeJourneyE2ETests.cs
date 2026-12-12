@@ -93,8 +93,13 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
 
             // 3. The worker sends it: the recipient row reaches Sent (mocked, on the console fake).
             await WaitForSentAsync(conn, address, pageId);
+            // Picked by the template's own words and its two links. The page title is escaped for
+            // Markdown in the body, so the test does not match on it.
             var pageChange = await WaitForEmailAsync(address,
-                e => e.Body.Contains($"{TestPageTitle} has been updated", StringComparison.Ordinal), OutboxWait);
+                e => e.Body.Contains("has been updated", StringComparison.Ordinal)
+                     && e.Body.Contains("/notifications/preferences/", StringComparison.Ordinal)
+                     && !string.IsNullOrEmpty(e.OneClickUnsubscribeUrl),
+                OutboxWait);
 
             // 4. The preferences link from the email lists the page. Using it changes nothing yet.
             var preferencesUrl = LinkIn(pageChange.Body, "/notifications/preferences/");
@@ -107,7 +112,6 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
 
             // 5. The one-click link from the email header, posted the way a mail client posts it.
             var oneClick = pageChange.OneClickUnsubscribeUrl;
-            Assert.False(string.IsNullOrEmpty(oneClick), "The page-change email has no one-click unsubscribe link");
             AssertLinkHost(oneClick!);
             var response = await mailClient.PostAsync(PathAndQuery(oneClick!), new()
             {

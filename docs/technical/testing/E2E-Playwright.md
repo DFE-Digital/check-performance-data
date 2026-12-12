@@ -265,7 +265,7 @@ Tests are grouped by folder and scoped with `--filter "FullyQualifiedName~..."`:
 | `Wiki/` | Content blocks, search pagination, GOV.UK assets, health check. The name is from the old wiki; the tests are current. |
 | `Pages/` | Journey autocomplete test and the `RequestSubmissionPage` page object |
 
-Three xUnit collections share one `PlaywrightFixture`: `E2E` (browser tests), `Http` (pure-HTTP tests, which run beside the browser tests) and `Isolated` (one class that must not run beside others).
+Three xUnit collections share one `PlaywrightFixture`: `E2E` (browser tests), `Http` (pure-HTTP tests, which run beside the browser tests) and `Isolated` (classes that must not run beside others, one at a time).
 
 Category traits describe behaviour, not grouping:
 
@@ -312,7 +312,7 @@ Rules:
 - A test class removes what it made in `IAsyncLifetime.DisposeAsync` where a delete route exists (for example `TryDeletePageAsync`, `MediaSeedHelpers.DeleteAsync`). Content blocks have no delete route, so they stay. The `e2e-` prefix keeps them apart from real content.
 - The journey tests read the dev seed data (Kingsmead and its pupils). See [dev-seed-data.md](../local-development/dev-seed-data.md).
 
-The admin **rules-editor** tests are the one exception to per-test seeding. The rules they render come from the `rules-config` blobs (`rules.json` / `country-languages.json`), not from an HTTP seed. The web app self-seeds these from its image-bundled seed copies during startup seeding (it runs as `Development` in the harness), so bringing up `web` is enough — no per-test or extra compose step is needed. (When the rules-engine worker is also run locally, the `azurite_init` one-shot seeds the same blobs for it; the E2E stack doesn't run the worker.)
+The admin **rules-editor** tests are the one exception to per-test seeding. The rules they render come from the `rules-config` blobs (`rules.json` / `country-languages.json`), not from an HTTP seed. The web app self-seeds these from its image-bundled seed copies during startup seeding (it runs as `Development` in the harness), so bringing up `web` is enough — no per-test or extra compose step is needed. (When the rules-engine worker also runs, the `azurite_init` one-shot seeds the same blobs for it. The `e2e` profile does not start the worker. Only [the email journey that sends](#the-email-journey-that-sends) needs it.)
 
 ## The email journey that sends
 

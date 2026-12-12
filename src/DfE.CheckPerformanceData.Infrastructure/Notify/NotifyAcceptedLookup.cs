@@ -63,7 +63,15 @@ public sealed class NotifyAcceptedLookup : INotifyAcceptedLookup
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var page = await client.GetEmailStatusesByReferenceAsync(clientReference, olderThanId, cancellationToken);
+            NotifyStatusPage page;
+            try
+            {
+                page = await client.GetEmailStatusesByReferenceAsync(clientReference, olderThanId, cancellationToken);
+            }
+            catch (Exception ex) when (IsKeyRejected(ex))
+            {
+                throw new NotifyKeyRejectedException(ex);
+            }
             all.AddRange(page.Messages);
 
             if (page.Messages.Count == 0 || !page.HasMore) return all;
@@ -80,4 +88,10 @@ public sealed class NotifyAcceptedLookup : INotifyAcceptedLookup
         throw new InvalidOperationException(
             $"GOV.UK Notify still had more notifications after {MaxPages} pages.");
     }
+
+    // A 403, or an auth failure before the call: the key is refused, the same as on a send.
+    private static bool IsKeyRejected(Exception ex) =>
+        NotifyAuthExceptionUnwrapper.IsNotifyAuthException(ex)
+        || (ex is global::Notify.Exceptions.NotifyClientException client
+            && EmailLogRecording.StatusCodeOf(client.Message) is 403);
 }

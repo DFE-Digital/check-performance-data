@@ -118,9 +118,12 @@ public interface INotificationOutbox
     /// <summary>
     /// Records a failure. <paramref name="retryable"/> false parks the row as Failed rather than
     /// backing it off — a 400 from Notify will fail identically however many times it is retried.
+    /// A non-null <paramref name="clientReference"/> is stored, so a later retry asks Notify for
+    /// the email first. Null keeps the stored one.
     /// </summary>
     Task<bool> MarkFailedAsync(
-        ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default);
+        ClaimedRecipient recipient, string error, bool retryable, string? clientReference = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Records that GOV.UK Notify was unavailable: a 5xx, a 429, a timeout, a network error, or a

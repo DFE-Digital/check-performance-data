@@ -348,8 +348,9 @@ public sealed class NotificationOutbox : INotificationOutbox
     }
 
     public Task<bool> MarkFailedAsync(
-        ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default) =>
-        MarkFailedCoreAsync(recipient, error, retryable, unconfirmedClientReference: null, cancellationToken);
+        ClaimedRecipient recipient, string error, bool retryable, string? clientReference = null,
+        CancellationToken cancellationToken = default) =>
+        MarkFailedCoreAsync(recipient, error, retryable, clientReference, cancellationToken);
 
     // GOV.UK Notify was unavailable. That says nothing about this row, so the attempt the claim
     // took is given back, and the time budget, not the attempt ceiling, decides when to stop.
@@ -380,9 +381,8 @@ public sealed class NotificationOutbox : INotificationOutbox
     {
         foreach (var recipient in recipients)
         {
-            var reference = recipient.Reclaimed
-                ? recipient.UnconfirmedClientReference ?? recipient.SendId.ToString()
-                : null;
+            var reference = recipient.UnconfirmedClientReference
+                ?? (recipient.Reclaimed ? recipient.SendId.ToString() : null);
             await StillClaimed(recipient)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.Status, "Pending")

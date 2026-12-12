@@ -957,6 +957,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         var row = await RowAsync(sendId);
         Assert.Equal("Failed", row.Status);
         Assert.Equal("The worker stopped while sending this email too many times.", row.LastError);
+        // A retry of this row asks Notify again before it sends.
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
     }
 
     [Fact]
@@ -2192,6 +2194,69 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         if (!notifyHasIt) Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
     }
 
+    // A refused key on the lookup is the same as on a send: hold, fail nothing, spend nothing.
+    [Fact]
+    public async Task ARejectedKeyOnTheLookup_FailsNoRow_HoldsTheOutbox_AndKeepsTheReference()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.UnconfirmedClientReference, sendId.ToString()));
+        }
+        _lookup.FindAcceptedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new NotifyKeyRejectedException(new InvalidOperationException("Status code 403")));
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        var logger = new ErrorCountingLogger();
+        await using var services = BuildServices(clock: clock, logger: logger);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _lookup.ReceivedWithAnyArgs(1).FindAcceptedAsync(default!, default!, default);
+        await MailerReceivedAsync(0);
+        Assert.True(logger.Errors >= 1);
+        Assert.True(await IsPausedAsync(clock));
+        var rows = await RowsAsync(sendId);
+        Assert.All(rows, r => Assert.Equal("Pending", r.Status));
+        Assert.All(rows, r => Assert.Equal(0, r.Attempts));
+        Assert.All(rows, r => Assert.Null(r.FirstFailedAtUtc));
+        Assert.All(rows, r => Assert.Equal(sendId.ToString(), r.UnconfirmedClientReference));
+    }
+
+    // A skipped row says nothing about Notify, so it does not break a run of unavailable answers.
+    [Fact]
+    public async Task ASkippedRowBetweenUnavailableAnswers_DoesNotResetTheCount()
+    {
+        var sendId = await SeedSendAsync(watchers: 4);
+        // The claim takes rows oldest first. Distinct times fix the order, and the third row's
+        // address is suppressed, so the drain skips it between the unavailable answers.
+        await using (var ctx = fixture.CreateContext())
+        {
+            var ids = await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .Select(r => r.Id).ToListAsync();
+            var start = DateTime.UtcNow.AddMinutes(-10);
+            for (var i = 0; i < ids.Count; i++)
+            {
+                var id = ids[i];
+                await ctx.NotificationSendRecipients.Where(r => r.Id == id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(r => r.CreatedAtUtc, start.AddSeconds(i)));
+            }
+            var subscriberId = await ctx.NotificationSendRecipients
+                .Where(r => r.Id == ids[2]).Select(r => r.SubscriberId!.Value).SingleAsync();
+            await ctx.Subscribers.Where(x => x.Id == subscriberId)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.SuppressedAtUtc, DateTime.UtcNow));
+        }
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        MailerAnswersWith(Unclear);
+        await using var services = BuildServices(clock: clock);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(3);
+        Assert.True(await IsPausedAsync(clock));
+        Assert.Single(await RowsAsync(sendId), r => r.Status == "Skipped");
+    }
+
     // A shutdown is not a failure. The rows the worker had not started go back at once, with no
     // attempt spent, rather than waiting for their lease.
     [Fact]
@@ -2288,8 +2353,9 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         }
 
         public Task<bool> MarkFailedAsync(
-            ClaimedRecipient recipient, string error, bool retryable, CancellationToken cancellationToken = default) =>
-            inner.MarkFailedAsync(recipient, error, retryable, cancellationToken);
+            ClaimedRecipient recipient, string error, bool retryable, string? clientReference = null,
+            CancellationToken cancellationToken = default) =>
+            inner.MarkFailedAsync(recipient, error, retryable, clientReference, cancellationToken);
 
         public Task<bool> MarkUnavailableAsync(
             ClaimedRecipient recipient, string error, string? clientReference,

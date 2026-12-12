@@ -119,6 +119,40 @@ public sealed class NotifyAcceptedLookupTests
 
     // A failure part-way through means the rest of the reference was not read, so "not found" is
     // not known.
+    // A refused key is not an outage: the caller holds the outbox rather than waiting on it.
+    [Theory]
+    [InlineData("Status code 403. AuthError: Invalid token")]
+    [InlineData("Status code 403. AuthError: Error: Your system clock must be accurate to within 30 seconds")]
+    public async Task ARefusedKey_ThrowsKeyRejected(string message)
+    {
+        _status.GetEmailStatusesByReferenceAsync(Reference, null, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new global::Notify.Exceptions.NotifyClientException(message));
+
+        await Assert.ThrowsAsync<NotifyKeyRejectedException>(() => Sut().FindAcceptedAsync(Reference, Address));
+    }
+
+    [Fact]
+    public async Task AnAuthFailure_ThrowsKeyRejected()
+    {
+        _status.GetEmailStatusesByReferenceAsync(Reference, null, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new AggregateException(new global::Notify.Exceptions.NotifyAuthException("Invalid secret")));
+
+        await Assert.ThrowsAsync<NotifyKeyRejectedException>(() => Sut().FindAcceptedAsync(Reference, Address));
+    }
+
+    [Theory]
+    [InlineData("Status code 500. Exception: internal error")]
+    [InlineData("Status code 429. RateLimitError: Exceeded rate limit")]
+    [InlineData("Status code 400. ValidationError: bad")]
+    public async Task AnotherNotifyError_IsNotKeyRejected(string message)
+    {
+        _status.GetEmailStatusesByReferenceAsync(Reference, null, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new global::Notify.Exceptions.NotifyClientException(message));
+
+        await Assert.ThrowsAsync<global::Notify.Exceptions.NotifyClientException>(
+            () => Sut().FindAcceptedAsync(Reference, Address));
+    }
+
     [Fact]
     public async Task ANotifyFailureOnALaterPage_Throws()
     {

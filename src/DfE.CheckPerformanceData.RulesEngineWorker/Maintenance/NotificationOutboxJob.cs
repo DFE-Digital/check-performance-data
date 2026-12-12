@@ -297,6 +297,8 @@ public sealed class NotificationOutboxJob : BackgroundService
                         return RowResult.NotifyUnavailable;
                     case LookupResult.CannotRun:
                         return RowResult.Done;
+                    case LookupResult.KeyRejected:
+                        return RowResult.KeyRejected;
                 }
 
                 if (lastCheck)
@@ -305,7 +307,7 @@ public sealed class NotificationOutboxJob : BackgroundService
                         recipient.AtCeiling
                             ? "The worker stopped while sending this email too many times."
                             : "GOV.UK Notify gave no clear answer for too long. It does not have the email, so it was not sent.",
-                        retryable: false, cancellationToken);
+                        retryable: false, reference, cancellationToken);
                     return RowResult.Done;
                 }
             }
@@ -325,7 +327,7 @@ public sealed class NotificationOutboxJob : BackgroundService
             // so one poisonous recipient cannot stall the send it belongs to. It spends the
             // attempt, so a row that always throws reaches the ceiling.
             logger.LogError(ex, "Unexpected failure sending a notification; it will be retried.");
-            await outbox.MarkFailedAsync(recipient, ex.Message, retryable: true, cancellationToken);
+            await outbox.MarkFailedAsync(recipient, ex.Message, retryable: true, cancellationToken: cancellationToken);
             return RowResult.Done;
         }
     }
@@ -339,7 +341,10 @@ public sealed class NotificationOutboxJob : BackgroundService
         Unavailable,
 
         // The lookup could not run at all: there is no key to read Notify with. Not an outage.
-        CannotRun
+        CannotRun,
+
+        // Notify refused the API key. Holds the outbox.
+        KeyRejected
     }
 
     // Asks Notify for the email that an earlier attempt may have sent. Anything but NotFound
@@ -363,6 +368,13 @@ public sealed class NotificationOutboxJob : BackgroundService
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (NotifyKeyRejectedException)
+        {
+            // Not an outage and not this row's fault. The row goes back unchanged, keeping the
+            // reference it is asked with, and the drain holds the outbox.
+            await outbox.ReleaseAsync([recipient with { UnconfirmedClientReference = reference }], CancellationToken.None);
+            return LookupResult.KeyRejected;
         }
         catch (Exception ex)
         {
@@ -536,7 +548,7 @@ public sealed class NotificationOutboxJob : BackgroundService
             // A misconfigured LinkBaseUrl, not a transient failure — retrying would fail identically.
             await outbox.MarkFailedAsync(recipient,
                 $"Link rejected: {string.Join(", ", rendered.RejectedLinks)} does not point at this service",
-                retryable: false, cancellationToken);
+                retryable: false, cancellationToken: cancellationToken);
             return RowResult.Done;
         }
 
@@ -599,7 +611,8 @@ public sealed class NotificationOutboxJob : BackgroundService
         }
 
         // A 400: this email fails the same way every time, so the row is parked.
-        await outbox.MarkFailedAsync(recipient, outcome.Error ?? "Unknown error", retryable: false, cancellationToken);
+        await outbox.MarkFailedAsync(
+            recipient, outcome.Error ?? "Unknown error", retryable: false, cancellationToken: cancellationToken);
         return RowResult.Done;
     }
 

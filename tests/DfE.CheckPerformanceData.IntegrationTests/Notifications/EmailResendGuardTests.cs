@@ -136,6 +136,75 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString())));
     }
 
+    private async Task AddRecipientAsync(Guid sendId, Guid subscriberId, string status)
+    {
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId, Status = status
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    [Theory]
+    [InlineData("Pending")]
+    [InlineData("Sending")]
+    [InlineData("Sent")]
+    public async Task APageChangeEmail_WhoseSendStillHoldsTheAddress_IsRefused(string status)
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        var sendId = await AddSendAsync();
+        await AddRecipientAsync(sendId, subscriberId, status);
+        await using var ctx = fixture.CreateContext();
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString()));
+
+        Assert.Contains("still", refusal);
+        Assert.Empty(_rateLimiter.ReceivedCalls());
+    }
+
+    [Theory]
+    [InlineData("Failed")]
+    [InlineData("Skipped")]
+    public async Task APageChangeEmail_WhoseSendRowIsFailedOrSkipped_IsAllowed(string status)
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        var sendId = await AddSendAsync();
+        await AddRecipientAsync(sendId, subscriberId, status);
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString())));
+    }
+
+    [Fact]
+    public async Task APageChangeEmail_WhenOnlyAnotherAddressIsPending_IsAllowed()
+    {
+        var email = NewAddress();
+        await AddSubscriberAsync(email, follows: true);
+        var otherId = await AddSubscriberAsync(NewAddress(), follows: true);
+        var sendId = await AddSendAsync();
+        await AddRecipientAsync(sendId, otherId, "Pending");
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString())));
+    }
+
+    [Fact]
+    public async Task APageChangeEmail_WhenTheSameAddressIsPendingInAnotherSend_IsAllowed()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        var failedSendId = await AddSendAsync();
+        var otherSendId = await AddSendAsync();
+        await AddRecipientAsync(failedSendId, subscriberId, "Failed");
+        await AddRecipientAsync(otherSendId, subscriberId, "Pending");
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: failedSendId.ToString())));
+    }
+
     [Fact]
     public async Task AnEmailAboutNoPage_ToAnAddressWithNoSubscriber_IsAllowed()
     {

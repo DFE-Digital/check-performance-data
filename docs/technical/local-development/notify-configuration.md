@@ -173,6 +173,8 @@ A resend never sends a masked link. A resend is refused when:
 - the address is suppressed;
 - the email is about a page, and the person no longer follows that page. This includes a welcome
   email;
+- the email came from a send, and the outbox still holds the row for that address as Pending,
+  Sending or Sent. A resend would deliver the email twice. A Failed or Skipped row can be resent;
 - the admin is over the test-send rate limits. A resend shares these limits with the two test-send
   forms;
 - the same row was resent less than one minute ago. This stops a double click sending twice.

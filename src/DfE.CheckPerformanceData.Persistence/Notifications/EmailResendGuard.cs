@@ -30,6 +30,12 @@ public sealed class EmailResendGuard(
             return "This person no longer follows the page this email is about.";
         }
 
+        if (await SendStillHoldsAddressAsync(entry, address, ct))
+        {
+            return "The outbox still holds this email for this address: it is waiting, being sent or already sent. " +
+                   "Wait for it to finish, then resend only if it failed.";
+        }
+
         // Fail closed: without a user id there is no allowance of this admin's own to spend.
         var userId = currentUser.UserId;
         if (string.IsNullOrWhiteSpace(userId))
@@ -59,6 +65,19 @@ public sealed class EmailResendGuard(
             .Where(s => s.Id == sendId)
             .Select(s => s.PageNodeId)
             .FirstOrDefaultAsync(ct);
+    }
+
+    // A log row whose client reference is a send id came from that send. While the send's own row
+    // for this address is Pending, Sending or Sent, the outbox owns the email, so a resend would
+    // deliver it twice. A Failed or Skipped row is not owned by anyone, so a resend may go.
+    private async Task<bool> SendStillHoldsAddressAsync(EmailLogEntryView entry, string address, CancellationToken ct)
+    {
+        if (!Guid.TryParse(entry.ClientReference, out var sendId)) return false;
+
+        string[] live = ["Pending", "Sending", "Sent"];
+        return await dbContext.NotificationSendRecipients.AsNoTracking()
+            .AnyAsync(r => r.NotificationSendId == sendId && live.Contains(r.Status)
+                           && r.Subscriber != null && r.Subscriber.EmailNormalised == address, ct);
     }
 
     // Any subscriber row on the address counts: two accounts can share one mailbox.

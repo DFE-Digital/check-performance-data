@@ -1302,7 +1302,9 @@ public sealed class SearchAnalyticsDashboardTests(PlaywrightFixture fixture) : S
             var tooltip = Page.Locator(".sa-chart__crosshair-tooltip");
             await Expect(tooltip).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 5000 });
             var text = (await tooltip.InnerTextAsync()).Trim();
-            Assert.Contains("searches on", text, StringComparison.OrdinalIgnoreCase);
+            // The seeded counts vary, so a cell can hold one search ("1 search on").
+            Assert.Matches(new System.Text.RegularExpressions.Regex(@"search(es)? on",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase), text);
             var weekdayShort = new System.Text.RegularExpressions.Regex(
                 @"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b");
             Assert.True(weekdayShort.IsMatch(text),

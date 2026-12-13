@@ -624,7 +624,8 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
 
         await Expect(Content.Locator("form:has(input[name=listKey][value='development-testing'])")).ToHaveCountAsync(3);
         await Expect(Content.Locator("form[action='/notifications/list/join']:has(input[name=listKey][value='development-testing-with-names'])")).ToHaveCountAsync(1);
-        await Expect(Content.Locator("a[href*='/notifications/lists/']")).ToHaveCountAsync(0);
+        // The page's text links to the join page itself, so look only at the widgets' own buttons.
+        await Expect(Content.Locator("a.gem-c-single-page-notification-button__submit[href*='/notifications/lists/']")).ToHaveCountAsync(0);
         await Expect(Content.Locator("input[name=listKey][value='development-testing-closed']")).ToHaveCountAsync(0);
         await Expect(Content.Locator("a[href*='development-testing-closed']")).ToHaveCountAsync(0);
     }

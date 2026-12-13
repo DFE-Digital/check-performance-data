@@ -122,8 +122,8 @@ public static class SendStopAndSuppressionSeedHelper
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT (SELECT count(*) FROM notification_send_recipients WHERE notification_send_id = @id AND status = 'Failed'),
-                   EXISTS (SELECT 1 FROM audit_entries
-                           WHERE entity_type = 'NotificationSend' AND entity_id = @key AND action = 'RetryFailed')
+                   EXISTS (SELECT 1 FROM "AuditEntries"
+                           WHERE "EntityType" = 'NotificationSend' AND "EntityId" = @key AND "Action" = 'RetryFailed')
             """;
         cmd.Parameters.AddWithValue("id", sendId);
         cmd.Parameters.AddWithValue("key", sendId.ToString());

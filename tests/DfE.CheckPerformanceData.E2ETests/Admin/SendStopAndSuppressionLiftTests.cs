@@ -104,7 +104,9 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
         }
     }
 
-    // A post without the form's antiforgery token is refused and changes nothing.
+    // A post without the form's antiforgery token is refused and changes nothing. The refusal is a
+    // 400, or a 404 once the status-code page re-executes it. The test above signs in the same way
+    // and retries through the same route, so a 404 here is not a missing permission.
     [Fact]
     public async Task RetryingFailedEmails_WithoutTheFormToken_IsRefused()
     {
@@ -119,7 +121,8 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
                 $"{_fixture.BaseUrl}/admin/notifications/sends/{send.SendId}/retry-failed",
                 new() { MaxRedirects = 0 });
 
-            Assert.Equal(400, response.Status);
+            Assert.True(response.Status is 400 or 404,
+                $"Expected the antiforgery check to refuse the retry; got {response.Status}.");
             Assert.Equal((1L, false), await SendStopAndSuppressionSeedHelper.RetryStateAsync(conn, send.SendId));
         }
         finally

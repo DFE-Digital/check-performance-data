@@ -1,6 +1,5 @@
 using System.Text.Json;
 using DfE.CheckPerformance.Persistence.Entities;
-using DfE.CheckPerformanceData.Application.Dashboard;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -210,22 +209,10 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         }
 
         subscriber.EmailNormalised = email;
-        subscriber.DisplayName = identity.DisplayName ?? subscriber.DisplayName;
-
-        // The organisation is one fact about the subscriber, not several independent ones: every
-        // sign-in replaces the whole snapshot — name, URN, LA, type and UKPRN together — with what
-        // the identity provider says now, rather than keeping each field's old value when its claim
-        // happens to be blank. Someone who moved from a school to a trust with no URN or UKPRN must
-        // be filed under the trust, not left with the school's URN, LA and UKPRN attached to a new
-        // name. Only a fully successful claims enrichment reaches here (see ReconcileAsync's caller):
-        // a failed or partial enrichment aborts the sign-in before reconciliation, so a blank field
+        // Only a fully successful claims enrichment reaches here (see ReconcileAsync's caller): a
+        // failed or partial enrichment aborts the sign-in before reconciliation, so a blank field
         // means the organisation genuinely has none, not that the claim was unavailable.
-        subscriber.OrganisationName = Blank(identity.OrganisationName);
-        subscriber.OrganisationUrn = Blank(identity.OrganisationUrn);
-        subscriber.OrganisationLaestab = NormaliseLaestab(identity.OrganisationLaestab);
-        subscriber.OrganisationTypeId = Blank(identity.OrganisationTypeId);
-        subscriber.Ukprn = Blank(identity.Ukprn);
-        subscriber.LastSeenAtUtc = DateTime.UtcNow;
+        SubscriberSnapshot.Apply(subscriber, identity, DateTime.UtcNow);
 
         // Signing in proves the address as well as any confirmation click would, so a row that was
         // waiting on a double opt-in becomes usable here.
@@ -389,21 +376,6 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    // Digits only, so the local-authority filter can match a prefix regardless of how the claim
-    // was punctuated. Blank becomes null, matching Blank() below, so Refresh can store the
-    // organisation snapshot it was given without an empty string leaking into the database.
-    private static string? NormaliseLaestab(string? laestab)
-    {
-        var digits = LaestabNormaliser.Normalise(laestab);
-        return digits.Length == 0 ? null : digits;
-    }
-
-    // Claims enrichment (not DfE Sign-in itself) turns a missing organisation_name,
-    // organisation_urn or organisation_laestab into an empty string, and leaves
-    // organisation_type_id off the identity altogether when the organisation has no type. Blank()
-    // treats an empty string and a missing claim the same way, as null, so both forms of "this
-    // organisation has none" land the same way in the stored snapshot.
-    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     // How well a recipient row answers "did this person get the email", for choosing which of two
     // colliding rows on the same send survives a merge. A duplicate-address placeholder carries no

@@ -1,4 +1,3 @@
-using DfE.CheckPerformanceData.Application.Dashboard;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -278,8 +277,6 @@ public sealed class SubscriptionService : ISubscriptionService
 
         var normalisedEmail = EmailAddressNormaliser.Normalise(identity.Email);
 
-        var laestab = NormaliseLaestab(identity.OrganisationLaestab);
-
         if (existing is not null)
         {
             // Not EmailNormalised: SubscriberReconciler owns that column. It runs at sign-in, ahead
@@ -287,13 +284,7 @@ public sealed class SubscriptionService : ISubscriptionService
             // (clearing a stale suppression, folding in an anonymous row on the new address). This
             // method is called from later, ordinary requests within that same session — writing the
             // address again here would apply none of those rules and could revert a merge or move.
-            existing.DisplayName = identity.DisplayName;
-            existing.OrganisationName = identity.OrganisationName;
-            existing.Ukprn = identity.Ukprn;
-            existing.OrganisationUrn = identity.OrganisationUrn;
-            existing.OrganisationLaestab = laestab;
-            existing.OrganisationTypeId = identity.OrganisationTypeId;
-            existing.LastSeenAtUtc = DateTime.UtcNow;
+            SubscriberSnapshot.Apply(existing, identity, DateTime.UtcNow);
             await _dbContext.SaveChangesAsync(cancellationToken);
             return existing;
         }
@@ -303,19 +294,13 @@ public sealed class SubscriptionService : ISubscriptionService
             Id = Guid.NewGuid(),
             UserSub = identity.UserSub,
             EmailNormalised = normalisedEmail,
-            DisplayName = identity.DisplayName,
             Origin = "SignedIn",
             // No confirmation step: the identity provider asserted this address at sign-in, which is
             // a stronger proof than a click on a link we emailed.
             ConfirmedAtUtc = DateTime.UtcNow,
-            OrganisationName = identity.OrganisationName,
-            Ukprn = identity.Ukprn,
-            OrganisationUrn = identity.OrganisationUrn,
-            OrganisationLaestab = laestab,
-            OrganisationTypeId = identity.OrganisationTypeId,
-            CreatedAtUtc = DateTime.UtcNow,
-            LastSeenAtUtc = DateTime.UtcNow
+            CreatedAtUtc = DateTime.UtcNow
         };
+        SubscriberSnapshot.Apply(subscriber, identity, DateTime.UtcNow);
 
         _dbContext.Subscribers.Add(subscriber);
         try
@@ -357,14 +342,5 @@ public sealed class SubscriptionService : ISubscriptionService
             _dbContext.ChangeTracker.RejectPendingChanges();
             return false;
         }
-    }
-
-    // Digits only, so a mailing-list export can match on the first three (the local authority)
-    // without caring whether the claim arrived as "933/4070" or "9334070". Blank becomes null
-    // rather than an empty string, matching every other optional snapshot field on the entity.
-    private static string? NormaliseLaestab(string? laestab)
-    {
-        var digits = LaestabNormaliser.Normalise(laestab);
-        return digits.Length == 0 ? null : digits;
     }
 }

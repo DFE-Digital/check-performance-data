@@ -159,6 +159,67 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
+    public async Task FollowPage_ALaterRequestWithNoDisplayName_KeepsTheStoredName()
+    {
+        // The same snapshot rule as sign-in: a missing name claim is not a request to wipe the name.
+        var first = await SeedPageAsync();
+        var second = await SeedPageAsync("Second page");
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).FollowPageAsync(Identity(), first);
+        }
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).FollowPageAsync(Identity() with { DisplayName = null }, second);
+        }
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal("Head Teacher", subscriber.DisplayName);
+    }
+
+    [Fact]
+    public async Task FollowPage_ALaterRequestWithBlankOrganisationClaims_StoresNullNotEmptyText()
+    {
+        var first = await SeedPageAsync();
+        var second = await SeedPageAsync("Second page");
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).FollowPageAsync(Identity(), first);
+        }
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).FollowPageAsync(
+                Identity() with { OrganisationName = " ", Ukprn = "", OrganisationUrn = "", OrganisationTypeId = "" }, second);
+        }
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Null(subscriber.OrganisationName);
+        Assert.Null(subscriber.Ukprn);
+        Assert.Null(subscriber.OrganisationUrn);
+        Assert.Null(subscriber.OrganisationTypeId);
+    }
+
+    [Fact]
+    public async Task FollowPage_OnFirstUse_TrimsTheOrganisationSnapshot_AndStoresBlankAsNull()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).FollowPageAsync(
+            Identity() with { OrganisationName = "  Test School  ", Ukprn = "", OrganisationLaestab = "933/4070" }, pageId);
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal("Test School", subscriber.OrganisationName);
+        Assert.Null(subscriber.Ukprn);
+        Assert.Equal("9334070", subscriber.OrganisationLaestab);
+    }
+
+    [Fact]
     public async Task FollowPage_Twice_IsIdempotent()
     {
         var pageId = await SeedPageAsync();

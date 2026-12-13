@@ -145,15 +145,56 @@ public sealed class TemplateTestSendMessagesTests
     [Fact]
     public void For_RateLimited_SameLondonDay_ShowsTimeOnly()
     {
-        var now = DateTime.UtcNow;
+        // Just after London midnight in winter: the refusal and the reset are both on 14 December.
+        var message = RateLimitedMessage(
+            refusedAtUtc: new DateTime(2026, 12, 14, 0, 2, 0, DateTimeKind.Utc),
+            resetsAtUtc: new DateTime(2026, 12, 14, 0, 7, 0, DateTimeKind.Utc));
+
+        Assert.EndsWith("after 12:07am.", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("2026", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void For_RateLimited_ResetOnTheNextLondonDay_ShowsTheDate()
+    {
+        var message = RateLimitedMessage(
+            refusedAtUtc: new DateTime(2026, 12, 13, 23, 58, 0, DateTimeKind.Utc),
+            resetsAtUtc: new DateTime(2026, 12, 14, 0, 3, 0, DateTimeKind.Utc));
+
+        Assert.EndsWith("after 12:03am on 14 December 2026.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void For_RateLimited_ComparesLondonDaysNotUtcDays()
+    {
+        // Summer time: both instants are on 1 July in UTC, but the reset is on 2 July in London.
+        var message = RateLimitedMessage(
+            refusedAtUtc: new DateTime(2026, 7, 1, 22, 58, 0, DateTimeKind.Utc),
+            resetsAtUtc: new DateTime(2026, 7, 1, 23, 3, 0, DateTimeKind.Utc));
+
+        Assert.EndsWith("after 12:03am on 2 July 2026.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void For_RateLimited_WithoutARefusalTime_ShowsTheDate()
+    {
+        // A reset at this very moment would be "today" by the clock; with no refusal time the
+        // message must still give the date rather than guess from the clock.
+        var resetsAtUtc = DateTime.UtcNow;
+
+        var message = RateLimitedMessage(refusedAtUtc: null, resetsAtUtc: resetsAtUtc);
+
+        Assert.Contains(" on ", message, StringComparison.Ordinal);
+    }
+
+    private static string RateLimitedMessage(DateTime? refusedAtUtc, DateTime resetsAtUtc)
+    {
         var result = new TemplateTestSendResult
         {
             Status = TemplateTestSendStatus.RateLimited, Limit = TemplateTestLimit.UserHour, LimitValue = 20,
-            ResetsAtUtc = now.AddMinutes(5)
+            ResetsAtUtc = resetsAtUtc, RefusedAtUtc = refusedAtUtc
         };
 
-        var message = TemplateTestSendMessages.For(result, "field");
-
-        Assert.DoesNotContain(now.Year.ToString(), message!.Message, StringComparison.Ordinal);
+        return TemplateTestSendMessages.For(result, "field")!.Message;
     }
 }

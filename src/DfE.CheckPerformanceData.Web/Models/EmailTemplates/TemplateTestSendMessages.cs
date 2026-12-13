@@ -40,9 +40,12 @@ public static class TemplateTestSendMessages
 
     private static string RateLimited(TemplateTestSendResult result)
     {
-        var resetsAtUtc = result.ResetsAtUtc ?? DateTime.UtcNow;
+        var resetsAtUtc = result.ResetsAtUtc ?? result.RefusedAtUtc ?? DateTime.UtcNow;
         var resetLondon = LondonTime.ToLondon(resetsAtUtc);
-        var sameLondonDay = resetLondon.Date == LondonTime.ToLondon(DateTime.UtcNow).Date;
+        // Compared with the moment the service refused the send, not the clock now, so the copy
+        // does not depend on when the page renders. Without a refusal time, show the full date.
+        var sameLondonDay = result.RefusedAtUtc is { } refusedAtUtc
+                            && resetLondon.Date == LondonTime.ToLondon(refusedAtUtc).Date;
         var time = resetLondon.ToString("h:mmtt", CultureInfo.InvariantCulture).ToLowerInvariant();
         var when = sameLondonDay ? $"after {time}" : $"after {time} on {resetLondon:d MMMM yyyy}";
 

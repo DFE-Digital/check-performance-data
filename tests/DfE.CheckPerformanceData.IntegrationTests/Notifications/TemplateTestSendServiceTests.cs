@@ -530,6 +530,7 @@ public sealed class TemplateTestSendServiceTests : IAsyncLifetime
         Assert.Equal(TemplateTestLimit.UserHour, refused.Limit);
         Assert.Equal(20, refused.LimitValue);
         Assert.InRange(refused.ResetsAtUtc!.Value, DateTime.UtcNow.AddMinutes(59), DateTime.UtcNow.AddMinutes(61));
+        Assert.InRange(refused.RefusedAtUtc!.Value, DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow);
         await _mailer.Received(20).SendRenderedAsync(
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }

@@ -310,6 +310,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
                 Limit = refusal.Limit,
                 LimitValue = refusal.LimitValue,
                 ResetsAtUtc = refusal.ResetsAtUtc,
+                RefusedAtUtc = _clock.GetUtcNow().UtcDateTime,
                 MaskedRecipient = masked
             };
         }

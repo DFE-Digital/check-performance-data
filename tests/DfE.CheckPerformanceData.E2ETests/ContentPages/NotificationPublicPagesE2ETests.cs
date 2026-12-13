@@ -564,8 +564,9 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
     {
         var token = NewToken();
         await ExecuteAsync(conn, """
-            INSERT INTO subscriber_tokens (id, subscriber_id, token_hash, scope, page_node_id, created_at_utc, expires_at_utc)
-            VALUES (@id, @sub, @hash, @scope, @page, now(), @expires)
+            INSERT INTO subscriber_tokens (id, subscriber_id, email_normalised, token_hash, scope, page_node_id, created_at_utc, expires_at_utc)
+            VALUES (@id, @sub, (SELECT email_normalised FROM subscribers WHERE id = @sub),
+                    @hash, @scope, @page, now(), @expires)
             """, ("id", Guid.NewGuid()), ("sub", subscriberId), ("hash", Hash(token)), ("scope", scope),
             ("page", (object?)pageId ?? DBNull.Value), ("expires", (object?)expiresAtUtc ?? DBNull.Value));
         return token;

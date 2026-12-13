@@ -773,4 +773,103 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
             await cleanup.Subscribers.Where(s => s.Id == otherId).ExecuteDeleteAsync();
         }
     }
+
+    // ── The address a link was sent to ──────────────────────────────────────
+
+    private async Task<Guid> SeedOtherFollowerAsync(string email, Guid pageId)
+    {
+        var id = Guid.NewGuid();
+        _otherSubscriberIds.Add(id);
+        await using var seed = fixture.CreateContext();
+        seed.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = email,
+            Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        seed.PageSubscriptions.Add(new PageSubscription
+        {
+            Id = Guid.NewGuid(), SubscriberId = id, PageNodeId = pageId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await seed.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task MoveSubscriberAsync(string email)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.Subscribers.Where(s => s.Id == _subscriberId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, email));
+    }
+
+    [Fact]
+    public async Task Mint_RecordsTheSubscribersAddressOnTheToken()
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        var hash = SubscriberTokenService.HashForLookup(token);
+        var stored = await ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.EmailNormalised).SingleAsync();
+        Assert.Equal($"{_subscriberId:N}@school.test", stored);
+    }
+
+    [Fact]
+    public async Task Mint_ForASubscriberThatDoesNotExist_Throws_AndStoresNothing()
+    {
+        var missing = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Sut(ctx).MintAsync(missing, SubscriberTokenScope.UnsubscribeAll));
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.SubscriberTokens.AnyAsync(t => t.SubscriberId == missing));
+    }
+
+    [Fact]
+    public async Task Redeem_AfterAnAddressMove_ActsOnTheAddressTheLinkWasSentTo()
+    {
+        // An old mailbox's link must not stop mail at the new address.
+        var oldAddress = $"{_subscriberId:N}@school.test";
+        var newAddress = $"{_subscriberId:N}-new@school.test";
+        var pageId = await SeedFollowedPageAsync("Moved page");
+        var leftOnOldAddress = await SeedOtherFollowerAsync(oldAddress, pageId);
+        var onNewAddress = await SeedOtherFollowerAsync(newAddress, pageId);
+        string token;
+        await using (var ctx = fixture.CreateContext())
+        {
+            token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+        }
+        await MoveSubscriberAsync(newAddress);
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            Assert.True(await Sut(ctx).RedeemAsync(token));
+        }
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == leftOnOldAddress));
+        Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
+        Assert.True(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == onNewAddress));
+    }
+
+    [Fact]
+    public async Task Redeem_ATokenMintedAfterAnAddressMove_ActsOnTheNewAddress()
+    {
+        var newAddress = $"{_subscriberId:N}-new@school.test";
+        var pageId = await SeedFollowedPageAsync("Moved page");
+        await MoveSubscriberAsync(newAddress);
+        string token;
+        await using (var ctx = fixture.CreateContext())
+        {
+            token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+        }
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            Assert.True(await Sut(ctx).RedeemAsync(token));
+        }
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
+    }
 }

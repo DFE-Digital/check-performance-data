@@ -172,7 +172,13 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             var pageCount = await _dbContext.PageSubscriptions
                 .CountAsync(p => ids.Contains(p.SubscriberId), cancellationToken);
             var tokenCount = await _dbContext.SubscriberTokens
-                .CountAsync(t => ids.Contains(t.SubscriberId), cancellationToken);
+                .CountAsync(t => ids.Contains(t.SubscriberId) || t.EmailNormalised == email, cancellationToken);
+
+            // A token keeps the address it was sent to. A row that has since moved to another
+            // address still holds tokens with this one, and the cascade below does not reach them.
+            await _dbContext.SubscriberTokens
+                .Where(t => t.EmailNormalised == email)
+                .ExecuteDeleteAsync(cancellationToken);
 
             // Physical delete by SQL, not tracked Remove: the cascades (list_subscriptions,
             // page_subscriptions, subscriber_tokens) and the ledger triggers fire either way, and

@@ -18,6 +18,11 @@ public sealed class SubscriberToken
     public Guid SubscriberId { get; set; }
     public Subscriber Subscriber { get; set; } = null!;
 
+    // The address the link was sent to: the subscriber's address when the token was minted. An
+    // unsubscribe acts on this address, not on the row's current one, so after an address move an
+    // old mailbox's link cannot stop mail at the new address. Erasing the address removes the token.
+    public string EmailNormalised { get; set; } = string.Empty;
+
     // SHA-256 of the opaque token. The token itself is never persisted.
     public string TokenHash { get; set; } = string.Empty;
 

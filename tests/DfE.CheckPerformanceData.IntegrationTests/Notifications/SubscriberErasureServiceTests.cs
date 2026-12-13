@@ -153,7 +153,7 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
             });
             ctx.SubscriberTokens.Add(new SubscriberToken
             {
-                Id = Guid.NewGuid(), SubscriberId = id, TokenHash = $"hash-{id:N}",
+                Id = Guid.NewGuid(), SubscriberId = id, TokenHash = $"hash-{id:N}", EmailNormalised = email,
                 Scope = "UnsubscribeAll", CreatedAtUtc = DateTime.UtcNow
             });
             await ctx.SaveChangesAsync();
@@ -168,6 +168,41 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
         Assert.False(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == email));
         Assert.False(await verify.ListSubscriptions.AnyAsync(m => m.SubscriberId == id));
         Assert.False(await verify.SubscriberTokens.AnyAsync(t => t.SubscriberId == id));
+    }
+
+    [Fact]
+    public async Task Erase_RemovesTheTokensSentToTheAddress_HeldByARowThatHasMovedAway()
+    {
+        // A token keeps the address it was sent to. The row it names may now be on another address,
+        // so the erasure finds such tokens by their own address.
+        var (erased, email) = await SeedSubscriberAsync();
+        var (moved, _) = await SeedSubscriberAsync();
+        var keptHash = $"kept-{moved:N}";
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.SubscriberTokens.Add(new SubscriberToken
+            {
+                Id = Guid.NewGuid(), SubscriberId = moved, TokenHash = $"old-{moved:N}", EmailNormalised = email,
+                Scope = "UnsubscribeAll", CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.SubscriberTokens.Add(new SubscriberToken
+            {
+                Id = Guid.NewGuid(), SubscriberId = moved, TokenHash = keptHash, EmailNormalised = $"other-{moved:N}@example.test",
+                Scope = "UnsubscribeAll", CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(erased, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.SubscriberTokens.AnyAsync(t => t.EmailNormalised == email));
+        Assert.True(await verify.SubscriberTokens.AnyAsync(t => t.TokenHash == keptHash));
+        var entry = await verify.AuditEntries
+            .SingleAsync(a => a.EntityType == "Subscriber" && a.Action == "Erase" && a.EntityId == erased.ToString());
+        using var doc = JsonDocument.Parse(entry.NewValues!);
+        Assert.Equal(1, doc.RootElement.GetProperty("tokens").GetInt32());
     }
 
     [Fact]

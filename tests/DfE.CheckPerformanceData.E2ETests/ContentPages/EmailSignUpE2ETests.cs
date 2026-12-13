@@ -335,8 +335,9 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT INTO subscriber_tokens
-                (id, subscriber_id, token_hash, scope, page_node_id, created_at_utc)
-            VALUES (@id, @subscriberId, @hash, 'UnsubscribePage', @pageId, @now)
+                (id, subscriber_id, email_normalised, token_hash, scope, page_node_id, created_at_utc)
+            VALUES (@id, @subscriberId, (SELECT email_normalised FROM subscribers WHERE id = @subscriberId),
+                    @hash, 'UnsubscribePage', @pageId, @now)
             """;
         cmd.Parameters.AddWithValue("id", Guid.NewGuid());
         cmd.Parameters.AddWithValue("subscriberId", subscriberId);

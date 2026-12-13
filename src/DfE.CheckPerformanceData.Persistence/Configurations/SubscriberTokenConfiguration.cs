@@ -13,6 +13,8 @@ internal sealed class SubscriberTokenConfiguration : IEntityTypeConfiguration<Su
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(x => x.SubscriberId).HasColumnName("subscriber_id");
+        builder.Property(x => x.EmailNormalised)
+            .HasColumnName("email_normalised").IsRequired().HasMaxLength(320).IsPersonalData();
         builder.Property(x => x.TokenHash)
             .HasColumnName("token_hash").IsRequired().HasMaxLength(128);
         builder.Property(x => x.Scope).HasColumnName("scope").IsRequired().HasMaxLength(30);
@@ -43,6 +45,10 @@ internal sealed class SubscriberTokenConfiguration : IEntityTypeConfiguration<Su
 
         builder.HasIndex(x => x.SubscriberId)
             .HasDatabaseName("ix_subscriber_tokens_subscriber_id");
+
+        // An erasure removes every token sent to the erased address by this column.
+        builder.HasIndex(x => x.EmailNormalised)
+            .HasDatabaseName("ix_subscriber_tokens_email_normalised");
 
         builder.HasOne(x => x.Subscriber)
             .WithMany(s => s.Tokens)

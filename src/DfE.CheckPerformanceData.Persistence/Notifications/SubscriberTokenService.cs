@@ -48,10 +48,15 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
     {
         var token = Base64UrlEncode(RandomNumberGenerator.GetBytes(TokenByteLength));
 
+        // FindAsync also sees a subscriber row added in this context and not saved yet.
+        var subscriber = await _dbContext.Subscribers.FindAsync([subscriberId], cancellationToken)
+            ?? throw new InvalidOperationException("A token can only be minted for an existing subscriber.");
+
         _dbContext.SubscriberTokens.Add(new SubscriberToken
         {
             Id = Guid.NewGuid(),
             SubscriberId = subscriberId,
+            EmailNormalised = subscriber.EmailNormalised,
             TokenHash = Hash(token),
             Scope = scope.ToString(),
             PageNodeId = pageNodeId,
@@ -107,16 +112,14 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         var row = await FindUnsubscribeAsync(token, cancellationToken);
         if (row is null) return false;
 
-        // Every scope acts on every row sharing the token holder's address, not just the row the
+        // Every scope acts on every row on the address the link was sent to, not just the row the
         // token was minted for. Two DfE Sign-in accounts on one mailbox can both follow a page or
         // join a list, and the person who clicked the link in their inbox means "stop emailing me
         // about this", not "stop emailing whichever account this token happened to name".
         // Widening only ever reduces mail to that mailbox, so it is the safe direction for a link
-        // that needs no sign-in to use.
-        var address = await _dbContext.Subscribers
-            .Where(s => s.Id == row.SubscriberId)
-            .Select(s => s.EmailNormalised)
-            .SingleAsync(cancellationToken);
+        // that needs no sign-in to use. The address is the token's own, recorded at mint: after an
+        // address move, an old mailbox's link must not stop mail at the new address.
+        var address = row.EmailNormalised;
 
         // A targeted scope with no target is malformed rather than the request being wrong. It
         // removes nothing and revokes nothing (no target would mean "everything"), is marked used

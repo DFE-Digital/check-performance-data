@@ -407,4 +407,34 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.SubscriberId == subscriberId));
     }
+
+    private async Task<Guid> ConfirmLinkAsync(Guid subscriberId, Guid? pageNodeId = null, Guid? mailingListId = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await new SubscriberTokenService(ctx).MintAsync(
+            subscriberId, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageNodeId, mailingListId: mailingListId);
+        var hash = SubscriberTokenService.HashForLookup(token);
+        return await ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.Id).SingleAsync();
+    }
+
+    private async Task<bool> IsRevokedAsync(Guid tokenId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.SubscriberTokens.Where(t => t.Id == tokenId).Select(t => t.RevokedAtUtc != null).SingleAsync();
+    }
+
+    [Fact]
+    public async Task DeletingAList_RevokesTheConfirmLinksStillOutForIt()
+    {
+        var (id, _) = await NewListAsync();
+        var (otherId, _) = await NewListAsync("Kept campaign");
+        var member = await AddMemberAsync(id);
+        var deletedListLink = await ConfirmLinkAsync(member, mailingListId: id);
+        var otherListLink = await ConfirmLinkAsync(member, mailingListId: otherId);
+
+        await DeleteAsync(id);
+
+        Assert.True(await IsRevokedAsync(deletedListLink));
+        Assert.False(await IsRevokedAsync(otherListLink));
+    }
 }

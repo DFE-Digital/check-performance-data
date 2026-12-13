@@ -118,55 +118,23 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
             .Select(s => s.EmailNormalised)
             .SingleAsync(cancellationToken);
 
-        switch (ParseScope(row.Scope))
+        // A targeted scope with no target is malformed rather than the request being wrong. It
+        // removes nothing and revokes nothing (no target would mean "everything"), is marked used
+        // so it stops being retried, and reports success so the person is not told their link is
+        // broken. Every other scope also revokes the confirm links sent earlier for the same
+        // target, through SubscriptionRemoval: an unsubscribe outranks them. A deleted list's
+        // memberships are included, so an old unsubscribe link still works after the list is gone.
+        var target = ParseScope(row.Scope) switch
         {
-            case SubscriberTokenScope.UnsubscribePage when row.PageNodeId is { } pageId:
-                await _dbContext.PageSubscriptions
-                    .Where(s => s.PageNodeId == pageId && s.Subscriber.EmailNormalised == address)
-                    .ExecuteDeleteAsync(cancellationToken);
-                break;
-
-            case SubscriberTokenScope.UnsubscribeList when row.MailingListId is { } listId:
-                // IgnoreQueryFilters: an old unsubscribe link must still work after the list is deleted.
-                await _dbContext.ListSubscriptions.IgnoreQueryFilters()
-                    .Where(s => s.MailingListId == listId && s.Subscriber.EmailNormalised == address)
-                    .ExecuteDeleteAsync(cancellationToken);
-                break;
-
-            case SubscriberTokenScope.UnsubscribeAll:
-                await _dbContext.PageSubscriptions
-                    .Where(s => s.Subscriber.EmailNormalised == address)
-                    .ExecuteDeleteAsync(cancellationToken);
-                await _dbContext.ListSubscriptions.IgnoreQueryFilters()
-                    .Where(s => s.Subscriber.EmailNormalised == address)
-                    .ExecuteDeleteAsync(cancellationToken);
-                break;
-
-            default:
-                // A targeted scope with no target: the row is malformed rather than the request
-                // being wrong. Marked used so it stops being retried, and reported as success so the
-                // person is not told their link is broken.
-                break;
-        }
-
-        // An unsubscribe outranks any confirm link sent earlier: left live, one could join the
-        // address to the same thing again. Run on a repeat firing too, which is harmless.
-        // A targeted scope with no target is malformed and removed nothing, so it revokes nothing:
-        // passing no target would mean "every link".
-        var scope = ParseScope(row.Scope);
-        var revokes = scope switch
-        {
-            SubscriberTokenScope.UnsubscribeList => row.MailingListId is not null,
-            SubscriberTokenScope.UnsubscribePage => row.PageNodeId is not null,
-            _ => scope == SubscriberTokenScope.UnsubscribeAll
+            SubscriberTokenScope.UnsubscribePage when row.PageNodeId is { } pageId => (Valid: true, Page: (Guid?)pageId, List: (Guid?)null),
+            SubscriberTokenScope.UnsubscribeList when row.MailingListId is { } listId => (Valid: true, Page: null, List: listId),
+            SubscriberTokenScope.UnsubscribeAll => (Valid: true, Page: null, List: null),
+            _ => (Valid: false, Page: null, List: null)
         };
-        if (revokes)
+        if (target.Valid)
         {
-            await ConfirmLinkRevoker.RevokeAsync(
-                _dbContext, address,
-                scope == SubscriberTokenScope.UnsubscribeList ? row.MailingListId : null,
-                scope == SubscriberTokenScope.UnsubscribePage ? row.PageNodeId : null,
-                exceptTokenId: null, cancellationToken);
+            await SubscriptionRemoval.RemoveAsync(
+                _dbContext, s => s.EmailNormalised == address, target.Page, target.List, cancellationToken);
         }
 
         // Stamped, not deleted. The row is what lets a second firing of the same List-Unsubscribe

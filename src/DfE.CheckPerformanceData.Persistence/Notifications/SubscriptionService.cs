@@ -56,11 +56,8 @@ public sealed class SubscriptionService : ISubscriptionService
     {
         if (string.IsNullOrWhiteSpace(userSub) || pageNodeId == Guid.Empty) return;
 
-        await _dbContext.PageSubscriptions
-            .Where(s => s.PageNodeId == pageNodeId && s.Subscriber.UserSub == userSub)
-            .ExecuteDeleteAsync(cancellationToken);
-
-        await RevokeConfirmLinksAsync(userSub, null, pageNodeId, cancellationToken);
+        await SubscriptionRemoval.RemoveAsync(
+            _dbContext, s => s.UserSub == userSub, pageNodeId, null, cancellationToken);
     }
 
     public async Task<JoinListResult> JoinListAsync(
@@ -121,11 +118,8 @@ public sealed class SubscriptionService : ISubscriptionService
         var list = await FindListAsync(listKey, cancellationToken);
         if (list is null) return;
 
-        await _dbContext.ListSubscriptions
-            .Where(s => s.MailingListId == list.Id && s.Subscriber.UserSub == userSub)
-            .ExecuteDeleteAsync(cancellationToken);
-
-        await RevokeConfirmLinksAsync(userSub, list.Id, null, cancellationToken);
+        await SubscriptionRemoval.RemoveAsync(
+            _dbContext, s => s.UserSub == userSub, null, list.Id, cancellationToken);
     }
 
     public async Task<SubscriptionPreferences> GetPreferencesAsync(
@@ -219,37 +213,10 @@ public sealed class SubscriptionService : ISubscriptionService
         // this address has been sent, and deleting it would resurrect the person as a brand-new
         // subscriber the next time anything touched their address. One transaction, so the person
         // is never left with the pages gone and the lists still there.
-        return await _dbContext.ExecuteInTransactionAsync(async () =>
-        {
-            var removed = await _dbContext.PageSubscriptions
-                .Where(s => s.Subscriber.UserSub == userSub)
-                .ExecuteDeleteAsync(cancellationToken);
-
-            // IgnoreQueryFilters: leaving everything includes lists that have since been deleted.
-            removed += await _dbContext.ListSubscriptions.IgnoreQueryFilters()
-                .Where(s => s.Subscriber.UserSub == userSub)
-                .ExecuteDeleteAsync(cancellationToken);
-
-            await RevokeConfirmLinksAsync(userSub, null, null, cancellationToken);
-
-            return removed;
-        }, cancellationToken);
-    }
-
-    // Leaving ends the confirm links already emailed to the address, the same as an unsubscribe
-    // link does: left live, an older link could join the person to the same thing again. Passing
-    // no target revokes the links for every list and page.
-    private async Task RevokeConfirmLinksAsync(
-        string userSub, Guid? mailingListId, Guid? pageNodeId, CancellationToken cancellationToken)
-    {
-        var address = await _dbContext.Subscribers
-            .Where(s => s.UserSub == userSub)
-            .Select(s => s.EmailNormalised)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (address is null) return;
-
-        await ConfirmLinkRevoker.RevokeAsync(
-            _dbContext, address, mailingListId, pageNodeId, exceptTokenId: null, cancellationToken);
+        // Leaving everything includes lists that have since been deleted.
+        return await _dbContext.ExecuteInTransactionAsync(
+            () => SubscriptionRemoval.RemoveAsync(_dbContext, s => s.UserSub == userSub, null, null, cancellationToken),
+            cancellationToken);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

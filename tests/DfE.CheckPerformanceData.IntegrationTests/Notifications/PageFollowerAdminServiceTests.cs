@@ -345,4 +345,39 @@ public sealed class PageFollowerAdminServiceTests(PostgresFixture fixture) : IAs
         await using var check = fixture.CreateContext();
         Assert.False(await check.AuditEntries.AnyAsync(a => a.Action == "UnsubscribeFollowers" && a.EntityId == pageId));
     }
+
+    private async Task<Guid> ConfirmLinkAsync(Guid subscriberId, Guid? pageNodeId = null, Guid? mailingListId = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await new SubscriberTokenService(ctx).MintAsync(
+            subscriberId, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageNodeId, mailingListId: mailingListId);
+        var hash = SubscriberTokenService.HashForLookup(token);
+        return await ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.Id).SingleAsync();
+    }
+
+    private async Task<bool> IsRevokedAsync(Guid tokenId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.SubscriberTokens.Where(t => t.Id == tokenId).Select(t => t.RevokedAtUtc != null).SingleAsync();
+    }
+
+    [Fact]
+    public async Task Unsubscribe_revokes_the_removed_followers_confirm_link_for_that_page_only()
+    {
+        var p = await SeedPageAsync("Revoke");
+        var other = await SeedPageAsync("Other");
+        var removed = await SeedFollowerAsync(p, Email("removed"));
+        var kept = await SeedFollowerAsync(p, Email("kept"));
+        var removedLink = await ConfirmLinkAsync(removed, pageNodeId: p);
+        var otherPageLink = await ConfirmLinkAsync(removed, pageNodeId: other);
+        var keptLink = await ConfirmLinkAsync(kept, pageNodeId: p);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).UnsubscribeAsync(p, [removed], "admin-sub");
+        }
+
+        Assert.True(await IsRevokedAsync(removedLink));
+        Assert.False(await IsRevokedAsync(otherPageLink));
+        Assert.False(await IsRevokedAsync(keptLink));
+    }
 }

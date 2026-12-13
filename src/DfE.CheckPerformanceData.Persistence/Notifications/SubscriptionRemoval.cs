@@ -1,0 +1,54 @@
+using System.Linq.Expressions;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+/// <summary>
+/// The one way to stop a subscription: a person leaving, an unsubscribe link, the preferences page,
+/// an administrator removing someone, or a list being deleted. Each removal also revokes the
+/// confirm links still out for the same addresses and the same target. Left live, an older link
+/// could join the address to the same thing again.
+/// <para>
+/// The caller tags the ledger. A caller that is not a person's own action sets
+/// <c>cpd.subscription_change_source</c> in its transaction first. A merge and an erasure are not
+/// "stopping" and do not come here.
+/// </para>
+/// </summary>
+internal static class SubscriptionRemoval
+{
+    /// <summary>
+    /// Removes the subscriptions of the subscribers that <paramref name="who"/> matches: one page,
+    /// one list, or, with neither, every page and list. A deleted list's memberships are included,
+    /// so a person can always leave. Returns how many subscriptions were removed.
+    /// </summary>
+    public static async Task<int> RemoveAsync(
+        IPortalDbContext dbContext, Expression<Func<Subscriber, bool>> who,
+        Guid? pageNodeId, Guid? mailingListId, CancellationToken cancellationToken)
+    {
+        var all = pageNodeId is null && mailingListId is null;
+        var subscriberIds = dbContext.Subscribers.Where(who).Select(s => s.Id);
+        var removed = 0;
+
+        if (all || pageNodeId is not null)
+        {
+            removed += await dbContext.PageSubscriptions
+                .Where(s => (all || s.PageNodeId == pageNodeId) && subscriberIds.Contains(s.SubscriberId))
+                .ExecuteDeleteAsync(cancellationToken);
+        }
+
+        if (all || mailingListId is not null)
+        {
+            removed += await dbContext.ListSubscriptions.IgnoreQueryFilters()
+                .Where(s => (all || s.MailingListId == mailingListId) && subscriberIds.Contains(s.SubscriberId))
+                .ExecuteDeleteAsync(cancellationToken);
+        }
+
+        var addresses = dbContext.Subscribers.Where(who).Select(s => s.EmailNormalised);
+        await ConfirmLinkRevoker.RevokeAsync(
+            dbContext, addresses, mailingListId, pageNodeId, exceptTokenId: null, cancellationToken);
+
+        return removed;
+    }
+}

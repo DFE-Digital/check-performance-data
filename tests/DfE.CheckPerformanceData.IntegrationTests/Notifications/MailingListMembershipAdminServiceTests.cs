@@ -116,4 +116,39 @@ public sealed class MailingListMembershipAdminServiceTests(PostgresFixture fixtu
         await using var check = fixture.CreateContext();
         Assert.False(await check.AuditEntries.AnyAsync(a => a.EntityId == list.ToString() && a.Action == "RemoveMember"));
     }
+
+    private async Task<Guid> ConfirmLinkAsync(Guid subscriberId, Guid? pageNodeId = null, Guid? mailingListId = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await new SubscriberTokenService(ctx).MintAsync(
+            subscriberId, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageNodeId, mailingListId: mailingListId);
+        var hash = SubscriberTokenService.HashForLookup(token);
+        return await ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.Id).SingleAsync();
+    }
+
+    private async Task<bool> IsRevokedAsync(Guid tokenId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.SubscriberTokens.Where(t => t.Id == tokenId).Select(t => t.RevokedAtUtc != null).SingleAsync();
+    }
+
+    [Fact]
+    public async Task Remove_RevokesTheRemovedPersonsConfirmLinkForThatList_AndNoOneElses()
+    {
+        var listA = await SeedListAsync();
+        var listB = await SeedListAsync();
+        var person = await SeedMemberAsync(listA, listB);
+        var stranger = await SeedMemberAsync(listA);
+        var removedLink = await ConfirmLinkAsync(person, mailingListId: listA);
+        var otherListLink = await ConfirmLinkAsync(person, mailingListId: listB);
+        var strangersLink = await ConfirmLinkAsync(stranger, mailingListId: listA);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new MailingListMembershipAdminService(ctx).RemoveAsync(listA, [person], "admin-sub");
+        }
+
+        Assert.True(await IsRevokedAsync(removedLink));
+        Assert.False(await IsRevokedAsync(otherListLink));
+        Assert.False(await IsRevokedAsync(strangersLink));
+    }
 }

@@ -374,4 +374,58 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         Assert.Null(await Sut(ctx).GetAsync(token));
         Assert.False(await Sut(ctx).StopPageAsync(token, Guid.NewGuid()));
     }
+
+    private async Task<Guid> ConfirmLinkAsync(Guid subscriberId, Guid? pageNodeId = null, Guid? mailingListId = null)
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await new SubscriberTokenService(ctx).MintAsync(
+            subscriberId, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageNodeId, mailingListId: mailingListId);
+        var hash = SubscriberTokenService.HashForLookup(token);
+        return await ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.Id).SingleAsync();
+    }
+
+    private async Task<bool> IsRevokedAsync(Guid tokenId)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.SubscriberTokens.Where(t => t.Id == tokenId).Select(t => t.RevokedAtUtc != null).SingleAsync();
+    }
+
+    // Stopping from the preferences page outranks a confirm link sent earlier, as an unsubscribe does.
+    [Fact]
+    public async Task LeaveList_RevokesTheAddressesConfirmLinkForThatList_Only()
+    {
+        var listId = await JoinAsync("Left list");
+        var otherListId = await JoinAsync("Kept list");
+        var leftLink = await ConfirmLinkAsync(_sameAddressSubscriberId, mailingListId: listId);
+        var keptLink = await ConfirmLinkAsync(_subscriberId, mailingListId: otherListId);
+        var token = await ManageTokenAsync();
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            Assert.True(await Sut(ctx).LeaveListAsync(token, listId));
+        }
+
+        Assert.True(await IsRevokedAsync(leftLink));
+        Assert.False(await IsRevokedAsync(keptLink));
+    }
+
+    [Fact]
+    public async Task StopPage_RevokesTheAddressesConfirmLinkForThatPage_Only()
+    {
+        var pageId = await FollowAsync("Stopped page");
+        var otherPageId = await FollowAsync("Kept page");
+        var stoppedLink = await ConfirmLinkAsync(_subscriberId, pageNodeId: pageId);
+        var keptLink = await ConfirmLinkAsync(_subscriberId, pageNodeId: otherPageId);
+        var strangersLink = await ConfirmLinkAsync(_otherSubscriberId, pageNodeId: pageId);
+        var token = await ManageTokenAsync();
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            Assert.True(await Sut(ctx).StopPageAsync(token, pageId));
+        }
+
+        Assert.True(await IsRevokedAsync(stoppedLink));
+        Assert.False(await IsRevokedAsync(keptLink));
+        Assert.False(await IsRevokedAsync(strangersLink));
+    }
 }

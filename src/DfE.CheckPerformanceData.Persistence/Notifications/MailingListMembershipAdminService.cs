@@ -28,9 +28,8 @@ public sealed class MailingListMembershipAdminService : IMailingListMembershipAd
                 $"SELECT set_config('cpd.subscription_change_source', {SubscriptionEventSources.Admin}, true)",
                 cancellationToken);
 
-            var removed = await _dbContext.ListSubscriptions
-                .Where(s => s.MailingListId == mailingListId && ids.Contains(s.SubscriberId))
-                .ExecuteDeleteAsync(cancellationToken);
+            var removed = await SubscriptionRemoval.RemoveAsync(
+                _dbContext, s => ids.Contains(s.Id), null, mailingListId, cancellationToken);
 
             if (removed > 0)
             {

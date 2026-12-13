@@ -115,9 +115,8 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
                 $"SELECT set_config('cpd.subscription_change_source', {SubscriptionEventSources.Admin}, true)",
                 cancellationToken);
 
-            var removed = await _dbContext.PageSubscriptions
-                .Where(s => s.PageNodeId == pageId && ids.Contains(s.SubscriberId))
-                .ExecuteDeleteAsync(cancellationToken);
+            var removed = await SubscriptionRemoval.RemoveAsync(
+                _dbContext, s => ids.Contains(s.Id), pageId, null, cancellationToken);
 
             if (removed > 0)
             {

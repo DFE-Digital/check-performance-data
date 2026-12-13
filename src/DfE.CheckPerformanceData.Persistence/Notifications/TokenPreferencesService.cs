@@ -40,9 +40,8 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
     {
         if (await AddressForAsync(token, cancellationToken) is not { } address) return false;
 
-        await dbContext.PageSubscriptions
-            .Where(s => s.PageNodeId == pageNodeId && s.Subscriber.EmailNormalised == address)
-            .ExecuteDeleteAsync(cancellationToken);
+        await SubscriptionRemoval.RemoveAsync(
+            dbContext, s => s.EmailNormalised == address, pageNodeId, null, cancellationToken);
         return true;
     }
 
@@ -50,9 +49,8 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
     {
         if (await AddressForAsync(token, cancellationToken) is not { } address) return false;
 
-        await dbContext.ListSubscriptions
-            .Where(s => s.MailingListId == mailingListId && s.Subscriber.EmailNormalised == address)
-            .ExecuteDeleteAsync(cancellationToken);
+        await SubscriptionRemoval.RemoveAsync(
+            dbContext, s => s.EmailNormalised == address, null, mailingListId, cancellationToken);
         return true;
     }
 

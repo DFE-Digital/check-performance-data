@@ -155,9 +155,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
             await _dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT set_config('cpd.subscription_change_source', {SubscriptionEventSources.ListDeleted}, true)",
                 cancellationToken);
-            await _dbContext.ListSubscriptions.IgnoreQueryFilters()
-                .Where(s => s.MailingListId == id)
-                .ExecuteDeleteAsync(cancellationToken);
+            await SubscriptionRemoval.RemoveAsync(_dbContext, _ => true, null, id, cancellationToken);
 
             list.DeletedAtUtc = DateTime.UtcNow;
             list.DeletedBy = userId;

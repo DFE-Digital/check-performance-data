@@ -1,5 +1,7 @@
+using System.Linq.Expressions;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
@@ -20,14 +22,27 @@ internal static class ConfirmLinkRevoker
     /// </summary>
     public static Task<int> RevokeAsync(
         IPortalDbContext dbContext, string emailNormalised, Guid? mailingListId, Guid? pageNodeId,
-        Guid? exceptTokenId, CancellationToken cancellationToken)
+        Guid? exceptTokenId, CancellationToken cancellationToken) =>
+        RevokeAsync(dbContext, t => t.Subscriber.EmailNormalised == emailNormalised,
+            mailingListId, pageNodeId, exceptTokenId, cancellationToken);
+
+    /// <summary>As above, for every address in <paramref name="emailsNormalised"/>.</summary>
+    public static Task<int> RevokeAsync(
+        IPortalDbContext dbContext, IQueryable<string> emailsNormalised, Guid? mailingListId, Guid? pageNodeId,
+        Guid? exceptTokenId, CancellationToken cancellationToken) =>
+        RevokeAsync(dbContext, t => emailsNormalised.Contains(t.Subscriber.EmailNormalised),
+            mailingListId, pageNodeId, exceptTokenId, cancellationToken);
+
+    private static Task<int> RevokeAsync(
+        IPortalDbContext dbContext, Expression<Func<SubscriberToken, bool>> forAddress,
+        Guid? mailingListId, Guid? pageNodeId, Guid? exceptTokenId, CancellationToken cancellationToken)
     {
         var all = mailingListId is null && pageNodeId is null;
         var now = DateTime.UtcNow;
         return dbContext.SubscriberTokens
+            .Where(forAddress)
             .Where(t => t.Scope == ConfirmScope
                 && t.RevokedAtUtc == null && t.UsedAtUtc == null
-                && t.Subscriber.EmailNormalised == emailNormalised
                 && (exceptTokenId == null || t.Id != exceptTokenId)
                 && (all
                     || (mailingListId != null && t.MailingListId == mailingListId)

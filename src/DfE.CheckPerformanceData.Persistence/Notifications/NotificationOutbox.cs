@@ -605,7 +605,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             .AnyAsync(r => r.Id == recipient.RecipientId && r.SubscriberId == null, cancellationToken);
         if (!erased) return;
 
-        var email = recipient.Email.ToLowerInvariant();
+        var email = EmailAddressNormaliser.Normalise(recipient.Email);
         if (await _dbContext.Subscribers.AnyAsync(s => s.EmailNormalised == email, cancellationToken)) return;
 
         await _dbContext.EmailLogEntries

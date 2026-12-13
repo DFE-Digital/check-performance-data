@@ -42,6 +42,13 @@ public static class EmailAddressNormaliser
         }
     }
 
+    /// <summary>
+    /// The stored form of an address: trimmed and lower-cased. It does not validate. Use it for an
+    /// address that is already trusted, such as a sign-in claim or a logged recipient, and wherever
+    /// two forms of one address must compare equal.
+    /// </summary>
+    public static string Normalise(string? email) => (email ?? string.Empty).Trim().ToLowerInvariant();
+
     private static readonly IdnMapping Idn = new();
 
     /// <summary>
@@ -62,7 +69,7 @@ public static class EmailAddressNormaliser
     {
         if (string.IsNullOrWhiteSpace(address)) return string.Empty;
 
-        var lowered = address.Trim().ToLowerInvariant();
+        var lowered = Normalise(address);
         var at = lowered.LastIndexOf('@');
         if (at <= 0 || at == lowered.Length - 1) return lowered;
 

@@ -18,7 +18,7 @@ public sealed class EmailResendGuard(
 {
     public async Task<string?> RefuseAsync(EmailLogEntryView entry, CancellationToken ct = default)
     {
-        var address = entry.Recipient.Trim().ToLowerInvariant();
+        var address = EmailAddressNormaliser.Normalise(entry.Recipient);
 
         if (await AddressSuppression.IsSuppressedAsync(dbContext, address, ct))
         {

@@ -228,12 +228,8 @@ public sealed class EmailLog : IEmailLog
         }
     }
 
-    // The shared normaliser where the address is a valid one; anything else (a malformed address a
-    // sender still tried) is kept as typed, trimmed and lower-cased, so it is still findable.
-    private static string Normalise(string? email) =>
-        EmailAddressNormaliser.TryNormalise(email, out var normalised)
-            ? normalised
-            : (email ?? string.Empty).Trim().ToLowerInvariant();
+    // Trimmed and lower-cased, valid or not, so a malformed address a sender still tried is findable.
+    private static string Normalise(string? email) => EmailAddressNormaliser.Normalise(email);
 
     // Makes the user's text match literally in a LIKE pattern (backslash is LIKE's default escape).
     private static string EscapeLike(string value) =>

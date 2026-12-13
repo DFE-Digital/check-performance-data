@@ -94,4 +94,14 @@ public sealed class EmailAddressNormaliserTests
     {
         Assert.Equal("\"a@b\"@example.com", EmailAddressNormaliser.MailboxKey("\"a@b\"@example.com"));
     }
+
+    [Theory]
+    [InlineData("  Jane.Doe@Example.COM ", "jane.doe@example.com")]
+    [InlineData("Not An Address", "not an address")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    public void Normalise_TrimsAndLowerCases_WithoutValidating(string? email, string expected)
+    {
+        Assert.Equal(expected, EmailAddressNormaliser.Normalise(email));
+    }
 }

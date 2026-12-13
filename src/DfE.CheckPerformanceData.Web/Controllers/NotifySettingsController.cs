@@ -3,13 +3,11 @@ using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Settings;
-using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Authentication;
 using DfE.CheckPerformanceData.Web.Models.NotifySettings;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
 
@@ -21,8 +19,6 @@ public sealed class NotifySettingsController(
     INotifyServiceSettingsStore settingsStore,
     INotifyRuntime notifyRuntime,
     ICurrentUserService currentUser,
-    IOptions<NotifySettings> configuredSettings,
-    NotifyUseFakeSetting useFake,
     IAdminAccessPolicy adminAccess,
     INotifyKeyVerifier keyVerifier,
     IConfiguration configuration,
@@ -136,7 +132,7 @@ public sealed class NotifySettingsController(
         var snapshot = await settingsStore.GetAsync();
         if (!snapshot.HasApiKey) return NotFound();
 
-        var fallsBack = !useFake.Value && NotifyApiKeyFormat.IsValid(configuredSettings.Value.ApiKey);
+        var fallsBack = (await notifyRuntime.GetStateAsync()).ConfiguredKeyFallback;
         return View(new NotifyRemoveApiKeyViewModel
         {
             Version = snapshot.Version,
@@ -152,7 +148,7 @@ public sealed class NotifySettingsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RemoveApiKey(int version)
     {
-        var fallsBack = !useFake.Value && NotifyApiKeyFormat.IsValid(configuredSettings.Value.ApiKey);
+        var fallsBack = (await notifyRuntime.GetStateAsync()).ConfiguredKeyFallback;
         var result = await settingsStore.RemoveApiKeyAsync(version, currentUser.UserId ?? "unknown", fallsBack);
         if (result.ConcurrencyConflict)
         {

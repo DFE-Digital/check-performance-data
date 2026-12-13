@@ -766,7 +766,7 @@ public sealed class NotificationsController : Controller
             PagePath = pagePath,
             ForPage = pagePath is not null,
             ManagePath = UnprotectManageToken(TempData[ConfirmedManageTokenKey] as string) is { } manage
-                ? $"/notifications/preferences/{manage}"
+                ? EmailLinkRedaction.PreferencesPath(manage)
                 : null,
             Confirmed = TempData["ConfirmedSuccess"] as bool? ?? false
         });

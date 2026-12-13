@@ -29,7 +29,6 @@ public sealed class NotifySettingsControllerTests
     private readonly ISettingService _settings = Substitute.For<ISettingService>();
 
     private NotifySettingsController Sut(
-        NotifySettings? configured = null, bool useFake = true,
         bool devToolsEnabled = false, string environmentName = "Development", string? impersonationEmailCookie = null)
     {
         _currentUser.UserId.Returns("admin-1");
@@ -54,7 +53,7 @@ public sealed class NotifySettingsControllerTests
 
         var controller = new NotifySettingsController(
             _store, _runtime, _currentUser,
-            Options.Create(configured ?? new NotifySettings()), new NotifyUseFakeSetting(useFake), _adminAccess,
+            _adminAccess,
             _keyVerifier, config, env, _settings)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
@@ -75,13 +74,14 @@ public sealed class NotifySettingsControllerTests
         string? keyName = null, string? keyLast4 = null, string? templateId = null,
         ValueSource templateSource = ValueSource.None, string? replyToId = null,
         ValueSource replyToSource = ValueSource.None, string serviceLabel = "No GOV.UK Notify service",
-        IReadOnlyList<string>? warnings = null, bool adminKeyUnreadable = false) => new(
+        IReadOnlyList<string>? warnings = null, bool adminKeyUnreadable = false,
+        bool configuredKeyFallback = false) => new(
         Mode: mode, KeySource: keySource, KeyName: keyName, KeyLast4: keyLast4,
         TemplateId: templateId, TemplateIdSource: templateSource,
         ReplyToId: replyToId, ReplyToIdSource: replyToSource,
         SendingEnabled: mode != NotifyMode.SendingOff, ServiceLabel: serviceLabel,
         ConfiguredValueWarnings: warnings ?? [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold,
-        AdminKeyUnreadable: adminKeyUnreadable);
+        AdminKeyUnreadable: adminKeyUnreadable, ConfiguredKeyFallback: configuredKeyFallback);
 
     // ── Gates ───────────────────────────────────────────────────────────────
 
@@ -293,17 +293,44 @@ public sealed class NotifySettingsControllerTests
     }
 
     [Fact]
-    public async Task Remove_Get_ShowsFallbackSentence_WhenConfigHasAKey()
+    public async Task Remove_Get_ShowsFallbackSentence_WhenTheRuntimeHasAConfiguredFallback()
     {
-        var configuredKey = $"configured-{Guid.NewGuid()}-{Guid.NewGuid()}";
         _runtime.GetStateAsync(Arg.Any<CancellationToken>())
-            .Returns(State(NotifyMode.Live, ValueSource.Admin, "admin-key", "CD34"));
+            .Returns(State(NotifyMode.Live, ValueSource.Admin, "admin-key", "CD34", configuredKeyFallback: true));
         _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(version: 1, hasApiKey: true));
 
-        var result = await Sut(new NotifySettings { ApiKey = configuredKey }, useFake: false).RemoveApiKey();
+        var result = await Sut().RemoveApiKey();
 
         var model = Assert.IsType<NotifyRemoveApiKeyViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.True(model.WillFallBackToConfiguration);
+    }
+
+    [Fact]
+    public async Task Remove_Get_HidesFallbackSentence_WhenTheRuntimeHasNoConfiguredFallback()
+    {
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Admin, "admin-key", "CD34", configuredKeyFallback: false));
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(version: 1, hasApiKey: true));
+
+        var result = await Sut().RemoveApiKey();
+
+        var model = Assert.IsType<NotifyRemoveApiKeyViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(model.WillFallBackToConfiguration);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RemovePost_PassesTheRuntimesFallbackAnswerToTheStore(bool fallback)
+    {
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Admin, configuredKeyFallback: fallback));
+        _store.RemoveApiKeyAsync(3, "admin-1", Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(NotifySettingsSaveResult.Saved(4));
+
+        await Sut().RemoveApiKey(3);
+
+        await _store.Received(1).RemoveApiKeyAsync(3, "admin-1", fallback, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -313,13 +340,12 @@ public sealed class NotifySettingsControllerTests
         // resolved state's KeyLast4 then names the configured fallback, not the stored row this
         // page is offering to remove — showing that value here would invite removing "the API key
         // ending CD34" when CD34 is not the row Remove actually deletes.
-        var configuredKey = $"configured-{Guid.NewGuid()}-{Guid.NewGuid()}";
         _runtime.GetStateAsync(Arg.Any<CancellationToken>())
-            .Returns(State(NotifyMode.Live, ValueSource.Configuration, keyLast4: "CD34"));
+            .Returns(State(NotifyMode.Live, ValueSource.Configuration, keyLast4: "CD34", configuredKeyFallback: true));
         _store.GetAsync(Arg.Any<CancellationToken>())
             .Returns(Snapshot(version: 1, hasApiKey: true, last4: "AB12"));
 
-        var result = await Sut(new NotifySettings { ApiKey = configuredKey }, useFake: false).RemoveApiKey();
+        var result = await Sut().RemoveApiKey();
 
         var model = Assert.IsType<NotifyRemoveApiKeyViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal("AB12", model.Last4);
@@ -358,6 +384,7 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task RemovePost_ConcurrencyConflict_ReportsIt_AndDoesNotClaimSuccess()
     {
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State());
         _store.RemoveApiKeyAsync(3, "admin-1", Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(NotifySettingsSaveResult.Conflict(7));
 
@@ -372,6 +399,7 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task RemovePost_Success_SetsTheApiKeyRemovedBanner()
     {
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State());
         _store.RemoveApiKeyAsync(3, "admin-1", Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(NotifySettingsSaveResult.Saved(4));
 

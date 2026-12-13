@@ -292,4 +292,26 @@ public sealed class NotifyModeResolverTests
         var allWarningText = string.Join(" ", state.ConfiguredValueWarnings);
         Assert.DoesNotContain(recognisableConfiguredValue, allWarningText);
     }
+
+    // ── Whether removing the stored key leaves a configured key to fall back on ──
+
+    [Theory]
+    [InlineData(AdminKeyState.Readable, true, false, true)]
+    [InlineData(AdminKeyState.Unreadable, true, false, true)]
+    [InlineData(AdminKeyState.None, true, false, true)]
+    [InlineData(AdminKeyState.Readable, true, true, false)]
+    [InlineData(AdminKeyState.Readable, false, false, false)]
+    public void ConfiguredKeyFallback_NeedsAValidConfiguredKey_AndNoFakeClient(
+        AdminKeyState adminKeyState, bool validConfiguredKey, bool useFake, bool expected)
+    {
+        var state = NotifyModeResolver.Resolve(Defaults() with
+        {
+            AdminKeyState = adminKeyState,
+            AdminKeyParts = adminKeyState == AdminKeyState.Readable ? AdminParts() : null,
+            ConfiguredApiKey = validConfiguredKey ? $"configured-{Guid.NewGuid()}-{Guid.NewGuid()}" : "not-a-key",
+            UseFake = useFake
+        });
+
+        Assert.Equal(expected, state.ConfiguredKeyFallback);
+    }
 }

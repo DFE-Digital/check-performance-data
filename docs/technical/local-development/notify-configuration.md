@@ -138,6 +138,8 @@ The log keeps no live link. A confirm, preferences or unsubscribe link acts for 
 without a sign-in. Before a row is written, `EmailLinkRedaction` replaces the token in each of these
 links with `[redacted]`. This applies to the subject, every personalisation value, the unsubscribe
 link and the outcome detail. The rest of the link stays, so the detail page shows where it went.
+Every sender builds these links with the path builders in `EmailLinkRedaction`, so each link
+matches the prefix that the redaction looks for.
 
 | Outcome | Meaning |
 |---|---|

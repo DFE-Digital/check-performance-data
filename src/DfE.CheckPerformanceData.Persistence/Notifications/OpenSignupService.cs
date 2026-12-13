@@ -519,5 +519,5 @@ public sealed class OpenSignupService : IOpenSignupService
                 .SetProperty(t => t.PendingLastName, (string?)null), cancellationToken);
     }
 
-    private static string BuildConfirmUrl(string token) => $"/notifications/confirm/{token}";
+    private static string BuildConfirmUrl(string token) => EmailLinkRedaction.ConfirmPath(token);
 }

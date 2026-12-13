@@ -59,7 +59,7 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
                 pageNodeId: pageNodeId, cancellationToken: cancellationToken);
 
             await _mailer.SendPageFollowWelcomeAsync(
-                subscriber.EmailNormalised, page.Title, page.Path, $"/notifications/unsubscribe/{token}",
+                subscriber.EmailNormalised, page.Title, page.Path, EmailLinkRedaction.UnsubscribePath(token),
                 cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

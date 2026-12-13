@@ -50,8 +50,15 @@ public static class NotifyModeResolver
             DirectSends: directSends,
             Outbox: outbox,
             LinkBaseValid: linkBaseValid,
-            AdminKeyUnreadable: adminKeyUnreadable);
+            AdminKeyUnreadable: adminKeyUnreadable,
+            ConfiguredKeyFallback: HasConfiguredKeyFallback(inputs));
     }
+
+    // Whether a configured key would take over with no admin key stored. The same rule as the
+    // configured branch of ResolveKey, asked whatever the admin key's state is, so the remove-key
+    // page can say what happens next.
+    private static bool HasConfiguredKeyFallback(NotifyResolverInputs inputs) =>
+        !inputs.UseFake && NotifyApiKeyFormat.IsValid(inputs.ConfiguredApiKey);
 
     private static (ValueSource Source, string? Name, string? Last4, bool UnreadableNoFallback, bool AdminKeyUnreadable)
         ResolveKey(NotifyResolverInputs inputs, List<string> warnings)

@@ -465,7 +465,7 @@ A list sign-up or a page follow passes these checks, in this order, before the s
 
 All three are fixed windows. A request over a limit gets the "too many requests" page.
 
-The two mailbox limits count against a mailbox key, not the address as typed. `EmailAddressNormaliser.MailboxKey` makes the key: it lower-cases the address, removes a `+tag` from the local part for every domain, and for gmail.com and googlemail.com removes the dots and uses gmail.com. It also converts a Unicode domain to its ASCII form. So `jane+1@example.com` and `jane+2@example.com` share one allowance. The key is used only for the rate limit. The subscriber row keeps the address as typed.
+The two mailbox limits count against a mailbox key, not the address as typed. `EmailAddressNormaliser.MailboxKey` makes the key: it lower-cases the address, removes a `+tag` from the local part for every domain, and for gmail.com and googlemail.com removes the dots and uses gmail.com. It also converts a Unicode domain to its ASCII form. So `jane+1@example.com` and `jane+2@example.com` share one allowance. The key is used only for the rate limit. The subscriber row keeps the address as typed. Every other address comparison uses `EmailAddressNormaliser.Normalise`, which trims and lower-cases the address.
 
 A request also sends nothing while the subscriber has a live confirm link (unused, not revoked, not expired) for the same list or page. The live link gets the names from the latest request, and the visitor sees the same "Check your email" page. A new email goes only when no live link exists.
 

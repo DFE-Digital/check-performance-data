@@ -40,5 +40,5 @@ public static class RecipientMask
     /// is returned as it is, because there is nothing there to protect.
     /// </summary>
     public static string? MaskIdentity(string? value) =>
-        value is not null && value.Contains('@') ? Mask(value.Trim().ToLowerInvariant()) : value;
+        value is not null && value.Contains('@') ? Mask(EmailAddressNormaliser.Normalise(value)) : value;
 }

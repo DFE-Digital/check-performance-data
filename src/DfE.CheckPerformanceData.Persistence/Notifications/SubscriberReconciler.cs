@@ -32,7 +32,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         if (string.IsNullOrWhiteSpace(identity.UserSub) || string.IsNullOrWhiteSpace(identity.Email))
             return ReconcileOutcome.NothingToDo;
 
-        var email = identity.Email.Trim().ToLowerInvariant();
+        var email = EmailAddressNormaliser.Normalise(identity.Email);
 
         var outcome = ReconcileOutcome.NothingToDo;
 

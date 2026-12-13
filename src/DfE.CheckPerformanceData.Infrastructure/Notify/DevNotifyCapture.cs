@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
@@ -114,7 +115,7 @@ public sealed class DevNotifyCapture : IDevNotifyCapture
             : JsonSerializer.Deserialize<List<DevCapturedEmail>>(bytes) ?? [];
     }
 
-    private static string Key(string email) => KeyPrefix + email.Trim().ToLowerInvariant();
+    private static string Key(string email) => KeyPrefix + EmailAddressNormaliser.Normalise(email);
 
     private static bool IsReservedTestAddress(string email)
     {

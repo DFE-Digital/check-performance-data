@@ -546,7 +546,7 @@ public sealed class NotificationOutboxJob : BackgroundService
             recipient.SubscriberId, SubscriberTokenScope.UnsubscribePage,
             pageNodeId: recipient.PageNodeId, cancellationToken: cancellationToken);
         minted.Tokens.Add(token);
-        var unsubscribeUrl = $"/notifications/unsubscribe/{token}";
+        var unsubscribeUrl = EmailLinkRedaction.UnsubscribePath(token);
 
         // A follower with no DfE Sign-in account cannot open the signed-in settings page, so their
         // "manage" link opens a preferences page of their own.
@@ -556,7 +556,7 @@ public sealed class NotificationOutboxJob : BackgroundService
             var manageToken = await tokens.MintAsync(
                 recipient.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken);
             minted.Tokens.Add(manageToken);
-            managePath = $"/notifications/preferences/{manageToken}";
+            managePath = EmailLinkRedaction.PreferencesPath(manageToken);
         }
 
         // Rendered from the version recorded on the send, not the currently published one, so a

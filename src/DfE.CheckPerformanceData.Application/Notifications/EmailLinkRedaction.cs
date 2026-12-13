@@ -17,6 +17,15 @@ public static partial class EmailLinkRedaction
     public const string PreferencesPrefix = "/notifications/preferences/";
     public const string UnsubscribePrefix = "/notifications/unsubscribe/";
 
+    /// <summary>The path of a confirm link. Every sender builds the link here, so it matches its prefix.</summary>
+    public static string ConfirmPath(string token) => ConfirmPrefix + token;
+
+    /// <summary>The path of a preferences link.</summary>
+    public static string PreferencesPath(string token) => PreferencesPrefix + token;
+
+    /// <summary>The path of an unsubscribe link.</summary>
+    public static string UnsubscribePath(string token) => UnsubscribePrefix + token;
+
     /// <summary>
     /// The paths whose next segment is a token. The trailing slash is part of each prefix: the
     /// page with no token is not a token page.

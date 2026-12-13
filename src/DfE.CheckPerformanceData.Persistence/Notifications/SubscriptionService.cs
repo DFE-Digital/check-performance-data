@@ -276,7 +276,7 @@ public sealed class SubscriptionService : ISubscriptionService
         var existing = await _dbContext.Subscribers
             .SingleOrDefaultAsync(s => s.UserSub == identity.UserSub, cancellationToken);
 
-        var normalisedEmail = identity.Email.Trim().ToLowerInvariant();
+        var normalisedEmail = EmailAddressNormaliser.Normalise(identity.Email);
 
         var laestab = NormaliseLaestab(identity.OrganisationLaestab);
 

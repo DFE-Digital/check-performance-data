@@ -144,7 +144,7 @@ public sealed class EmailLinkRenewer(
     {
         if (!TextsOf(entry).Any(EmailLinkRedaction.HoldsMaskedLink)) return Unchanged;
 
-        var address = entry.Recipient.Trim().ToLowerInvariant();
+        var address = EmailAddressNormaliser.Normalise(entry.Recipient);
         return entry.ClientReference switch
         {
             EmailLogTemplateKeys.ListSignupConfirmationReference =>

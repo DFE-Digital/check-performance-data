@@ -144,25 +144,46 @@ public sealed class SubscribeWidgetRenderTests
         var html = await RenderAsync(Widget(("mode", "list"), ("listKey", "ks4-updates")), true, reader);
 
         Assert.Contains("Get emails about KS4 updates", html);
-        Assert.Contains("/notifications/list/join", html);
+        Assert.Contains($"href=\"/notifications/lists/ks4-updates/join?from={PageId}&amp;signIn=true\"", html);
+        Assert.DoesNotContain("<form", html);
     }
 
+    // The widget looks the same to everybody: one link to the join page. The join page decides what
+    // to do with a signed-in visitor (ask first) and a signed-out one (sign in, or an address form).
     [Theory]
-    [InlineData(false, "/notifications/list/join")]
-    [InlineData(true, "/notifications/list/leave")]
-    public async Task ListMode_SignedIn_JoinAndLeave_ReturnToThePageTheyWereOn(bool onList, string action)
+    [InlineData("true")]
+    [InlineData("false")]
+    public async Task ListMode_JoinControl_IsTheSameLinkSignedInAndSignedOut_AndNeverAForm(string requireSignIn)
     {
-        var reader = Reader(following: onList, list: new MailingListDto
+        var reader = Reader(following: false, list: new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+        var widget = Widget(("mode", "list"), ("listKey", "ks4-updates"), ("requireSignIn", requireSignIn));
+
+        var signedIn = await RenderAsync(widget, true, reader);
+        var signedOut = await RenderAsync(widget, false, reader);
+
+        Assert.Equal(signedOut, signedIn);
+        Assert.DoesNotContain("<form", signedIn);
+        Assert.DoesNotContain("__RequestVerificationToken", signedIn);
+        Assert.DoesNotContain("/notifications/list/join", signedIn);
+        Assert.Contains("<a class=\"gem-c-single-page-notification-button__submit\" href=\"/notifications/lists/ks4-updates/join?from=", signedIn);
+    }
+
+    [Fact]
+    public async Task ListMode_SignedIn_OnTheList_OffersToLeave_AndReturnsToThePage()
+    {
+        var reader = Reader(following: true, list: new MailingListDto
         {
             Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true
         });
 
         var html = await RenderAsync(Widget(("mode", "list"), ("listKey", "ks4-updates")), true, reader);
 
-        Assert.Contains(action, html);
+        Assert.Contains("action=\"/notifications/list/leave\"", html);
         Assert.Contains($"name=\"returnPath\" value=\"{HostPagePath}\"", html);
-        // The join checks that this page offers the list, so the form carries the page.
-        if (!onList) Assert.Contains($"name=\"from\" value=\"{PageId}\"", html);
     }
 
     [Fact]
@@ -247,38 +268,6 @@ public sealed class SubscribeWidgetRenderTests
         var html = await RenderAsync(widget, false, reader);
 
         Assert.Contains($"href=\"/notifications/lists/ks4-updates/join?from={PageId}&amp;signIn=true\"", html);
-    }
-
-    [Fact]
-    public async Task SignedIn_ListThatCollectsNames_ShowsTheSignInNameHint()
-    {
-        var reader = Reader(following: false, list: new MailingListDto
-        {
-            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true,
-            NameCollection = NameCollection.Optional
-        });
-
-        var html = await RenderAsync(Widget(("mode", "list"), ("listKey", "ks4-updates")), true, reader);
-
-        Assert.Contains("DfE Sign-in", html);
-    }
-
-    [Fact]
-    public async Task SignedIn_RequiredNamesList_NotJoined_PostsTheJoinForm()
-    {
-        // A GET of the join page never joins, so this control posts. When the sign-in claims do
-        // not give both names, the POST answers with the names form.
-        var reader = Reader(following: false, list: new MailingListDto
-        {
-            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true,
-            NameCollection = NameCollection.Required
-        });
-
-        var html = await RenderAsync(Widget(("mode", "list"), ("listKey", "ks4-updates")), true, reader);
-
-        Assert.Contains("action=\"/notifications/list/join\"", html);
-        Assert.Contains($"name=\"from\" value=\"{PageId}\"", html);
-        Assert.DoesNotContain("/notifications/lists/ks4-updates/join", html);
     }
 
     [Fact]

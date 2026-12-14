@@ -84,10 +84,15 @@
         // list would only produce a refusal.
         if (list is { IsActive: true })
         {
-            if (!isSignedIn)
+            // Anyone who is not on the list gets the same link to its join page, signed in or not.
+            // The join page decides what happens next: it asks a signed-in visitor first, and it
+            // sends a signed-out one to sign in or to an address form. A GET of that page never
+            // joins. A ticked widget also asks for the sign-in page, so that a ticked widget beside
+            // an unticked one for the same list still leads to the sign-in route.
+            var joined = isSignedIn && await Subscriptions.IsOnListAsync(userSub!, list.Id);
+
+            if (!joined)
             {
-                // A ticked widget also asks for the sign-in page, so that a ticked widget beside an
-                // unticked one for the same list still leads to the sign-in route.
                 var joinHref = $"/notifications/lists/{Uri.EscapeDataString(list.Key)}/join";
                 if (pageNodeId != Guid.Empty)
                 {
@@ -106,33 +111,19 @@
             }
             else
             {
-                var joined = await Subscriptions.IsOnListAsync(userSub!, list.Id);
-
-                // Join and leave are POSTs with an antiforgery token. When a list requires names
-                // and the sign-in claims do not give both, the join answers with the names form.
-                var hiddenFields = new List<(string, string)>
-                {
-                    ("listKey", list.Key),
-                    // Join and leave come back to this page, as following a page does. The
-                    // controller accepts only a local path here.
-                    ("returnPath", $"{Context.Request.PathBase}{Context.Request.Path}")
-                };
-                if (!joined && pageNodeId != Guid.Empty) hiddenFields.Add(("from", pageNodeId.ToString()));
-
+                // Leaving is a POST with an antiforgery token, back to this page.
                 chrome = new NotificationButtonChrome
                 {
-                    Label = joined
-                        ? Label(Model, "textSubscribed", $"Stop getting emails about {list.Name}")
-                        : Label(Model, "text", $"Get emails about {list.Name}"),
+                    Label = Label(Model, "textSubscribed", $"Stop getting emails about {list.Name}"),
                     IsForm = true,
-                    Action = joined ? "/notifications/list/leave" : "/notifications/list/join",
-                    HiddenFields = hiddenFields,
-                    ShowBell = showBell,
-                    Hint = !joined && list.NameCollection == NameCollection.Required
-                        ? "We'll ask for your name if your DfE Sign-in account does not already give it."
-                        : !joined && list.NameCollection == NameCollection.Optional
-                            ? "We'll use the name on your DfE Sign-in account, if it has one."
-                            : null
+                    Action = "/notifications/list/leave",
+                    HiddenFields =
+                    [
+                        ("listKey", list.Key),
+                        // The controller accepts only a local path here.
+                        ("returnPath", $"{Context.Request.PathBase}{Context.Request.Path}")
+                    ],
+                    ShowBell = showBell
                 };
             }
         }

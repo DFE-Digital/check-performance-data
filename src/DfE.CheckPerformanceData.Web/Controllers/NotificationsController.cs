@@ -257,7 +257,7 @@ public sealed class NotificationsController : Controller
     // ── Mailing lists ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// The signed-in join: posted by the Email sign-up widget and by the "join this list" page.
+    /// The signed-in join: posted by the "join this list" page, which the Email sign-up widget links to.
     /// <paramref name="from"/> is the page that offers the list, and is checked again here, because
     /// a form can be posted without the page.
     /// </summary>

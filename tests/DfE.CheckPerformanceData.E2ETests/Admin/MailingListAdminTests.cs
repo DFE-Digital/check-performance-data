@@ -55,8 +55,10 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         await CmsSeedHelpers.PublishDraftAsync(_fixture.SeedClient, pageId);
 
         await Page.GotoAsync($"{_fixture.BaseUrl}{FixtureContent.RootPath}/{segment}");
-        await Page.Locator($"form[action='/notifications/list/join']:has(input[name=listKey][value='{key}']) button").ClickAsync();
-        await Page.WaitForURLAsync($"**{FixtureContent.RootPath}/{segment}");
+        // The widget links to the join page, which asks a signed-in visitor before it joins.
+        await Page.Locator($"a.gem-c-single-page-notification-button__submit[href*='/notifications/lists/{key}/join']").ClickAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Join this list" }).ClickAsync();
+        await Page.WaitForURLAsync(new System.Text.RegularExpressions.Regex("/notifications/?$"));
         return pageId;
     }
 

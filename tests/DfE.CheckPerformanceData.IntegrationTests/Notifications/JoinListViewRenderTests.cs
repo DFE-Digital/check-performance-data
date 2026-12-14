@@ -96,6 +96,24 @@ public sealed class JoinListViewRenderTests
         Assert.DoesNotContain("/sign-in", html);
     }
 
+    // The notice that says what happens to the address, in every state that offers a join.
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, true)]
+    public async Task EveryJoinState_LinksToThePrivacyNotice(bool confirmJoin, bool signInOnly, bool namesForm)
+    {
+        var html = await MessagesInboxTests.RenderViewAsync(ViewPath, new JoinListViewModel
+        {
+            ListKey = "ks4", ListName = "KS4 updates", From = From, ConfirmJoin = confirmJoin,
+            SignInOnly = signInOnly, IsSignedIn = namesForm, Email = "head@school.test",
+            NameCollection = NameCollection.Required
+        });
+
+        Assert.Matches("<a class=\"govuk-link\" href=\"/privacy\">[^<]*privacy notice[^<]*</a>", html);
+    }
+
     [Fact]
     public async Task TheNamesForm_CarriesThePageThatOffersTheList()
     {

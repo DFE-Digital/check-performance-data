@@ -613,19 +613,19 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
     }
 
     // The mailing-list buttons use the lists the development data creates. The suite's browser is
-    // signed in, so each button for an open list is a form that joins (or leaves) in one click. That
-    // includes the one that needs a sign-in, because this browser has signed in, and the list that
-    // asks for a name. The closed list shows no button at all. Nothing here is clicked, so the run
-    // never joins a list.
+    // signed in, and each button for an open list is still a link to the join page, as it is for a
+    // signed-out visitor. That includes the one that needs a sign-in and the list that asks for a
+    // name. The closed list shows no button at all. Nothing here is clicked, so the run never joins
+    // a list.
     [Fact]
     public async Task EmailSignUp_ListButtons_JoinTheDevelopmentLists_AndAClosedListShowsNothing()
     {
         await OpenAsync("email-sign-up-test-page");
 
-        await Expect(Content.Locator("form:has(input[name=listKey][value='development-testing'])")).ToHaveCountAsync(3);
-        await Expect(Content.Locator("form[action='/notifications/list/join']:has(input[name=listKey][value='development-testing-with-names'])")).ToHaveCountAsync(1);
-        // The page's text links to the join page itself, so look only at the widgets' own buttons.
-        await Expect(Content.Locator("a.gem-c-single-page-notification-button__submit[href*='/notifications/lists/']")).ToHaveCountAsync(0);
+        var buttons = Content.Locator("a.gem-c-single-page-notification-button__submit");
+        await Expect(buttons.Locator("xpath=self::*[contains(@href,'/notifications/lists/development-testing/join')]")).ToHaveCountAsync(3);
+        await Expect(buttons.Locator("xpath=self::*[contains(@href,'/notifications/lists/development-testing-with-names/join')]")).ToHaveCountAsync(1);
+        await Expect(Content.Locator("form[action='/notifications/list/join']")).ToHaveCountAsync(0);
         await Expect(Content.Locator("input[name=listKey][value='development-testing-closed']")).ToHaveCountAsync(0);
         await Expect(Content.Locator("a[href*='development-testing-closed']")).ToHaveCountAsync(0);
     }
@@ -637,19 +637,20 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
     {
         await OpenAsync("email-sign-up-test-page");
 
-        var button = Content.Locator("button.gem-c-single-page-notification-button__submit").First;
+        var button = Content.Locator("a.gem-c-single-page-notification-button__submit[href*='/notifications/lists/']").First;
         await Expect(button).ToHaveCSSAsync("border-top-width", "1px");
         await Expect(button).ToHaveCSSAsync("text-decoration-line", "none");
     }
 
-    // The suite's user has no names on the sign-in, so the join answers with the names form and
-    // joins nothing.
+    // The widget links to the join page. The suite's user has no names on the sign-in, so the join
+    // that the page's button posts answers with the names form and joins nothing.
     [Fact]
     public async Task EmailSignUp_TheListThatAsksForAName_AsksForTheNameBeforeItJoins()
     {
         await OpenAsync("email-sign-up-test-page");
 
-        await Content.Locator("form[action='/notifications/list/join']:has(input[name=listKey][value='development-testing-with-names']) button").ClickAsync();
+        await Content.Locator("a.gem-c-single-page-notification-button__submit[href*='/notifications/lists/development-testing-with-names/join']").ClickAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Join this list" }).ClickAsync();
 
         await Expect(Page).ToHaveURLAsync(new Regex("/notifications/list/join$"));
         await Expect(Page.Locator("h1")).ToContainTextAsync("Development testing list that asks for a name");

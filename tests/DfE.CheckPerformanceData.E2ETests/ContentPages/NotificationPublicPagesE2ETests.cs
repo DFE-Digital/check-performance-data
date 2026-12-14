@@ -181,14 +181,16 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
         await StopEverythingAsync();
         try
         {
-            // The widget's button posts the join, which answers with the names form.
+            // The widget links to the join page. Its "Join this list" button posts the join, which
+            // answers with the names form.
             await Page.GotoAsync($"{Fixture.BaseUrl}{FixtureContent.WidgetsPath}/{SignUpPagePath}");
-            await Page.Locator($".cpb-content form[action='/notifications/list/join']:has(input[name=listKey][value='{NamesListKey}']) button").ClickAsync();
+            await Page.Locator($".cpb-content a.gem-c-single-page-notification-button__submit[href*='/notifications/lists/{NamesListKey}/join']").ClickAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Join this list" }).ClickAsync();
             await ExpectTheSignedInNameFormAsync();
 
-            // A join form posted for the same list, as a widget set to it would post.
-            await Page.GotoAsync($"{Fixture.BaseUrl}{FixtureContent.WidgetsPath}/{SignUpPagePath}");
-            var form = Page.Locator(".cpb-content form[action='/notifications/list/join']:has(input[name=listKey][value='development-testing'])").First;
+            // The join form on the join page for another list, posted for the names list.
+            await Page.GotoAsync($"{Fixture.BaseUrl}/notifications/lists/development-testing/join?from={SignUpPageId}");
+            var form = Page.Locator("form[action='/notifications/list/join']:has(input[name=listKey][value='development-testing'])").First;
             var response = await Page.RunAndWaitForResponseAsync(
                 () => form.EvaluateAsync(
                     $"f => {{ f.querySelector('input[name=listKey]').value = '{NamesListKey}'; f.requestSubmit(); }}"),

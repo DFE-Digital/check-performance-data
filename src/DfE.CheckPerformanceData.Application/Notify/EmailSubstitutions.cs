@@ -20,7 +20,8 @@ public sealed record EmailSubstitutions(string CeName, string LearnerNoun, strin
     ///         when Title is null/whitespace.
     /// LearnerNoun: "Student" when KeyStage is Post16, else "Pupil".
     /// TurnaroundCommitment: window.TurnaroundCommitment (may be empty; empty means the
-    ///         personalisation key is omitted, per FR-006).
+    ///         personalisation key is omitted, except for the bulk email, whose template
+    ///         declares the placeholder unconditionally).
     /// </summary>
     public static EmailSubstitutions From(CheckingWindowDto window)
     {

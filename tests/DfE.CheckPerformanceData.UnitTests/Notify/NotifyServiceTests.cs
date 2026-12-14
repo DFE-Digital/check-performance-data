@@ -232,7 +232,6 @@ public sealed class NotifyServiceTests
 
     [Theory]
     [InlineData(NotificationType.SubmissionConfirmed)]
-    [InlineData(NotificationType.BulkSubmissionConfirmed)]
     [InlineData(NotificationType.DataCheckConfirmed)]
     [InlineData(NotificationType.DataCheckWithdrawn)]
     [InlineData(NotificationType.AmendmentWithdrawn)]
@@ -247,6 +246,24 @@ public sealed class NotifyServiceTests
             Arg.Any<string>(),
             Arg.Any<string>(),
             Arg.Is<Dictionary<string, object>>(p => !p.ContainsKey("turnaround commitment")));
+    }
+
+    [Fact]
+    public async Task SendNotificationsAsync_BulkAlwaysSendsTurnaroundCommitmentKey_EvenWhenEmpty()
+    {
+        // The bulk template declares the placeholder unconditionally: omitting the key fails
+        // the whole Notify send, so an empty window commitment must arrive as an empty string.
+        var recipients = new[] { "test@school.edu" };
+        var emptySubstitutions = new EmailSubstitutions("KS4 June", "Pupil", "");
+
+        await _sut.SendNotificationsAsync(
+            "REF001", DeadlineText, recipients, NotificationType.BulkSubmissionConfirmed, emptySubstitutions);
+
+        await _client.Received(1).SendEmailAsync(
+            Arg.Any<string>(),
+            Arg.Any<string>(),
+            Arg.Is<Dictionary<string, object>>(p =>
+                p.ContainsKey("turnaround commitment") && p["turnaround commitment"].ToString() == ""));
     }
 
     [Fact]

@@ -179,8 +179,13 @@ public class NotifyService : INotifyService
             personalisation["learner noun"] = substitutions.LearnerNoun;
         }
 
-        if (notificationType is not NotificationType.ResultsEnquirySubmitted
-            && !string.IsNullOrEmpty(substitutions.TurnaroundCommitment))
+        // The bulk template declares ((turnaround commitment)) unconditionally, so the key is
+        // always sent for it — an empty window commitment renders a blank line, but a missing
+        // key fails the whole Notify send. The other templates keep the omission rule: the key
+        // is sent only when the window sets one, because their wording treats it as optional.
+        if (notificationType is NotificationType.BulkSubmissionConfirmed
+            || (notificationType is not NotificationType.ResultsEnquirySubmitted
+                && !string.IsNullOrEmpty(substitutions.TurnaroundCommitment)))
         {
             personalisation["turnaround commitment"] = substitutions.TurnaroundCommitment;
         }

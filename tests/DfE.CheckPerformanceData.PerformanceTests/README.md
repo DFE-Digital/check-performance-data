@@ -592,6 +592,20 @@ The lookup reads the admin storage browser for the window's container. It walks 
 
 The lookup parses HTML from the storage browser. A change to that page can break it.
 
+The lookup sends one request for each folder, so it can take several minutes when a window has many exercises and releases. Setup logs its progress:
+
+```text
+Loading test data for ks4. This can take several minutes.
+ks4: finding the newest release in admin storage...
+ks4: searching 30 exercises...
+ks4 pupil blob: exercises/<exercise id>/releases/<release id>/data/8604070_pupils.json
+ks4: downloading pupil data...
+Loaded 242 pupils for ks4 in 2.2 s
+Setup complete in 3.7 s. Starting journeys.
+```
+
+The lines hold window keys, counts, blob paths and times only.
+
 > NOTE: The lookup takes the newest release folder. It does not check `CurrentReleaseId`. A newer release that failed or was not published can therefore supply the data. Remove old or failed release folders from storage if this matters.
 
 ## `lib/antiforgery.ts`
@@ -753,6 +767,8 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `DOWNLOAD_MIN_COMPLETED` | load (mixed), downloads load/stress | Optional minimum count of completed downloads. Values must be from 1 to the expected start count. Load defaults to 100 percent of expected starts. Stress defaults to N-1 of expected starts, with a minimum of 1 when N is 1 |
 | `ZIP_P95_THRESHOLD_MS` | all download profiles and mixed load | ZIP p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 | `CSV_P95_THRESHOLD_MS` | all download profiles and mixed load | CSV p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
+| `DOWNLOAD_BASELINE` | all download profiles | Path to a download baseline. Every download must match it exactly. See [Download baseline](#download-baseline) |
+| `DOWNLOAD_BASELINE_RECORD` | all download profiles | `true` records a download baseline in setup. Do not set it with `DOWNLOAD_BASELINE` |
 
 Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`. Download-only variables are invalid in `tests/journey.ts`. `ZIP_P95_THRESHOLD_MS` and `CSV_P95_THRESHOLD_MS` require `DOWNLOAD_RATE_PER_MINUTE` in a mixed load. Mixed load uses `LOAD_DURATION`, not `DOWNLOAD_DURATION`.
 
@@ -920,8 +936,10 @@ There are two kinds of download:
 
 | Kind | Link | Checks |
 | --- | --- | --- |
-| `zip` | Download all CSV files as a ZIP file | 200, `application/zip`, a `.zip` attachment, `no-store`, a ZIP signature, at least one entry, and only `.csv` entries |
-| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, at least one header line and at least one nonblank data row. The check stops after finding those lines; it does not copy or log the file content |
+| `zip` | Download all CSV files as a ZIP file | 200, `application/zip`, a `.zip` attachment, `no-store`, a ZIP signature, at least one entry, only `.csv` entries, one entry for each single-file CSV link on the page, and no empty entry |
+| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, a header line and at least one nonblank data row. A line break inside a quoted field does not end a row. The check does not copy or log the file content |
+
+The ZIP checks read the entry sizes from the ZIP central directory. They do not unzip the entries.
 
 The `csv` kind takes the links from the page, so it does not need exercise ids. Each pass over the targets moves on to the next link, so a long run reaches every link.
 
@@ -941,6 +959,42 @@ k6 run -e PROFILE=stress -e DOWNLOAD_PEAK_RATE_PER_MINUTE=<rate> -e DOWNLOAD_RAM
 ```
 
 To run downloads beside the journeys, see [Mixed load with downloads](#mixed-load-with-downloads).
+
+## Download baseline
+
+A baseline records the expected contents of each file. A run that uses it fails when a file has a different size, number of rows or header. Use it to find a file that is missing data.
+
+The baseline holds the host, and for each window:
+
+- the size of each ZIP entry, by entry file name
+- the size, the number of data rows and the header line of each single-file CSV, by link label
+
+It holds no pupil data. The file names hold the school URN, the window type and the year only.
+
+To record a baseline:
+
+1. Check the data on the target environment by hand.
+2. Run a smoke test with `DOWNLOAD_BASELINE_RECORD=true`:
+
+   ```bash
+   k6 run -e PROFILE=smoke -e DOWNLOAD_BASELINE_RECORD=true -e RUN_ID=baseline-dev tests/downloads.ts
+   ```
+
+   Setup downloads each file of each selected window once. It stops when a ZIP entry and its single CSV are a different size, or when a CSV has no data rows. Then the iterations compare their downloads with the new baseline.
+3. The run writes `reports/<RUN_ID>-download-baseline.json`.
+
+To use a baseline, set `DOWNLOAD_BASELINE` on any download profile:
+
+```bash
+k6 run -e PROFILE=load -e DOWNLOAD_BASELINE=../reports/baseline-dev-download-baseline.json ... tests/downloads.ts
+```
+
+- A relative path resolves from the `tests/` folder.
+- The baseline must have the same host as `BASE_URL`.
+- Each selected window and each file must be in the baseline.
+- The comparison is exact. Record a new baseline after each new data release.
+
+Mixed load in `tests/journey.ts` does not use a baseline.
 
 ## Download thresholds
 

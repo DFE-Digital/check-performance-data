@@ -29,6 +29,7 @@ public sealed class AmendmentRequestsController(
 {
     private string EstablishmentLaestab => viewContext?.OrganisationLaestab ?? currentUserService.OrganisationLaestab;
     private const string BulkSubmittedRefsKey = "BulkSubmittedRefs";
+    private const string BulkFailedRefsKey = "BulkFailedRefs";
 
     private async Task<AmendmentRequestsViewModel> BuildIndexViewModelAsync(Guid windowId)
     {
@@ -169,18 +170,21 @@ public sealed class AmendmentRequestsController(
 
         // Reference numbers are server-generated and never contain commas, so join/split is safe.
         TempData[BulkSubmittedRefsKey] = string.Join(",", result.Submitted);
+        // #975: the failures travel with the submission, so the confirmation page can name the
+        // requests that did not go through.
+        TempData[BulkFailedRefsKey] = string.Join(",", result.Skipped);
         return RedirectToAction(nameof(BulkConfirmation), new { windowId });
     }
 
     [Route("/{windowId}/AmendmentRequests/bulk/confirmation")]
     public async Task<IActionResult> BulkConfirmation(Guid windowId)
     {
-        var raw = TempData[BulkSubmittedRefsKey] as string;
-        var references = string.IsNullOrEmpty(raw)
-            ? []
-            : raw.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var references = SplitRefs(TempData[BulkSubmittedRefsKey] as string);
+        var failed = SplitRefs(TempData[BulkFailedRefsKey] as string);
 
-        if (references.Length == 0)
+        // #975: keep the page when nothing submitted but something failed, so the school sees
+        // which requests did not go through. Redirect only when there is nothing to show.
+        if (references.Length == 0 && failed.Length == 0)
             return RedirectToAction(nameof(Index), new { windowId });
 
         var window = await checkYourPupilDataService.GetCheckingWindowAsync(windowId);
@@ -195,11 +199,16 @@ public sealed class AmendmentRequestsController(
         {
             WindowId = windowId,
             ReferenceNumbers = references,
+            FailedReferences = failed,
             WindowCloseLabel = deadline is null
                 ? null
                 : $"{DeadlineTime.Format(deadline.Value)} on {deadline.Value:dddd d MMMM yyyy}"
         });
     }
+
+    // Reference numbers are server-generated and never contain commas, so join/split is safe.
+    private static string[] SplitRefs(string? raw) =>
+        string.IsNullOrEmpty(raw) ? [] : raw.Split(',', StringSplitOptions.RemoveEmptyEntries);
 
     private static BulkReviewItemViewModel ToItemVm(BulkReviewItem i) => new()
     {

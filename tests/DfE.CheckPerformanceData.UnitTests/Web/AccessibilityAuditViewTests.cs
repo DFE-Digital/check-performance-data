@@ -208,6 +208,33 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Equal(4, occurrences);
 	}
 
+	// ── #975 Bulk submission confirmation page ─────────────────────────────────────────
+
+	[Fact]
+	public void BulkConfirmation_TitleMatchesItsHeading_InBothOutcomes_OnlySuccessGetsThePanel()
+	{
+		// The title and the <h1> hold the same words in both outcomes. The all-failed outcome
+		// takes a plain heading: the green confirmation panel must not announce a failure, and
+		// an all-failed batch sends no email.
+		var view = ReadView("Views", "AmendmentRequests", "BulkConfirmation.cshtml");
+
+		Assert.Contains("var anySubmitted = Model.ReferenceNumbers.Count > 0;", view);
+		Assert.Contains(
+			"ViewBag.Title = anySubmitted ? \"Data amendment requests submitted\" : \"Data amendment requests not submitted\";",
+			view);
+		Assert.Contains("<h1 class=\"govuk-panel__title\">@ViewBag.Title</h1>", view);
+		Assert.Contains("<h1 class=\"govuk-heading-xl\">@ViewBag.Title</h1>", view);
+
+		// The confirmation panel sits inside the anySubmitted branch, and the failures section
+		// is a real heading over a real list.
+		var branchStart = view.IndexOf("@if (anySubmitted)", StringComparison.Ordinal);
+		var panel = view.IndexOf("govuk-panel--confirmation", StringComparison.Ordinal);
+		Assert.True(branchStart >= 0 && panel > branchStart, "the confirmation panel must sit inside the anySubmitted branch");
+		Assert.Contains("<h2 class=\"govuk-heading-m\">These requests could not be submitted</h2>", view);
+		Assert.Contains("<ul class=\"govuk-list\">", view);
+		Assert.DoesNotContain("href=\"#\"", view);
+	}
+
 	// ── #780 Zendesk ticket links on the admin requests page ─────────────────────────
 
 	[Fact]

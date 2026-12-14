@@ -32,9 +32,9 @@ public interface INotifyService
     /// <param name="substitutions">Checking-exercise-specific values (<c>ce name</c>, <c>learner noun</c>,
     /// <c>turnaround commitment</c>) gated per notification type.</param>
     /// <param name="url">Optional URL (e.g. "submit others" or withdrawal link).</param>
-    /// <param name="referenceNumbers">
-    /// For a consolidated bulk submission email: every reference in the batch, listed in the
-    /// email body. Null/empty for single-reference notifications (which use
+    /// <param name="references">
+    /// For a consolidated bulk submission email: every submitted request in the batch, listed in
+    /// the email body. Null/empty for single-reference notifications (which use
     /// <paramref name="referenceNumber"/>).
     /// </param>
     Task SendNotificationsAsync(
@@ -44,7 +44,7 @@ public interface INotifyService
         NotificationType notificationType,
         EmailSubstitutions substitutions,
         string? url = null,
-        IReadOnlyCollection<string>? referenceNumbers = null);
+        IReadOnlyCollection<BulkSubmissionReference>? references = null);
 
     /// <summary>
     /// Sends a dead-letter queue threshold alert.

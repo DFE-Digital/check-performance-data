@@ -100,6 +100,7 @@ public static class RequestPipelineExtensions
         app.UseStatusCodePagesWithReExecute("/Home/NotFound");
 
         app.UseAuthentication();
+        app.UseMiddleware<DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNoticeMiddleware>();
         app.UseAuthorization();
         app.UseMiddleware<ImpersonationContextMiddleware>();
 

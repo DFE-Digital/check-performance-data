@@ -1,37 +1,109 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DfE.CheckPerformanceData.Infrastructure.Authentication;
 
-// Carries one fact from the sign-in callback to the first page the person sees: their email
-// updates were linked to their account. TempData lives in the server-side session, so the address
-// is not written to a cookie, and it is read once.
+// Tells a person, once, that their email updates were linked to their account.
+//
+// The sign-in callback is a cross-site form post, so the browser does not send the Lax session
+// cookie with it. Writing the session there would start a new session and replace the person's
+// own, losing whatever they stored before they signed in. So the callback never touches the
+// session. It sets a short-lived cookie that holds the address in protected form instead. The
+// first page that shows the banner reads the cookie, and the cookie is removed as that response
+// starts. A request that does not show the banner leaves the cookie for the next page.
 public static class SubscriberClaimNotice
 {
+    public const string CookieName = "cpd-claimed-email";
+
+    // For a controller that runs in an ordinary request, where TempData is safe to use.
     public const string TempDataKey = "SubscriberClaimedEmail";
 
-    // For a caller that has no MVC TempData of its own, such as the sign-in callback. Saves at once,
-    // because the callback ends in a redirect that nothing else will save for it.
+    private const string Purpose = "CPD.SubscriberClaimNotice.v1";
+    private const string AddressItemKey = "CPD.SubscriberClaimNotice.Address";
+    private const string TakenItemKey = "CPD.SubscriberClaimNotice.Taken";
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
+
+    // Sign-in callback: no session, no TempData.
     public static void Remember(HttpContext context, ReconcileOutcome outcome, string? email)
     {
         if (!Applies(outcome, email)) return;
 
-        var tempData = context.RequestServices
-            .GetRequiredService<ITempDataDictionaryFactory>()
-            .GetTempData(context);
-        Remember(tempData, outcome, email);
-        tempData.Save();
+        var protector = context.RequestServices
+            .GetRequiredService<IDataProtectionProvider>()
+            .CreateProtector(Purpose);
+
+        context.Response.Cookies.Append(CookieName, protector.Protect(email!), new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = context.Request.IsHttps,
+            IsEssential = true,
+            MaxAge = Lifetime
+        });
     }
 
-    // For a controller: MVC saves its own TempData after the action.
+    // Controller: MVC saves its own TempData after the action.
     public static void Remember(ITempDataDictionary tempData, ReconcileOutcome outcome, string? email)
     {
         if (!Applies(outcome, email)) return;
         tempData[TempDataKey] = email;
     }
 
+    // Runs early in the pipeline. Reads the cookie, and removes it once a page has shown it.
+    public static Task LoadAsync(HttpContext context)
+    {
+        if (!context.Request.Cookies.TryGetValue(CookieName, out var value) || string.IsNullOrEmpty(value))
+            return Task.CompletedTask;
+
+        string? email = null;
+        try
+        {
+            email = context.RequestServices
+                .GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector(Purpose)
+                .Unprotect(value);
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            // A forged or stale value shows nothing, and is removed.
+        }
+
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            context.Response.Cookies.Delete(CookieName);
+            return Task.CompletedTask;
+        }
+
+        context.Items[AddressItemKey] = email;
+        context.Response.OnStarting(() =>
+        {
+            if (context.Items.ContainsKey(TakenItemKey)) context.Response.Cookies.Delete(CookieName);
+            return Task.CompletedTask;
+        });
+        return Task.CompletedTask;
+    }
+
+    // Called by the view that shows the banner. Marks the notice as shown.
+    public static string? Take(HttpContext context)
+    {
+        if (context.Items[AddressItemKey] is not string email) return null;
+        context.Items[TakenItemKey] = true;
+        return email;
+    }
+
     private static bool Applies(ReconcileOutcome outcome, string? email) =>
         outcome == ReconcileOutcome.Claimed && !string.IsNullOrWhiteSpace(email);
+}
+
+// Puts the notice cookie where the banner can read it.
+public sealed class SubscriberClaimNoticeMiddleware(RequestDelegate next)
+{
+    public async Task InvokeAsync(HttpContext context)
+    {
+        await SubscriberClaimNotice.LoadAsync(context);
+        await next(context);
+    }
 }

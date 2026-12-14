@@ -1,9 +1,10 @@
 @using DfE.CheckPerformanceData.Infrastructure.Authentication
 @{
     // Set in the sign-in callback when the person's email updates were linked to their account.
-    // Reading TempData marks the key consumed, so the banner shows once. It shows the person's own
+    // The sign-in callback leaves a protected cookie that is removed when the response starts; the
+    // dev impersonation move uses TempData. Either way the banner shows once. It shows the person's own
     // address to that person only.
-    var claimedEmail = TempData[SubscriberClaimNotice.TempDataKey] as string;
+    var claimedEmail = SubscriberClaimNotice.Take(Context) ?? TempData[SubscriberClaimNotice.TempDataKey] as string;
 }
 @if (!string.IsNullOrEmpty(claimedEmail))
 {

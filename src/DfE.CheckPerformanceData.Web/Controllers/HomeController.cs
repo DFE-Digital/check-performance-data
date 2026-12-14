@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using DfE.CheckPerformanceData.Web.Models;
 
@@ -23,10 +25,14 @@ public sealed class HomeController() : Controller
     // via the full MVC pipeline (including the shared layout + injected session
     // comment). Without this the default 404 is text/plain and users cannot quote a
     // session id from a page they never really saw.
+    //
+    // A re-executed request keeps its original status code, so the request log shows a 400 as a
+    // 400 and not as a 404. A direct request to this action gets 404.
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public new IActionResult NotFound()
     {
-        Response.StatusCode = 404;
+        Response.StatusCode = HttpContext.Features.Get<IStatusCodeReExecuteFeature>()?.OriginalStatusCode
+            ?? StatusCodes.Status404NotFound;
         return View();
     }
 }

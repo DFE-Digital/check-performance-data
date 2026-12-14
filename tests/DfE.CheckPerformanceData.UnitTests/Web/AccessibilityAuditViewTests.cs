@@ -1386,4 +1386,15 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Contains("id=\"email-limit-error\"", view);
 		Assert.Contains("aria-describedby=\"@(invalid ? \"email-error\" : limited ? \"email-limit-error\" : null)\"", view);
 	}
+
+	[Fact]
+	public void AntiforgeryFailurePage_TitleMatchesItsOneH1_AndLinksBackToTheForm()
+	{
+		var view = ReadView("Views", "Shared", "AntiforgeryFailure.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = \"Your session has changed\";", view);
+		Assert.Single(System.Text.RegularExpressions.Regex.Matches(view, "<h1[ >]"));
+		Assert.Contains(">Your session has changed</h1>", view);
+		Assert.Contains("href=\"@Model.ReturnUrl\"", view);
+	}
 }

@@ -1,0 +1,11 @@
+@model AntiforgeryFailureViewModel
+@{
+    ViewData["Title"] = "Your session has changed";
+}
+<h1 class="govuk-heading-xl">Your session has changed</h1>
+
+<p class="govuk-body">We could not save what you entered.</p>
+
+<p class="govuk-body">This can happen if you signed in again in another tab or window, or if your browser blocked a cookie.</p>
+
+<p class="govuk-body"><a class="govuk-link" href="@Model.ReturnUrl">Go back to the page and try again</a></p>

@@ -3,11 +3,11 @@
 @{
     var options = new[]
     {
-        (Value: DigestCadences.Immediate, Id: "cadence-immediate", Label: "Immediately each time a page changes",
+        (Value: DigestCadence.Immediate, Id: "cadence-immediate", Label: "Immediately each time a page changes",
             Hint: "One email each time a page you follow changes."),
-        (Value: DigestCadences.Daily, Id: "cadence-daily", Label: "Daily summary",
+        (Value: DigestCadence.Daily, Id: "cadence-daily", Label: "Daily summary",
             Hint: $"One email {Model.SendTime.Daily}, listing the pages that changed."),
-        (Value: DigestCadences.Weekly, Id: "cadence-weekly", Label: "Weekly summary",
+        (Value: DigestCadence.Weekly, Id: "cadence-weekly", Label: "Weekly summary",
             Hint: $"One email {Model.SendTime.Weekly}, listing the pages that changed.")
     };
 }

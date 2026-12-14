@@ -9,4 +9,8 @@ public static class DigestCadence
     public const string Immediate = "Immediate";
     public const string Daily = "Daily";
     public const string Weekly = "Weekly";
+
+    /// <summary>True only for an exact, known name. Matching is case-sensitive, like the stored value.</summary>
+    public static bool IsKnown(string? value) =>
+        value is Immediate or Daily or Weekly;
 }

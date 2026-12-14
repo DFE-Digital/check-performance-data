@@ -61,7 +61,7 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
 
     public async Task<bool> SetCadenceAsync(string token, string cadence, CancellationToken cancellationToken = default)
     {
-        if (!DigestCadences.IsKnown(cadence)) return false;
+        if (!DigestCadence.IsKnown(cadence)) return false;
         if (await SubscriberForAsync(token, cancellationToken) is not { } subscriberId) return false;
 
         // Only the row the link names. A person who also has a sign-in account chooses there.

@@ -135,7 +135,7 @@ public sealed class SubscriptionService : ISubscriptionService
     public async Task<bool> SetCadenceAsync(
         string userSub, string cadence, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(userSub) || !DigestCadences.IsKnown(cadence)) return false;
+        if (string.IsNullOrWhiteSpace(userSub) || !DigestCadence.IsKnown(cadence)) return false;
 
         var changed = await _dbContext.Subscribers
             .Where(s => s.UserSub == userSub)

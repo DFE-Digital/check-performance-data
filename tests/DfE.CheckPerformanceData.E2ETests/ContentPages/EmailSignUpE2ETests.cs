@@ -264,9 +264,9 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
             await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/unsubscribe/{token} (done)");
             Assert.Equal(0, await FollowCountAsync(conn, seeded.PageId));
 
-            // The link has been used, so opening it again says so rather than asking again.
+            // The link has been used, so opening it again shows the same page as an unknown link.
             await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/unsubscribe/{token}");
-            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("You have already unsubscribed");
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has expired");
         }
         finally
         {

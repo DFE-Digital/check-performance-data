@@ -390,9 +390,12 @@ public sealed class NotificationsController : Controller
         // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
         Response.NoStore();
 
-        var target = await _tokens.DescribeAsync(token, cancellationToken);
+        var described = await _tokens.DescribeAsync(token, cancellationToken);
 
-        // Unknown, revoked and expired all render the same page. Distinguishing them would turn this
+        // A used link counts as unknown too: the same page as an unknown, revoked or expired one.
+        var target = described is { AlreadyUnsubscribed: true } ? null : described;
+
+        // Unknown, revoked, expired and used all render the same page. Distinguishing them would turn this
         // endpoint into an oracle for guessing valid tokens.
         return View("~/Views/Notifications/Unsubscribe.cshtml", new UnsubscribeViewModel
         {
@@ -857,7 +860,7 @@ public sealed class NotificationsController : Controller
         var node = await _pageNodes.GetNodeByIdAsync(pageNodeId);
         return node is null
             ? RedirectToAction(nameof(Index))
-            : Redirect("/" + node.Path.TrimStart('/'));
+            : new SeeOtherRedirectResult("/" + node.Path.TrimStart('/'));
     }
 
     // A caller-supplied return path is only ever honoured when it is a local, rooted path. Anything

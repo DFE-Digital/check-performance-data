@@ -1322,13 +1322,21 @@ public sealed class AccessibilityAuditViewTests
 	}
 
 	[Fact]
+	public void Unsubscribe_ConfirmationHoldsAPostFormToTheSameUrl()
+	{
+		var view = ReadView("Views", "Notifications", "Unsubscribe.cshtml");
+
+		Assert.Contains("<form method=\"post\" action=\"/notifications/unsubscribe/@Model.Token\">", view);
+	}
+
+	[Fact]
 	public void Unsubscribe_TitleMatchesTheH1InEveryState()
 	{
 		var view = ReadView("Views", "Notifications", "Unsubscribe.cshtml");
 
 		Assert.DoesNotContain("ViewData[\"Title\"] = \"Stop these emails\";", view);
 		Assert.Contains("Model.Target is null ? \"This link has expired\"", string.Join(" ", view.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
-		Assert.Contains("\"You have already unsubscribed\"", view);
+		Assert.DoesNotContain("already unsubscribed", view);
 		Assert.Contains("\"Stop these emails\"", view);
 	}
 

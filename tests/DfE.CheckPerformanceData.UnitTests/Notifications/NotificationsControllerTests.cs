@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Session;
 using Microsoft.AspNetCore.Http;
@@ -248,7 +249,43 @@ public class NotificationsControllerTests
 
         var result = await Sut().FollowPage(pageId, CancellationToken.None);
 
-        Assert.Equal("/guidance/exclusions", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("/guidance/exclusions", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task FollowPage_AnswersWith303SeeOther_NotA302()
+    {
+        var pageId = Guid.NewGuid();
+        _pageNodes.GetNodeByIdAsync(pageId).Returns(new PageNodeDto
+        {
+            Id = pageId, Segment = "exclusions", Path = "guidance/exclusions",
+            Title = "Exclusions", PageType = "content"
+        });
+        var sut = Sut();
+
+        var result = await sut.FollowPage(pageId, CancellationToken.None);
+        await result.ExecuteResultAsync(sut.ControllerContext);
+
+        Assert.Equal(StatusCodes.Status303SeeOther, sut.HttpContext.Response.StatusCode);
+        Assert.Equal("/guidance/exclusions", sut.HttpContext.Response.Headers.Location.ToString());
+    }
+
+    [Fact]
+    public async Task UnfollowPage_AnswersWith303SeeOther_NotA302()
+    {
+        var pageId = Guid.NewGuid();
+        _pageNodes.GetNodeByIdAsync(pageId).Returns(new PageNodeDto
+        {
+            Id = pageId, Segment = "exclusions", Path = "guidance/exclusions",
+            Title = "Exclusions", PageType = "content"
+        });
+        var sut = Sut();
+
+        var result = await sut.UnfollowPage(pageId, CancellationToken.None);
+        await result.ExecuteResultAsync(sut.ControllerContext);
+
+        Assert.Equal(StatusCodes.Status303SeeOther, sut.HttpContext.Response.StatusCode);
+        Assert.Equal("/guidance/exclusions", sut.HttpContext.Response.Headers.Location.ToString());
     }
 
     [Fact]
@@ -544,6 +581,33 @@ public class NotificationsControllerTests
 
         var model = Assert.IsType<UnsubscribeViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Null(model.Target);
+    }
+
+    [Fact]
+    public async Task ConfirmUnsubscribe_ForAUsedToken_RendersTheSameGenericPageAsAnUnknownOne()
+    {
+        // A used link must look like an unknown one, or the page tells a visitor which tokens were real.
+        _tokens.DescribeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new UnsubscribeTarget { Scope = SubscriberTokenScope.UnsubscribeAll, Description = "Exclusions", AlreadyUnsubscribed = true });
+
+        var result = await Sut(signedIn: false).ConfirmUnsubscribe("used", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("~/Views/Notifications/Unsubscribe.cshtml", view.ViewName);
+        Assert.Null(Assert.IsType<UnsubscribeViewModel>(view.Model).Target);
+        Assert.Null(view.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConfirmUnsubscribe_ForAValidToken_ChangesNothing()
+    {
+        _tokens.DescribeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new UnsubscribeTarget { Scope = SubscriberTokenScope.UnsubscribeAll, Description = "Exclusions" });
+
+        var result = await Sut(signedIn: false).ConfirmUnsubscribe("good", CancellationToken.None);
+
+        Assert.NotNull(Assert.IsType<UnsubscribeViewModel>(Assert.IsType<ViewResult>(result).Model).Target);
+        await _tokens.DidNotReceive().RedeemAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
 

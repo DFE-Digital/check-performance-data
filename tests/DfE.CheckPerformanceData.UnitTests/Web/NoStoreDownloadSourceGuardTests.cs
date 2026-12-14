@@ -57,8 +57,12 @@ public sealed class NoStoreDownloadSourceGuardTests
     ];
 
     // Result types that write the response themselves are missed by the File(...) discovery.
-    // None is exempt today; add one here with its reason if that changes.
-    private static readonly Dictionary<string, string> ResultsWithoutNoStore = new();
+    // A redirect carries only a path and a status code, no body, so it needs no cache header.
+    private static readonly Dictionary<string, string> ResultsWithoutNoStore = new()
+    {
+        [typeof(DfE.CheckPerformanceData.Web.Common.SeeOtherRedirectResult).FullName!] =
+            "answers 303 with a Location header and no body, so nothing personal is cached",
+    };
 
     // Download routes on actions that do not call the helper themselves. Coverage must still
     // exist somewhere the other guard tests reach, and the reason says where.

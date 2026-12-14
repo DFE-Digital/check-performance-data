@@ -1,7 +1,6 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.UnsubscribeViewModel
 @{
     ViewData["Title"] = Model.Target is null ? "This link has expired"
-        : Model.Target.AlreadyUnsubscribed ? "You have already unsubscribed"
         : "Stop these emails";
 }
 @*
@@ -27,13 +26,6 @@
                 <li>or use the link in a newer email from Check performance data</li>
             </ul>
             <p class="govuk-body">Every email has an unsubscribe link at the bottom.</p>
-        }
-        else if (Model.Target.AlreadyUnsubscribed)
-        {
-            <h1 class="govuk-heading-xl">You have already unsubscribed</h1>
-            <p class="govuk-body">
-                You are no longer getting emails about <strong>@Model.Target.Description</strong>.
-            </p>
         }
         else
         {

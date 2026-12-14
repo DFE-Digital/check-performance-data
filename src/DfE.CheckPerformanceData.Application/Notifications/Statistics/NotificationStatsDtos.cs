@@ -43,7 +43,7 @@ public sealed record RecentSendRow(
     int Skipped,
     bool Cancelled,
     bool Completed,
-    string Kind = "PageChanged",
+    string Kind = NotificationSendKinds.PageChanged,
     int Held = 0);
 
 public sealed record StaleWatchedPageRow(

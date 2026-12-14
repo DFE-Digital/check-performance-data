@@ -8,7 +8,7 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 public sealed class PageChangedEmailComposer(
     IPageNodeService pages, IOptions<NotifySettings> notifySettings) : INotificationEmailComposer
 {
-    public const string SendKind = "PageChanged";
+    public const string SendKind = NotificationSendKinds.PageChanged;
 
     public string Kind => SendKind;
 

@@ -21,7 +21,7 @@ public interface IListWelcomeDetailsReader
 public sealed class ListWelcomeEmailComposer(
     IListWelcomeDetailsReader details, IOptions<NotifySettings> notifySettings) : INotificationEmailComposer
 {
-    public const string SendKind = "ListWelcome";
+    public const string SendKind = NotificationSendKinds.ListWelcome;
 
     public string Kind => SendKind;
 

@@ -97,7 +97,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         _dbContext.NotificationSends.Add(new NotificationSend
         {
             Id = sendId,
-            Kind = "PageChanged",
+            Kind = NotificationSendKinds.PageChanged,
             PageNodeId = pageNodeId,
             PageNodeVersionId = pageNodeVersionId,
             EmailTemplateVersionId = templateVersionId,
@@ -132,7 +132,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         var payload = JsonSerializer.Serialize(new
         {
             sendId,
-            kind = "PageChanged",
+            kind = NotificationSendKinds.PageChanged,
             pageNodeId,
             pageNodeVersionId,
             subject,

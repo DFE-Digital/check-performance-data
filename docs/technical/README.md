@@ -37,6 +37,7 @@ The Lucidchart sources of the diagrams are `architecture/HLD.json` and `architec
 |---|---|
 | [domain-model.md](domain/domain-model.md) | Entities, features and Application services |
 | [blob-storage.md](domain/blob-storage.md) | Where pupil, results and exercise files live in blob storage |
+| [ingress-processing.md](domain/ingress-processing.md) | How ingress reads a large supplier file with bounded memory, and the temporary disk it uses |
 | [checking-exercise-releases.md](domain/checking-exercise-releases.md) | Releases: how new supplier files replace an exercise's data and keep the old data |
 | [exercise-extensions.md](domain/exercise-extensions.md) | Extra time on an exercise for named schools |
 | [exercise-close-and-hand-over.md](domain/exercise-close-and-hand-over.md) | How an exercise closes, early close, and the automatic hand-over to Zendesk |

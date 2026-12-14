@@ -27,8 +27,9 @@ EXPOSE 8080
 # Run as the image's unprivileged `app` user (least privilege, #609), as the worker image does.
 # $APP_UID is the numeric uid 1654 the aspnet image defines; it must stay numeric because
 # Kubernetes' runAsNonRoot check reads the image's USER and refuses a name. The app writes
-# nothing to disk at run time: data-protection keys persist to blob storage, and the multipart
-# buffering ASP.NET does for large uploads goes to /tmp, which is world-writable.
+# nothing to disk at run time except temporary files: data-protection keys persist to blob
+# storage, and the multipart buffering ASP.NET does for large uploads and the ingress workspace
+# (docs/technical/domain/ingress-processing.md) go to /tmp, which is world-writable.
 USER $APP_UID
 
 # Build

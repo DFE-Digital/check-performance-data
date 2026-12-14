@@ -21,7 +21,8 @@ using Newtonsoft.Json.Schema;
 namespace DfE.CheckPerformanceData.Infrastructure.Ingress;
 
 public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IReadOnlyDictionary<string, BlobServiceClient> blobClients,
-    ISampleDataGenerators sampleGenerators) : ICsvSchemaFileProcessor
+    ISampleDataGenerators sampleGenerators,
+    string? workspaceRoot = null) : ICsvSchemaFileProcessor
 {
     public async IAsyncEnumerable<ValidationProgress> ProcessAsync(
         Guid checkingWindowId,
@@ -78,8 +79,11 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
         // On a release run only the datasets that feed the journey are merged, and every dataset
         // also gets its own per-school file (byDataset), which is what the display reads. The
         // exception is writesDatasetFiles, above.
-        Dictionary<string, JArray> mergedBySchool = new();
-        Dictionary<(Guid DatasetId, string School), JArray> byDataset = new();
+        // The validated records of a school wait in spool files, not in memory. A school's merged
+        // file lists its spool files in dataset order, and the dictionary keeps the order in which
+        // schools first appear.
+        Dictionary<string, List<string>> mergedSpool = new();
+        List<(Guid DatasetId, string School, string Path)> datasetSpool = [];
         Dictionary<string, int> recordCountBySchool = new();
         StringBuilder errorLogBuilder = new StringBuilder();
         int totalErrors = 0;
@@ -93,32 +97,38 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                 ? CheckingExerciseBlobPaths.LogPrefix(summaryId) + "summary_"
                 : CheckingExerciseBlobPaths.SummaryPrefix(exercise!.Value, checkingWindowId))}{DateTime.UtcNow:yyyyMMdd_HHmmss_fffffff}.csv";
 
-        var datasetSlot = 0;
+        // The input files go to private temporary files, not to memory. The workspace deletes them
+        // when the run ends, on success, failure or cancellation.
+        // A crash can leave a workspace behind. A run takes far less than a day, so older ones are stale.
+        IngressWorkspace.DeleteStale(TimeSpan.FromDays(1), workspaceRoot);
+        using IngressWorkspace workspace = new(workspaceRoot);
+
+        int datasetSlot = 0;
         foreach (IngressDataset dataset in datasets)
         {
-            var currentDatasetSlot = datasetSlot++;
+            int currentDatasetSlot = datasetSlot++;
             cancellationToken.ThrowIfCancellationRequested();
             string label = multipleDatasets ? $" [{dataset.Name}]" : string.Empty;
 
             // re-validate the stored files against the checksums captured at upload time.
-            byte[]? csvBytes = null;
+            DownloadedFile? csvFile = null;
             string? schemaJson = null;
             string? loadError = null;
             string? checksumError = null;
             bool readingSchema = false;
             try
             {
-                csvBytes = await DownloadBytesAsync(container,
+                csvFile = await DownloadToFileAsync(container, workspace,
                     CheckingExerciseBlobPaths.IngressBlobName(dataset.InputCsvFile), cancellationToken);
                 readingSchema = true;
                 byte[] schemaBytes = await DownloadBytesAsync(container,
                     CheckingExerciseBlobPaths.SchemaBlobName(dataset.SchemaFile), cancellationToken);
 
-                if (!ChecksumMatches(csvBytes, dataset.InputCsvChecksum))
+                if (!ChecksumMatches(csvFile.Checksum, dataset.InputCsvChecksum))
                 {
                     checksumError = $"Checksum failed for ingress file '{dataset.InputCsvFile}'.";
                 }
-                else if (!ChecksumMatches(schemaBytes, dataset.SchemaChecksum))
+                else if (!ChecksumMatches(SHA256.HashData(schemaBytes), dataset.SchemaChecksum))
                 {
                     checksumError = $"Checksum failed for schema file '{dataset.SchemaFile}'.";
                 }
@@ -236,18 +246,29 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                 yield break;
             }
 
-            // Capture each complete source record before any schema transformation. CsvHelper
-            // counts CSV records, so a quoted field containing line breaks remains one row.
-            List<IDictionary<string, object>> records = [];
+            DatasetTransform datasetTransform = new(dataset, schema, schoolSchema, sourceColumns, inclusion,
+                includable, codeDescriptions, checkingWindowId, exercise);
+
+            // One pass splits the file into bucket files by school, with one row in memory. A quoted
+            // field that holds line breaks is still one row, because CsvHelper counts CSV records.
+            // The supplier rows of a sample school are left out here. See below.
+            HashSet<string>? sampleKeys = sampleSchools is { Count: > 0 }
+                ? sampleSchools.Select(school => school.Laestab).ToHashSet(StringComparer.Ordinal)
+                : null;
+            CsvPartition? partition = null;
             string? parseFailureCode = null;
             string? parseFailureMessage = null;
             try
             {
-                using var reader = new StreamReader(new MemoryStream(csvBytes!));
-                using var csv = new CsvReader(reader, CultureInfo.InvariantCulture);
+                using FileStream csvStream = new(csvFile!.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using StreamReader reader = new(csvStream);
+                using CsvReader csv = new(reader, CultureInfo.InvariantCulture);
                 summaryCapture?.MarkFileStarted(currentDatasetSlot);
-                records = ReadCsvRecords(csv, summaryCapture, currentDatasetSlot,
-                    InstitutionKey(schema), UrnKey(schema));
+                partition = CsvSchoolPartitioner.Partition(csv, workspace, InstitutionKey(schema), UrnKey(schema),
+                    summaryCapture, currentDatasetSlot,
+                    skipSchool: sampleKeys is null
+                        ? null
+                        : school => sampleKeys.Contains(LaestabNormaliser.Normalise(school)));
             }
             catch (MalformedIngressCsvException ex)
             {
@@ -259,6 +280,8 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                 parseFailureCode = IngressFailureCode.MalformedRow;
                 parseFailureMessage = $"Ingress file '{dataset.InputCsvFile}' contains malformed CSV data.";
             }
+
+            File.Delete(csvFile!.Path);
 
             if (parseFailureCode is not null)
             {
@@ -275,8 +298,9 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
             // LAESTAB_0). A file without it cannot be split at all, so it fails the run by name
             // rather than throwing out of the group-by.
             string institutionKey = InstitutionKey(schema);
-            var institutionColumn = records.Count == 0 ? null : FindHeader(records[0].Keys, institutionKey);
-            if (records.Count > 0 && institutionColumn is null)
+            bool fileHasRows = partition!.RowCount + partition.SkippedRows > 0;
+            string? institutionColumn = fileHasRows ? partition.InstitutionColumn : null;
+            if (fileHasRows && institutionColumn is null)
             {
                 summaryCapture?.SetFailure(IngressFailureStage.Schema, IngressFailureCode.IdentifierMappingInvalid);
                 yield return Failed(
@@ -289,10 +313,11 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
             // generated rows take their place, also for a school that the file does not have.
             // The generated rows then go through the same steps as supplier rows. When the schema
             // names no generator that exists, the run fails: supplier rows must never pass through.
+            List<KeyValuePair<string, List<IDictionary<string, object>>>> sampleGroups = [];
             if (sampleSchools is { Count: > 0 })
             {
-                var generatorName = SampleGeneratorName(schema);
-                var generator = generatorName is null ? null : sampleGenerators.Find(generatorName);
+                string? generatorName = SampleGeneratorName(schema);
+                ISampleDataGenerator? generator = generatorName is null ? null : sampleGenerators.Find(generatorName);
                 if (generator is null)
                 {
                     summaryCapture?.SetFailure(IngressFailureStage.Schema, IngressFailureCode.SampleDataGeneratorMissing);
@@ -304,13 +329,19 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                 }
 
                 institutionColumn ??= institutionKey;
-                var swap = SampleRows.Replace(records, institutionColumn, sampleSchools, generator, SampleSchemaShape.From(schema));
+                List<IDictionary<string, object>> sampleRows = [];
+                SampleRowSwap swap = SampleRows.Replace(sampleRows, institutionColumn, sampleSchools, generator, SampleSchemaShape.From(schema));
+                sampleGroups = sampleRows
+                    .GroupBy(row => row[institutionColumn].ToString() ?? CsvSchoolPartitioner.UnknownSchool)
+                    .Select(group => new KeyValuePair<string, List<IDictionary<string, object>>>(group.Key, group.ToList()))
+                    .ToList();
+
                 // #1010: the summary shows what ingress imported, so it counts the generated rows.
                 summaryCapture?.ReplaceSampleSchools(currentDatasetSlot,
                     swap.AddedBySchool.Select(added => (added.School.Laestab, added.School.Urn, added.Rows)));
                 logger.LogInformation(
                     "Ingress gave sample data to {SchoolCount} schools in dataset {DatasetId}: {RowsRemoved} rows removed, {RowsAdded} rows added",
-                    sampleSchools.Count, dataset.DatasetId, swap.Removed, swap.Added);
+                    sampleSchools.Count, dataset.DatasetId, partition.SkippedRows, swap.Added);
             }
 
             // #936: the admin sees, during the run, which schools get sample data. A LAESTAB is not
@@ -322,158 +353,54 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                     recordsRead, recordsValidated, 0, totalErrors, false, false);
             }
 
-            recordsRead += records.Count;
+            int datasetRecordCount = partition.RowCount + sampleGroups.Sum(group => group.Value.Count);
+            recordsRead += datasetRecordCount;
 
-            yield return new ValidationProgress("Counting", $"{records.Count} records found{label}", recordsRead, recordsValidated, 0, totalErrors, false, false);
+            yield return new ValidationProgress("Counting", $"{datasetRecordCount} records found{label}", recordsRead, recordsValidated, 0, totalErrors, false, false);
 
-            List<IGrouping<string, IDictionary<string, object>>> groupedSchools = records
-                .GroupBy(r => institutionColumn is not null && r.TryGetValue(institutionColumn, out object? laestab)
-                    ? laestab?.ToString() ?? "UnknownSchool"
-                    : "UnknownSchool")
-                .ToList();
-
-            // Validate every school group up front, collecting all errors rather than stopping at
-            // the first. The transformed payload for each clean group is accumulated so we can
-            // write it later only once we know every dataset is valid.
-            foreach (var group in groupedSchools)
+            // Validate every school up front, collecting all errors rather than stopping at the
+            // first. The transformed records of each clean school go to a spool file so we can
+            // write them later only once we know every dataset is valid. A run that writes nothing,
+            // or already has an error, spools nothing.
+            Dictionary<string, IReadOnlyList<string>> errorsBySchool = new(StringComparer.Ordinal);
+            Dictionary<string, int> recordsBySchool = new(StringComparer.Ordinal);
+            bool wantsMerged = releaseId is null || dataset.FeedsJourney;
+            foreach (KeyValuePair<string, List<IDictionary<string, object>>> group in SchoolGroups(partition, sampleGroups))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
                 string schoolId = group.Key;
-                int groupRecordCount = group.Count();
-                List<string> schoolErrors = new List<string>();
-
-                JArray jsonArray = new();
-                foreach (var row in group)
-                {
-                    jsonArray.Add(JObject.FromObject(row));
-                }
-
-                foreach (JObject record in jsonArray.Children<JObject>())
-                {
-                    CopySourceColumns(record, sourceColumns);
-                    RemoveFieldsNotInSchema(record, schema);
-                    EnsureSchemaFieldsExist(record, schema);
-                    SchemaTypeConvertor.ApplySchemaTypes(record, schema);
-
-                    if (schema.Properties.ContainsKey("Id"))
-                    {
-                        string? id = record["Id"]?.Value<string>();
-                        if (string.IsNullOrWhiteSpace(id))
-                        {
-                            record["Id"] = Guid.NewGuid().ToString();
-                        }
-                    }
-
-                    if (schema.Properties.ContainsKey("CheckingWindowId"))
-                    {
-                        string? id = record["CheckingWindowId"]?.Value<string>();
-                        if (string.IsNullOrWhiteSpace(id))
-                        {
-                            record["CheckingWindowId"] = checkingWindowId;
-                        }
-                    }
-
-                    // Inclusion is decided here, once, and stamped as INCLUDED, so every reader
-                    // reads the stamp and none knows a code. The slot's file of origin wins (the
-                    // 16-19 non-included file has no P_INCL column); otherwise the schema's rule
-                    // reads the record's own code. Stamped BEFORE validation because
-                    // AllowAdditionalProperties is false, so the schema must declare INCLUDED.
-                    // A rule that gives descriptions only (16-19) stamps nothing here.
-                    if (dataset.Included is bool included && schema.Properties.ContainsKey("INCLUDED"))
-                    {
-                        record["INCLUDED"] = included;
-                    }
-                    else if (inclusion is { DecidesInclusion: true })
-                    {
-                        record["INCLUDED"] = inclusion.IsIncluded(record);
-                    }
-
-                    // #711: who may be asked to be included. A schema's x-ingress.includable rule
-                    // decides alone (the 16-19 included file, #711; KS4 Autumn, #750). Without a
-                    // rule, a record that is not included is includable. Stamped only when INCLUDED
-                    // was, and only when the schema declares it (AllowAdditionalProperties is
-                    // false). Readers read the stamp.
-                    if (schema.Properties.ContainsKey("INCLUDABLE") &&
-                        record["INCLUDED"] is { Type: JTokenType.Boolean } stampedIncluded)
-                    {
-                        record["INCLUDABLE"] = includable?.Matches(record) ?? !stampedIncluded.Value<bool>();
-                    }
-
-                    // Provenance by file of origin, the exact analogue of INCLUDED above: the
-                    // results CSVs carry no SOURCE column, so the tag comes from the dataset slot
-                    // the file was uploaded to. Stamped BEFORE validation for the same reason
-                    // (AllowAdditionalProperties is false), and guarded by the schema check so a
-                    // pupil-data schema is untouched. ResultRecord.SourceFile, the result
-                    // picker's file column reads this.
-                    if (dataset.SourceFile is { Length: > 0 } sourceFile && schema.Properties.ContainsKey("SOURCE"))
-                    {
-                        record["SOURCE"] = sourceFile;
-                    }
-
-                    codeDescriptions.Describe(record);
-
-                }
-
-                if (!jsonArray.IsValid(schoolSchema, out IList<string> errorMessages))
-                {
-                    schoolErrors.AddRange(errorMessages);
-                }
+                int groupRecordCount = group.Value.Count;
+                SchoolTransformResult result = TransformSchool(group.Value, datasetTransform);
+                IReadOnlyList<string> schoolErrors = result.Errors;
 
                 if (schoolErrors.Count > 0)
                 {
                     totalErrors += schoolErrors.Count;
-                    errorLogBuilder.AppendLine($"--- Validation Failed for School: {schoolId}{label} ---");
-                    foreach (var errorMessage in schoolErrors)
-                    {
-                        errorLogBuilder.AppendLine($"Row Error: {errorMessage}");
-                    }
-                    errorLogBuilder.AppendLine();
+                    errorsBySchool[schoolId] = schoolErrors;
                 }
-                else
+                else if (!validateOnly && totalErrors == 0 && (wantsMerged || writesDatasetFiles))
                 {
-                    // A pupil's Id is always ours, generated here, never the supplier's: the
-                    // journeys select a pupil by it. Stamped after validation, so the supplier's
-                    // schema need not declare it, and over any Id the file carries.
-                    if (exercise == CheckingExerciseType.PupilData)
-                    {
-                        foreach (JObject record in jsonArray.Children<JObject>())
-                        {
-                            record["Id"] = Guid.NewGuid().ToString();
-                        }
-                    }
+                    string spoolPath = await WriteSpoolAsync(workspace, result.Records, cancellationToken);
 
-                    if (releaseId is null || dataset.FeedsJourney)
+                    if (wantsMerged)
                     {
-                        if (!mergedBySchool.TryGetValue(schoolId, out JArray? existing))
+                        if (!mergedSpool.TryGetValue(schoolId, out List<string>? spoolPaths))
                         {
-                            existing = new JArray();
-                            mergedBySchool[schoolId] = existing;
+                            spoolPaths = [];
+                            mergedSpool[schoolId] = spoolPaths;
                         }
 
-                        foreach (JObject record in jsonArray.Children<JObject>())
-                        {
-                            existing.Add(record.DeepClone());
-                        }
+                        spoolPaths.Add(spoolPath);
                     }
 
                     if (writesDatasetFiles)
                     {
-                        if (!byDataset.TryGetValue((dataset.DatasetId, schoolId), out JArray? own))
-                        {
-                            own = new JArray();
-                            byDataset[(dataset.DatasetId, schoolId)] = own;
-                        }
-
-                        foreach (JObject record in jsonArray.Children<JObject>())
-                        {
-                            own.Add(record.DeepClone());
-                        }
+                        datasetSpool.Add((dataset.DatasetId, schoolId, spoolPath));
                     }
                 }
 
-                // The summary counts every record read, clean or not, across all datasets.
-                recordCountBySchool[schoolId] = recordCountBySchool.GetValueOrDefault(schoolId) + groupRecordCount;
+                recordsBySchool[schoolId] = groupRecordCount;
                 recordsValidated += groupRecordCount;
 
                 yield return new ValidationProgress(
@@ -485,6 +412,24 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                     totalErrors,
                     false,
                     false);
+            }
+
+            // Buckets come in hash order. The error log and the summary list the schools in the
+            // order in which they first appear in the file, then the sample schools.
+            foreach (string schoolId in partition.SchoolRowCounts.Keys.Concat(sampleGroups.Select(group => group.Key)))
+            {
+                if (errorsBySchool.TryGetValue(schoolId, out IReadOnlyList<string>? schoolErrors))
+                {
+                    errorLogBuilder.AppendLine($"--- Validation Failed for School: {schoolId}{label} ---");
+                    foreach (string errorMessage in schoolErrors)
+                    {
+                        errorLogBuilder.AppendLine($"Row Error: {errorMessage}");
+                    }
+                    errorLogBuilder.AppendLine();
+                }
+
+                // The summary counts every record read, clean or not, across all datasets.
+                recordCountBySchool[schoolId] = recordCountBySchool.GetValueOrDefault(schoolId) + recordsBySchool[schoolId];
             }
         }
 
@@ -573,24 +518,28 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
         // The merged file per school (the journey's file), then, on a release run, each
         // dataset's own file per school. Records are counted once: from the dataset files when
         // they are written, where every record lands exactly once, and from the merged files otherwise.
-        IEnumerable<(string BlobName, JArray Records, bool Counted)> outputs = mergedBySchool
+        IEnumerable<(string BlobName, IReadOnlyList<string> SpoolPaths, bool Counted, bool DeleteAfter)> outputs = mergedSpool
             .Select(entry => (
                 checkingExerciseId is { } outputId
                     ? CheckingExerciseBlobPaths.DataBlobName(outputId,
                         dataType ?? CheckingExerciseBlobPaths.DefaultDataType(exercise), entry.Key, releaseId)
                     : CheckingExerciseBlobPaths.DataBlobName(exercise!.Value, entry.Key),
-                entry.Value,
+                (IReadOnlyList<string>)entry.Value,
+                !writesDatasetFiles,
+                // The dataset files use the same spool files, so they delete them.
                 !writesDatasetFiles))
-            .Concat(byDataset.Select(entry => (
+            .Concat(datasetSpool.Select(entry => (
                 CheckingExerciseBlobPaths.DatasetBlobName(checkingExerciseId!.Value, releaseId!.Value,
-                    entry.Key.DatasetId, entry.Key.School),
-                entry.Value,
+                    entry.DatasetId, entry.School),
+                (IReadOnlyList<string>)[entry.Path],
+                true,
                 true)));
 
-        foreach ((string outputBlobName, JArray jsonArray, bool counted) in outputs)
+        foreach ((string outputBlobName, IReadOnlyList<string> spoolPaths, bool counted, bool deleteAfter) in outputs)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            JArray jsonArray = ReadSpool(spoolPaths);
             try
             {
                 await WriteAsync(container, outputBlobName, jsonArray.ToString(Formatting.Indented), cancellationToken);
@@ -600,6 +549,14 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                 logger.LogWarning(ex, "Failed to write {BlobName}", outputBlobName);
                 writeError = ex.Message;
                 break;
+            }
+
+            if (deleteAfter)
+            {
+                foreach (string spoolPath in spoolPaths)
+                {
+                    File.Delete(spoolPath);
+                }
             }
 
             writtenBlobNames.Add(outputBlobName);
@@ -742,14 +699,14 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
         }
     }
 
-    private static bool ChecksumMatches(byte[] content, string expectedChecksum)
+    private static bool ChecksumMatches(byte[] hash, string expectedChecksum)
     {
         if (string.IsNullOrWhiteSpace(expectedChecksum))
         {
             return false;
         }
 
-        string actual = Convert.ToHexString(SHA256.HashData(content));
+        string actual = Convert.ToHexString(hash);
         return string.Equals(actual, expectedChecksum, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -787,54 +744,182 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
     /// A property read from other CSV columns: <c>"x-ingress": { "source": "GNUMBER" }</c>, or
     /// <c>{ "source": ["SEASON", "EXAMYEAR"], "separator": "" }</c> to join several.
     /// </summary>
-    private sealed record SourceColumn(string Property, IReadOnlyList<string> Columns, string Separator);
+    private sealed record DatasetTransform(
+        IngressDataset Dataset,
+        JSchema Schema,
+        JSchema SchoolSchema,
+        IReadOnlyList<SourceColumn> SourceColumns,
+        InclusionRule? Inclusion,
+        IncludableRule? Includable,
+        CodeDescriptions CodeDescriptions,
+        Guid CheckingWindowId,
+        CheckingExerciseType? Exercise);
 
-    /// <summary>The CSV column that holds the school's DfE number: <c>"x-ingress": { "institutionKey": "LAESTAB_0" }</c>
-    /// at the schema's root, or <c>LAESTAB</c>.</summary>
-    private static List<IDictionary<string, object>> ReadCsvRecords(CsvReader csv,
-        IngressSummaryCapture? summaryCapture, int slotIndex, string institutionKey, string urnKey)
+    // The records of one school after the schema steps, and the validation errors. Records are
+    // given an Id of our own only when there are no errors.
+    private sealed record SchoolTransformResult(JArray Records, IReadOnlyList<string> Errors);
+
+    private static SchoolTransformResult TransformSchool(
+        IEnumerable<IDictionary<string, object>> rows, DatasetTransform transform)
     {
-        if (!csv.Read())
-            throw new MalformedIngressCsvException(IngressFailureCode.MalformedHeader, "Ingress CSV has no header row.");
+        IngressDataset dataset = transform.Dataset;
+        JSchema schema = transform.Schema;
+        JSchema schoolSchema = transform.SchoolSchema;
+        IReadOnlyList<SourceColumn> sourceColumns = transform.SourceColumns;
+        InclusionRule? inclusion = transform.Inclusion;
+        IncludableRule? includable = transform.Includable;
+        CodeDescriptions codeDescriptions = transform.CodeDescriptions;
+        Guid checkingWindowId = transform.CheckingWindowId;
 
-        csv.ReadHeader();
-        var headers = csv.HeaderRecord;
-        if (headers is null || headers.Length == 0)
-            throw new MalformedIngressCsvException(IngressFailureCode.MalformedHeader, "Ingress CSV has no header row.");
+        List<string> schoolErrors = [];
 
-        var normalizedHeaders = headers.ToArray();
-        normalizedHeaders[0] = normalizedHeaders[0].TrimStart('\uFEFF');
-        if (normalizedHeaders.Any(string.IsNullOrWhiteSpace) ||
-            normalizedHeaders.Distinct(StringComparer.OrdinalIgnoreCase).Count() != normalizedHeaders.Length)
-            throw new MalformedIngressCsvException(IngressFailureCode.MalformedHeader, "Ingress CSV has a blank or duplicate header.");
-
-        var institutionColumn = FindHeader(normalizedHeaders, institutionKey);
-        var urnColumn = FindHeader(normalizedHeaders, urnKey);
-        summaryCapture?.SetUrnColumn(slotIndex, urnColumn is not null);
-
-        var records = new List<IDictionary<string, object>>();
-        while (csv.Read())
+        JArray jsonArray = new();
+        foreach (IDictionary<string, object> row in rows)
         {
-            if (csv.Parser.Count != normalizedHeaders.Length)
-                throw new MalformedIngressCsvException(IngressFailureCode.MalformedRow, "Ingress CSV has a row with the wrong number of columns.");
-
-            var values = Enumerable.Range(0, csv.Parser.Count).Select(index => csv.GetField(index)).ToArray();
-            if (values.Length == 0 || values.All(string.IsNullOrWhiteSpace))
-                throw new MalformedIngressCsvException(IngressFailureCode.MalformedRow, "Ingress CSV contains a blank row.");
-
-            var record = new Dictionary<string, object>(StringComparer.Ordinal);
-            for (var column = 0; column < normalizedHeaders.Length; column++)
-                record.Add(normalizedHeaders[column], values[column] ?? string.Empty);
-
-            records.Add(record);
-            summaryCapture?.AddRow(slotIndex,
-                ReadIdentifier(record, institutionColumn), ReadIdentifier(record, urnColumn));
+            jsonArray.Add(JObject.FromObject(row));
         }
 
-        return records;
+        foreach (JObject record in jsonArray.Children<JObject>())
+        {
+            CopySourceColumns(record, sourceColumns);
+            RemoveFieldsNotInSchema(record, schema);
+            EnsureSchemaFieldsExist(record, schema);
+            SchemaTypeConvertor.ApplySchemaTypes(record, schema);
+
+            if (schema.Properties.ContainsKey("Id"))
+            {
+                string? id = record["Id"]?.Value<string>();
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    record["Id"] = Guid.NewGuid().ToString();
+                }
+            }
+
+            if (schema.Properties.ContainsKey("CheckingWindowId"))
+            {
+                string? id = record["CheckingWindowId"]?.Value<string>();
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    record["CheckingWindowId"] = checkingWindowId;
+                }
+            }
+
+            // Inclusion is decided here, once, and stamped as INCLUDED, so every reader
+            // reads the stamp and none knows a code. The slot's file of origin wins (the
+            // 16-19 non-included file has no P_INCL column); otherwise the schema's rule
+            // reads the record's own code. Stamped BEFORE validation because
+            // AllowAdditionalProperties is false, so the schema must declare INCLUDED.
+            // A rule that gives descriptions only (16-19) stamps nothing here.
+            if (dataset.Included is bool included && schema.Properties.ContainsKey("INCLUDED"))
+            {
+                record["INCLUDED"] = included;
+            }
+            else if (inclusion is { DecidesInclusion: true })
+            {
+                record["INCLUDED"] = inclusion.IsIncluded(record);
+            }
+
+            // #711: who may be asked to be included. A schema's x-ingress.includable rule
+            // decides alone (the 16-19 included file, #711; KS4 Autumn, #750). Without a
+            // rule, a record that is not included is includable. Stamped only when INCLUDED
+            // was, and only when the schema declares it (AllowAdditionalProperties is
+            // false). Readers read the stamp.
+            if (schema.Properties.ContainsKey("INCLUDABLE") &&
+                record["INCLUDED"] is { Type: JTokenType.Boolean } stampedIncluded)
+            {
+                record["INCLUDABLE"] = includable?.Matches(record) ?? !stampedIncluded.Value<bool>();
+            }
+
+            // Provenance by file of origin, the exact analogue of INCLUDED above: the
+            // results CSVs carry no SOURCE column, so the tag comes from the dataset slot
+            // the file was uploaded to. Stamped BEFORE validation for the same reason
+            // (AllowAdditionalProperties is false), and guarded by the schema check so a
+            // pupil-data schema is untouched. ResultRecord.SourceFile, the result
+            // picker's file column reads this.
+            if (dataset.SourceFile is { Length: > 0 } sourceFile && schema.Properties.ContainsKey("SOURCE"))
+            {
+                record["SOURCE"] = sourceFile;
+            }
+
+            codeDescriptions.Describe(record);
+        }
+
+        if (!jsonArray.IsValid(schoolSchema, out IList<string> errorMessages))
+        {
+            schoolErrors.AddRange(errorMessages);
+        }
+
+        // A pupil's Id is always ours, generated here, never the supplier's: the journeys select
+        // a pupil by it. Stamped after validation, so the supplier's schema need not declare it,
+        // and over any Id the file carries.
+        if (schoolErrors.Count == 0 && transform.Exercise == CheckingExerciseType.PupilData)
+        {
+            foreach (JObject record in jsonArray.Children<JObject>())
+            {
+                record["Id"] = Guid.NewGuid().ToString();
+            }
+        }
+
+        return new SchoolTransformResult(jsonArray, schoolErrors);
     }
 
-    private static string? FindHeader(IEnumerable<string> headers, string requested)
+    private sealed record SourceColumn(string Property, IReadOnlyList<string> Columns, string Separator);
+
+    // The schools of the file, one bucket at a time, then the sample schools. A bucket is deleted as
+    // soon as it is in memory.
+    private static IEnumerable<KeyValuePair<string, List<IDictionary<string, object>>>> SchoolGroups(
+        CsvPartition partition, List<KeyValuePair<string, List<IDictionary<string, object>>>> sampleGroups)
+    {
+        for (int bucket = 0; bucket < partition.BucketPaths.Count; bucket++)
+        {
+            foreach (KeyValuePair<string, List<IDictionary<string, object>>> school in CsvSchoolPartitioner.ReadBucket(partition, bucket))
+            {
+                yield return school;
+            }
+
+            if (partition.BucketPaths[bucket] is { } path)
+            {
+                File.Delete(path);
+            }
+        }
+
+        foreach (KeyValuePair<string, List<IDictionary<string, object>>> school in sampleGroups)
+        {
+            yield return school;
+        }
+    }
+
+    private static async Task<string> WriteSpoolAsync(IngressWorkspace workspace, JArray records, CancellationToken cancellationToken)
+    {
+        await using FileStream file = workspace.CreateFile();
+        await using StreamWriter writer = new(file);
+        await writer.WriteAsync(records.ToString(Formatting.None).AsMemory(), cancellationToken);
+        return file.Name;
+    }
+
+    // Dates stay text and numbers stay decimal, so the records come back exactly as they went in.
+    private static JArray ReadSpool(IEnumerable<string> paths)
+    {
+        JArray merged = new();
+        foreach (string path in paths)
+        {
+            using StreamReader reader = new(path);
+            using JsonTextReader json = new(reader)
+            {
+                DateParseHandling = DateParseHandling.None,
+                FloatParseHandling = FloatParseHandling.Decimal
+            };
+
+            foreach (JToken record in JArray.Load(json).Children().ToList())
+            {
+                merged.Add(record);
+            }
+        }
+
+        return merged;
+    }
+
+    internal static string? FindHeader(IEnumerable<string> headers, string requested)
         => headers.FirstOrDefault(header => string.Equals(header, requested, StringComparison.OrdinalIgnoreCase));
 
     private static string? ReadIdentifier(IDictionary<string, object> record, string? column)
@@ -844,11 +929,6 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
 
         var identifier = value.ToString();
         return string.IsNullOrWhiteSpace(identifier) ? null : identifier.Trim();
-    }
-
-    private sealed class MalformedIngressCsvException(string code, string message) : Exception(message)
-    {
-        public string Code { get; } = code;
     }
 
     /// <summary>#938: <c>"x-ingress": { "sample": "ks2-pupils" }</c> at the schema's root, or null.</summary>
@@ -1002,6 +1082,28 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
         await stream.CopyToAsync(buffer, cancellationToken);
         return buffer.ToArray();
     }
+
+    // Copies a blob to a new workspace file and hashes it on the way, so memory holds one buffer.
+    internal async Task<DownloadedFile> DownloadToFileAsync(BlobContainerClient container, IngressWorkspace workspace,
+        string blobName, CancellationToken cancellationToken)
+    {
+        await using Stream source = await OpenReadAsync(container, blobName, cancellationToken);
+        await using FileStream target = workspace.CreateFile();
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+        byte[] buffer = new byte[81920];
+        int read;
+        while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            hash.AppendData(buffer, 0, read);
+            await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+        }
+
+        await target.FlushAsync(cancellationToken);
+        return new DownloadedFile(target.Name, hash.GetHashAndReset());
+    }
+
+    internal sealed record DownloadedFile(string Path, byte[] Checksum);
 
     private async Task<Stream> OpenReadAsync(BlobContainerClient container, string blobName, CancellationToken cancellationToken)
     {

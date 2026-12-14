@@ -98,8 +98,10 @@ public sealed class TestEmailService(
         var hash = await hasher.HashAsync(normalised, cancellationToken);
 
         var subject = TestEmailComposer.SubjectPrefix + request.Subject;
+        var state = await runtime.GetStateAsync(cancellationToken);
         var body = TestEmailComposer.ComposePlain(
-            sender.DisplayName ?? string.Empty, clock.GetUtcNow().UtcDateTime, request.Body);
+            sender.DisplayName ?? string.Empty, clock.GetUtcNow().UtcDateTime, request.Body,
+            state.ServiceLabel, consoleFake: !state.IsLive);
 
         NotifySendOutcome outcome;
         using (EmailLogSentByScope.Begin(sender.SentBy))

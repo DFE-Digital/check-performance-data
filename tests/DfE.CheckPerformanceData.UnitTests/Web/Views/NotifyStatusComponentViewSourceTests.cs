@@ -75,4 +75,24 @@ public sealed class NotifyStatusComponentViewSourceTests
         Assert.Contains("Model.CanManageSettings", view);
         Assert.Contains("govuk-notification-banner__link", view);
     }
+
+    [Fact]
+    public void ServiceLine_ShowsTheConsoleFakeTagFromTheSharedPartial_UnlessLive()
+    {
+        var view = ReadComponentView("ServiceLine.cshtml");
+
+        Assert.Contains("_NotifyFakeTag", view);
+    }
+
+    [Fact]
+    public void FakeTagPartial_IsAGovUkTag_ThatSaysTheFakeWordingInText()
+    {
+        var viewsDir = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..",
+            "src", "DfE.CheckPerformanceData.Web", "Views", "Shared", "_NotifyFakeTag.cshtml"));
+        var view = File.ReadAllText(viewsDir);
+
+        Assert.Contains("<strong class=\"govuk-tag", view);
+        Assert.Contains("NotifyFakeLabel.Text", view);
+    }
 }

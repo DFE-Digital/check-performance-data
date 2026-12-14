@@ -58,6 +58,12 @@ usable key on such a host, the service simulates page-change emails instead of h
 marks them sent and delivered, and nothing goes out. On a real host (`Notify:UseFake=false`), the
 same situation holds them, as the table says.
 
+When the console fake is in use, the service line shows a purple tag, "Console fake: emails are
+logged, not sent", next to the "Not sending" tag. The service line is on the statistics page health
+panel and on the test email pages. The banner at the top of a template test email and of a plain test
+email names the service label and says the same words. When Notify is live, the banner names the
+service label and has no fake wording.
+
 A logged confirmation or test email never claims to have delivered anything. A held page-change
 email does not claim it either, while it is held. A simulated email on a `Notify:UseFake` host does
 claim it. The statistics and send-history pages count it as sent and delivered. This is because

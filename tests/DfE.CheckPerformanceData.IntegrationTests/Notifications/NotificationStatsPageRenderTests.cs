@@ -396,4 +396,25 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
         await ctx.SaveChangesAsync();
         return id;
     }
+
+    [Fact]
+    public async Task HealthPanel_WhenTheConsoleFakeIsInUse_ShowsATagThatNamesIt()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var html = await RenderAsync(ctx, DateTime.UtcNow, isFake: true);
+
+        Assert.Contains(NotifyFakeLabel.Text, html);
+        Assert.Contains("Not sending", html);
+    }
+
+    [Fact]
+    public async Task HealthPanel_WhenNotifyIsLive_ShowsNoFakeTag()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var html = await RenderAsync(ctx, DateTime.UtcNow, isFake: false);
+
+        Assert.DoesNotContain(NotifyFakeLabel.Text, html);
+    }
 }

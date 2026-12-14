@@ -6,5 +6,6 @@
     @if (!Model.IsLive)
     {
         <strong class="govuk-tag govuk-tag--yellow">Not sending</strong>
+        @await Html.PartialAsync("_NotifyFakeTag")
     }
 </p>

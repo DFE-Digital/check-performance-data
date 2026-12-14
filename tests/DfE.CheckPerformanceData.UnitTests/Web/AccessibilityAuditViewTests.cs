@@ -1405,4 +1405,15 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Contains(">Your session has changed</h1>", view);
 		Assert.Contains("href=\"@Model.ReturnUrl\"", view);
 	}
+
+	[Fact]
+	public void NotifyFakeTag_IsATextTag_NotColourOnly()
+	{
+		// The tag says in words that the console fake is in use, so the state does not rely on colour.
+		var view = ReadView("Views", "Shared", "_NotifyFakeTag.cshtml");
+
+		Assert.Contains("<strong class=\"govuk-tag", view);
+		Assert.Contains("@NotifyFakeLabel.Text", view);
+		Assert.DoesNotContain("aria-hidden", view);
+	}
 }

@@ -145,4 +145,48 @@ public sealed class TestEmailComposerTests
 
         Assert.DoesNotContain("[x](https://evil.example)", composed, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Banner_WhenNotLive_NamesTheServiceLabelAndTheConsoleFake()
+    {
+        var composed = TestEmailComposer.Compose(
+            Rendered(), "Jane Admin", DateTime.UtcNow, "Pre-production", consoleFake: true);
+
+        Assert.Contains(NotifyMarkdownEscaper.Escape("Pre-production"), composed.Body, StringComparison.Ordinal);
+        Assert.Contains(
+            NotifyMarkdownEscaper.Escape(DfE.CheckPerformanceData.Application.Notify.NotifyFakeLabel.Text),
+            composed.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Banner_WhenLive_HasTheLabelAndNoFakeTag()
+    {
+        var composed = TestEmailComposer.Compose(
+            Rendered(), "Jane Admin", DateTime.UtcNow, "Pre-production", consoleFake: false);
+
+        Assert.Contains(NotifyMarkdownEscaper.Escape("Pre-production"), composed.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Console fake", composed.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ComposePlain_WhenNotLive_NamesTheServiceLabelAndTheConsoleFake()
+    {
+        var composed = TestEmailComposer.ComposePlain(
+            "Jane Admin", DateTime.UtcNow, "Body", "Pre-production", consoleFake: true);
+
+        Assert.Contains(NotifyMarkdownEscaper.Escape("Pre-production"), composed, StringComparison.Ordinal);
+        Assert.Contains(
+            NotifyMarkdownEscaper.Escape(DfE.CheckPerformanceData.Application.Notify.NotifyFakeLabel.Text),
+            composed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ComposePlain_WhenLive_HasTheLabelAndNoFakeTag()
+    {
+        var composed = TestEmailComposer.ComposePlain(
+            "Jane Admin", DateTime.UtcNow, "Body", "Pre-production", consoleFake: false);
+
+        Assert.Contains(NotifyMarkdownEscaper.Escape("Pre-production"), composed, StringComparison.Ordinal);
+        Assert.DoesNotContain("Console fake", composed, StringComparison.Ordinal);
+    }
 }

@@ -162,9 +162,9 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         }
 
         var state = await _runtime.GetStateAsync(cancellationToken);
-        var label = state.IsLive ? state.ServiceLabel : null;
-        var composed = TestEmailComposer.Compose(
-            rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime, label);
+                var composed = TestEmailComposer.Compose(
+            rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime,
+            state.ServiceLabel, consoleFake: !state.IsLive);
 
         NotifySendOutcome outcome;
         using (EmailLogSentByScope.Begin(sender.SentBy))
@@ -316,8 +316,8 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         }
 
         var state = await _runtime.GetStateAsync(cancellationToken);
-        var label = state.IsLive ? state.ServiceLabel : null;
-        var composed = TestEmailComposer.Compose(rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime, label);
+                var composed = TestEmailComposer.Compose(rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime,
+            state.ServiceLabel, consoleFake: !state.IsLive);
 
         NotifySendOutcome outcome;
         using (EmailLogSentByScope.Begin(sender.SentBy))

@@ -321,4 +321,29 @@ public sealed class EmailTemplateRendererTests
 
         Assert.True(rendered.IsSendable);
     }
+
+    [Fact]
+    public void ListJoined_WithoutUnsubscribePlaceholder_AddsTheLeaveFooter()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.ListJoined, "x", "You joined {{ListName}}.",
+            Values(("ListName", "Updates"), ("UnsubscribeUrl", UnsubscribeLink)),
+            "https://cpd.example.gov.uk");
+
+        Assert.Equal(
+            "You joined Updates.\n\n[Leave this mailing list](" + UnsubscribeLink + ")",
+            rendered.Body);
+    }
+
+    [Fact]
+    public void ListJoined_WithNoUnsubscribeValue_IsNotSendable()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.ListJoined, "x", "You joined {{ListName}}.",
+            Values(("ListName", "Updates"), ("UnsubscribeUrl", "  ")),
+            "https://cpd.example.gov.uk");
+
+        Assert.False(rendered.IsSendable);
+        Assert.Contains("UnsubscribeUrl", rendered.RejectedLinks);
+    }
 }

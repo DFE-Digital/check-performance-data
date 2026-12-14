@@ -136,4 +136,54 @@ public sealed class NotificationRuleSchemaTests(PostgresFixture fixture) : IAsyn
 
         await verify.NotificationSends.Where(s => s.Id == send.Id).ExecuteDeleteAsync();
     }
+
+    private NotificationRule NewListRule(string listKey, bool enabled = true)
+    {
+        var rule = NewRule(string.Empty, enabled);
+        rule.Trigger = EmailTemplateTriggers.ListJoined;
+        rule.ScopeListKey = listKey;
+        rule.EmailTemplateKey = "list-welcome";
+        rule.Audience = NotificationRuleAudiences.TriggeringSubscriber;
+        return rule;
+    }
+
+    [Fact]
+    public async Task TwoEnabledListJoinedRules_ForTheSameList_AreRefused()
+    {
+        var listKey = $"rt-list-{Guid.NewGuid():N}"[..20];
+
+        await using var ctx1 = fixture.CreateContext();
+        ctx1.NotificationRules.Add(NewListRule(listKey));
+        await ctx1.SaveChangesAsync();
+
+        await using var ctx2 = fixture.CreateContext();
+        ctx2.NotificationRules.Add(NewListRule(listKey));
+
+        var ex = await Assert.ThrowsAsync<DbUpdateException>(() => ctx2.SaveChangesAsync());
+        var pg = Assert.IsType<PostgresException>(ex.InnerException);
+        Assert.Equal("ux_notification_rules_enabled_scope", pg.ConstraintName);
+    }
+
+    [Fact]
+    public async Task ListJoinedRules_ForDifferentLists_CanBothBeEnabled()
+    {
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationRules.Add(NewListRule($"rt-list-a-{Guid.NewGuid():N}"[..20]));
+        ctx.NotificationRules.Add(NewListRule($"rt-list-b-{Guid.NewGuid():N}"[..20]));
+
+        await ctx.SaveChangesAsync(); // does not throw
+    }
+
+    [Fact]
+    public async Task SeededListWelcomeRule_IsDisabled()
+    {
+        await using var ctx = fixture.CreateContext();
+        var seeded = await ctx.NotificationRules.SingleAsync(r => r.Key == "list-welcome");
+
+        Assert.Equal(EmailTemplateTriggers.ListJoined, seeded.Trigger);
+        Assert.Equal(string.Empty, seeded.ScopeListKey);
+        Assert.Equal("list-welcome", seeded.EmailTemplateKey);
+        Assert.Equal(NotificationRuleAudiences.TriggeringSubscriber, seeded.Audience);
+        Assert.False(seeded.IsEnabled);
+    }
 }

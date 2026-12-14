@@ -33,4 +33,12 @@ public interface INotificationRuleService
     /// </summary>
     Task<ResolvedNotificationRule?> ResolveForPagePublishAsync(
         string pagePath, CancellationToken ct = default);
+
+    /// <summary>
+    /// The enabled List joined rule that covers <paramref name="listKey"/>, whose template exists,
+    /// is published and matches the trigger. A rule for that one list beats the every-list rule.
+    /// Null when nothing applies.
+    /// </summary>
+    Task<ResolvedNotificationRule?> ResolveForListJoinAsync(
+        string listKey, CancellationToken ct = default);
 }

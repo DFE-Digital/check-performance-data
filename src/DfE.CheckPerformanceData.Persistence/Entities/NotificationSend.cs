@@ -17,6 +17,12 @@ public sealed class NotificationSend
     public Guid? PageNodeId { get; set; }
 
     /// <summary>
+    /// The mailing list a welcome send is about. No foreign key: lists are soft-deleted and the
+    /// send history must outlive them.
+    /// </summary>
+    public Guid? MailingListId { get; set; }
+
+    /// <summary>
     /// The page version that this send announces. A unique index lets only one send that was not
     /// stopped exist for each version, so a second submit cannot email everybody again. Null for
     /// a page with no versions. No foreign key: the history stays when a version is deleted.

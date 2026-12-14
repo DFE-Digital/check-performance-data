@@ -21,6 +21,9 @@ internal sealed class NotificationRuleConfiguration : IEntityTypeConfiguration<N
         builder.Property(x => x.ScopePathPrefix).HasColumnName("scope_path_prefix")
             .IsRequired().HasMaxLength(2048).HasDefaultValue(string.Empty);
 
+        builder.Property(x => x.ScopeListKey).HasColumnName("scope_list_key")
+            .IsRequired().HasMaxLength(64).HasDefaultValue(string.Empty);
+
         builder.Property(x => x.EmailTemplateKey).HasColumnName("email_template_key")
             .IsRequired().HasMaxLength(64);
         builder.Property(x => x.Audience).HasColumnName("audience").IsRequired().HasMaxLength(32);
@@ -37,10 +40,10 @@ internal sealed class NotificationRuleConfiguration : IEntityTypeConfiguration<N
         builder.HasIndex(x => new { x.Trigger, x.IsEnabled })
             .HasDatabaseName("ix_notification_rules_trigger_enabled");
 
-        // At most one enabled rule per (trigger, scope). A broken-but-enabled rule still occupies
+        // At most one enabled rule per (trigger, page scope, list scope). A broken-but-enabled rule still occupies
         // its scope on purpose — the administrator fixes or turns it off, rather than stacking a
         // second rule on top of a rule that is not working.
-        builder.HasIndex(x => new { x.Trigger, x.ScopePathPrefix })
+        builder.HasIndex(x => new { x.Trigger, x.ScopePathPrefix, x.ScopeListKey })
             .HasDatabaseName("ux_notification_rules_enabled_scope")
             .IsUnique()
             .HasFilter("is_enabled");

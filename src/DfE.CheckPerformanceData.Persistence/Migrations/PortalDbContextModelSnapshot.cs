@@ -2522,6 +2522,14 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
 
+                    b.Property<string>("ScopeListKey")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasDefaultValue("")
+                        .HasColumnName("scope_list_key");
+
                     b.Property<string>("ScopePathPrefix")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -2554,7 +2562,7 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex("Trigger", "IsEnabled")
                         .HasDatabaseName("ix_notification_rules_trigger_enabled");
 
-                    b.HasIndex("Trigger", "ScopePathPrefix")
+                    b.HasIndex("Trigger", "ScopePathPrefix", "ScopeListKey")
                         .IsUnique()
                         .HasDatabaseName("ux_notification_rules_enabled_scope")
                         .HasFilter("is_enabled");
@@ -2607,6 +2615,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)")
                         .HasColumnName("kind");
+
+                    b.Property<Guid?>("MailingListId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mailing_list_id");
 
                     b.Property<Guid?>("PageNodeId")
                         .HasColumnType("uuid")

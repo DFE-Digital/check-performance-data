@@ -36,4 +36,27 @@ public sealed class NotificationRuleDescriberTests
 
         Assert.Contains("no-such-template", sentence);
     }
+
+    [Fact]
+    public void ListJoined_EveryList_ReadsAsOneSentence()
+    {
+        var sentence = NotificationRuleDescriber.Describe(
+            EmailTemplateTriggers.ListJoined, "", "List welcome");
+
+        Assert.Equal(
+            "When someone joins any mailing list, email that person once using the List welcome template.",
+            sentence);
+    }
+
+    [Fact]
+    public void ListJoined_OneList_NamesTheList()
+    {
+        var sentence = NotificationRuleDescriber.Describe(
+            EmailTemplateTriggers.ListJoined, "", "List welcome",
+            scopeListKey: "ks4-updates", listName: "Key stage 4 updates");
+
+        Assert.Equal(
+            "When someone joins the Key stage 4 updates mailing list, email that person once using the List welcome template.",
+            sentence);
+    }
 }

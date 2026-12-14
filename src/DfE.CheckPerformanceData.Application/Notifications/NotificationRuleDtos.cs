@@ -4,6 +4,9 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 public static class NotificationRuleAudiences
 {
     public const string PageWatchers = "PageWatchers";
+
+    /// <summary>The one person whose own action fired the rule, such as the person who joined a list.</summary>
+    public const string TriggeringSubscriber = "TriggeringSubscriber";
 }
 
 /// <summary>Why a rule is not currently sending anything, if it is not.</summary>
@@ -23,6 +26,13 @@ public sealed record NotificationRuleView
     public required string Name { get; init; }
     public required string Trigger { get; init; }
     public required string ScopePathPrefix { get; init; }
+
+    /// <summary>The key of the one mailing list a List joined rule covers; empty covers every list.</summary>
+    public string ScopeListKey { get; init; } = string.Empty;
+
+    /// <summary>The name of the list at <see cref="ScopeListKey"/>, or null when none is named or it is gone.</summary>
+    public string? ScopeListName { get; init; }
+
     public required string EmailTemplateKey { get; init; }
     public string? TemplateName { get; init; }
     public int? TemplatePublishedVersion { get; init; }
@@ -47,7 +57,14 @@ public sealed record NotificationRuleView
 public sealed record NotificationRuleInput
 {
     public string? Name { get; init; }
+
+    /// <summary>Chosen when a rule is created; ignored on edit. Null means a page-published rule.</summary>
+    public string? Trigger { get; init; }
+
     public string? ScopePathPrefix { get; init; }
+
+    /// <summary>List joined rules only: the key of one mailing list, or blank for every list.</summary>
+    public string? ScopeListKey { get; init; }
     public string? EmailTemplateKey { get; init; }
     public bool IsEnabled { get; init; }
 }

@@ -11,9 +11,10 @@ public static class EmailTemplateTriggers
     public const string ListSignupConfirmation = "ListSignupConfirmation";
     public const string PageFollowConfirmation = "PageFollowConfirmation";
     public const string PageFollowWelcome = "PageFollowWelcome";
+    public const string ListJoined = "ListJoined";
 
     public static readonly IReadOnlyList<string> All =
-        [PagePublished, ListSignupConfirmation, PageFollowConfirmation, PageFollowWelcome];
+        [PagePublished, ListSignupConfirmation, PageFollowConfirmation, PageFollowWelcome, ListJoined];
 }
 
 /// <summary>
@@ -62,6 +63,7 @@ public static class EmailTemplateCatalogue
     public const string ListSignupConfirmationKey = "list-signup-confirmation";
     public const string PageFollowConfirmationKey = "page-follow-confirmation";
     public const string PageFollowWelcomeKey = "page-follow-welcome";
+    public const string ListWelcomeKey = "list-welcome";
 
     public static IReadOnlyList<EmailTriggerDefinition> Triggers { get; } =
     [
@@ -132,6 +134,26 @@ public static class EmailTemplateCatalogue
                 new TemplatePlaceholder(
                     "UnsubscribeUrl",
                     "A link that stops emails about this page. Optional: when the email does not use it, the service adds a link at the end",
+                    PlaceholderKind.Url, PageChangedEmailValues.PreviewLinkPath)
+            ]),
+        new EmailTriggerDefinition(
+            EmailTemplateTriggers.ListJoined,
+            "Someone joins a mailing list",
+            "Sent once, when a person's own new membership of a mailing list starts. Not sent if they already belong to it.",
+            [
+                new TemplatePlaceholder(
+                    "ListName", "The name of the mailing list they joined", PlaceholderKind.Text,
+                    "Key stage 4 checking window updates"),
+                new TemplatePlaceholder(
+                    "FirstName", "The person's first name, when the service has it. Add a fallback such as {{FirstName|there}}", PlaceholderKind.Text, "Sam"),
+                new TemplatePlaceholder(
+                    "LastName", "The person's last name, when the service has it. Add a fallback such as {{LastName|there}}", PlaceholderKind.Text, "Taylor"),
+                new TemplatePlaceholder(
+                    "ManageUrl", "A link to the person's email preferences", PlaceholderKind.Url,
+                    PageChangedEmailValues.PreviewLinkPath),
+                new TemplatePlaceholder(
+                    "UnsubscribeUrl",
+                    "A link that leaves this mailing list. Optional: when the email does not use it, the service adds a link at the end",
                     PlaceholderKind.Url, PageChangedEmailValues.PreviewLinkPath)
             ])
     ];
@@ -210,6 +232,23 @@ public static class EmailTemplateCatalogue
             ---
 
             ^ [Stop getting emails about this page]({{UnsubscribeUrl}})
+            """),
+        new SystemEmailTemplate(
+            ListWelcomeKey,
+            "List welcome",
+            "Tells a person that they have joined a mailing list, and how to leave it.",
+            EmailTemplateTriggers.ListJoined,
+            "You have joined {{ListName}}",
+            """
+            # You have joined {{ListName}}
+
+            Hello {{FirstName|there}},
+
+            You will get emails from Check performance data about {{ListName}}.
+
+            ---
+
+            ^ [Manage your email updates]({{ManageUrl}}) or [leave this mailing list]({{UnsubscribeUrl}}).
             """)
     ];
 

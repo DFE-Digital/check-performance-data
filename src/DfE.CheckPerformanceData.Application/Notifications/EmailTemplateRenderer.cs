@@ -49,8 +49,14 @@ public static partial class EmailTemplateRenderer
     private const string UnsubscribePlaceholder = "UnsubscribeUrl";
 
     // Markdown, because the body goes to Notify as Markdown.
-    private const string UnsubscribeFooter =
+    private const string PageUnsubscribeFooter =
         "\n\n[Stop getting emails about this page]({{" + UnsubscribePlaceholder + "}})";
+
+    private const string ListUnsubscribeFooter =
+        "\n\n[Leave this mailing list]({{" + UnsubscribePlaceholder + "}})";
+
+    private static string FooterFor(string trigger) =>
+        trigger == EmailTemplateTriggers.ListJoined ? ListUnsubscribeFooter : PageUnsubscribeFooter;
 
     // The one place that decides about the footer, so a real send, a preview and a test send all
     // show the same email. A page-change or welcome body that places the link itself gets nothing added, so
@@ -61,12 +67,13 @@ public static partial class EmailTemplateRenderer
     {
         if (!NeedsUnsubscribeFooter(trigger, body)) return body;
         if (string.IsNullOrWhiteSpace(ValueOf(values, UnsubscribePlaceholder))) return body;
-        return body.TrimEnd() + UnsubscribeFooter;
+        return body.TrimEnd() + FooterFor(trigger);
     }
 
     // True for a page-change or welcome body that does not place the unsubscribe link itself.
     private static bool NeedsUnsubscribeFooter(string trigger, string body) =>
         trigger is EmailTemplateTriggers.PagePublished or EmailTemplateTriggers.PageFollowWelcome
+            or EmailTemplateTriggers.ListJoined
         && !PlaceholdersIn(body).Contains(UnsubscribePlaceholder, StringComparer.OrdinalIgnoreCase);
 
     // Looks a value up by name, ignoring case, like Interpolate does.

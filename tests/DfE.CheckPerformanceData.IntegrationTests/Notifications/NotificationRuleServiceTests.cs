@@ -21,6 +21,7 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
     private readonly List<Guid> _ruleIds = [];
     private readonly List<Guid> _templateIds = [];
     private readonly List<Guid> _pageNodeIds = [];
+    private readonly List<Guid> _listIds = [];
     private List<Guid> _disabledRuleIds = [];
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -42,6 +43,7 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
         await ctx.EmailTemplateVersions.Where(v => _templateIds.Contains(v.EmailTemplateId)).ExecuteDeleteAsync();
         await ctx.EmailTemplates.Where(t => _templateIds.Contains(t.Id)).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageNodeIds.Contains(p.Id)).ExecuteDeleteAsync();
+        await ctx.MailingLists.IgnoreQueryFilters().Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
     }
 
     private NotificationRuleService Sut(PortalDbContext ctx) => new(ctx, new EmailTemplateService(ctx));
@@ -1066,5 +1068,286 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
 
         Assert.Equal(NotificationRuleProblem.TemplateNotPublished, view!.Problem);
         Assert.Null(view.TemplateNextScheduledVersion);
+    }
+
+    // ── List joined rules ──────────────────────────────────────────────────
+
+    private async Task<string> AddListAsync(bool deleted = false)
+    {
+        var id = Guid.NewGuid();
+        _listIds.Add(id);
+        var key = $"rl-{Guid.NewGuid():N}"[..16];
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = id, Key = key, Name = $"List {key}", IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow,
+            DeletedAtUtc = deleted ? DateTime.UtcNow : null
+        });
+        await ctx.SaveChangesAsync();
+        return key;
+    }
+
+    private async Task<string> PublishListTemplateAsync()
+    {
+        var id = await PublishTemplateAsync(
+            trigger: EmailTemplateTriggers.ListJoined, subject: "Joined {{ListName}}",
+            body: "Welcome to {{ListName}}. [Leave]({{UnsubscribeUrl}})");
+        await using var ctx = fixture.CreateContext();
+        return await ctx.EmailTemplates.Where(t => t.Id == id).Select(t => t.Key).SingleAsync();
+    }
+
+    private async Task<Guid> CreateListRuleAsync(
+        NotificationRuleService sut, string templateKey, string listKey, bool enabled, string? name = null)
+    {
+        var result = await sut.CreateAsync(new NotificationRuleInput
+        {
+            Name = name ?? $"List rule {Guid.NewGuid():N}"[..20],
+            Trigger = EmailTemplateTriggers.ListJoined,
+            ScopeListKey = listKey,
+            EmailTemplateKey = templateKey,
+            IsEnabled = enabled
+        }, "admin");
+        Assert.True(result.Succeeded, string.Join("; ", result.Errors.Select(e => e.Value)));
+        _ruleIds.Add(result.Id!.Value);
+        return result.Id.Value;
+    }
+
+    [Fact]
+    public async Task ResolveForListJoin_PrefersTheListRuleOverTheEveryListRule()
+    {
+        var listKey = await AddListAsync();
+        var every = await PublishListTemplateAsync();
+        var specific = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await CreateListRuleAsync(sut, every, "", enabled: true);
+        var listRuleId = await CreateListRuleAsync(sut, specific, listKey, enabled: true);
+
+        var resolved = await sut.ResolveForListJoinAsync(listKey);
+
+        Assert.NotNull(resolved);
+        Assert.Equal(listRuleId, resolved!.RuleId);
+        Assert.Equal(specific, resolved.TemplateKey);
+    }
+
+    [Fact]
+    public async Task ResolveForListJoin_FallsBackToTheEveryListRuleForAnotherList()
+    {
+        var listKey = await AddListAsync();
+        var otherKey = await AddListAsync();
+        var every = await PublishListTemplateAsync();
+        var specific = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var everyId = await CreateListRuleAsync(sut, every, "", enabled: true);
+        await CreateListRuleAsync(sut, specific, listKey, enabled: true);
+
+        var resolved = await sut.ResolveForListJoinAsync(otherKey);
+
+        Assert.Equal(everyId, resolved!.RuleId);
+    }
+
+    [Fact]
+    public async Task ResolveForListJoin_SkipsADisabledRule()
+    {
+        var listKey = await AddListAsync();
+        var template = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await CreateListRuleAsync(sut, template, listKey, enabled: false);
+
+        Assert.Null(await sut.ResolveForListJoinAsync(listKey));
+    }
+
+    [Fact]
+    public async Task ResolveForListJoin_SkipsARuleWhoseTemplateIsUnpublished()
+    {
+        var listKey = await AddListAsync();
+        var published = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var ruleId = await CreateListRuleAsync(sut, published, listKey, enabled: true);
+
+        // Point the rule at a template with no published version.
+        var draftId = Guid.NewGuid();
+        _templateIds.Add(draftId);
+        var draftKey = UniqueKey("ldraft");
+        await using (var other = fixture.CreateContext())
+        {
+            other.EmailTemplates.Add(new EmailTemplate
+            {
+                Id = draftId, Key = draftKey, Name = "Draft", Trigger = EmailTemplateTriggers.ListJoined,
+                CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+            });
+            await other.SaveChangesAsync();
+            await other.NotificationRules.Where(r => r.Id == ruleId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.EmailTemplateKey, draftKey));
+        }
+
+        await using var fresh = fixture.CreateContext();
+        Assert.Null(await Sut(fresh).ResolveForListJoinAsync(listKey));
+    }
+
+    [Fact]
+    public async Task ResolveForPagePublish_IgnoresListJoinedRules()
+    {
+        await DisableAllEnabledRulesAsync();
+        var listKey = await AddListAsync();
+        var template = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await CreateListRuleAsync(sut, template, listKey, enabled: true);
+
+        Assert.Null(await sut.ResolveForPagePublishAsync("guidance/anything"));
+    }
+
+    [Fact]
+    public async Task Create_ListJoined_WithAnUnknownList_IsRefused()
+    {
+        var template = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).CreateAsync(new NotificationRuleInput
+        {
+            Name = "Unknown list", Trigger = EmailTemplateTriggers.ListJoined,
+            ScopeListKey = "no-such-list", EmailTemplateKey = template, IsEnabled = true
+        }, "admin");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Key == nameof(NotificationRuleInput.ScopeListKey));
+    }
+
+    [Fact]
+    public async Task Create_ListJoined_WithADeletedList_IsRefused()
+    {
+        var gone = await AddListAsync(deleted: true);
+        var template = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).CreateAsync(new NotificationRuleInput
+        {
+            Name = "Deleted list", Trigger = EmailTemplateTriggers.ListJoined,
+            ScopeListKey = gone, EmailTemplateKey = template, IsEnabled = true
+        }, "admin");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Key == nameof(NotificationRuleInput.ScopeListKey));
+    }
+
+    [Fact]
+    public async Task Create_ListJoined_WithAPagePublishedTemplate_IsRefused()
+    {
+        var pageTemplateId = await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var key = await ctx.EmailTemplates.Where(t => t.Id == pageTemplateId).Select(t => t.Key).SingleAsync();
+
+        var result = await Sut(ctx).CreateAsync(new NotificationRuleInput
+        {
+            Name = "Wrong template", Trigger = EmailTemplateTriggers.ListJoined,
+            ScopeListKey = "", EmailTemplateKey = key, IsEnabled = false
+        }, "admin");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Key == nameof(NotificationRuleInput.EmailTemplateKey));
+    }
+
+    [Fact]
+    public async Task Create_ListJoined_TwoEnabledRulesForTheSameList_SecondIsRefused()
+    {
+        var listKey = await AddListAsync();
+        var template = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await CreateListRuleAsync(sut, template, listKey, enabled: true);
+
+        var second = await sut.CreateAsync(new NotificationRuleInput
+        {
+            Name = "Second", Trigger = EmailTemplateTriggers.ListJoined,
+            ScopeListKey = listKey, EmailTemplateKey = template, IsEnabled = true
+        }, "admin");
+
+        Assert.False(second.Succeeded);
+        Assert.Contains(second.Errors, e => e.Key == nameof(NotificationRuleInput.ScopeListKey));
+    }
+
+    [Fact]
+    public async Task Create_ListJoined_SetsTheTriggeringSubscriberAudience()
+    {
+        var template = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var id = await CreateListRuleAsync(Sut(ctx), template, "", enabled: false);
+
+        var rule = await ctx.NotificationRules.AsNoTracking().SingleAsync(r => r.Id == id);
+        Assert.Equal(EmailTemplateTriggers.ListJoined, rule.Trigger);
+        Assert.Equal(NotificationRuleAudiences.TriggeringSubscriber, rule.Audience);
+        Assert.Equal(string.Empty, rule.ScopePathPrefix);
+    }
+
+    [Fact]
+    public async Task Update_CannotChangeTheTrigger()
+    {
+        var template = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var id = await CreateListRuleAsync(sut, template, "", enabled: false);
+
+        var result = await sut.UpdateAsync(id, new NotificationRuleInput
+        {
+            Name = "Renamed", Trigger = EmailTemplateTriggers.PagePublished,
+            ScopePathPrefix = UniqueScope("t"), EmailTemplateKey = template, IsEnabled = false
+        }, "admin");
+
+        // The trigger in the input is ignored; the rule is still a List joined rule, so a
+        // page-published template check is not applied and the save succeeds unchanged.
+        Assert.True(result.Succeeded);
+        var rule = await fixtureReadAsync(id);
+        Assert.Equal(EmailTemplateTriggers.ListJoined, rule.Trigger);
+        Assert.Equal(string.Empty, rule.ScopePathPrefix);
+        Assert.Equal("Renamed", rule.Name);
+    }
+
+    private async Task<NotificationRule> fixtureReadAsync(Guid id)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.NotificationRules.AsNoTracking().SingleAsync(r => r.Id == id);
+    }
+
+    [Fact]
+    public async Task EveryCreateUpdateEnableDisableDelete_OfAListJoinedRule_WritesAnAuditEntry()
+    {
+        var listKey = await AddListAsync();
+        var template = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var id = await CreateListRuleAsync(sut, template, listKey, enabled: false);
+        Assert.True((await sut.UpdateAsync(id, new NotificationRuleInput
+        {
+            Name = "Edited", ScopeListKey = listKey, EmailTemplateKey = template, IsEnabled = false
+        }, "admin")).Succeeded);
+        Assert.True((await sut.SetEnabledAsync(id, true, "admin")).Succeeded);
+        Assert.True((await sut.SetEnabledAsync(id, false, "admin")).Succeeded);
+        Assert.True(await sut.DeleteAsync(id));
+
+        var audit = await AuditForAsync(id);
+        Assert.Equal(5, audit.Count);
+    }
+
+    [Fact]
+    public async Task GetAll_ListJoinedRule_ShowsTheListAndAnEnglishSentence()
+    {
+        var listKey = await AddListAsync();
+        var template = await PublishListTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var id = await CreateListRuleAsync(sut, template, listKey, enabled: false);
+
+        var view = await sut.GetAsync(id);
+
+        Assert.Equal(listKey, view!.ScopeListKey);
+        Assert.Equal($"List {listKey}", view.ScopeListName);
+        Assert.StartsWith($"When someone joins the List {listKey} mailing list", view.Sentence);
+        Assert.Equal(NotificationRuleProblem.None, view.Problem);
     }
 }

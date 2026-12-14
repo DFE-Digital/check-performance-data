@@ -89,6 +89,38 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
     }
 
     [Fact]
+    public async Task ListWelcomeTemplate_IsSeededPublished_AndNeverOverwritten()
+    {
+        var shipped = EmailTemplateCatalogue.SystemTemplates
+            .Single(t => t.Key == EmailTemplateCatalogue.ListWelcomeKey);
+        Assert.Equal(EmailTemplateTriggers.ListJoined, shipped.Trigger);
+        _keys.Add(shipped.Key);
+
+        await using (var cleanup = fixture.CreateContext())
+        {
+            var staleIds = await cleanup.EmailTemplates.Where(t => t.Key == shipped.Key)
+                .Select(t => t.Id).ToListAsync();
+            await cleanup.EmailTemplateVersions.Where(v => staleIds.Contains(v.EmailTemplateId)).ExecuteDeleteAsync();
+            await cleanup.EmailTemplates.Where(t => staleIds.Contains(t.Id)).ExecuteDeleteAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx, notifySettings: null, new SteppableTimeProvider(DateTimeOffset.UtcNow));
+        Assert.Equal(1, await sut.EnsureSystemTemplatesAsync(new[] { shipped }));
+
+        var summary = await sut.GetByKeyAsync(shipped.Key);
+        Assert.Equal(1, summary!.PublishedVersion);
+        Assert.Equal(EmailTemplateTriggers.ListJoined, summary.Trigger);
+
+        // A second run, even with different words, leaves the live version alone.
+        await using var ctx2 = fixture.CreateContext();
+        var changed = shipped with { DefaultSubject = "Changed {{ListName}}", DefaultBody = "Changed {{UnsubscribeUrl}}" };
+        Assert.Equal(0, await new EmailTemplateService(ctx2).EnsureSystemTemplatesAsync(new[] { changed }));
+        var again = await new EmailTemplateService(ctx2).GetByKeyAsync(shipped.Key);
+        Assert.Equal(1, again!.LatestVersion);
+    }
+
+    [Fact]
     public async Task EnsureSystemTemplates_WhenOneKeyLosesARace_StillCreatesTheOthers()
     {
         // Forces the race deterministically: a second context inserts key A's row (with the exact

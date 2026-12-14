@@ -21,6 +21,10 @@ public sealed class NotificationRule
     // whole segments. Never null — see NotificationRuleConfiguration for why.
     public string ScopePathPrefix { get; set; } = string.Empty;
 
+    // List joined rules only: the Key of one mailing list, or "" for every list. Never null, for the
+    // same reason as ScopePathPrefix. FK-by-key because MailingList.Key never changes.
+    public string ScopeListKey { get; set; } = string.Empty;
+
     // FK-by-key to EmailTemplate.Key rather than a foreign key column: the template a rule points
     // at can be missing or unpublished without breaking the rule row itself.
     public string EmailTemplateKey { get; set; } = string.Empty;

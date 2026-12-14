@@ -30,6 +30,29 @@ See [E2E-Playwright.md](../testing/E2E-Playwright.md#auth-state-in-tests).
 3. Click **Start server**. The mock listens on port 8000.
 4. Run the web app with `dotnet run`, and sign in.
 
+## Token checks
+
+The mock cannot sign tokens. The web app checks the signature, issuer, audience, lifetime and
+nonce of each ID token, so it rejects the mock's token unless you allow it. To allow it, set
+`DfeSignIn:AllowUnvalidatedTokens` to true.
+
+- `dotnet run` uses a launch profile in `src/DfE.CheckPerformanceData.Web/Properties/launchSettings.json`.
+  Both profiles set the value to true.
+- Docker reads `DFESIGNIN_ALLOWUNVALIDATEDTOKENS` from `.env`. See
+  [Run the web app in Docker](#run-the-web-app-in-docker).
+
+The setting takes effect only when the environment is Development and `DfeSignIn:MetadataAddress`
+is a plain-HTTP address. The real DfE Sign-in test environment uses HTTPS, so the web app always
+checks its tokens.
+
+The web app does not start with `DfeSignIn:AllowUnvalidatedTokens` true outside the Development
+environment. It also does not start with `DfeSignIn:RequireHttpsMetadata` false outside the
+Development environment.
+
+In every environment, the sign-in callback accepts an authorisation code only. It refuses a
+response that carries an ID token or an access token, and sends the user to the no-access page.
+The mock's `/connect/authorize` route returns a code, so local sign-in is not affected.
+
 ## Run the web app in Docker
 
 1. In Mockoon, open `docs/technical/local-development/dsi-docker.json`.
@@ -44,6 +67,7 @@ See [E2E-Playwright.md](../testing/E2E-Playwright.md#auth-state-in-tests).
    DFESIGNIN_APICLIENTSECRET=mockoon-api-secret-which-needs-to-be-long
    DFESIGNIN_AUDIENCE=signin.education.gov.uk
    DFESIGNIN_SERVICEID=mockoon-service-id
+   DFESIGNIN_ALLOWUNVALIDATEDTOKENS=true
    ```
 
 4. Start the app with `docker compose up --build -d`, and sign in.

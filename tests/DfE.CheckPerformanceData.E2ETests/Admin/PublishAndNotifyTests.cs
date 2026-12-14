@@ -246,7 +246,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
             await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "Subject" }))
                 .ToContainTextAsync($"{seeded.Title} changed");
             await Expect(Page.Locator(".cpb-email-preview")).ToContainTextAsync($"{seeded.Title} has been updated");
-            await Expect(Page.Locator(".govuk-inset-text")).ToContainTextAsync("Email sending is currently turned off");
+            await Expect(Page.Locator(".govuk-inset-text").Filter(new() { HasText = "Email sending" })).ToContainTextAsync("Email sending is currently turned off");
 
             await Page.GetByRole(AriaRole.Button, new() { Name = "Publish and notify 2 subscribers" }).ClickAsync();
 

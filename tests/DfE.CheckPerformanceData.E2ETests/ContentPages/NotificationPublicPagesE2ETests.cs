@@ -247,8 +247,11 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
             await join.ClickAsync();
 
-            await Page.WaitForURLAsync(new Regex("/notifications/?$"));
-            await Expect(Page.Locator(".govuk-notification-banner")).ToContainTextAsync("You have been added to the mailing list.");
+            await Page.WaitForURLAsync($"**{FixtureContent.WidgetsPath}/{SignUpPagePath}");
+            // The join returns the visitor to the page named by from. That page has no banner, so the
+            // Leave button shows the list is joined.
+            await Expect(Page.Locator(".cpb-content form[action='/notifications/list/leave']").First).ToBeVisibleAsync();
+
             Assert.Equal(1L, await CountAsync(conn, DevelopmentListMembershipSql, SuiteUserSub));
         }
         finally

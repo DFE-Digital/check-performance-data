@@ -259,6 +259,7 @@ else
                 <span class="admin-nav-collapse__chevron" aria-hidden="true"></span>
             </button>
             <main class="admin-main" id="main-content">
+                @await Html.PartialAsync("_SubscriberClaimedBanner")
                 @RenderBody()
             </main>
         </div>

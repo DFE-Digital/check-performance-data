@@ -71,6 +71,13 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
         }
     }
 
+    // The list widget is a link to the join page for everyone. The button on that page joins.
+    private async Task JoinFromTheWidgetAsync()
+    {
+        await Content.Locator("a[href*='/notifications/lists/development-testing/join']").First.ClickAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Join this list" }).ClickAsync();
+    }
+
     // Checklist step 4.
     [Fact]
     public async Task AListWidgetWithItsOwnWording_OffersToJoin_ThenToLeave()
@@ -83,9 +90,12 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
             await StopEverythingAsync();
             await OpenTestPageAsync();
 
-            var joinButton = ListForm("join").Locator("button", new() { HasTextString = join });
-            await Expect(joinButton).ToHaveCountAsync(1);
-            await joinButton.ClickAsync();
+            // The widget links to the join page for everyone; only the button there joins.
+            var joinLink = Content.Locator("a", new() { HasTextString = join });
+            await Expect(joinLink).ToHaveCountAsync(1);
+            await Expect(ListForm("join")).ToHaveCountAsync(0);
+            await joinLink.ClickAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Join this list" }).ClickAsync();
 
             // Joining a list returns to the page, which shows the new wording.
             await Page.WaitForURLAsync(new Regex("/email-sign-up-test-page$"));
@@ -97,7 +107,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
             await leaveButton.ClickAsync();
             await Page.WaitForURLAsync(new Regex("/email-sign-up-test-page$"));
 
-            await Expect(ListForm("join").Locator("button", new() { HasTextString = join })).ToHaveCountAsync(1);
+            await Expect(Content.Locator("a", new() { HasTextString = join })).ToHaveCountAsync(1);
             await Expect(Content.GetByRole(AriaRole.Button, new() { Name = leave })).ToHaveCountAsync(0);
         }
         finally
@@ -116,7 +126,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
             await OpenTestPageAsync();
             await FollowForms.First.Locator("button").ClickAsync();
             await Expect(UnfollowForms.First).ToBeVisibleAsync();
-            await ListForm("join").Locator("button").First.ClickAsync();
+            await JoinFromTheWidgetAsync();
             // Joining returns to the page; open Email settings to see the result.
             await Expect(ListForm("leave").First).ToBeVisibleAsync();
             await Page.GotoAsync($"{Fixture.BaseUrl}/notifications");
@@ -137,7 +147,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
             // Join again so Stop all emails has both kinds to remove.
             await OpenTestPageAsync();
-            await ListForm("join").Locator("button").First.ClickAsync();
+            await JoinFromTheWidgetAsync();
             // Joining returns to the page; open Email settings to see the result.
             await Expect(ListForm("leave").First).ToBeVisibleAsync();
             await Page.GotoAsync($"{Fixture.BaseUrl}/notifications");

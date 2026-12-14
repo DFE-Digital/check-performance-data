@@ -138,6 +138,26 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
     }
 
     [Fact]
+    public async Task EditorShowsHowManyPeopleWatchThePage()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+
+        var seeded = await PageFollowerSeedHelper.SeedAsync(conn, "E2E watching tag", 2);
+        try
+        {
+            await LogInAsAdminInBrowserAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{seeded.PageId}/edit");
+
+            await Expect(Page.Locator(".govuk-tag--blue"))
+                .ToHaveTextAsync(new System.Text.RegularExpressions.Regex("^2 people are watching this page$"));
+        }
+        finally
+        {
+            await PageFollowerSeedHelper.CleanupAsync(conn, seeded);
+        }
+    }
+
+    [Fact]
     public async Task TheEditorsSubscribersTab_HasNoBrackets_WhenThePageHasNoFollowers()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();

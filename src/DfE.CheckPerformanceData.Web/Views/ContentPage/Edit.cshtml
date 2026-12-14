@@ -137,6 +137,7 @@
             {
                 <span class="govuk-tag govuk-tag--grey">Draft — version @Model.DraftVersionLabel</span>
             }
+            @await Html.PartialAsync("/Views/ContentPage/_WatchingTag.cshtml", Model.FollowerCount)
         </p>
 
         @* Tabs: Content (default), Properties, Versions, Subscribers. govuk-frontend's tabs module

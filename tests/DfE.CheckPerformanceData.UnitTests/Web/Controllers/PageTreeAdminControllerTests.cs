@@ -1095,6 +1095,48 @@ public sealed class PageTreeAdminControllerTests
     }
 
     [Fact]
+    public async Task Edit_FollowerCount_ComesFromTheFollowerCount_NotTheMailableCount()
+    {
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _subscriptions.CountPageFollowersAsync(id, Arg.Any<CancellationToken>()).Returns(9);
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(true);
+        _publishNotifier.CanNotifyAsync(id).Returns(true);
+        _publishNotifier.CountRecipientsAsync(id).Returns(4);
+
+        var result = await Sut().Edit(id);
+
+        var vm = Assert.IsType<ContentPageEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(9, vm.FollowerCount);
+        Assert.Equal(4, vm.WatcherCount);
+    }
+
+    [Fact]
+    public async Task Edit_FollowerCount_IsSetEvenWhenNoRuleCoversThePage()
+    {
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _subscriptions.CountPageFollowersAsync(id, Arg.Any<CancellationToken>()).Returns(3);
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(false);
+
+        var result = await Sut().Edit(id);
+
+        var vm = Assert.IsType<ContentPageEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(0, vm.WatcherCount);
+        Assert.Equal(3, vm.FollowerCount);
+    }
+
+    [Fact]
     public async Task Edit_WithoutTheSendGrant_DoesNotConsultTheRules()
     {
         var id = Guid.NewGuid();

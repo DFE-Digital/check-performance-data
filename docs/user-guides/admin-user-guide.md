@@ -196,7 +196,7 @@ The service creates the page as a draft and opens it in the page editor. A new p
 
 #### Editing a page
 
-Select **Edit** on a page to open the page editor. It has 3 tabs: Content, Properties and Versions. Above the tabs, a tag shows whether the page is published or a draft, and which version.
+Select **Edit** on a page to open the page editor. It has 3 tabs: Content, Properties and Versions. Above the tabs, a tag shows whether the page is published or a draft, and which version. When people follow the page, a blue tag beside them shows how many, for example "12 people are watching this page". The tag is not shown when nobody follows the page.
 
 ![The page editor for the Page not found page, showing a Rich text widget on the Content tab and the Save, Publish draft and Unpublish buttons](admin/images/cms-page-edit.png)
 *The page editor. This page has one Rich text widget on the Content tab.*

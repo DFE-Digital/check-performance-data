@@ -50,6 +50,12 @@ public sealed class ContentPageEditViewModel
     /// </summary>
     public int WatcherCount { get; init; }
 
+    /// <summary>
+    /// How many people follow this page, the same figure as the Subscribers tab label. Unlike
+    /// <see cref="WatcherCount"/> it does not depend on the send grant or on a rule covering the page.
+    /// </summary>
+    public int FollowerCount { get; init; }
+
     /// <summary>The Subscribers tab. Null when there is no page node yet, so the tab is not offered.</summary>
     public DfE.CheckPerformanceData.Web.Models.Notifications.PageFollowersTabModel? Subscribers { get; init; }
 

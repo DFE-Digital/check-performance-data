@@ -891,6 +891,7 @@ public sealed class PageTreeAdminController(
             IsPublished       = isPublished,
             Versions          = versions,
             WatcherCount      = watchers,
+            FollowerCount     = subscribersTab.Count,
             Subscribers       = subscribersTab
         });
     }

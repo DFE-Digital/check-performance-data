@@ -136,6 +136,8 @@ public static class DependencyManager
         services.AddScoped<Application.Notifications.IPagePublishNotifier,
             Notifications.PagePublishNotifier>();
 
+        services.AddScoped<Application.Notifications.IListWelcomeDetailsReader,
+            Notifications.ListWelcomeDetailsReader>();
         services.AddScoped<Application.Notifications.INotificationRuleService,
             Notifications.NotificationRuleService>();
 

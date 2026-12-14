@@ -51,6 +51,7 @@ public static class NotificationRecipientStates
         "DuplicateAddress" => "Another subscriber on this send has the same address",
         "Erased" => "The address was erased before this was sent",
         "Unsubscribed" => "The person stopped following the page before this was sent",
+        "ListRemoved" => "The mailing list was deleted before this was sent",
         _ => reason
     };
 

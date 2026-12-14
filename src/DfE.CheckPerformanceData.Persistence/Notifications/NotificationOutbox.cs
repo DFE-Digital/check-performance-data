@@ -289,6 +289,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                         sub.email_normalised        AS "Email",
                         s.email_template_version_id AS "EmailTemplateVersionId",
                         s.page_node_id              AS "PageNodeId",
+                        s.mailing_list_id           AS "MailingListId",
                         s.kind                      AS "Kind",
                         s.created_by                AS "SentBy",
                         r.attempts                  AS "Attempts",
@@ -303,13 +304,20 @@ public sealed class NotificationOutbox : INotificationOutbox
                             SELECT 1 FROM subscribers x
                             WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
                         ) AS "Suppressed",
-                        (s.page_node_id IS NULL OR EXISTS (
-                            SELECT 1 FROM page_subscriptions ps
-                            JOIN subscribers y ON y.id = ps.subscriber_id
-                            WHERE ps.page_node_id = s.page_node_id
-                              AND y.email_normalised = sub.email_normalised
-                              AND y.confirmed_at_utc IS NOT NULL
-                        )) AS "StillFollowing"
+                        (CASE
+                            WHEN s.mailing_list_id IS NOT NULL THEN EXISTS (
+                                SELECT 1 FROM list_subscriptions ls
+                                JOIN subscribers y ON y.id = ls.subscriber_id
+                                WHERE ls.mailing_list_id = s.mailing_list_id
+                                  AND y.email_normalised = sub.email_normalised
+                                  AND y.confirmed_at_utc IS NOT NULL)
+                            ELSE s.page_node_id IS NULL OR EXISTS (
+                                SELECT 1 FROM page_subscriptions ps
+                                JOIN subscribers y ON y.id = ps.subscriber_id
+                                WHERE ps.page_node_id = s.page_node_id
+                                  AND y.email_normalised = sub.email_normalised
+                                  AND y.confirmed_at_utc IS NOT NULL)
+                        END) AS "StillFollowing"
                     """)
                 .ToListAsync(cancellationToken);
 
@@ -322,6 +330,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                     Email = r.Email,
                     EmailTemplateVersionId = r.EmailTemplateVersionId,
                     PageNodeId = r.PageNodeId,
+                    MailingListId = r.MailingListId,
                     Kind = r.Kind,
                     SentBy = r.SentBy,
                     Attempts = r.Attempts,
@@ -844,6 +853,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         public string Email { get; set; } = string.Empty;
         public Guid? EmailTemplateVersionId { get; set; }
         public Guid? PageNodeId { get; set; }
+        public Guid? MailingListId { get; set; }
         public string Kind { get; set; } = string.Empty;
         public string? SentBy { get; set; }
         public int Attempts { get; set; }

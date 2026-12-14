@@ -28,6 +28,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly Guid _templateId = Guid.NewGuid();
     private readonly List<Guid> _subscriberIds = [];
+    private readonly Guid _listId = Guid.NewGuid();
+    private readonly Guid _listTemplateId = Guid.NewGuid();
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly INotifyAcceptedLookup _lookup = Substitute.For<INotifyAcceptedLookup>();
@@ -70,11 +72,22 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         var references = sendIds.Select(id => id.ToString()).ToList();
         await ctx.EmailLogEntries.Where(e => references.Contains(e.ClientReference!)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        var listSendIds = await ctx.NotificationSends
+            .Where(s => s.MailingListId == _listId).Select(s => s.Id).ToListAsync();
+        await ctx.NotificationSendRecipients
+            .Where(r => listSendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        var listReferences = listSendIds.Select(id => id.ToString()).ToList();
+        await ctx.EmailLogEntries.Where(e => listReferences.Contains(e.ClientReference!)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => listSendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(s => s.MailingListId == _listId).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.EmailTemplateVersions.Where(v => v.EmailTemplateId == _templateId).ExecuteDeleteAsync();
         await ctx.EmailTemplates.Where(t => t.Id == _templateId).ExecuteDeleteAsync();
+        await ctx.EmailTemplateVersions.Where(v => v.EmailTemplateId == _listTemplateId).ExecuteDeleteAsync();
+        await ctx.EmailTemplates.Where(t => t.Id == _listTemplateId).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => l.Id == _listId).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
         await ClearOutboxPauseAsync();
     }
@@ -114,6 +127,8 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         else services.AddSingleton(templates);
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddScoped<INotificationEmailComposer, PageChangedEmailComposer>();
+        services.AddScoped<IListWelcomeDetailsReader, ListWelcomeDetailsReader>();
+        services.AddScoped<INotificationEmailComposer, ListWelcomeEmailComposer>();
         services.AddSingleton(_pageNodes);
         services.AddSingleton(Options.Create(new NotifySettings
         {
@@ -206,6 +221,151 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             _pageId, "Exclusions guidance has changed", versionId, "editor", "page-change");
 
         return sendId!.Value;
+    }
+
+    // A queued list welcome for one person, as the join writes it: the list, a published welcome
+    // template, the subscriber, the membership (unless the person already left) and the send.
+    private async Task<(Guid SendId, Guid SubscriberId)> SeedListWelcomeAsync(
+        bool signedIn = true, bool stillMember = true)
+    {
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = _listId, Key = $"jw-{_listId:N}"[..16], Name = "KS4 updates", IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.EmailTemplates.Add(new EmailTemplate
+        {
+            Id = _listTemplateId, Key = $"jw-tpl-{_listTemplateId:N}"[..20], Name = "Welcome",
+            Trigger = EmailTemplateTriggers.ListJoined, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(_listTemplateId, "admin");
+        await templates.SaveDraftAsync(
+            _listTemplateId, "Joined {{ListName}}",
+            "Hello {{FirstName|there}}, welcome to {{ListName}}. Manage: {{ManageUrl}} Leave: {{UnsubscribeUrl}}", "admin");
+        await templates.PublishDraftAsync(_listTemplateId, "admin");
+        var versionId = await ctx.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == _listTemplateId && v.PublishFromUtc != null)
+            .OrderByDescending(v => v.VersionId).Select(v => v.Id).FirstAsync();
+
+        var subscriberId = Guid.NewGuid();
+        _subscriberIds.Add(subscriberId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = subscriberId, UserSub = signedIn ? $"dsi-{subscriberId:N}" : null,
+            EmailNormalised = $"{subscriberId:N}@school.test", Origin = signedIn ? "SignedIn" : "Anonymous",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        if (stillMember)
+        {
+            ctx.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = subscriberId, MailingListId = _listId,
+                CreatedAtUtc = DateTime.UtcNow, FirstName = "Sam", LastName = "Taylor"
+            });
+        }
+        var sendId = Guid.NewGuid();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "ListWelcome", MailingListId = _listId, EmailTemplateVersionId = versionId,
+            Subject = "You have joined KS4 updates", CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+        });
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+            Status = "Pending", CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return (sendId, subscriberId);
+    }
+
+    [Fact]
+    public async Task Drain_ListWelcome_RendersTheListNameAndALeaveLink()
+    {
+        var (sendId, _) = await SeedListWelcomeAsync();
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(),
+            "Joined KS4 updates",
+            Arg.Is<string>(b => b.Contains("Hello Sam, welcome to KS4 updates.", StringComparison.Ordinal)
+                && b.Contains("Manage: /notifications", StringComparison.Ordinal)
+                && b.Contains("/notifications/unsubscribe/", StringComparison.Ordinal)),
+            Arg.Is<string?>(u => u != null && u.Contains("/notifications/unsubscribe/", StringComparison.Ordinal)),
+            sendId.ToString(), Arg.Any<CancellationToken>());
+        await using var verify = fixture.CreateContext();
+        Assert.Equal("Sent", (await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId)).Status);
+    }
+
+    [Fact]
+    public async Task Drain_ListWelcome_PersonLeftTheListFirst_IsSkippedUnsubscribed()
+    {
+        var (sendId, _) = await SeedListWelcomeAsync(stillMember: false);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("Unsubscribed", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task Drain_ListWelcome_SendingOff_LeavesTheRowWaiting()
+    {
+        var (sendId, _) = await SeedListWelcomeAsync();
+        await using var services = BuildServices(mode: NotifyMode.SendingOff);
+
+        var processed = await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(0, processed);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal("Pending", (await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId)).Status);
+    }
+
+    [Fact]
+    public async Task Drain_ListWelcome_FakeMode_MarksMocked()
+    {
+        var (sendId, _) = await SeedListWelcomeAsync();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome
+            {
+                Succeeded = true, MessageId = "notify-fake-1", Mocked = true, MockReason = NotifyMockReason.NoKey
+            });
+        await using var services = BuildServices(mode: NotifyMode.NoKey);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.True(row.Mocked);
+    }
+
+    [Fact]
+    public async Task Drain_ListWelcome_AnonymousMember_GetsAPreferencesLink()
+    {
+        await SeedListWelcomeAsync(signedIn: false);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Is<string>(b => b.Contains("Manage: /notifications/preferences/", StringComparison.Ordinal)
+                && !b.Contains("Manage: /notifications ", StringComparison.Ordinal)),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

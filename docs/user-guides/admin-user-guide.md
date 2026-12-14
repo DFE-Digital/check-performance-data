@@ -1590,6 +1590,8 @@ These settings decide when the health strip on the Pipeline dashboard changes co
 |---|---|---|
 | `Notify:UseFake` | When on, the service does not send real emails. It writes them to a log instead. Turn this off in an environment where emails need to go out, such as the dead-letter queue alerts. | On |
 
+The email rule *List welcome* sends one email to a person when they join a mailing list. It is off until an admin turns it on. The service sends the email only when a person's own new membership starts. It does not send it to someone who already belongs to the list, or to an address that is blocked. The email goes through the same queue as page emails, so the sending switch and the delay for failed emails apply to it. It uses the published version of the *List welcome* email template.
+
 ### Search analytics
 
 | Setting | What it does | Default |

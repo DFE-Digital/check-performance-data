@@ -114,6 +114,8 @@ public static class WorkerServiceExtensions
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddScoped<INotificationOutbox, NotificationOutbox>();
         services.AddScoped<INotificationEmailComposer, PageChangedEmailComposer>();
+        services.AddScoped<IListWelcomeDetailsReader, DfE.CheckPerformanceData.Persistence.Notifications.ListWelcomeDetailsReader>();
+        services.AddScoped<INotificationEmailComposer, ListWelcomeEmailComposer>();
         services.AddScoped<IUnconfirmedSignupPurgeService, UnconfirmedSignupPurgeService>();
         services.AddScoped<IRateLimitPurgeService, RateLimitPurgeService>();
         services.AddScoped<ISubscriberTokenPurgeService, SubscriberTokenPurgeService>();

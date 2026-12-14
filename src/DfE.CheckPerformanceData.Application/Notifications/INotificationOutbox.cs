@@ -13,6 +13,9 @@ public sealed record ClaimedRecipient
 
     public Guid? PageNodeId { get; init; }
 
+    /// <summary>The mailing list of a list send, or null for any other kind.</summary>
+    public Guid? MailingListId { get; init; }
+
     /// <summary>The kind of the send, which picks the code that builds the email.</summary>
     public required string Kind { get; init; }
 
@@ -40,8 +43,8 @@ public sealed record ClaimedRecipient
     public bool Suppressed { get; init; }
 
     /// <summary>
-    /// Whether the address still follows the page as of the claim. A person can stop following
-    /// the page after the rows of a send are written. Any confirmed subscriber row for the address
+    /// Whether the address still follows the page, or still belongs to the mailing list of a list
+    /// send, as of the claim. A person can leave after the rows of a send are written. Any confirmed subscriber row for the address
     /// counts, because the audience is built per address.
     /// </summary>
     public bool StillFollowing { get; init; } = true;

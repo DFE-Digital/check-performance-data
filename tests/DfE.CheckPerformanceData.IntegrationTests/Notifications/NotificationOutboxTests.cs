@@ -20,6 +20,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 {
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly List<Guid> _subscriberIds = [];
+    private readonly List<Guid> _listIds = [];
 
     public async Task InitializeAsync()
     {
@@ -41,6 +42,13 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await ctx.NotificationSendRecipients
             .Where(r => sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        var listSendIds = await ctx.NotificationSends
+            .Where(s => s.MailingListId != null && _listIds.Contains(s.MailingListId.Value)).Select(s => s.Id).ToListAsync();
+        await ctx.NotificationSendRecipients
+            .Where(r => listSendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => listSendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
@@ -130,6 +138,55 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var (_, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
 
         Assert.Equal("PageChanged", claimed.Kind);
+    }
+
+    [Fact]
+    public async Task Claim_ListSend_ReportsStillSubscribedFromTheListMembership()
+    {
+        var listId = Guid.NewGuid();
+        _listIds.Add(listId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.MailingLists.Add(new MailingList
+            {
+                Id = listId, Key = $"oc-{listId:N}"[..16], Name = "Outbox list", IsActive = true,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+        // One person still on the list, one who left after the welcome was queued.
+        var member = await FollowerAsync(email: $"member-{Guid.NewGuid():N}@school.test");
+        var leaver = await FollowerAsync(email: $"leaver-{Guid.NewGuid():N}@school.test");
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = member, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow
+            });
+            foreach (var subscriberId in new[] { member, leaver })
+            {
+                var sendId = Guid.NewGuid();
+                ctx.NotificationSends.Add(new NotificationSend
+                {
+                    Id = sendId, Kind = "ListWelcome", MailingListId = listId, Subject = "Joined",
+                    CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+                });
+                ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+                {
+                    Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+                    Status = "Pending", CreatedAtUtc = DateTime.UtcNow
+                });
+            }
+            await ctx.SaveChangesAsync();
+        }
+        await using var claimCtx = fixture.CreateContext();
+
+        var claimed = (await ClaimAsync(Sut(claimCtx), 10)).Where(c => c.MailingListId == listId).ToList();
+
+        Assert.Equal(2, claimed.Count);
+        Assert.All(claimed, c => Assert.Equal("ListWelcome", c.Kind));
+        Assert.True(claimed.Single(c => c.SubscriberId == member).StillFollowing);
+        Assert.False(claimed.Single(c => c.SubscriberId == leaver).StillFollowing);
     }
 
     [Fact]

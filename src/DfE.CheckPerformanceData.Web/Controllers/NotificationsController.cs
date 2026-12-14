@@ -274,6 +274,14 @@ public sealed class NotificationsController : Controller
 
         if (!await _sourceCheck.OffersListAsync(from, listKey, cancellationToken)) return NotOfferedView(listKey);
 
+        // The join page posts no return path, only the page that offers the list. Back to that page,
+        // from its stored path, so no value in the request can become a redirect target.
+        if (string.IsNullOrWhiteSpace(returnPath) && from is { } sourcePage)
+        {
+            var node = await _pageNodes.GetNodeByIdAsync(sourcePage);
+            if (node is not null) returnPath = "/" + node.Path.TrimStart('/');
+        }
+
         return await JoinSignedInAsync(userSub, listKey, from, returnPath, cancellationToken);
     }
 

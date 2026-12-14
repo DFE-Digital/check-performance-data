@@ -394,6 +394,36 @@ public class NotificationsControllerTests
             Assert.IsType<RedirectToActionResult>(result).ActionName);
     }
 
+    // The join page posts no return path, only the page that offers the list. The visitor goes back
+    // to that page, from its stored path, with the banner.
+    [Fact]
+    public async Task JoinList_WithNoReturnPath_GoesBackToThePageThatOffersTheList_WithTheBanner()
+    {
+        OfferTheListOnTheSourcePage("a-list");
+        _pageNodes.GetNodeByIdAsync(SourcePage).Returns(new PageNodeDto
+        {
+            Id = SourcePage, Segment = "ks4", Path = "guidance/ks4", Title = "KS4", PageType = "content"
+        });
+        var sut = Sut();
+
+        var result = await sut.JoinList("a-list", null, CancellationToken.None, SourcePage);
+
+        Assert.Equal("/guidance/ks4", Assert.IsType<RedirectResult>(result).Url);
+        Assert.False(string.IsNullOrEmpty(sut.TempData["NotificationBanner"] as string));
+    }
+
+    [Fact]
+    public async Task JoinList_WithNoReturnPath_AndAPageWithNoStoredPath_GoesToTheNotificationsPage()
+    {
+        OfferTheListOnTheSourcePage("a-list");
+        _pageNodes.GetNodeByIdAsync(SourcePage).Returns((PageNodeDto?)null);
+
+        var result = await Sut().JoinList("a-list", null, CancellationToken.None, SourcePage);
+
+        Assert.Equal(nameof(NotificationsController.Index),
+            Assert.IsType<RedirectToActionResult>(result).ActionName);
+    }
+
     [Fact]
     public async Task JoinList_HonoursALocalReturnPath()
     {

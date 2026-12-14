@@ -140,6 +140,45 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task Erasure_DeletesThePendingItems()
+    {
+        var pageId = await SeedPageAsync();
+        var (id, _) = await SeedSubscriberAsync();
+        var (otherId, _) = await SeedSubscriberAsync();
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "PageChanged", PageNodeId = pageId, Subject = "Held", CreatedAtUtc = DateTime.UtcNow
+            });
+            foreach (var subscriberId in new[] { id, otherId })
+            {
+                var follow = new PageSubscription
+                {
+                    Id = Guid.NewGuid(), SubscriberId = subscriberId, PageNodeId = pageId, CreatedAtUtc = DateTime.UtcNow
+                };
+                seed.PageSubscriptions.Add(follow);
+                seed.NotificationDigestItems.Add(new NotificationDigestItem
+                {
+                    Id = Guid.NewGuid(), NotificationSendId = sendId, PageSubscriptionId = follow.Id,
+                    CreatedAtUtc = DateTime.UtcNow
+                });
+            }
+            await seed.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        Assert.Equal(ErasureResult.Erased, await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub"));
+
+        await using var verify = fixture.CreateContext();
+        var left = Assert.Single(await verify.NotificationDigestItems.Where(i => i.NotificationSendId == sendId).ToListAsync());
+        Assert.Equal(otherId, await verify.PageSubscriptions
+            .Where(s => s.Id == left.PageSubscriptionId).Select(s => s.SubscriberId).SingleAsync());
+    }
+
+    [Fact]
     public async Task Erase_RemovesEveryRowOnTheAddress_AndTheirSubscriptionsAndTokens()
     {
         var listId = await SeedListAsync();

@@ -52,6 +52,7 @@ public static class NotificationRecipientStates
         "Erased" => "The address was erased before this was sent",
         "Unsubscribed" => "The person stopped following the page before this was sent",
         "ListRemoved" => "The mailing list was deleted before this was sent",
+        "HeldForDigest" => "Goes in the person's daily or weekly summary",
         _ => reason
     };
 

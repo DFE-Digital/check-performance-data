@@ -56,7 +56,9 @@ public sealed class NotificationOutbox : INotificationOutbox
     // lock explicitly, in id order, before anything is written (see LockSubscribersAsync).
     internal static List<(AudienceMember Member, string Status, string? SkipReason)> OrderForInsert(
         IReadOnlyList<AudienceMember> keep, IReadOnlyList<AudienceMember> duplicates) =>
-        keep.Select(m => (Member: m, Status: "Pending", SkipReason: (string?)null))
+        keep.Select(m => m.IsHeldForDigest
+                ? (Member: m, Status: "Skipped", SkipReason: (string?)"HeldForDigest")
+                : (Member: m, Status: "Pending", SkipReason: (string?)null))
             .Concat(duplicates.Select(m => (Member: m, Status: "Skipped", SkipReason: (string?)"DuplicateAddress")))
             .OrderBy(x => x.Member.SubscriberId)
             .ToList();
@@ -149,6 +151,19 @@ public sealed class NotificationOutbox : INotificationOutbox
             Timestamp = now,
             UserId = userId
         });
+
+        // One item per held person, in the same SaveChanges as the send. Each item hangs off the
+        // person's follow of this page, so ending the follow in any way also ends the item.
+        foreach (var held in keep.Where(m => m.IsHeldForDigest))
+        {
+            _dbContext.NotificationDigestItems.Add(new NotificationDigestItem
+            {
+                Id = Guid.NewGuid(),
+                NotificationSendId = sendId,
+                PageSubscriptionId = held.PageSubscriptionId,
+                CreatedAtUtc = now
+            });
+        }
 
         var subscriberIds = keep.Concat(duplicates).Select(m => m.SubscriberId).Distinct().ToArray();
         await _dbContext.ExecuteInTransactionAsync(async () =>
@@ -700,6 +715,20 @@ public sealed class NotificationOutbox : INotificationOutbox
                     .SetProperty(r => r.SkipReason, "SendCancelled"),
                     cancellationToken);
 
+            // Changes held for a summary that has not been built yet are dropped with the send. A
+            // held row whose change has already gone into a summary keeps its reason: that email
+            // is out of this send's hands.
+            var heldRows = await _dbContext.NotificationSendRecipients
+                .Where(r => r.NotificationSendId == sendId && r.SkipReason == "HeldForDigest"
+                    && _dbContext.NotificationDigestItems.Any(i =>
+                        i.NotificationSendId == sendId && i.DigestRecipientId == null
+                        && i.PageSubscription.SubscriberId == r.SubscriberId))
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.SkipReason, "SendCancelled"), cancellationToken);
+            await _dbContext.NotificationDigestItems
+                .Where(i => i.NotificationSendId == sendId && i.DigestRecipientId == null)
+                .ExecuteDeleteAsync(cancellationToken);
+            stopped += heldRows;
+
             var inFlight = await _dbContext.NotificationSendRecipients
                 .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sending", cancellationToken);
             var alreadySent = await _dbContext.NotificationSendRecipients
@@ -836,6 +865,12 @@ public sealed class NotificationOutbox : INotificationOutbox
                           && (r.Status == "Pending" || r.Status == "Sending"), cancellationToken);
 
         if (outstanding > 0) return;
+
+        // A send is not finished while a change it held for a summary is still waiting: the
+        // summary job completes it once it has gathered the last item.
+        if (await _dbContext.NotificationDigestItems.AnyAsync(
+                i => i.NotificationSendId == sendId && i.DigestRecipientId == null, cancellationToken))
+            return;
 
         await _dbContext.NotificationSends
             .Where(s => s.Id == sendId && s.CompletedAtUtc == null)

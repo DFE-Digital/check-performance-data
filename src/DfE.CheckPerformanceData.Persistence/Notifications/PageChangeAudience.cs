@@ -32,6 +32,8 @@ internal static class PageChangeAudience
             .Select(s => new
             {
                 s.SubscriberId,
+                PageSubscriptionId = s.Id,
+                s.Subscriber.DigestCadence,
                 s.Subscriber.EmailNormalised,
                 SignedIn = s.Subscriber.UserSub != null,
                 s.Subscriber.CreatedAtUtc
@@ -39,7 +41,8 @@ internal static class PageChangeAudience
             .ToListAsync(cancellationToken);
 
         return rows
-            .Select(r => new AudienceMember(r.SubscriberId, r.EmailNormalised, r.SignedIn, r.CreatedAtUtc))
+            .Select(r => new AudienceMember(
+                r.SubscriberId, r.EmailNormalised, r.SignedIn, r.CreatedAtUtc, r.DigestCadence, r.PageSubscriptionId))
             .ToList();
     }
 

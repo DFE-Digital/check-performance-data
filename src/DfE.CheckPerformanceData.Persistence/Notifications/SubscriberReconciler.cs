@@ -248,8 +248,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
 
         var existingPages = await _dbContext.PageSubscriptions
             .Where(s => s.SubscriberId == survivor.Id)
-            .Select(s => s.PageNodeId)
-            .ToListAsync(cancellationToken);
+            .ToDictionaryAsync(s => s.PageNodeId, s => s.Id, cancellationToken);
 
         var movingPages = await _dbContext.PageSubscriptions
             .Where(s => s.SubscriberId == absorbed.Id)
@@ -259,8 +258,19 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         {
             // A duplicate would violate the unique index; the survivor already follows it, so the
             // absorbed row's copy is simply dropped.
-            if (existingPages.Contains(page.PageNodeId))
+            if (existingPages.TryGetValue(page.PageNodeId, out var survivorFollowId))
+            {
+                // Changes this row was waiting to hear about move to the follow that stays. Where
+                // the survivor already waits on the same send, the unique index would refuse the
+                // move, and one item is all that is needed, so the absorbed copy goes with its
+                // follow.
+                await _dbContext.NotificationDigestItems
+                    .Where(i => i.PageSubscriptionId == page.Id
+                        && !_dbContext.NotificationDigestItems.Any(o =>
+                            o.PageSubscriptionId == survivorFollowId && o.NotificationSendId == i.NotificationSendId))
+                    .ExecuteUpdateAsync(set => set.SetProperty(i => i.PageSubscriptionId, survivorFollowId), cancellationToken);
                 _dbContext.PageSubscriptions.Remove(page);
+            }
             else
                 page.SubscriberId = survivor.Id;
         }

@@ -63,6 +63,8 @@ public sealed class PortalDbContext(
     public DbSet<EmailTemplateEvent> EmailTemplateEvents => Set<EmailTemplateEvent>();
     public DbSet<NotificationSend> NotificationSends => Set<NotificationSend>();
     public DbSet<NotificationSendRecipient> NotificationSendRecipients => Set<NotificationSendRecipient>();
+    public DbSet<NotificationDigestItem> NotificationDigestItems => Set<NotificationDigestItem>();
+    public DbSet<NotificationDigestRun> NotificationDigestRuns => Set<NotificationDigestRun>();
     public DbSet<NotificationRule> NotificationRules => Set<NotificationRule>();
     public DbSet<SubscriptionEvent> SubscriptionEvents => Set<SubscriptionEvent>();
     public DbSet<ProtectedKey> ProtectedKeys => Set<ProtectedKey>();
@@ -122,6 +124,8 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new EmailTemplateEventConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationSendConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationSendRecipientConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationDigestItemConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationDigestRunConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationRuleConfiguration());
         modelBuilder.ApplyConfiguration(new SubscriptionEventConfiguration());
         modelBuilder.ApplyConfiguration(new ProtectedKeyConfiguration());
@@ -235,6 +239,9 @@ public sealed class PortalDbContext(
             // same high-volume shape excluded above, in a table with no retention purge.
             if (entry.Entity is NotificationSend) continue;
             if (entry.Entity is NotificationSendRecipient) continue;
+            // Digest items are one per held page change per follower: the same volume as recipient rows.
+            if (entry.Entity is NotificationDigestItem) continue;
+            if (entry.Entity is NotificationDigestRun) continue;
             // New entities opt out of automatic auditing through a model annotation instead of a
             // type check here — see AutoAuditAnnotations. Currently used by entities that hold a
             // protected secret, which write their own explicit AuditEntry alongside the change.

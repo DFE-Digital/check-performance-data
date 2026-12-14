@@ -146,3 +146,73 @@ internal sealed class NotificationSendRecipientConfiguration
             .OnDelete(DeleteBehavior.SetNull);
     }
 }
+
+internal sealed class NotificationDigestItemConfiguration : IEntityTypeConfiguration<NotificationDigestItem>
+{
+    public void Configure(EntityTypeBuilder<NotificationDigestItem> builder)
+    {
+        builder.ToTable("notification_digest_items");
+
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+        builder.Property(x => x.NotificationSendId).HasColumnName("notification_send_id");
+        builder.Property(x => x.PageSubscriptionId).HasColumnName("page_subscription_id");
+        builder.Property(x => x.DigestRecipientId).HasColumnName("digest_recipient_id");
+        builder.Property(x => x.CreatedAtUtc)
+            .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
+
+        // A person is held at most once for a send, so a re-run of the enqueue step cannot double
+        // an item. It is also the index the foreign key to the subscription uses.
+        builder.HasIndex(x => new { x.PageSubscriptionId, x.NotificationSendId })
+            .HasDatabaseName("ux_notification_digest_items_subscription_send")
+            .IsUnique();
+
+        // The gather reads the items nobody has gathered yet, and the send reads whether any are
+        // left. Partial, so it stays small once items are gathered.
+        builder.HasIndex(x => x.NotificationSendId)
+            .HasDatabaseName("ix_notification_digest_items_ungathered")
+            .HasFilter("digest_recipient_id IS NULL");
+
+        // The purge of a summary's recipient rows deletes through this key.
+        builder.HasIndex(x => x.DigestRecipientId)
+            .HasDatabaseName("ix_notification_digest_items_digest_recipient_id");
+
+        builder.HasOne(x => x.NotificationSend)
+            .WithMany()
+            .HasForeignKey(x => x.NotificationSendId)
+            .HasConstraintName("fk_notification_digest_items_sends")
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne(x => x.PageSubscription)
+            .WithMany()
+            .HasForeignKey(x => x.PageSubscriptionId)
+            .HasConstraintName("fk_notification_digest_items_page_subscriptions")
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne(x => x.DigestRecipient)
+            .WithMany()
+            .HasForeignKey(x => x.DigestRecipientId)
+            .HasConstraintName("fk_notification_digest_items_recipients")
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class NotificationDigestRunConfiguration : IEntityTypeConfiguration<NotificationDigestRun>
+{
+    public void Configure(EntityTypeBuilder<NotificationDigestRun> builder)
+    {
+        builder.ToTable("notification_digest_runs");
+
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+        builder.Property(x => x.Cadence).HasColumnName("cadence").IsRequired().HasMaxLength(20);
+        builder.Property(x => x.PeriodDate).HasColumnName("period_date").HasColumnType("date");
+        builder.Property(x => x.CreatedAtUtc)
+            .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.NotificationSendId).HasColumnName("notification_send_id");
+
+        builder.HasIndex(x => new { x.Cadence, x.PeriodDate })
+            .HasDatabaseName("ux_notification_digest_runs_cadence_period")
+            .IsUnique();
+    }
+}

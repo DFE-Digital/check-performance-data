@@ -160,6 +160,10 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                     SELECT 1 FROM notification_send_recipients r
                     WHERE r.notification_send_id = notification_sends.id
                       AND r.status IN ('Pending', 'Sending'))
+                  AND NOT EXISTS (
+                    SELECT 1 FROM notification_digest_items i
+                    WHERE i.notification_send_id = notification_sends.id
+                      AND i.digest_recipient_id IS NULL)
                 """, cancellationToken);
 
             var recipientsAnonymised = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""

@@ -2456,6 +2456,77 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationDigestItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid?>("DigestRecipientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("digest_recipient_id");
+
+                    b.Property<Guid>("NotificationSendId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("notification_send_id");
+
+                    b.Property<Guid>("PageSubscriptionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_subscription_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DigestRecipientId")
+                        .HasDatabaseName("ix_notification_digest_items_digest_recipient_id");
+
+                    b.HasIndex("NotificationSendId")
+                        .HasDatabaseName("ix_notification_digest_items_ungathered")
+                        .HasFilter("digest_recipient_id IS NULL");
+
+                    b.HasIndex("PageSubscriptionId", "NotificationSendId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_digest_items_subscription_send");
+
+                    b.ToTable("notification_digest_items", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationDigestRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Cadence")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("cadence");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid?>("NotificationSendId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("notification_send_id");
+
+                    b.Property<DateOnly>("PeriodDate")
+                        .HasColumnType("date")
+                        .HasColumnName("period_date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Cadence", "PeriodDate")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_digest_runs_cadence_period");
+
+                    b.ToTable("notification_digest_runs", (string)null);
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationRateLimit", b =>
                 {
                     b.Property<string>("Key")
@@ -3800,6 +3871,35 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasConstraintName("fk_media_usages_page_node_versions");
 
                     b.Navigation("ContentBlock");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationDigestItem", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.NotificationSendRecipient", "DigestRecipient")
+                        .WithMany()
+                        .HasForeignKey("DigestRecipientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_notification_digest_items_recipients");
+
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.NotificationSend", "NotificationSend")
+                        .WithMany()
+                        .HasForeignKey("NotificationSendId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_notification_digest_items_sends");
+
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.PageSubscription", "PageSubscription")
+                        .WithMany()
+                        .HasForeignKey("PageSubscriptionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_notification_digest_items_page_subscriptions");
+
+                    b.Navigation("DigestRecipient");
+
+                    b.Navigation("NotificationSend");
+
+                    b.Navigation("PageSubscription");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationSendRecipient", b =>

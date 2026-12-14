@@ -365,6 +365,75 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal(mineId, (await verify.PageSubscriptions.SingleAsync(s => s.PageNodeId == both)).SubscriberId);
     }
 
+    // Items a person is waiting on for a page both rows follow must survive the merge: the
+    // absorbed row's follow is dropped, and its item moves to the follow that stays.
+    private async Task<(Guid SendId, Guid AnonItem, Guid? MineItem)> SeedHeldItemsAsync(
+        Guid mineId, Guid anonId, Guid pageId, bool survivorAlsoHeld)
+    {
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        await using var ctx = fixture.CreateContext();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = "PageChanged", PageNodeId = pageId, Subject = "Held", CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        var anonSub = await ctx.PageSubscriptions.SingleAsync(s => s.SubscriberId == anonId && s.PageNodeId == pageId);
+        var mineSub = await ctx.PageSubscriptions.SingleAsync(s => s.SubscriberId == mineId && s.PageNodeId == pageId);
+        var anonItem = new NotificationDigestItem
+        {
+            Id = Guid.NewGuid(), NotificationSendId = sendId, PageSubscriptionId = anonSub.Id, CreatedAtUtc = DateTime.UtcNow
+        };
+        ctx.NotificationDigestItems.Add(anonItem);
+        NotificationDigestItem? mineItem = null;
+        if (survivorAlsoHeld)
+        {
+            mineItem = new NotificationDigestItem
+            {
+                Id = Guid.NewGuid(), NotificationSendId = sendId, PageSubscriptionId = mineSub.Id, CreatedAtUtc = DateTime.UtcNow
+            };
+            ctx.NotificationDigestItems.Add(mineItem);
+        }
+        await ctx.SaveChangesAsync();
+        return (sendId, anonItem.Id, mineItem?.Id);
+    }
+
+    [Fact]
+    public async Task Merge_DuplicateFollow_MovesTheItemToTheSurvivor()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var both = await FollowPageAsync(mineId);
+        await FollowPageAsync(anonId, both);
+        var (sendId, anonItem, _) = await SeedHeldItemsAsync(mineId, anonId, both, survivorAlsoHeld: false);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var item = await verify.NotificationDigestItems.SingleAsync(i => i.NotificationSendId == sendId);
+        Assert.Equal(anonItem, item.Id);
+        var follow = await verify.PageSubscriptions.SingleAsync(s => s.Id == item.PageSubscriptionId);
+        Assert.Equal(mineId, follow.SubscriberId);
+    }
+
+    [Fact]
+    public async Task Merge_DuplicateFollow_WhenTheSurvivorIsAlreadyHeld_KeepsOneItem()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var both = await FollowPageAsync(mineId);
+        await FollowPageAsync(anonId, both);
+        var (sendId, _, mineItem) = await SeedHeldItemsAsync(mineId, anonId, both, survivorAlsoHeld: true);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var item = await verify.NotificationDigestItems.SingleAsync(i => i.NotificationSendId == sendId);
+        Assert.Equal(mineItem, item.Id);
+    }
+
     // ── Preferences links stop when the row gets a DfE Sign-in account ─────
 
     private async Task<string> ManageTokenAsync(Guid subscriberId)

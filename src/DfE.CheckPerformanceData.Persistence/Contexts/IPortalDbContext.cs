@@ -61,6 +61,8 @@ public interface IPortalDbContext
     DbSet<EmailTemplateEvent> EmailTemplateEvents { get; }
     DbSet<NotificationSend> NotificationSends { get; }
     DbSet<NotificationSendRecipient> NotificationSendRecipients { get; }
+    DbSet<NotificationDigestItem> NotificationDigestItems { get; }
+    DbSet<NotificationDigestRun> NotificationDigestRuns { get; }
     DbSet<NotificationRule> NotificationRules { get; }
     DbSet<SubscriptionEvent> SubscriptionEvents { get; }
     DbSet<ProtectedKey> ProtectedKeys { get; }

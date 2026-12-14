@@ -81,6 +81,25 @@ public sealed class SubscriptionReader : ISubscriptionReader
             .CountAsync(s => s.PageNodeId == pageNodeId, cancellationToken);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, int>> CountPageFollowersAsync(
+        IReadOnlyCollection<Guid> pageNodeIds, CancellationToken cancellationToken = default)
+    {
+        if (pageNodeIds.Count == 0)
+            return new Dictionary<Guid, int>();
+
+        // Suppressed followers count here too, so this figure matches the single-page overload.
+        var grouped = await _dbContext.PageSubscriptions
+            .Where(s => pageNodeIds.Contains(s.PageNodeId))
+            .GroupBy(s => s.PageNodeId)
+            .Select(g => new { PageNodeId = g.Key, Count = g.Count() })
+            .ToListAsync(cancellationToken);
+
+        var counts = pageNodeIds.Distinct().ToDictionary(id => id, _ => 0);
+        foreach (var row in grouped)
+            counts[row.PageNodeId] = row.Count;
+        return counts;
+    }
+
     public async Task<IReadOnlyList<MailingListDto>> GetListsForEditorAsync(CancellationToken cancellationToken = default)
     {
         var lists = await _dbContext.MailingLists

@@ -59,4 +59,7 @@ public sealed class PageTreeGridRowViewModel
     public required string Path { get; init; }
     public required string PageType { get; init; }
     public bool HasLiveVersion { get; init; }
+
+    /// <summary>How many people follow this page. 0 when nobody does.</summary>
+    public int FollowerCount { get; init; }
 }

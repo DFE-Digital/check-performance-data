@@ -187,6 +187,44 @@ public sealed class PageTreeAdminControllerTests
     }
 
     [Fact]
+    public async Task Index_RowsCarryTheirFollowerCount()
+    {
+        var withFollowers = Guid.NewGuid();
+        var without = Guid.NewGuid();
+        _service.GetTreeAsync().Returns(new List<PageNodeTreeItemDto>
+        {
+            new() { Id = withFollowers, Segment = "a", Path = "a", Title = "A", PageType = "content", SortOrder = 1 },
+            new() { Id = without,       Segment = "b", Path = "b", Title = "B", PageType = "content", SortOrder = 2 }
+        });
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
+        _subscriptions.CountPageFollowersAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<Guid, int> { [withFollowers] = 1234, [without] = 0 });
+
+        var result = await Sut().Index(null, null, 1);
+
+        var vm = Assert.IsType<PageTreeGridViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(1234, vm.Children.Single(r => r.Id == withFollowers).FollowerCount);
+        Assert.Equal(0, vm.Children.Single(r => r.Id == without).FollowerCount);
+    }
+
+    [Fact]
+    public async Task Index_CallsTheGroupedCountOnceWithTheRowsOnThePage()
+    {
+        var ids = Enumerable.Range(1, 5).Select(_ => Guid.NewGuid()).ToList();
+        _service.GetTreeAsync().Returns(ids.Select((id, i) => new PageNodeTreeItemDto
+        {
+            Id = id, Segment = $"p{i}", Path = $"p{i}", Title = $"P{i}", PageType = "content", SortOrder = i
+        }).ToList());
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(2);
+
+        await Sut().Index(null, null, 2);
+
+        await _subscriptions.Received(1).CountPageFollowersAsync(
+            Arg.Is<IReadOnlyCollection<Guid>>(c => c.Count == 2 && c.SequenceEqual(ids.Skip(2).Take(2))),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Index_WithId_ReturnsView_WithDirectChildrenOnly()
     {
         var parentId = Guid.NewGuid();

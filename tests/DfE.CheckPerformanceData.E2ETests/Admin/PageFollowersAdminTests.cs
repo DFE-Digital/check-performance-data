@@ -365,6 +365,26 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
     }
 
+    [Fact]
+    public async Task PageGrid_ShowsTheFollowerCountOfTheEmailSignUpTestPage()
+    {
+        const string pageId = "00000000-cd94-4a01-8f01-0000000e010a";
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT parent_id FROM page_nodes WHERE id = @id";
+        cmd.Parameters.AddWithValue("id", Guid.Parse(pageId));
+        var parentId = (Guid)(await cmd.ExecuteScalarAsync())!;
+
+        await LogInAsAdminInBrowserAsync();
+        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/pages/{parentId}?q=email-sign-up-test-page");
+
+        var row = Page.Locator("table.govuk-table tbody tr", new() { HasText = "email-sign-up-test-page" });
+        await Expect(row).ToHaveCountAsync(1);
+        await Expect(Page.Locator("table.govuk-table thead th").Nth(2)).ToHaveTextAsync("Followers");
+        // A number, not a fixed one: other tests follow and unfollow this page.
+        await Expect(row.Locator("td").Nth(2)).ToHaveTextAsync(new System.Text.RegularExpressions.Regex(@"^\d[\d,]*$"));
+    }
+
     // Checklist step 86. The Email sign-up test page from the development data has follow buttons.
     [Fact]
     public async Task FollowingAPageAsAdminAndThenAsEditor_CountsTwoFollowers()

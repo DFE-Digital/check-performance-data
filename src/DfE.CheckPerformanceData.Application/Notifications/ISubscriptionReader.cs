@@ -30,6 +30,14 @@ public interface ISubscriptionReader
     Task<int> CountPageFollowersAsync(Guid pageNodeId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// How many people follow each of these pages, from one grouped query. Every requested id has an
+    /// entry, with 0 for a page nobody follows. Counts one per follow, as the single-page overload does.
+    /// An empty list returns an empty map without touching the database.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, int>> CountPageFollowersAsync(
+        IReadOnlyCollection<Guid> pageNodeIds, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Every open list an editor could point a subscribe widget at, ordered by name. Editors hold
     /// <c>content-pages</c> rather than <c>mailing-lists</c>, and a list's name is not sensitive, so
     /// this is offered without the mailing-lists grant.

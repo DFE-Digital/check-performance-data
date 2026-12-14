@@ -83,9 +83,16 @@ public sealed class PageTreeAdminController(
         var safePage = page < 1 ? 1 : page;
         var totalPages = totalCount == 0 ? 1 : (int)Math.Ceiling((double)totalCount / pageSize);
 
-        var pageRows = filtered
+        var pageItems = filtered
             .Skip((safePage - 1) * pageSize)
             .Take(pageSize)
+            .ToList();
+
+        // One grouped query for the rows on this page, not one per row.
+        var followerCounts = await subscriptions.CountPageFollowersAsync(
+            pageItems.Select(n => n.Id).ToList(), HttpContext.RequestAborted);
+
+        var pageRows = pageItems
             .Select(n => new PageTreeGridRowViewModel
             {
                 Id             = n.Id,
@@ -93,7 +100,8 @@ public sealed class PageTreeAdminController(
                 Segment        = n.Segment,
                 Path           = n.Path,
                 PageType       = n.PageType,
-                HasLiveVersion = n.HasLiveVersion
+                HasLiveVersion = n.HasLiveVersion,
+                FollowerCount  = followerCounts.GetValueOrDefault(n.Id)
             })
             .ToList();
 

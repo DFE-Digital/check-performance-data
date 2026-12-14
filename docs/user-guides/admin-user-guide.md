@@ -166,7 +166,7 @@ Use *Pages* to find, create, edit, move, copy and delete pages.
 ![The Pages screen, showing the top-level pages of the site with a row of icon buttons on each row](admin/images/cms-pages.png)
 *The Pages screen, showing the top level of the site.*
 
-The screen lists the pages at one level of the site tree. Each row shows the page title, its path and the type of page: content, wiki or folder. Select a page title to open the pages below it.
+The screen lists the pages at one level of the site tree. Each row shows the page title, its path, the type of page (content, wiki or folder) and the number of followers. The Followers column shows 0 for a page nobody follows. Select a page title to open the pages below it.
 
 Each row has icon buttons. Their names are:
 

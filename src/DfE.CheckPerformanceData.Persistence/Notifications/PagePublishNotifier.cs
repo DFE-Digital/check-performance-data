@@ -100,6 +100,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
             PageNodeId = pageNodeId,
             PageTitle = node.Title,
             PagePath = node.Path,
+            TargetVersion = await _pageNodes.GetPublishTargetVersionAsync(pageNodeId),
             WatcherCount = count,
             Subject = rendered?.Subject,
             Body = rendered?.Body,

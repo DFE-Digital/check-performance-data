@@ -69,4 +69,15 @@ public sealed class PublishAndNotifyViewTests
 
         Assert.Contains("Model.SendingHeld && !blocked", view);
     }
+
+    [Fact]
+    public void ThePageEditor_HintsThatAScheduledPublishNeverSendsEmails()
+    {
+        var viewsDir = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..",
+            "src", "DfE.CheckPerformanceData.Web", "Views", "ContentPage"));
+        var edit = File.ReadAllText(Path.Combine(viewsDir, "Edit.cshtml"));
+
+        Assert.Contains("A scheduled publish never sends emails.", edit);
+    }
 }

@@ -218,6 +218,18 @@ public sealed class PageNodeService(IPageNodeRepository repository) : IPageNodeS
         await repository.SetSiblingOrderAsync(orders);
     }
 
+    public async Task<int?> GetPublishTargetVersionAsync(Guid nodeId)
+    {
+        var versions = await GetVersionsAsync(nodeId);
+        return PublishTarget(versions)?.VersionId;
+    }
+
+    // The version "publish draft" makes live: the working draft, else the latest version, which
+    // covers a page whose only versions are scheduled or expired.
+    private static PageNodeVersionDto? PublishTarget(IReadOnlyList<PageNodeVersionDto> versions) =>
+        WorkingDraft(versions) ?? versions.FirstOrDefault();
+
+
     public async Task<Guid?> PublishDraftAsync(Guid nodeId, string? userId)
     {
         var versions = await GetVersionsAsync(nodeId);
@@ -225,7 +237,7 @@ public sealed class PageNodeService(IPageNodeRepository repository) : IPageNodeS
         // working draft (highest-VersionId with no window) if one exists, otherwise the latest version
         // — which covers pages whose only version is scheduled or expired (no null-window draft).
         // GetVersionsAsync returns versions ordered descending by VersionId, so FirstOrDefault = latest.
-        var target = WorkingDraft(versions) ?? versions.FirstOrDefault();
+        var target = PublishTarget(versions);
         if (target is null) return null; // no versions (e.g. a folder node)
         await PublishAsync(nodeId, target.VersionId, DateTime.UtcNow, null, userId);
         return target.Id;

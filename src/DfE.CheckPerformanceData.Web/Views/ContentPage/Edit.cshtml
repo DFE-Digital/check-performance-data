@@ -209,6 +209,10 @@
                         {
                             <p class="govuk-hint">Publish draft to make this page live.</p>
                         }
+                        @if (Model.WatcherCount > 0)
+                        {
+                            <p class="govuk-hint">A scheduled publish never sends emails. Publish and notify when the page goes live.</p>
+                        }
                     </div>
                 }
 

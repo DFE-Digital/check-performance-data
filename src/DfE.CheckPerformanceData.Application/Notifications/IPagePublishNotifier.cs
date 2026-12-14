@@ -7,6 +7,9 @@ public sealed record PublishAndNotifyPreview
     public required string PageTitle { get; init; }
     public required string PagePath { get; init; }
 
+    /// <summary>The page version number that publishing now would make live. Null when the page has no version.</summary>
+    public int? TargetVersion { get; init; }
+
     /// <summary>How many people would be emailed. The figure the editor is asked to approve.</summary>
     public required int WatcherCount { get; init; }
 

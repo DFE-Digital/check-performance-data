@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
+using DfE.CheckPerformanceData.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -375,6 +376,62 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
         Assert.Equal(3, send.RecipientCount);
         Assert.Equal("Exclusions guidance has changed", send.Subject);
+    }
+
+    // The words the editor sees name the version that goes live, so they can check it is the one
+    // they meant before anybody is emailed.
+    [Fact]
+    public async Task Preview_NamesTheVersionThatWillGoLive()
+    {
+        await PublishTemplateAsync();
+        _pageNodes.GetPublishTargetVersionAsync(_pageId).Returns(7);
+        await using var ctx = fixture.CreateContext();
+
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+
+        Assert.Equal(7, preview!.TargetVersion);
+    }
+
+    // The whole decision is one transaction. A failure after the page went live and the send was
+    // written leaves neither behind. The page service and the outbox are the real ones, so what is
+    // rolled back is real rows: the outbox throws only once it has written its own.
+    [Fact]
+    public async Task PublishAndNotify_WhenQueuingFails_RollsBack_PageStaysUnpublished_AndNoRowsRemain()
+    {
+        await AddWatchersAsync(2);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var realPages = new PageNodeService(new PageNodeRepository(ctx));
+        await realPages.SaveWorkingContentAsync(
+            _pageId, "{\"kind\":\"root\",\"children\":[\"draft\"]}", "draft", "editor");
+        Assert.False(await realPages.IsPublishedAsync(_pageId));
+
+        var realOutbox = new NotificationOutbox(ctx);
+        var outbox = Substitute.For<INotificationOutbox>();
+        outbox.EnqueuePageChangeAsync(
+                Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                Arg.Any<bool>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<Guid?>>(async call =>
+            {
+                await realOutbox.EnqueuePageChangeAsync(
+                    call.ArgAt<Guid>(0), call.ArgAt<string>(1), call.ArgAt<Guid?>(2), call.ArgAt<string?>(3),
+                    call.ArgAt<string?>(4), call.ArgAt<bool>(5), call.ArgAt<Guid?>(6), call.ArgAt<CancellationToken>(7));
+                throw new InvalidOperationException("forced failure after the send was written");
+            });
+        var templates = new EmailTemplateService(ctx);
+        var sut = new PagePublishNotifier(ctx, realPages, templates, outbox, _mailer, NoLinkBase,
+            new NotificationRuleService(ctx, templates), TestSendLimits);
+        var preview = await sut.PreviewAsync(_pageId);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.PublishAndNotifyAsync(_pageId, 2, preview!.RuleKey, preview.TemplateVersionId, "editor"));
+
+        await using var check = fixture.CreateContext();
+        Assert.False(await new PageNodeService(new PageNodeRepository(check)).IsPublishedAsync(_pageId));
+        Assert.Empty(await check.NotificationSends.Where(s => s.PageNodeId == _pageId).ToListAsync());
+        var sendIds = check.NotificationSends.Where(s => s.PageNodeId == _pageId).Select(s => s.Id);
+        Assert.Empty(await check.NotificationSendRecipients
+            .Where(r => sendIds.Contains(r.NotificationSendId)).ToListAsync());
     }
 
     [Fact]

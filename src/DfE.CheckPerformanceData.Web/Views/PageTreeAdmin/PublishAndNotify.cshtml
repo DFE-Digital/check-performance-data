@@ -49,7 +49,7 @@
                             {
                                 @* The editor approved a number, not a button. *@
                                 <li>
-                                    The number of people following this page has changed since this
+                                    <a class="govuk-link" href="#watcher-count">The number of people following this page has changed</a> since this
                                     screen was opened. It is now @preview.WatcherCount.ToString("N0").
                                     Check the figure and confirm again.
                                 </li>
@@ -104,9 +104,22 @@
                 </dd>
             </div>
             <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key">Version to publish</dt>
+                <dd class="govuk-summary-list__value">
+                    @if (preview.TargetVersion is { } targetVersion)
+                    {
+                        <text>Version @targetVersion</text>
+                    }
+                    else
+                    {
+                        <span class="govuk-hint">None</span>
+                    }
+                </dd>
+            </div>
+            <div class="govuk-summary-list__row">
                 <dt class="govuk-summary-list__key">People to email</dt>
                 <dd class="govuk-summary-list__value">
-                    <strong>@preview.WatcherCount.ToString("N0")</strong>
+                    <strong id="watcher-count">@preview.WatcherCount.ToString("N0")</strong>
                 </dd>
             </div>
             <div class="govuk-summary-list__row">
@@ -149,6 +162,11 @@
                get. Sending yourself a copy is the accurate preview. *@
             <pre class="govuk-body cpb-email-preview" style="white-space: pre-wrap;">@preview.Body</pre>
         }
+
+        <div class="govuk-inset-text">
+            A scheduled publish never sends emails. If you set a publish date in the future, publish
+            and notify when the page goes live.
+        </div>
 
         <div class="govuk-warning-text">
             <span class="govuk-warning-text__icon" aria-hidden="true">!</span>

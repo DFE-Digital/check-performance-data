@@ -96,6 +96,9 @@ public interface IPageNodeService
     /// </summary>
     Task<Guid?> PublishDraftAsync(Guid nodeId, string? userId);
 
+    /// <summary>The version number that "publish draft" would make live now, or null when the node has no versions.</summary>
+    Task<int?> GetPublishTargetVersionAsync(Guid nodeId);
+
     /// <summary>
     /// Unpublishes the currently-live version by clearing its publish window so it becomes
     /// an unscheduled draft again. No-op if no version is currently live.

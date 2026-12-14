@@ -495,6 +495,7 @@ public class PageNodeContentEditorTests
         public Task<LivePageResult?> GetLivePageAsync(string path, DateTime nowUtc) => throw new NotSupportedException();
         public Task PublishAsync(Guid nodeId, int versionId, DateTime? from, DateTime? to, string? userId) => throw new NotSupportedException();
         public Task<Guid?> PublishDraftAsync(Guid nodeId, string? userId) => throw new NotSupportedException();
+        public Task<int?> GetPublishTargetVersionAsync(Guid nodeId) => throw new NotSupportedException();
         public Task UnpublishAsync(Guid nodeId, string? userId) => throw new NotSupportedException();
         public Task<bool> IsPublishedAsync(Guid nodeId) => throw new NotSupportedException();
         public Task DeleteAsync(Guid nodeId, string? userId) => throw new NotSupportedException();

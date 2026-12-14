@@ -937,9 +937,9 @@ There are two kinds of download:
 | Kind | Link | Checks |
 | --- | --- | --- |
 | `zip` | Download all CSV files as a ZIP file | 200, `application/zip`, a `.zip` attachment, `no-store`, a ZIP signature, at least one entry, only `.csv` entries, one entry for each single-file CSV link on the page, and no empty entry |
-| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, a header line and at least one nonblank data row. A line break inside a quoted field does not end a row. The check does not copy or log the file content |
+| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, a header line and at least one nonblank data row, and balanced quotes. A line break inside a quoted field does not end a row. An unterminated quote fails clearly. The check does not copy or log the file content |
 
-The ZIP checks read the entry sizes from the ZIP central directory. They do not unzip the entries.
+The ZIP checks read the entry sizes from the ZIP central directory. They do not unzip the entries. The parser supports ordinary 32-bit entry metadata. It rejects ZIP64 sentinel metadata instead of using `0xFFFFFFFF` as a real entry size.
 
 The `csv` kind takes the links from the page, so it does not need exercise ids. Each pass over the targets moves on to the next link, so a long run reaches every link.
 
@@ -969,7 +969,11 @@ The baseline holds the host, and for each window:
 - the size of each ZIP entry, by entry file name
 - the size, the number of data rows and the header line of each single-file CSV, by link label
 
-It holds no pupil data. The file names hold the school URN, the window type and the year only.
+Exercise UUIDs are replaced by `<uuid>` in baseline link labels. The baseline stays valid after reseeding changes exercise ids.
+
+It holds no pupil data. The file names hold the school URN, the window type and the year only. Baseline entry sizes must be ordinary positive 32-bit sizes below `4294967295`.
+
+The baseline and ZIP checks fail when entry names, CSV file names or CSV link labels are duplicated. This prevents two files from being treated as one file. Baseline JSON duplicate keys also fail setup.
 
 To record a baseline:
 
@@ -980,7 +984,11 @@ To record a baseline:
    k6 run -e PROFILE=smoke -e DOWNLOAD_BASELINE_RECORD=true -e RUN_ID=baseline-dev tests/downloads.ts
    ```
 
-   Setup downloads each file of each selected window once. It stops when a ZIP entry and its single CSV are a different size, or when a CSV has no data rows. Then the iterations compare their downloads with the new baseline.
+   Setup downloads each file of each selected window once without pacing. It stops when a ZIP entry and its single CSV are a different size, or when a CSV has no data rows. Then the iterations compare their downloads with the new baseline.
+
+   The baseline reflects the data that `BASE_URL` held when setup ran. It is a snapshot, not proof that the data is correct. Check the source data before recording it. Refresh or reseed the environment and record a new baseline after a new data release.
+
+   The setup requests can run several downloads one after another. Do not use record mode for load or stress testing.
 3. The run writes `reports/<RUN_ID>-download-baseline.json`.
 
 To use a baseline, set `DOWNLOAD_BASELINE` on any download profile:
@@ -991,7 +999,9 @@ k6 run -e PROFILE=load -e DOWNLOAD_BASELINE=../reports/baseline-dev-download-bas
 
 - A relative path resolves from the `tests/` folder.
 - The baseline must have the same host as `BASE_URL`.
-- Each selected window and each file must be in the baseline.
+- At init, each selected window must be in the baseline. A window with CSV targets must have CSV entries. A window with ZIP targets must have ZIP entries.
+- In setup, k6 opens one Check your pupil data page for each selected window. It checks that every rendered CSV link has a baseline label and that every baseline label is still rendered. It also checks the ZIP entry count against the page's CSV link count.
+- These checks fail before the load or stress iterations start.
 - The comparison is exact. Record a new baseline after each new data release.
 
 Mixed load in `tests/journey.ts` does not use a baseline.

@@ -104,6 +104,8 @@ const ZIP_CENTRAL_HEADER_SIGNATURE = 0x02014b50;
 const ZIP_END_SIGNATURE = 0x06054b50;
 const ZIP_END_RECORD_LENGTH = 22;
 const ZIP_CENTRAL_HEADER_LENGTH = 46;
+const ZIP32_SENTINEL_16 = 0xffff;
+const ZIP32_SENTINEL_32 = 0xffffffff;
 
 const ALL_WINDOWS = Object.keys(WINDOW_PROFILES) as WindowKey[];
 
@@ -320,6 +322,63 @@ export interface DownloadBaseline {
     windows: Partial<Record<WindowKey, WindowBaseline>>;
 }
 
+export function validateBaselinePageCoverage(
+    baseline: DownloadBaseline,
+    windows: WindowKey[]
+): void {
+    for (const window of windows) {
+        const windowBaseline = baseline.windows[window];
+
+        if (windowBaseline === undefined) {
+            throw new Error(
+                `The download baseline has no entry for ${window}. ` +
+                "Record a new baseline"
+            );
+        }
+
+        const windowId = WINDOW_PROFILES[window].windowId;
+        const links = downloadLinks(openDownloadPage(window, "validate-download-baseline"), windowId);
+        const csvLinks = links.filter(isCsvLink);
+        const pageLabels = csvLinks.map((href) => baselineLinkLabel(href, windowId));
+        const duplicatePageLabels = duplicateValues(pageLabels);
+
+        if (duplicatePageLabels.length > 0) {
+            throw new Error(
+                `Download baseline coverage failed for ${window}: ` +
+                `${duplicatePageLabels.length} duplicate CSV link labels. ` +
+                "The baseline cannot tell the files apart"
+            );
+        }
+
+        const baselineLabels = Object.keys(windowBaseline.csv);
+
+        const missing = pageLabels.filter((label) => windowBaseline.csv[label] === undefined);
+        const extra = baselineLabels.filter((label) => !pageLabels.includes(label));
+
+        if (missing.length > 0 || extra.length > 0) {
+            throw new Error(
+                `Download baseline coverage failed for ${window}. ` +
+                `Missing labels: ${missing.join(", ") || "none"}. ` +
+                `Extra labels: ${extra.join(", ") || "none"}`
+            );
+        }
+
+        if (Object.keys(windowBaseline.zipEntries).length !== csvLinks.length) {
+            throw new Error(
+                `Download baseline coverage failed for ${window}: ` +
+                `ZIP baseline has ${Object.keys(windowBaseline.zipEntries).length} entries, ` +
+                `but the page has ${csvLinks.length} CSV links`
+            );
+        }
+
+        console.log(
+            `Download baseline coverage passed for ${window}: ` +
+            `${csvLinks.length} CSV links, ` +
+            `${Object.keys(windowBaseline.zipEntries).length} ZIP entries`
+        );
+    }
+}
+
 /* Variables read by downloadBaselineMode(). */
 export const DOWNLOAD_BASELINE_VARIABLES = [
     "DOWNLOAD_BASELINE",
@@ -339,6 +398,154 @@ function isCount(value: unknown): value is number {
     return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
+function isZipSize(value: unknown): value is number {
+    return isCount(value) && value < ZIP32_SENTINEL_32;
+}
+
+function duplicateJsonKeys(text: string): string[] {
+    let index = 0;
+    const duplicates = new Set<string>();
+
+    function skipWhitespace(): void {
+        while (/\s/.test(text[index] ?? "")) index++;
+    }
+
+    function parseString(): string {
+        if (text[index] !== "\"") {
+            throw new Error("Expected JSON string");
+        }
+
+        index++;
+        let value = "";
+
+        for (; index < text.length; index++) {
+            const char = text[index]!;
+
+            if (char === "\"") {
+                index++;
+                return value;
+            }
+
+            if (char === "\\") {
+                index++;
+                const escape = text[index]!;
+
+                if (escape === "u") {
+                    const hex = text.slice(index + 1, index + 5);
+                    value += String.fromCharCode(Number.parseInt(hex, 16));
+                    index += 4;
+                } else {
+                    const escapes: Record<string, string> = {
+                        "\"": "\"",
+                        "\\": "\\",
+                        "/": "/",
+                        "b": "\b",
+                        "f": "\f",
+                        "n": "\n",
+                        "r": "\r",
+                        "t": "\t",
+                    };
+                    value += escapes[escape] ?? escape;
+                }
+            } else {
+                value += char;
+            }
+        }
+
+        throw new Error("Unterminated JSON string");
+    }
+
+    function parseObject(): void {
+        index++;
+        skipWhitespace();
+        const keys = new Set<string>();
+
+        if (text[index] === "}") {
+            index++;
+            return;
+        }
+
+        while (index < text.length) {
+            skipWhitespace();
+            const key = parseString();
+
+            if (keys.has(key)) duplicates.add(key);
+            keys.add(key);
+
+            skipWhitespace();
+            index++;
+            skipWhitespace();
+            parseValue();
+            skipWhitespace();
+
+            if (text[index] === "}") {
+                index++;
+                return;
+            }
+
+            if (text[index] === ",") {
+                index++;
+                continue;
+            }
+
+            throw new Error("Invalid JSON object");
+        }
+
+        throw new Error("Unterminated JSON object");
+    }
+
+    function parseArray(): void {
+        index++;
+        skipWhitespace();
+
+        if (text[index] === "]") {
+            index++;
+            return;
+        }
+
+        while (index < text.length) {
+            parseValue();
+            skipWhitespace();
+
+            if (text[index] === "]") {
+                index++;
+                return;
+            }
+
+            if (text[index] === ",") {
+                index++;
+                skipWhitespace();
+                continue;
+            }
+
+            throw new Error("Invalid JSON array");
+        }
+
+        throw new Error("Unterminated JSON array");
+    }
+
+    function parseValue(): void {
+        skipWhitespace();
+
+        if (text[index] === "{") {
+            parseObject();
+        } else if (text[index] === "[") {
+            parseArray();
+        } else if (text[index] === "\"") {
+            parseString();
+        } else {
+            while (index < text.length && !/[\s,}\]]/.test(text[index]!)) index++;
+        }
+
+        skipWhitespace();
+    }
+
+    skipWhitespace();
+    parseValue();
+
+    return [...duplicates];
+}
+
 function parseBaseline(path: string, text: string): DownloadBaseline {
     let parsed: unknown;
 
@@ -346,6 +553,15 @@ function parseBaseline(path: string, text: string): DownloadBaseline {
         parsed = JSON.parse(text);
     } catch {
         throw new Error(`DOWNLOAD_BASELINE ${path} is not valid JSON`);
+    }
+
+    const duplicateKeys = duplicateJsonKeys(text);
+
+    if (duplicateKeys.length > 0) {
+        throw new Error(
+            `DOWNLOAD_BASELINE ${path} is not valid: duplicate JSON key ` +
+            `"${duplicateKeys[0]}"`
+        );
     }
 
     const invalid = (reason: string): Error =>
@@ -373,10 +589,23 @@ function parseBaseline(path: string, text: string): DownloadBaseline {
         const window = value as Partial<WindowBaseline> | null;
 
         if (
+            window !== null &&
+            typeof window.zipEntries === "object" &&
+            window.zipEntries !== null
+        ) {
+            const sentinelSize = Object.values(window.zipEntries)
+                .find((size) => size === ZIP32_SENTINEL_32);
+
+            if (sentinelSize !== undefined) {
+                throw invalid(`window "${key}" has a ZIP64 sentinel entry size`);
+            }
+        }
+
+        if (
             window === null ||
             typeof window.zipEntries !== "object" ||
             window.zipEntries === null ||
-            !Object.values(window.zipEntries).every(isCount) ||
+            !Object.values(window.zipEntries).every(isZipSize) ||
             typeof window.csv !== "object" ||
             window.csv === null ||
             !Object.values(window.csv).every((csv) =>
@@ -429,17 +658,47 @@ export function downloadBaselineMode(): DownloadBaselineMode {
         );
     }
 
+    const targets = resolveDownloadTargets();
+
+    for (const target of targets) {
+        const window = baseline.windows[target.window];
+
+        if (window === undefined) {
+            throw new Error(
+                `DOWNLOAD_BASELINE ${path} has no entry for ${target.window}. ` +
+                "Record a baseline that contains this window"
+            );
+        }
+
+        if (target.kind === "zip" && Object.keys(window.zipEntries).length === 0) {
+            throw new Error(
+                `DOWNLOAD_BASELINE ${path} has no ZIP entries for ${target.window}. ` +
+                "Record a new baseline"
+            );
+        }
+
+        if (target.kind === "csv" && Object.keys(window.csv).length === 0) {
+            throw new Error(
+                `DOWNLOAD_BASELINE ${path} has no CSV files for ${target.window}. ` +
+                "Record a new baseline"
+            );
+        }
+    }
+
     return { mode: "compare", path, baseline };
 }
 
 /* Opens the window's Check your pupil data page and fails unless it is the right page. */
-function openDownloadPage(window: WindowKey): Response {
+function openDownloadPage(
+    window: WindowKey,
+    transaction: string = "download-check-data-page"
+): Response {
     const profile = WINDOW_PROFILES[window];
 
     const page = getPage(
         BASE_URL,
         `/CheckYourPupilData/${profile.windowId}`,
-        { transaction: "download-check-data-page" }
+        { transaction }
     );
 
     const heading = page
@@ -504,25 +763,50 @@ export function recordDownloadBaseline(
         }
 
         const zip = getFile(zipHref, "zip", "record-download-baseline");
-        const entries = zip.status === 200
+        const zipRead = zip.status === 200
             ? zipEntries(bodyBytes(zip))
-            : undefined;
+            : { entries: undefined, zip64: false };
 
-        if (entries === undefined) {
+        if (zipRead.entries === undefined) {
             throw new Error(
-                `Baseline: ${window} ZIP is not readable, status=${zip.status}`
+                zipRead.zip64
+                    ? `Baseline: ${window} ZIP64 or unsupported ZIP64 metadata is not readable`
+                    : `Baseline: ${window} ZIP is not readable, status=${zip.status}`
+            );
+        }
+
+        const entries = zipRead.entries;
+
+        const duplicateEntryNames = duplicateValues(entries.map((entry) => entry.name));
+
+        if (duplicateEntryNames.length > 0) {
+            throw new Error(
+                `Baseline: ${window} ZIP has ${duplicateEntryNames.length} duplicate entry names`
             );
         }
 
         const zipSizes = new Map(entries.map((entry) => [entry.name, entry.size]));
         const csv: Record<string, CsvBaseline> = {};
-        const matched = new Set<string>();
+        const matched = new Map<string, string>();
 
         for (const href of links.filter(isCsvLink)) {
-            const label = linkLabel(href, windowId);
+            const label = baselineLinkLabel(href, windowId);
+
+            if (csv[label] !== undefined) {
+                throw new Error(
+                    `Baseline: ${window} has duplicate CSV link labels. ` +
+                    "The baseline cannot tell the files apart"
+                );
+            }
             const response = getFile(href, "csv", "record-download-baseline");
             const body = bodyBytes(response);
             const shape = csvShape(body);
+
+            if (shape.unterminatedQuote) {
+                throw new Error(
+                    `Baseline: ${window} ${label} has an unterminated quote`
+                );
+            }
 
             if (response.status !== 200 || shape.rows < 1) {
                 throw new Error(
@@ -530,23 +814,38 @@ export function recordDownloadBaseline(
                 );
             }
 
-            const fileName = fileNameOf(response);
+            const rawFileName = rawFileNameOf(response);
 
-            if (zipSizes.get(fileName) !== body.byteLength) {
+            if (rawFileName === undefined) {
                 throw new Error(
-                    `Baseline: ${window} ${label} is ${body.byteLength} bytes, ` +
-                    `but its ZIP entry is ${zipSizes.get(fileName) ?? "missing"}`
+                    `Baseline: ${window} ${label} has no file name in Content-Disposition`
                 );
             }
 
-            matched.add(fileName);
+            if (zipSizes.get(rawFileName) !== body.byteLength) {
+                throw new Error(
+                    `Baseline: ${window} ${label} (${safeForLog(rawFileName)}) is ` +
+                    `${body.byteLength} bytes, but its ZIP entry is ` +
+                    `${zipSizes.get(rawFileName) ?? "missing"}`
+                );
+            }
+
+            const firstLabel = matched.get(rawFileName);
+
+            if (firstLabel !== undefined) {
+                throw new Error(
+                    `Baseline: ${window} ${label} has the same file name as ${firstLabel}`
+                );
+            }
+
+            matched.set(rawFileName, label);
             csv[label] = { bytes: body.byteLength, rows: shape.rows, header: shape.header };
         }
 
         if (matched.size !== entries.length) {
             throw new Error(
                 `Baseline: ${window} ZIP has ${entries.length} entries, ` +
-                `but the page links to ${matched.size} matching CSV files`
+                `but only ${matched.size} match CSV links on the page`
             );
         }
 
@@ -617,7 +916,7 @@ export function runDownload(
         let csvBaseline: CsvBaseline | undefined;
 
         if (windowBaseline !== undefined && target.kind === "csv") {
-            csvBaseline = windowBaseline.csv[link];
+            csvBaseline = windowBaseline.csv[baselineLinkLabel(href, profile.windowId)];
 
             if (csvBaseline === undefined) {
                 fail(`The download baseline has no entry for ${target.window} ${link}`);
@@ -751,7 +1050,32 @@ function linkLabel(
         : safeForLog(`${path}?tab=${tab}`);
 }
 
+/* Baseline identity is stable across reseeding. Exercise UUIDs become one placeholder. */
+function baselineLinkLabel(
+    href: string,
+    windowId: string
+): string {
+    const label = linkLabel(href, windowId);
+
+    return label.replace(
+        /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
+        "<uuid>"
+    );
+}
+
 /* Names of baseline entries that are missing or a different size. */
+function duplicateValues(values: string[]): string[] {
+    const counts = new Map<string, number>();
+
+    for (const value of values) {
+        counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+
+    return [...counts.entries()]
+        .filter(([, count]) => count > 1)
+        .map(([value]) => value);
+}
+
 function zipBaselineDifferences(
     entries: ZipEntry[],
     expected: Record<string, number>
@@ -769,7 +1093,8 @@ function downloadZip(
 ): DownloadResult {
     const response = getFile(href, "zip");
     const body = bodyBytes(response);
-    const entries = zipEntries(body);
+    const zipRead = zipEntries(body);
+    const entries = zipRead.entries;
     const differences = entries === undefined || baseline === undefined
         ? undefined
         : zipBaselineDifferences(entries, baseline);
@@ -802,6 +1127,13 @@ function downloadZip(
 
         "ZIP entries are not empty":
             () => entries !== undefined && entries.every((entry) => entry.size > 0),
+
+        "ZIP entry names are unique":
+            () => entries !== undefined &&
+                duplicateValues(entries.map((entry) => entry.name)).length === 0,
+
+        "ZIP uses supported 32-bit entry metadata":
+            () => !zipRead.zip64,
     });
 
     const baselinePassed = baseline === undefined || check(response, {
@@ -813,7 +1145,8 @@ function downloadZip(
         fail(
             "ZIP download check failed: " +
             `status=${response.status}, bytes=${body.byteLength}, ` +
-            `entries=${entries?.length ?? "unreadable"}, csvLinks=${csvLinkCount}` +
+            `entries=${entries?.length ?? "unreadable"}, csvLinks=${csvLinkCount}, ` +
+            `zip64=${zipRead.zip64}` +
             (differences === undefined ? "" : `, entriesDifferentFromBaseline=${differences}`)
         );
     }
@@ -852,6 +1185,9 @@ function downloadCsv(
 
         "CSV download has a header and data row":
             () => shape.header !== "" && shape.rows >= 1,
+
+        "CSV quotes are balanced":
+            () => !shape.unterminatedQuote,
     });
 
     const baselinePassed = baseline === undefined || check(response, {
@@ -866,7 +1202,8 @@ function downloadCsv(
     if (!passed || !baselinePassed) {
         fail(
             "CSV download check failed: " +
-            `status=${response.status}, bytes=${body.byteLength}, rows=${shape.rows}` +
+            `status=${response.status}, bytes=${body.byteLength}, rows=${shape.rows}, ` +
+            `unterminatedQuote=${shape.unterminatedQuote}` +
             (baseline === undefined
                 ? ""
                 : `, baselineBytes=${baseline.bytes}, baselineRows=${baseline.rows}, ` +
@@ -884,25 +1221,26 @@ function downloadCsv(
     };
 }
 
-/* The file name from Content-Disposition. The RFC 5987 form wins when present. */
-function fileNameOf(response: Response): string {
+/* The raw file name from Content-Disposition. The RFC 5987 form wins when present. */
+function rawFileNameOf(response: Response): string | undefined {
     const disposition = header(response, "Content-Disposition");
     const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
     const plain = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
 
-    let name = plain;
-
     if (encoded !== undefined) {
         try {
-            name = decodeURIComponent(encoded);
+            return decodeURIComponent(encoded);
         } catch {
-            name = plain ?? encoded;
+            return plain ?? encoded;
         }
     }
 
-    return name === undefined
-        ? "(no file name)"
-        : safeForLog(name);
+    return plain;
+}
+
+/* A safe display name for logs and reports. */
+function fileNameOf(response: Response): string {
+    return safeForLog(rawFileNameOf(response) ?? "(no file name)");
 }
 
 /* Decodes a tab key when the URL contains valid percent encoding. */
@@ -953,7 +1291,11 @@ function utf8(bytes: Uint8Array): string {
  * The header line and the number of non-blank data records.
  * A line break inside a quoted field does not end a record.
  */
-function csvShape(body: ArrayBuffer): { header: string; rows: number } {
+function csvShape(body: ArrayBuffer): {
+    header: string;
+    rows: number;
+    unterminatedQuote: boolean;
+} {
     const bytes = new Uint8Array(body);
 
     const start =
@@ -1007,6 +1349,7 @@ function csvShape(body: ArrayBuffer): { header: string; rows: number } {
     return {
         header: utf8(bytes.subarray(start, headerEnd)).trim(),
         rows: Math.max(0, records - 1),
+        unterminatedQuote: inQuotes,
     };
 }
 
@@ -1030,12 +1373,17 @@ interface ZipEntry {
     size: number;
 }
 
+interface ZipReadResult {
+    entries: ZipEntry[] | undefined;
+    zip64: boolean;
+}
+
 /**
  * Reads the entry names and uncompressed sizes from the ZIP
  * central directory. Returns undefined when the archive is
  * not readable.
  */
-function zipEntries(buffer: ArrayBuffer): ZipEntry[] | undefined {
+function zipEntries(buffer: ArrayBuffer): ZipReadResult {
     const view = new DataView(buffer);
 
     /* The end record can be followed by a comment of up to 65,535 bytes. */
@@ -1047,35 +1395,58 @@ function zipEntries(buffer: ArrayBuffer): ZipEntry[] | undefined {
         }
 
         const count = view.getUint16(end + 10, true);
-        let offset = view.getUint32(end + 16, true);
+        const centralDirectorySize = view.getUint32(end + 12, true);
+        const offset = view.getUint32(end + 16, true);
+
+        if (
+            count === ZIP32_SENTINEL_16 ||
+            centralDirectorySize === ZIP32_SENTINEL_32 ||
+            offset === ZIP32_SENTINEL_32
+        ) {
+            return { entries: undefined, zip64: true };
+        }
+
+        let entryOffset = offset;
         const names: ZipEntry[] = [];
 
         for (let index = 0; index < count; index++) {
             if (
-                offset + ZIP_CENTRAL_HEADER_LENGTH > buffer.byteLength ||
-                view.getUint32(offset, true) !== ZIP_CENTRAL_HEADER_SIGNATURE
+                entryOffset + ZIP_CENTRAL_HEADER_LENGTH > buffer.byteLength ||
+                view.getUint32(entryOffset, true) !== ZIP_CENTRAL_HEADER_SIGNATURE
             ) {
-                return undefined;
+                return { entries: undefined, zip64: false };
             }
 
-            const nameLength = view.getUint16(offset + 28, true);
-            const extraLength = view.getUint16(offset + 30, true);
-            const commentLength = view.getUint16(offset + 32, true);
+            const compressedSize = view.getUint32(entryOffset + 20, true);
+            const uncompressedSize = view.getUint32(entryOffset + 24, true);
+            const localHeaderOffset = view.getUint32(entryOffset + 42, true);
 
-            if (offset + ZIP_CENTRAL_HEADER_LENGTH + nameLength > buffer.byteLength) {
-                return undefined;
+            if (
+                compressedSize === ZIP32_SENTINEL_32 ||
+                uncompressedSize === ZIP32_SENTINEL_32 ||
+                localHeaderOffset === ZIP32_SENTINEL_32
+            ) {
+                return { entries: undefined, zip64: true };
+            }
+
+            const nameLength = view.getUint16(entryOffset + 28, true);
+            const extraLength = view.getUint16(entryOffset + 30, true);
+            const commentLength = view.getUint16(entryOffset + 32, true);
+
+            if (entryOffset + ZIP_CENTRAL_HEADER_LENGTH + nameLength > buffer.byteLength) {
+                return { entries: undefined, zip64: false };
             }
 
             names.push({
-                name: utf8(new Uint8Array(buffer, offset + ZIP_CENTRAL_HEADER_LENGTH, nameLength)),
-                size: view.getUint32(offset + 24, true),
+                name: utf8(new Uint8Array(buffer, entryOffset + ZIP_CENTRAL_HEADER_LENGTH, nameLength)),
+                size: uncompressedSize,
             });
 
-            offset += ZIP_CENTRAL_HEADER_LENGTH + nameLength + extraLength + commentLength;
+            entryOffset += ZIP_CENTRAL_HEADER_LENGTH + nameLength + extraLength + commentLength;
         }
 
-        return names;
+        return { entries: names, zip64: false };
     }
 
-    return undefined;
+    return { entries: undefined, zip64: false };
 }

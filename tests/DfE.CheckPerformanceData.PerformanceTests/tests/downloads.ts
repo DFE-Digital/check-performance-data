@@ -13,6 +13,7 @@ import {
     recordDownloadBaseline,
     resolveDownloadTargets,
     runDownload,
+    validateBaselinePageCoverage,
 } from "../lib/downloads.ts";
 
 import type {
@@ -102,6 +103,9 @@ export function setup(): TestData {
 
     if (baselineMode.mode === "compare") {
         console.log(`Download baseline: compare with ${baselineMode.path}`);
+
+        const windows = [...new Set(resolveDownloadTargets().map((target) => target.window))];
+        validateBaselinePageCoverage(baselineMode.baseline, windows);
     }
 
     if (baselineMode.mode === "record") {

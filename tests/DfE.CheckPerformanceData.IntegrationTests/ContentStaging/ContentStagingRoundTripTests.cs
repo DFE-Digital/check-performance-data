@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Common;
+using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
 using DfE.CheckPerformanceData.Application.ContentStaging;
 using DfE.CheckPerformanceData.Application.CurrentUser;
@@ -126,6 +127,72 @@ public sealed class ContentStagingRoundTripTests(PostgresFixture fixture)
 
         AssertPagesEquivalent(firstExport.PageNodes, secondExport.PageNodes);
         AssertBlocksEquivalent(firstExport.ContentBlocks, secondExport.ContentBlocks);
+    }
+
+    [Fact]
+    public async Task Export_ThenImportIntoFreshDb_KeepsEveryPropOfAnEmailSignUpWidget()
+    {
+        await ResetAsync();
+        var widgetProps = new System.Text.Json.Nodes.JsonObject
+        {
+            ["mode"] = "list",
+            ["listKey"] = "ks4-updates",
+            ["text"] = "Join the KS4 list",
+            ["textSubscribed"] = "Leave the KS4 list",
+            ["icon"] = "none",
+            ["requireSignIn"] = "false",
+            ["askName"] = "true"
+        };
+        Guid pageId;
+        await using (var seedCtx = _fixture.CreateContext())
+        {
+            var pageSvc = new PageNodeService(new PageNodeRepository(seedCtx));
+            var page = await pageSvc.CreatePageAsync(null, "sign-up", "Sign up", "content", userId: "seed");
+            pageId = page.Id;
+            var tree = new List<DfE.CheckPerformanceData.Application.ContentPages.ContentNode>
+            {
+                new DfE.CheckPerformanceData.Application.ContentPages.WidgetNode
+                {
+                    Type = "subscribe", Props = widgetProps
+                }
+            };
+            await pageSvc.SaveWorkingContentAsync(
+                page.Id, DfE.CheckPerformanceData.Application.ContentPages.ContentPageJson.Serialize(tree),
+                "sign up", "seed");
+            await pageSvc.PublishDraftAsync(page.Id, userId: "seed");
+        }
+
+        ContentBundle exported;
+        {
+            var staging = NewStaging(out var ctx);
+            await using var _ = ctx;
+            exported = await staging.ExportAsync();
+        }
+        await ResetAsync();
+        ContentImportResult imported;
+        {
+            var staging = NewStaging(out var ctx);
+            await using var _ = ctx;
+            imported = await staging.ImportAsync(exported, ContentImportMode.Skip);
+        }
+        Assert.Empty(imported.Errors);
+        ContentBundle reExported;
+        {
+            var staging = NewStaging(out var ctx);
+            await using var _ = ctx;
+            reExported = await staging.ExportAsync();
+        }
+
+        var page2 = reExported.PageNodes.Single(p => p.Id == pageId);
+        Assert.NotEmpty(page2.Versions);
+        foreach (var version in page2.Versions)
+        {
+            var restored = DfE.CheckPerformanceData.Application.ContentPages.ContentPageJson.Deserialize(version.Content);
+            var widget = Assert.IsType<DfE.CheckPerformanceData.Application.ContentPages.WidgetNode>(Assert.Single(restored!));
+            Assert.Equal("subscribe", widget.Type);
+            foreach (var (key, value) in widgetProps)
+                Assert.Equal(value!.GetValue<string>(), widget.GetString(key));
+        }
     }
 
     [Fact]

@@ -950,6 +950,61 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         Assert.Contains(logger.Warnings, w => w.Contains("confirmed explicitly", StringComparison.Ordinal));
     }
 
+    // Puts the trailing history the anomaly check reads under the test's control. The newest
+    // sends in the table form that history, so these sit in the future and outrank anything an
+    // earlier test left behind. They belong to this test's page, so DisposeAsync removes them.
+    private async Task AddRecentSendsAsync(int count, int recipientCount)
+    {
+        await using var ctx = fixture.CreateContext();
+        for (var i = 0; i < count; i++)
+        {
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = Guid.NewGuid(), Kind = "PageChanged", PageNodeId = _pageId, Subject = "History",
+                CreatedAtUtc = DateTime.UtcNow.AddDays(1).AddMinutes(i), RecipientCount = recipientCount
+            });
+        }
+        await ctx.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task ASendMoreThanTenTimesTheTrailingMedian_GoesAhead_AndWarnsWithoutAnAddress()
+    {
+        await AddRecentSendsAsync(20, recipientCount: 1);
+        await AddWatchersAsync(11);
+        await PublishTemplateAsync();
+        var logger = new CapturingLogger();
+        await using var ctx = fixture.CreateContext();
+        var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 1000);
+        var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
+
+        var result = await Sut(ctx, settings, logger).PublishAndNotifyAsync(
+            _pageId, approvedCount: 11, preview!.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.Published, result);
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("times the median", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain('@', warning);
+    }
+
+    [Fact]
+    public async Task ASendOfExactlyTenTimesTheTrailingMedian_DoesNotWarn()
+    {
+        await AddRecentSendsAsync(20, recipientCount: 1);
+        await AddWatchersAsync(10);
+        await PublishTemplateAsync();
+        var logger = new CapturingLogger();
+        await using var ctx = fixture.CreateContext();
+        var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 1000);
+        var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
+
+        var result = await Sut(ctx, settings, logger).PublishAndNotifyAsync(
+            _pageId, approvedCount: 10, preview!.RuleKey, preview.TemplateVersionId, "editor");
+
+        Assert.Equal(PublishAndNotifyResult.Published, result);
+        Assert.Empty(logger.Warnings);
+    }
+
     [Fact]
     public async Task ASendAtTheCeiling_NeedsNoOverride()
     {

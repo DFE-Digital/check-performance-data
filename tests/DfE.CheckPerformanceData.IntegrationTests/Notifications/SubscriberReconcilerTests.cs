@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -41,8 +42,9 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => _pageIds.Contains(p.Id)).ExecuteDeleteAsync();
     }
 
-    private SubscriberReconciler Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) =>
-        new(ctx, NullLogger<SubscriberReconciler>.Instance);
+    private SubscriberReconciler Sut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, ILogger<SubscriberReconciler>? logger = null) =>
+        new(ctx, logger ?? NullLogger<SubscriberReconciler>.Instance);
 
     private SubscriberIdentity Identity(string? sub = null) => new()
     {
@@ -1144,6 +1146,82 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
 
         Assert.Equal(ReconcileOutcome.AmbiguousLeftAlone, outcome);
         Assert.Equal(2, await ctx.Subscribers.CountAsync(s => s.EmailNormalised == _email));
+    }
+
+    [Fact]
+    public async Task TwoSignedInRowsSharingAnAddress_LogOneWarning_NamingTheRowAndNotTheAddress()
+    {
+        var otherSub = $"dsi-other-{Guid.NewGuid():N}";
+        await SignedInAsync(otherSub);
+        var mineId = await SignedInAsync();
+        var logger = new WarningLogger();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx, logger).ReconcileAsync(Identity());
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("share one address", warning);
+        Assert.Contains(mineId.ToString(), warning);
+        Assert.DoesNotContain(_email, warning, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(_sub, warning);
+    }
+
+    [Fact]
+    public async Task OneSignedInRowPerAddress_LogsNoWarning()
+    {
+        await AnonymousAsync();
+        var logger = new WarningLogger();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx, logger).ReconcileAsync(Identity());
+
+        Assert.Empty(logger.Warnings);
+    }
+
+    private sealed class WarningLogger : ILogger<SubscriberReconciler>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
+        }
+    }
+
+    // ── Two sign-ins at once ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task TwoParallelSignIns_ForTheSameMerge_MergeOnce_AndDoNotDeadlock()
+    {
+        // The same person signs in on two devices at the same moment. Both reconciles find the same
+        // anonymous row to fold in. Rows are locked in one order inside one transaction, so one
+        // waits for the other: one reports the merge, the other finds nothing left to fold in.
+        var anonId = await AnonymousAsync();
+        var mineId = await SignedInAsync();
+        var listId = await JoinListAsync(anonId);
+
+        async Task<ReconcileOutcome> SignInAsync()
+        {
+            await using var ctx = fixture.CreateContext();
+            return await Sut(ctx).ReconcileAsync(Identity());
+        }
+
+        var outcomes = await Task.WhenAll(SignInAsync(), SignInAsync())
+            .WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, outcomes.Count(o => o == ReconcileOutcome.Merged));
+        Assert.Equal(1, outcomes.Count(o => o == ReconcileOutcome.Refreshed));
+        await using var verify = fixture.CreateContext();
+        var only = Assert.Single(await verify.Subscribers.Where(s => s.EmailNormalised == _email).ToListAsync());
+        Assert.Equal(mineId, only.Id);
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.Id == anonId));
+        Assert.Equal(1, await verify.ListSubscriptions
+            .CountAsync(s => s.SubscriberId == mineId && s.MailingListId == listId));
     }
 
     // ── Idempotence ─────────────────────────────────────────────────────────

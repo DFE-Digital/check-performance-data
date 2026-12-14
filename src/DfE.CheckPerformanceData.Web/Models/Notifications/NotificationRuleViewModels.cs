@@ -18,6 +18,14 @@ public sealed class NotificationRuleFormModel
     public string? ScopePathPrefix { get; set; }
     public string? EmailTemplateKey { get; set; }
     public bool IsEnabled { get; set; }
+
+    /// <summary>When the rule sends. Chosen on create; shown as text and posted back unchanged on edit.</summary>
+    public string? Trigger { get; set; }
+
+    /// <summary>List joined rules only: the key of one mailing list, or blank for every list.</summary>
+    public string? ScopeListKey { get; set; }
+
+    public IReadOnlyList<SelectListItem> ListOptions { get; set; } = [];
     public IReadOnlyList<SelectListItem> TemplateOptions { get; set; } = [];
 
     /// <summary>

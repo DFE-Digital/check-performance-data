@@ -372,6 +372,19 @@ A session screen shows every search one visitor made, with the time, query, scop
 > **Warning** Select **Delete this session's data** to permanently delete every search event and support message from that session. The service asks you to confirm with *Delete this session's data?* This cannot be undone. The deletion is recorded in the audit log.
 
 
+### Email rules
+
+An email rule says when the service sends an email, to whom, and with which email template. Open *Email rules* under the notifications section to see them. Each rule shows a sentence that says what it does, and whether it is *On*, *Off* or *Not sending*. A rule says *Not sending* when its template is missing, has no version in use, or belongs to another kind of rule.
+
+To add a rule, select **Add an email rule**. Enter a rule name, then answer **When should this rule send?**
+
+- **Page published**: when an editor publishes a page and chooses to notify, everyone who follows that page gets the email. Enter the path of the pages that the rule covers. Leave it blank to cover every page.
+- **Someone joins a mailing list**: when a person joins a list, only that person gets the email, once. Choose one list in **Which mailing list**, or choose *Any mailing list*. A rule for one list is used instead of the rule for any list. A person who is already a member, and a person added by an admin, get no email.
+
+Choose an email template. The list shows published templates only, grouped by kind. A template of the wrong kind is refused when you save. You cannot change when a rule sends after you save it. To change it, delete the rule and add a new one.
+
+The service ships a *List welcome* rule for any mailing list. It is off. Select **Turn on** when you want new members to get a welcome email.
+
 ## 5. System administration
 
 This group holds the tools that keep the service running: the rules engine, system settings, logs, site CSS and JavaScript, and role settings.

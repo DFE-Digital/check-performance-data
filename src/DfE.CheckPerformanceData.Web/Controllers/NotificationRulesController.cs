@@ -15,6 +15,7 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 public sealed class NotificationRulesController(
     INotificationRuleService rules,
     IEmailTemplateService templates,
+    IMailingListAdminService mailingLists,
     ICurrentUserService currentUser) : Controller
 {
     private const string ResultBannerKey = "NotificationRulesResult";
@@ -35,12 +36,14 @@ public sealed class NotificationRulesController(
     [HttpGet("/admin/notifications/rules/new")]
     public async Task<IActionResult> Create(CancellationToken cancellationToken)
     {
-        var (options, hasPublished) = await BuildTemplateOptionsAsync(currentKey: null, cancellationToken);
+        var (options, hasPublished) = await BuildTemplateOptionsAsync(currentKey: null, trigger: null, cancellationToken);
         var model = new NotificationRuleFormModel
         {
             IsEnabled = true,
+            Trigger = EmailTemplateTriggers.PagePublished,
             TemplateOptions = options,
-            HasPublishedTemplates = hasPublished
+            HasPublishedTemplates = hasPublished,
+            ListOptions = await BuildListOptionsAsync(cancellationToken)
         };
         return View("Edit", model);
     }
@@ -53,8 +56,10 @@ public sealed class NotificationRulesController(
         if (!result.Succeeded)
         {
             ApplyErrors(result.Errors);
+            model.Trigger = string.IsNullOrWhiteSpace(model.Trigger) ? EmailTemplateTriggers.PagePublished : model.Trigger;
             (model.TemplateOptions, model.HasPublishedTemplates) =
-                await BuildTemplateOptionsAsync(model.EmailTemplateKey, cancellationToken);
+                await BuildTemplateOptionsAsync(model.EmailTemplateKey, trigger: null, cancellationToken);
+            model.ListOptions = await BuildListOptionsAsync(cancellationToken);
             return View("Edit", model);
         }
 
@@ -68,16 +73,19 @@ public sealed class NotificationRulesController(
         var rule = await rules.GetAsync(id, cancellationToken);
         if (rule is null) return NotFound();
 
-        var (options, hasPublished) = await BuildTemplateOptionsAsync(rule.EmailTemplateKey, cancellationToken);
+        var (options, hasPublished) = await BuildTemplateOptionsAsync(rule.EmailTemplateKey, rule.Trigger, cancellationToken);
         var model = new NotificationRuleFormModel
         {
             Id = rule.Id,
             Name = rule.Name,
+            Trigger = rule.Trigger,
             ScopePathPrefix = rule.ScopePathPrefix,
+            ScopeListKey = rule.ScopeListKey,
             EmailTemplateKey = rule.EmailTemplateKey,
             IsEnabled = rule.IsEnabled,
             TemplateOptions = options,
-            HasPublishedTemplates = hasPublished
+            HasPublishedTemplates = hasPublished,
+            ListOptions = await BuildListOptionsAsync(cancellationToken)
         };
         return View("Edit", model);
     }
@@ -93,8 +101,13 @@ public sealed class NotificationRulesController(
         {
             ApplyErrors(result.Errors);
             model.Id = id;
+            // The trigger is fixed once a rule exists: read it from the rule, not from the form.
+            var existing = await rules.GetAsync(id, cancellationToken);
+            if (existing is null) return NotFound();
+            model.Trigger = existing.Trigger;
             (model.TemplateOptions, model.HasPublishedTemplates) =
-                await BuildTemplateOptionsAsync(model.EmailTemplateKey, cancellationToken);
+                await BuildTemplateOptionsAsync(model.EmailTemplateKey, existing.Trigger, cancellationToken);
+            model.ListOptions = await BuildListOptionsAsync(cancellationToken);
             return View("Edit", model);
         }
 
@@ -145,7 +158,9 @@ public sealed class NotificationRulesController(
     private static NotificationRuleInput ToInput(NotificationRuleFormModel model) => new()
     {
         Name = model.Name,
+        Trigger = model.Trigger,
         ScopePathPrefix = model.ScopePathPrefix,
+        ScopeListKey = model.ScopeListKey,
         EmailTemplateKey = model.EmailTemplateKey,
         IsEnabled = model.IsEnabled
     };
@@ -158,20 +173,45 @@ public sealed class NotificationRulesController(
         }
     }
 
+    // "Any mailing list" first (the blank key covers every list), then each list by name.
+    private async Task<IReadOnlyList<SelectListItem>> BuildListOptionsAsync(CancellationToken cancellationToken)
+    {
+        var lists = await mailingLists.GetAllAsync(cancellationToken);
+        var options = new List<SelectListItem> { new("Any mailing list", "") };
+        options.AddRange(lists.Select(l => new SelectListItem(l.Name, l.Key)));
+        return options;
+    }
+
     // Only templates with a published version are offered — an administrator cannot point a new
-    // or edited rule at words nobody would ever receive. When editing a rule whose current
-    // template is missing or unpublished, its key is still included (labelled accordingly) so the
-    // form round-trips without silently switching to a different template.
+    // or edited rule at words nobody would ever receive. A new rule can still change its trigger
+    // without JavaScript, so a null trigger offers the templates of both triggers in labelled
+    // groups and the service refuses a mismatch. An existing rule keeps its trigger, so only that
+    // trigger's templates are offered. When editing a rule whose current template is missing or
+    // unpublished, its key is still included (labelled accordingly) so the form round-trips
+    // without silently switching to a different template.
     private async Task<(IReadOnlyList<SelectListItem> Options, bool HasPublished)> BuildTemplateOptionsAsync(
-        string? currentKey, CancellationToken cancellationToken)
+        string? currentKey, string? trigger, CancellationToken cancellationToken)
     {
         var all = await templates.GetAllAsync(cancellationToken);
         var options = new List<SelectListItem> { new("Select a template", "") };
 
+        var groups = new Dictionary<string, SelectListGroup>
+        {
+            [EmailTemplateTriggers.PagePublished] = new() { Name = "Page published" },
+            [EmailTemplateTriggers.ListJoined] = new() { Name = "Someone joins a mailing list" }
+        };
+        var offered = trigger is null
+            ? new[] { EmailTemplateTriggers.PagePublished, EmailTemplateTriggers.ListJoined }
+            : new[] { trigger };
+
         var published = all
-            .Where(t => t.PublishedVersion is not null && t.Trigger == EmailTemplateTriggers.PagePublished)
-            .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(t => new SelectListItem($"{t.Name} (version {t.PublishedVersion})", t.Key))
+            .Where(t => t.PublishedVersion is not null && offered.Contains(t.Trigger))
+            .OrderBy(t => t.Trigger == EmailTemplateTriggers.PagePublished ? 0 : 1)
+            .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(t => new SelectListItem($"{t.Name} (version {t.PublishedVersion})", t.Key)
+            {
+                Group = trigger is null ? groups[t.Trigger] : null
+            })
             .ToList();
         options.AddRange(published);
 

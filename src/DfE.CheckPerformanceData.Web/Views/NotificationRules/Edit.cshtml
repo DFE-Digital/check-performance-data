@@ -1,3 +1,4 @@
+@using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @model NotificationRuleFormModel
 @{
@@ -6,7 +7,11 @@
     var nameError = ViewData.ModelState[nameof(Model.Name)]?.Errors.FirstOrDefault()?.ErrorMessage;
     var scopeError = ViewData.ModelState[nameof(Model.ScopePathPrefix)]?.Errors.FirstOrDefault()?.ErrorMessage;
     var templateError = ViewData.ModelState[nameof(Model.EmailTemplateKey)]?.Errors.FirstOrDefault()?.ErrorMessage;
-    var hasErrors = nameError is not null || scopeError is not null || templateError is not null;
+    var triggerError = ViewData.ModelState[nameof(Model.Trigger)]?.Errors.FirstOrDefault()?.ErrorMessage;
+    var listError = ViewData.ModelState[nameof(Model.ScopeListKey)]?.Errors.FirstOrDefault()?.ErrorMessage;
+    var hasErrors = nameError is not null || scopeError is not null || templateError is not null
+        || triggerError is not null || listError is not null;
+    var isListRule = Model.Trigger == EmailTemplateTriggers.ListJoined;
     var postUrl = isNew ? "/admin/notifications/rules/new" : $"/admin/notifications/rules/{Model.Id}/edit";
 }
 
@@ -22,7 +27,9 @@
             <div class="govuk-error-summary__body">
                 <ul class="govuk-list govuk-error-summary__list">
                     @if (nameError is not null) { <li><a href="#Name">@nameError</a></li> }
+                    @if (triggerError is not null) { <li><a href="#Trigger-PagePublished">@triggerError</a></li> }
                     @if (scopeError is not null) { <li><a href="#ScopePathPrefix">@scopeError</a></li> }
+                    @if (listError is not null) { <li><a href="#ScopeListKey">@listError</a></li> }
                     @if (templateError is not null) { <li><a href="#EmailTemplateKey">@templateError</a></li> }
                 </ul>
             </div>
@@ -49,34 +56,101 @@
                aria-describedby="Name-hint@(nameError is not null ? " Name-error" : "")" />
     </div>
 
-    <dl class="govuk-summary-list govuk-summary-list--no-border">
-        <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">When</dt>
-            <dd class="govuk-summary-list__value">A page is published and the editor chooses to notify</dd>
-        </div>
-        <div class="govuk-summary-list__row">
-            <dt class="govuk-summary-list__key">Who is emailed</dt>
-            <dd class="govuk-summary-list__value">Everyone watching that page</dd>
-        </div>
-    </dl>
+    @{
+        Func<object?, Microsoft.AspNetCore.Html.IHtmlContent> pathField = @<div class="govuk-form-group @(scopeError is not null ? "govuk-form-group--error" : "")">
+            <label class="govuk-label govuk-label--s" for="ScopePathPrefix">Which pages</label>
+            <div id="ScopePathPrefix-hint" class="govuk-hint">
+                Leave blank to cover every page. Enter a path such as guidance to cover that page and
+                every page under it.
+            </div>
+            @if (scopeError is not null)
+            {
+                <p class="govuk-error-message" id="ScopePathPrefix-error"><span class="govuk-visually-hidden">Error:</span> @scopeError</p>
+            }
+            <div class="govuk-input__wrapper">
+                <div class="govuk-input__prefix" aria-hidden="true">/</div>
+                <input class="govuk-input @(scopeError is not null ? "govuk-input--error" : "")"
+                       id="ScopePathPrefix" name="ScopePathPrefix" value="@Model.ScopePathPrefix"
+                       aria-describedby="ScopePathPrefix-hint@(scopeError is not null ? " ScopePathPrefix-error" : "")" />
+            </div>
+        </div>;
+        Func<object?, Microsoft.AspNetCore.Html.IHtmlContent> listField = @<div class="govuk-form-group @(listError is not null ? "govuk-form-group--error" : "")">
+            <label class="govuk-label govuk-label--s" for="ScopeListKey">Which mailing list</label>
+            <div id="ScopeListKey-hint" class="govuk-hint">
+                Choose one list, or Any mailing list to cover every list. A rule for one list is used
+                instead of the rule for any list.
+            </div>
+            @if (listError is not null)
+            {
+                <p class="govuk-error-message" id="ScopeListKey-error"><span class="govuk-visually-hidden">Error:</span> @listError</p>
+            }
+            <select class="govuk-select @(listError is not null ? "govuk-select--error" : "")"
+                    id="ScopeListKey" name="ScopeListKey"
+                    aria-describedby="ScopeListKey-hint@(listError is not null ? " ScopeListKey-error" : "")">
+                @foreach (var option in Model.ListOptions)
+                {
+                    <option value="@option.Value" selected="@(option.Value == (Model.ScopeListKey ?? ""))">@option.Text</option>
+                }
+            </select>
+        </div>;
+    }
 
-    <div class="govuk-form-group @(scopeError is not null ? "govuk-form-group--error" : "")">
-        <label class="govuk-label govuk-label--s" for="ScopePathPrefix">Which pages</label>
-        <div id="ScopePathPrefix-hint" class="govuk-hint">
-            Leave blank to cover every page. Enter a path such as guidance to cover that page and
-            every page under it.
+    @if (isNew)
+    {
+        <div class="govuk-form-group @(triggerError is not null ? "govuk-form-group--error" : "")">
+            <fieldset class="govuk-fieldset" aria-describedby="Trigger-hint@(triggerError is not null ? " Trigger-error" : "")">
+                <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">When should this rule send?</legend>
+                <div id="Trigger-hint" class="govuk-hint">
+                    You cannot change this after you save the rule.
+                </div>
+                @if (triggerError is not null)
+                {
+                    <p class="govuk-error-message" id="Trigger-error"><span class="govuk-visually-hidden">Error:</span> @triggerError</p>
+                }
+                <div class="govuk-radios" data-module="govuk-radios">
+                    <div class="govuk-radios__item">
+                        <input class="govuk-radios__input" id="Trigger-PagePublished" name="Trigger" type="radio"
+                               value="@EmailTemplateTriggers.PagePublished" data-aria-controls="conditional-pages"
+                               @(isListRule ? null : "checked") />
+                        <label class="govuk-label govuk-radios__label" for="Trigger-PagePublished">Page published</label>
+                    </div>
+                    <div class="govuk-radios__conditional@(isListRule ? " govuk-radios__conditional--hidden" : "")" id="conditional-pages">
+                        <p class="govuk-body">When a page is published and the editor chooses to notify, everyone watching that page is emailed.</p>
+                        @pathField(null)
+                    </div>
+                    <div class="govuk-radios__item">
+                        <input class="govuk-radios__input" id="Trigger-ListJoined" name="Trigger" type="radio"
+                               value="@EmailTemplateTriggers.ListJoined" data-aria-controls="conditional-lists"
+                               @(isListRule ? "checked" : null) />
+                        <label class="govuk-label govuk-radios__label" for="Trigger-ListJoined">Someone joins a mailing list</label>
+                    </div>
+                    <div class="govuk-radios__conditional@(isListRule ? "" : " govuk-radios__conditional--hidden")" id="conditional-lists">
+                        <p class="govuk-body">When someone joins, only that person is emailed, once.</p>
+                        @listField(null)
+                    </div>
+                </div>
+            </fieldset>
         </div>
-        @if (scopeError is not null)
-        {
-            <p class="govuk-error-message" id="ScopePathPrefix-error"><span class="govuk-visually-hidden">Error:</span> @scopeError</p>
-        }
-        <div class="govuk-input__wrapper">
-            <div class="govuk-input__prefix" aria-hidden="true">/</div>
-            <input class="govuk-input @(scopeError is not null ? "govuk-input--error" : "")"
-                   id="ScopePathPrefix" name="ScopePathPrefix" value="@Model.ScopePathPrefix"
-                   aria-describedby="ScopePathPrefix-hint@(scopeError is not null ? " ScopePathPrefix-error" : "")" />
-        </div>
-    </div>
+    }
+    else
+    {
+        <input type="hidden" name="Trigger" value="@Model.Trigger" />
+        <dl class="govuk-summary-list govuk-summary-list--no-border">
+            <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key">When</dt>
+                <dd class="govuk-summary-list__value">
+                    @(isListRule ? "Someone joins a mailing list" : "A page is published and the editor chooses to notify")
+                </dd>
+            </div>
+            <div class="govuk-summary-list__row">
+                <dt class="govuk-summary-list__key">Who is emailed</dt>
+                <dd class="govuk-summary-list__value">
+                    @(isListRule ? "The person who joined, once" : "Everyone watching that page")
+                </dd>
+            </div>
+        </dl>
+        @if (isListRule) { @listField(null) } else { @pathField(null) }
+    }
 
     <div class="govuk-form-group @(templateError is not null ? "govuk-form-group--error" : "")">
         <label class="govuk-label govuk-label--s" for="EmailTemplateKey">Email template</label>
@@ -98,9 +172,18 @@
         <select class="govuk-select @(templateError is not null ? "govuk-select--error" : "")"
                 id="EmailTemplateKey" name="EmailTemplateKey"
                 aria-describedby="EmailTemplateKey-hint@(templateError is not null ? " EmailTemplateKey-error" : "")">
-            @foreach (var option in Model.TemplateOptions)
+            @foreach (var option in Model.TemplateOptions.Where(o => o.Group is null))
             {
                 <option value="@option.Value" selected="@(option.Value == Model.EmailTemplateKey)">@option.Text</option>
+            }
+            @foreach (var group in Model.TemplateOptions.Where(o => o.Group is not null).GroupBy(o => o.Group!.Name))
+            {
+                <optgroup label="@group.Key">
+                    @foreach (var option in group)
+                    {
+                        <option value="@option.Value" selected="@(option.Value == Model.EmailTemplateKey)">@option.Text</option>
+                    }
+                </optgroup>
             }
         </select>
     </div>

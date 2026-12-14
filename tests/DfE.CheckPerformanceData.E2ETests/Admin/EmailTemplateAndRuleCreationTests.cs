@@ -143,6 +143,64 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
         }
     }
 
+    [Fact]
+    public async Task CreatingAListJoinedRule_ForOneList_ShowsItsSentence()
+    {
+        var ruleName = UniqueName("E2E list rule");
+        try
+        {
+            await SignInAsAdminOnThePageAsync();
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules/new");
+            await Page.Locator("#Name").FillAsync(ruleName);
+            await Page.GetByLabel("Someone joins a mailing list").CheckAsync();
+            await Page.Locator("#ScopeListKey").SelectOptionAsync(new SelectOptionValue { Value = "development-testing" });
+            await Page.Locator("#EmailTemplateKey").SelectOptionAsync(new SelectOptionValue { Value = "list-welcome" });
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Save rule" }).ClickAsync();
+
+            await Page.WaitForURLAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+            await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' added");
+            await Expect(RuleRow(ruleName)).ToContainTextAsync(
+                "When someone joins the Development testing list mailing list, email that person once using the List welcome template.");
+        }
+        finally
+        {
+            try { await DeleteRuleIfPresentAsync(ruleName); } catch (PlaywrightException) { }
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
+    public async Task TurningOnTheSeededListWelcomeRule_ShowsEnabled()
+    {
+        await SignInAsAdminOnThePageAsync();
+        var row = Page.Locator("tr.govuk-table__row", new() { Has = Page.Locator("strong", new() { HasTextRegex = new Regex("^List welcome$") }) });
+        try
+        {
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+            await Expect(row.First).ToBeVisibleAsync();
+            if (await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn on" }).CountAsync() > 0)
+            {
+                await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
+            }
+
+            await Expect(Banner).ToContainTextAsync("turned on");
+            await Expect(row.First.Locator(".govuk-tag")).ToHaveTextAsync("On");
+        }
+        finally
+        {
+            try
+            {
+                await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+                if (await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).CountAsync() > 0)
+                {
+                    await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
+                }
+            }
+            catch (PlaywrightException) { }
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
     private async Task DeleteRuleIfPresentAsync(string ruleName)
     {
         await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");

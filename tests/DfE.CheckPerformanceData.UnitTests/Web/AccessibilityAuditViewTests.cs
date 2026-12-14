@@ -1264,6 +1264,20 @@ public sealed class AccessibilityAuditViewTests
 		Assert.DoesNotContain("onclick", view, StringComparison.OrdinalIgnoreCase);
 	}
 
+	[Fact]
+	public void NotificationRuleForm_TriggerRadiosAndListSelect_HaveLabelsAndAFieldset()
+	{
+		var view = ReadView("Views", "NotificationRules", "Edit.cshtml");
+
+		Assert.Contains("<legend", view);
+		Assert.Contains("for=\"ScopeListKey\"", view);
+		Assert.Contains("id=\"ScopeListKey\"", view);
+		Assert.Contains("for=\"Trigger-PagePublished\"", view);
+		Assert.Contains("for=\"Trigger-ListJoined\"", view);
+		Assert.Contains("id=\"Trigger-PagePublished\"", view);
+		Assert.Contains("id=\"Trigger-ListJoined\"", view);
+	}
+
 	// ── Notification views: title, button link, link target and time rules ─────────────
 
 	private static IEnumerable<(string Name, string Source)> AllViews()

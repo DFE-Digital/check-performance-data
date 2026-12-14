@@ -95,7 +95,7 @@ else
                                         @($"The {rule.TemplateName} template has no version in use, so this rule is skipped.")
                                         break;
                                     case NotificationRuleProblem.TemplateForAnotherTrigger:
-                                        @($"The {rule.TemplateName} template is not used for page publications, so this rule is skipped.")
+                                        @($"The {rule.TemplateName} template is not used for this kind of rule, so this rule is skipped.")
                                         break;
                                 }
                             </p>

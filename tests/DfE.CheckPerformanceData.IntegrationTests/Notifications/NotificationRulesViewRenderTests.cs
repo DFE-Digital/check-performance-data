@@ -69,7 +69,88 @@ public sealed class NotificationRulesViewRenderTests
         Assert.DoesNotContain("Not sending", html);
     }
 
-    private static async Task<string> RenderAsync(params NotificationRuleView[] rules)
+    [Fact]
+    public async Task Index_ListJoinedRule_ShowsItsSentence()
+    {
+        var rule = Rule("Welcome rule", enabled: true, NotificationRuleProblem.None) with
+        {
+            Trigger = "ListJoined", Sentence = "When someone joins the News mailing list, email that person once using the List welcome template."
+        };
+
+        var html = await RenderAsync(rule);
+
+        Assert.Contains("When someone joins the News mailing list, email that person once using the List welcome template.", html);
+    }
+
+    [Fact]
+    public async Task Index_SeededListWelcome_ShowsDisabled()
+    {
+        var rule = Rule("List welcome", enabled: false, NotificationRuleProblem.None) with { Trigger = "ListJoined" };
+
+        var html = await RenderAsync(rule);
+
+        Assert.Contains("govuk-tag--grey\">Off</strong>", html);
+    }
+
+    [Fact]
+    public async Task Index_ListJoinedRuleWithAPageTemplate_SaysTheTemplateIsForAnotherTrigger_InTheRulesOwnWords()
+    {
+        var rule = Rule("Welcome rule", enabled: true, NotificationRuleProblem.TemplateForAnotherTrigger) with { Trigger = "ListJoined" };
+
+        var html = await RenderAsync(rule);
+
+        Assert.DoesNotContain("not used for page publications", html);
+        Assert.Contains("not used for this kind of rule", html);
+    }
+
+    [Fact]
+    public async Task CreateForm_HasATriggerRadioGroup_WithLabels()
+    {
+        var html = await RenderFormAsync(new NotificationRuleFormModel { Trigger = "PagePublished", IsEnabled = true });
+
+        Assert.Contains("When should this rule send?", html);
+        Assert.Matches("<input[^>]*name=\"Trigger\"[^>]*type=\"radio\"[^>]*value=\"PagePublished\"", html);
+        Assert.Matches("<input[^>]*name=\"Trigger\"[^>]*type=\"radio\"[^>]*value=\"ListJoined\"", html);
+        Assert.Matches("<label[^>]*for=\"Trigger-PagePublished\"[^>]*>\\s*Page published", html);
+        Assert.Matches("<label[^>]*for=\"Trigger-ListJoined\"[^>]*>\\s*Someone joins a mailing list", html);
+    }
+
+    [Fact]
+    public async Task CreateForm_ListSelect_HasALabel()
+    {
+        var html = await RenderFormAsync(new NotificationRuleFormModel
+        {
+            Trigger = "ListJoined",
+            ListOptions = [new("Any mailing list", ""), new("News", "news")]
+        });
+
+        Assert.Matches("<label[^>]*for=\"ScopeListKey\"[^>]*>\\s*Which mailing list", html);
+        Assert.Matches("<select[^>]*id=\"ScopeListKey\"[^>]*name=\"ScopeListKey\"", html);
+        Assert.Contains(">Any mailing list</option>", html);
+        Assert.Contains(">News</option>", html);
+    }
+
+    [Fact]
+    public async Task EditForm_ShowsTheTriggerAsText_WithNoRadios()
+    {
+        var html = await RenderFormAsync(new NotificationRuleFormModel
+        {
+            Id = Guid.NewGuid(), Trigger = "ListJoined", ScopeListKey = "news",
+            ListOptions = [new("Any mailing list", ""), new("News", "news")]
+        });
+
+        Assert.DoesNotContain("type=\"radio\"", html);
+        Assert.Contains("Someone joins a mailing list", html);
+        Assert.Contains("<input type=\"hidden\" name=\"Trigger\" value=\"ListJoined\"", html);
+    }
+
+    private static async Task<string> RenderFormAsync(NotificationRuleFormModel model) =>
+        await RenderViewAsync("Edit", model);
+
+    private static async Task<string> RenderAsync(params NotificationRuleView[] rules) =>
+        await RenderViewAsync("Index", new NotificationRulesIndexViewModel { Rules = rules });
+
+    private static async Task<string> RenderViewAsync<TModel>(string viewName, TModel model)
     {
         using var host = await new HostBuilder()
             .ConfigureWebHost(web =>
@@ -93,14 +174,14 @@ public sealed class NotificationRulesViewRenderTests
         routeData.Values["controller"] = "NotificationRules";
         var actionContext = new ActionContext(httpContext, routeData, new ActionDescriptor());
 
-        var view = viewEngine.FindView(actionContext, "Index", isMainPage: false);
+        var view = viewEngine.FindView(actionContext, viewName, isMainPage: false);
         Assert.True(view.Success,
-            $"Could not locate Index view. Searched: {string.Join(", ", view.SearchedLocations ?? [])}");
+            $"Could not locate {viewName} view. Searched: {string.Join(", ", view.SearchedLocations ?? [])}");
 
-        var viewData = new ViewDataDictionary<NotificationRulesIndexViewModel>(
+        var viewData = new ViewDataDictionary<TModel>(
             new EmptyModelMetadataProvider(), new ModelStateDictionary())
         {
-            Model = new NotificationRulesIndexViewModel { Rules = rules }
+            Model = model
         };
         var tempData = new TempDataDictionary(httpContext, sp.GetRequiredService<ITempDataProvider>());
 

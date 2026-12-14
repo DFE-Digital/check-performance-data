@@ -18,13 +18,17 @@ public sealed class NotificationRulesControllerTests
 
     private readonly INotificationRuleService _rules = Substitute.For<INotificationRuleService>();
     private readonly IEmailTemplateService _templates = Substitute.For<IEmailTemplateService>();
+    private readonly IMailingListAdminService _lists = Substitute.For<IMailingListAdminService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+
+    public NotificationRulesControllerTests() =>
+        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns([]);
 
     private NotificationRulesController Build()
     {
         _currentUser.UserId.Returns("admin-sub");
         var httpContext = new DefaultHttpContext();
-        var controller = new NotificationRulesController(_rules, _templates, _currentUser)
+        var controller = new NotificationRulesController(_rules, _templates, _lists, _currentUser)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -97,6 +101,91 @@ public sealed class NotificationRulesControllerTests
         var vm = Assert.IsType<NotificationRulesIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal("Rule added", vm.Result);
         Assert.Equal("Conflict", vm.Error);
+    }
+
+    // ── Trigger and list scope ──────────────────────────────────────────────
+
+    private static MailingListSummary List(string key, string name) => new()
+    {
+        Id = Guid.NewGuid(), Key = key, Name = name, IsActive = true, ActiveMembers = 0, UnconfirmedMembers = 0, TotalMembers = 0,
+        JoinedLast7Days = 0, JoinedLast30Days = 0, CreatedAtUtc = DateTime.UtcNow
+    };
+
+    [Fact]
+    public async Task Create_PostsTheChosenTrigger()
+    {
+        _rules.CreateAsync(Arg.Any<NotificationRuleInput>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(new NotificationRuleSaveResult { Id = Guid.NewGuid() });
+
+        await Build().Create(new NotificationRuleFormModel
+        {
+            Name = "Welcome", Trigger = EmailTemplateTriggers.ListJoined, ScopeListKey = "news",
+            EmailTemplateKey = "list-welcome", IsEnabled = true
+        }, CancellationToken.None);
+
+        await _rules.Received(1).CreateAsync(
+            Arg.Is<NotificationRuleInput>(i => i.Trigger == EmailTemplateTriggers.ListJoined && i.ScopeListKey == "news"),
+            "admin-sub", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Create_ListJoined_OffersEveryListPlusAllLists()
+    {
+        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns([List("news", "News"), List("alerts", "Alerts")]);
+        _templates.GetAllAsync(Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await Build().Create(CancellationToken.None);
+
+        var model = Assert.IsType<NotificationRuleFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(["", "news", "alerts"], model.ListOptions.Select(o => o.Value));
+        Assert.Equal("Any mailing list", model.ListOptions[0].Text);
+        Assert.Equal(EmailTemplateTriggers.PagePublished, model.Trigger);
+    }
+
+    [Fact]
+    public async Task Create_OffersPublishedTemplatesOfBothTriggers_EachLabelledByTrigger()
+    {
+        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns([]);
+        _templates.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
+        [
+            Published("page-changed", "Page changed"),
+            new EmailTemplateSummary
+            {
+                Id = Guid.NewGuid(), Key = "list-welcome", Name = "List welcome",
+                Trigger = EmailTemplateTriggers.ListJoined, PublishedVersion = 1, LatestVersion = 1
+            }
+        ]);
+
+        var result = await Build().Create(CancellationToken.None);
+
+        var model = Assert.IsType<NotificationRuleFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Contains(model.TemplateOptions, o => o.Value == "list-welcome");
+        Assert.Contains(model.TemplateOptions, o => o.Value == "page-changed");
+    }
+
+    [Fact]
+    public async Task Edit_ShowsTheTriggerReadOnly()
+    {
+        var rule = View() with { Trigger = EmailTemplateTriggers.ListJoined, ScopeListKey = "news", ScopeListName = "News", EmailTemplateKey = "list-welcome" };
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(rule);
+        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns([List("news", "News")]);
+        _templates.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
+        [
+            Published("page-changed", "Page changed"),
+            new EmailTemplateSummary
+            {
+                Id = Guid.NewGuid(), Key = "list-welcome", Name = "List welcome",
+                Trigger = EmailTemplateTriggers.ListJoined, PublishedVersion = 1, LatestVersion = 1
+            }
+        ]);
+
+        var result = await Build().Edit(RuleId, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationRuleFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(EmailTemplateTriggers.ListJoined, model.Trigger);
+        Assert.Equal("news", model.ScopeListKey);
+        Assert.NotNull(model.Id);
+        Assert.Equal(["", "list-welcome"], model.TemplateOptions.Select(o => o.Value));
     }
 
     // ── Create ──────────────────────────────────────────────────────────────

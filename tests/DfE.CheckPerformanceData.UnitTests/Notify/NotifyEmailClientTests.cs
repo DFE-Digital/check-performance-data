@@ -217,6 +217,37 @@ public class NotifyEmailClientTests
     }
 
     [Fact]
+    public async Task Send_WithTheRealSdkClient_PutsOneClickUnsubscribeUrlOnTheWire()
+    {
+        // The argument-forwarding tests above stop at the SDK double. This one lets the SDK build
+        // the request and reads the JSON it would POST to GOV.UK Notify.
+        var http = new StubHttpClient { ResponseBody = "{\"id\":\"11111111-1111-1111-1111-111111111111\"}" };
+        var sut = new NotifyEmailClient(new NotificationClient(http, $"test-{Guid.NewGuid():D}-{Guid.NewGuid():D}"));
+
+        await sut.SendEmailAsync(
+            "head@school.test", "template-abc",
+            oneClickUnsubscribeUrl: "https://cpd.test/unsubscribe/abc");
+
+        Assert.Equal(HttpMethod.Post, http.Request!.Method);
+        Assert.EndsWith("v2/notifications/email", http.Request.RequestUri!.ToString());
+        using var body = System.Text.Json.JsonDocument.Parse(http.RequestBody!);
+        Assert.Equal(
+            "https://cpd.test/unsubscribe/abc",
+            body.RootElement.GetProperty("one_click_unsubscribe_url").GetString());
+    }
+
+    [Fact]
+    public async Task Send_WithTheRealSdkClient_AndNoUnsubscribeUrl_OmitsTheField()
+    {
+        var http = new StubHttpClient { ResponseBody = "{\"id\":\"11111111-1111-1111-1111-111111111111\"}" };
+        var sut = new NotifyEmailClient(new NotificationClient(http, $"test-{Guid.NewGuid():D}-{Guid.NewGuid():D}"));
+
+        await sut.SendEmailAsync("head@school.test", "template-abc");
+
+        Assert.DoesNotContain("one_click_unsubscribe_url", http.RequestBody);
+    }
+
+    [Fact]
     public async Task Preview_AThinResponse_MapsToNulls()
     {
         _sdk.GenerateTemplatePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())

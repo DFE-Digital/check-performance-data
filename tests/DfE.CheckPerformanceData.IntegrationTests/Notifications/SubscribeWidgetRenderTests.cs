@@ -121,6 +121,34 @@ public sealed class SubscribeWidgetRenderTests
     }
 
     [Fact]
+    public async Task PageMode_OnAFolderNode_RendersNothing()
+    {
+        // A folder renders through the Folder view, which lists children and carries no content
+        // tree. Even with a subscribe widget in the model and a real node id, no control appears.
+        var html = await RenderAsync(
+            Widget(("mode", "page")), signedIn: true, Reader(following: false),
+            viewName: "Folder", pageType: "folder");
+
+        Assert.DoesNotContain("gem-c-single-page-notification-button", html);
+        Assert.DoesNotContain("/notifications/page/follow", html);
+    }
+
+    [Fact]
+    public async Task AnUnknownWidgetType_RendersNothing_AndDoesNotThrow()
+    {
+        var unknown = new WidgetNode
+        {
+            Type = "no-such-widget",
+            Props = new JsonObject { ["text"] = "UNKNOWN-WIDGET-MARKER" }
+        };
+
+        var html = await RenderAsync(
+            [unknown], signedIn: true, Reader(following: false), PageId);
+
+        Assert.DoesNotContain("UNKNOWN-WIDGET-MARKER", html);
+    }
+
+    [Fact]
     public async Task TheBellCanBeTurnedOff()
     {
         var withBell = await RenderAsync(Widget(("mode", "page")), true, Reader(following: false));
@@ -184,6 +212,53 @@ public sealed class SubscribeWidgetRenderTests
 
         Assert.Contains("action=\"/notifications/list/leave\"", html);
         Assert.Contains($"name=\"returnPath\" value=\"{HostPagePath}\"", html);
+    }
+
+    [Fact]
+    public async Task ListMode_OnTheList_ShowsTheDefaultSubscribedLabel_NamingTheList()
+    {
+        var reader = Reader(following: true, list: new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true
+        });
+
+        var html = await RenderAsync(Widget(("mode", "list"), ("listKey", "ks4-updates")), true, reader);
+
+        Assert.Contains("Stop getting emails about KS4 updates", html);
+        Assert.DoesNotContain("Get emails about KS4 updates", html);
+    }
+
+    [Fact]
+    public async Task ListMode_OnTheList_ShowsTheAuthoredSubscribedLabel()
+    {
+        var reader = Reader(following: true, list: new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true
+        });
+
+        var html = await RenderAsync(
+            Widget(("mode", "list"), ("listKey", "ks4-updates"),
+                ("text", "Join the KS4 list"), ("textSubscribed", "Leave the KS4 list")),
+            true, reader);
+
+        Assert.Contains("Leave the KS4 list", html);
+        Assert.DoesNotContain("Join the KS4 list", html);
+    }
+
+    [Fact]
+    public async Task ListMode_SignedOut_ShowsTheJoinLabel_EvenWhenASubscribedLabelIsAuthored()
+    {
+        var reader = Reader(following: true, list: new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4-updates", Name = "KS4 updates", IsActive = true
+        });
+
+        var html = await RenderAsync(
+            Widget(("mode", "list"), ("listKey", "ks4-updates"), ("textSubscribed", "Leave the KS4 list")),
+            false, reader);
+
+        Assert.Contains("Get emails about KS4 updates", html);
+        Assert.DoesNotContain("Leave the KS4 list", html);
     }
 
     [Fact]
@@ -338,11 +413,13 @@ public sealed class SubscribeWidgetRenderTests
     }
 
     private static Task<string> RenderAsync(
-        WidgetNode widget, bool signedIn, ISubscriptionReader reader, Guid? pageId = null) =>
-        RenderAsync([widget], signedIn, reader, pageId ?? PageId);
+        WidgetNode widget, bool signedIn, ISubscriptionReader reader, Guid? pageId = null,
+        string viewName = "Content", string pageType = "content") =>
+        RenderAsync([widget], signedIn, reader, pageId ?? PageId, viewName, pageType);
 
     private static async Task<string> RenderAsync(
-        IReadOnlyList<ContentNode> content, bool signedIn, ISubscriptionReader reader, Guid pageId)
+        IReadOnlyList<ContentNode> content, bool signedIn, ISubscriptionReader reader, Guid pageId,
+        string viewName = "Content", string pageType = "content")
     {
         using var host = await new HostBuilder()
             .ConfigureWebHost(web =>
@@ -384,9 +461,9 @@ public sealed class SubscribeWidgetRenderTests
         routeData.Values["controller"] = "Page";
         var actionContext = new ActionContext(httpContext, routeData, new ActionDescriptor());
 
-        var view = viewEngine.FindView(actionContext, "Content", isMainPage: false);
+        var view = viewEngine.FindView(actionContext, viewName, isMainPage: false);
         Assert.True(view.Success,
-            $"Could not locate Content view. Searched: {string.Join(", ", view.SearchedLocations ?? [])}");
+            $"Could not locate {viewName} view. Searched: {string.Join(", ", view.SearchedLocations ?? [])}");
 
         var viewData = new ViewDataDictionary<RenderedPageViewModel>(
             new EmptyModelMetadataProvider(), new ModelStateDictionary())
@@ -395,7 +472,7 @@ public sealed class SubscribeWidgetRenderTests
             {
                 NodeId = pageId,
                 Title = "Subscribe widget host page",
-                PageType = "content",
+                PageType = pageType,
                 Content = content,
                 Nav = []
             }

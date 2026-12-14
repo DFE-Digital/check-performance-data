@@ -21,11 +21,12 @@ internal static class SubscriptionRemoval
     /// <summary>
     /// Removes the subscriptions of the subscribers that <paramref name="who"/> matches: one page,
     /// one list, or, with neither, every page and list. A deleted list's memberships are included,
-    /// so a person can always leave. Returns how many subscriptions were removed.
+    /// so a person can always leave. With <paramref name="pagesOnly"/> and neither target, every page
+    /// follow goes and the mailing lists stay. Returns how many subscriptions were removed.
     /// </summary>
     public static async Task<int> RemoveAsync(
         IPortalDbContext dbContext, Expression<Func<Subscriber, bool>> who,
-        Guid? pageNodeId, Guid? mailingListId, CancellationToken cancellationToken)
+        Guid? pageNodeId, Guid? mailingListId, CancellationToken cancellationToken, bool pagesOnly = false)
     {
         var all = pageNodeId is null && mailingListId is null;
         var subscriberIds = dbContext.Subscribers.Where(who).Select(s => s.Id);
@@ -38,7 +39,7 @@ internal static class SubscriptionRemoval
                 .ExecuteDeleteAsync(cancellationToken);
         }
 
-        if (all || mailingListId is not null)
+        if ((all && !pagesOnly) || mailingListId is not null)
         {
             removed += await dbContext.ListSubscriptions.IgnoreQueryFilters()
                 .Where(s => (all || s.MailingListId == mailingListId) && subscriberIds.Contains(s.SubscriberId))
@@ -47,7 +48,7 @@ internal static class SubscriptionRemoval
 
         var addresses = dbContext.Subscribers.Where(who).Select(s => s.EmailNormalised);
         await ConfirmLinkRevoker.RevokeAsync(
-            dbContext, addresses, mailingListId, pageNodeId, exceptTokenId: null, cancellationToken);
+            dbContext, addresses, mailingListId, pageNodeId, exceptTokenId: null, cancellationToken, pagesOnly);
 
         return removed;
     }

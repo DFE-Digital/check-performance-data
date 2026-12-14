@@ -336,6 +336,42 @@ public sealed class EmailTemplateRendererTests
     }
 
     [Fact]
+    public void MarkdownPlaceholder_IsInsertedUnescaped()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PageDigest, "Changed", "{{DigestItems}}\n\n[Stop]({{UnsubscribeUrl}})",
+            Values(("DigestItems", "* [Exclusions](https://cpd.example.gov.uk/a) (changed 4 March 2026)"),
+                ("UnsubscribeUrl", UnsubscribeLink)),
+            "https://cpd.example.gov.uk");
+
+        Assert.StartsWith("* [Exclusions](https://cpd.example.gov.uk/a) (changed 4 March 2026)", rendered.Body);
+        Assert.Empty(rendered.RejectedLinks);
+    }
+
+    [Fact]
+    public void MarkdownPlaceholder_InSubject_IsRefusedByTheValidator()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PageDigest, "Pages: {{DigestItems}}", "{{DigestItems}}", forPublish: false);
+
+        var error = Assert.Single(errors, e => e.Field == "Subject");
+        Assert.Contains("{{DigestItems}}", error.Message);
+    }
+
+    [Fact]
+    public void PageDigest_WithoutUnsubscribePlaceholder_AddsThePagesFooter()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PageDigest, "Changed", "{{DigestItems}}",
+            Values(("DigestItems", "* one"), ("UnsubscribeUrl", UnsubscribeLink)),
+            "https://cpd.example.gov.uk");
+
+        Assert.Equal(
+            "* one\n\n[Stop getting emails about the pages you follow](" + UnsubscribeLink + ")",
+            rendered.Body);
+    }
+
+    [Fact]
     public void ListJoined_WithNoUnsubscribeValue_IsNotSendable()
     {
         var rendered = EmailTemplateRenderer.Render(
@@ -343,6 +379,16 @@ public sealed class EmailTemplateRendererTests
             Values(("ListName", "Updates"), ("UnsubscribeUrl", "  ")),
             "https://cpd.example.gov.uk");
 
+        Assert.False(rendered.IsSendable);
+        Assert.Contains("UnsubscribeUrl", rendered.RejectedLinks);
+    }
+
+    [Fact]
+    public void PageDigest_WithNoUnsubscribeValue_IsNotSendable()
+    {
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PageDigest, "Changed", "{{DigestItems}}",
+            Values(("DigestItems", "* one")), "https://cpd.example.gov.uk");
         Assert.False(rendered.IsSendable);
         Assert.Contains("UnsubscribeUrl", rendered.RejectedLinks);
     }

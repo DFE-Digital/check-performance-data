@@ -298,4 +298,23 @@ public sealed class EmailTemplateValidatorTests
         Assert.Contains("always blank", placeholder.Description, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(string.Empty, placeholder.SampleValue);
     }
+
+    [Fact]
+    public void DigestTemplate_WithoutDigestItems_CannotBePublished()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PageDigest, "Pages that changed", "Nothing listed here.", forPublish: true);
+
+        var error = Assert.Single(errors, e => e.Field == "Body");
+        Assert.Contains("{{DigestItems}}", error.Message);
+    }
+
+    [Fact]
+    public void DigestTemplate_WithDigestItems_CanBePublished()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PageDigest, "Pages that changed", "{{DigestItems}}", forPublish: true);
+
+        Assert.Empty(errors);
+    }
 }

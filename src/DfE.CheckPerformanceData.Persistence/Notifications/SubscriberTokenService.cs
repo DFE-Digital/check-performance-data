@@ -145,12 +145,14 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
             SubscriberTokenScope.UnsubscribePage when row.PageNodeId is { } pageId => (Valid: true, Page: (Guid?)pageId, List: (Guid?)null),
             SubscriberTokenScope.UnsubscribeList when row.MailingListId is { } listId => (Valid: true, Page: null, List: listId),
             SubscriberTokenScope.UnsubscribeAll => (Valid: true, Page: null, List: null),
+            SubscriberTokenScope.UnsubscribeAllPages => (Valid: true, Page: null, List: null),
             _ => (Valid: false, Page: null, List: null)
         };
         if (target.Valid)
         {
             await SubscriptionRemoval.RemoveAsync(
-                _dbContext, s => s.EmailNormalised == address, target.Page, target.List, cancellationToken);
+                _dbContext, s => s.EmailNormalised == address, target.Page, target.List, cancellationToken,
+                pagesOnly: row.Scope == nameof(SubscriberTokenScope.UnsubscribeAllPages));
         }
 
         // Stamped, not deleted. The row is what lets a second firing of the same List-Unsubscribe
@@ -169,7 +171,8 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
     {
         nameof(SubscriberTokenScope.UnsubscribePage),
         nameof(SubscriberTokenScope.UnsubscribeList),
-        nameof(SubscriberTokenScope.UnsubscribeAll)
+        nameof(SubscriberTokenScope.UnsubscribeAll),
+        nameof(SubscriberTokenScope.UnsubscribeAllPages)
     };
 
     private async Task<SubscriberToken?> FindUnsubscribeAsync(string token, CancellationToken cancellationToken)
@@ -225,6 +228,9 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
                     .SingleOrDefaultAsync(cancellationToken);
                 return string.IsNullOrWhiteSpace(name) ? "a mailing list you joined" : name;
             }
+
+            case SubscriberTokenScope.UnsubscribeAllPages:
+                return "emails about every page you follow";
 
             case SubscriberTokenScope.UnsubscribeAll:
                 return "all email notifications";

@@ -872,4 +872,48 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
     }
+
+    [Fact]
+    public async Task Redeem_UnsubscribeAllPages_RemovesEveryPageFollow_AndKeepsLists()
+    {
+        var listId = await SeedJoinedListAsync();
+        var pageId = await SeedFollowedPageAsync("First");
+        var secondPageId = await SeedFollowedPageAsync("Second");
+        var otherAccountId = await SeedSecondAccountOnTheSameAddressAsync(listId, pageId);
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAllPages);
+
+        Assert.True(await Sut(ctx).RedeemAsync(token));
+
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == pageId || s.PageNodeId == secondPageId));
+        Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId && s.MailingListId == listId));
+        Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == otherAccountId && s.MailingListId == listId));
+    }
+
+    [Fact]
+    public async Task Describe_UnsubscribeAllPages_SaysEveryPageYouFollow()
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAllPages);
+
+        var target = await Sut(ctx).DescribeAsync(token);
+
+        Assert.Equal(SubscriberTokenScope.UnsubscribeAllPages, target!.Scope);
+        Assert.Equal("emails about every page you follow", target.Description);
+    }
+
+    [Fact]
+    public async Task Redeem_UnsubscribeAllPages_TwiceReportsAlreadyDone()
+    {
+        await SeedFollowedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAllPages);
+        var sut = Sut(ctx);
+
+        Assert.True(await sut.RedeemAsync(token));
+        Assert.True(await sut.RedeemAsync(token));
+
+        var target = await sut.DescribeAsync(token);
+        Assert.True(target!.AlreadyUnsubscribed);
+    }
 }

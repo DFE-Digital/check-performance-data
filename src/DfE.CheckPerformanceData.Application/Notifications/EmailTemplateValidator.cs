@@ -101,6 +101,18 @@ public static class EmailTemplateValidator
                         $"{{{{{name}}}}} is a link and cannot go in the subject. Put it in the email instead"));
                 }
 
+                // The service builds a Markdown block itself, and a subject is one line of plain
+                // text, so a block put there would be flattened into a mess.
+                if (field == "Subject" &&
+                    definition?.Placeholders.FirstOrDefault(
+                        p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.Kind
+                    == PlaceholderKind.Markdown)
+                {
+                    errors.Add(new TemplateValidationError(
+                        field,
+                        $"{{{{{name}}}}} is a list and cannot go in the subject. Put it in the email instead"));
+                }
+
                 continue;
             }
 

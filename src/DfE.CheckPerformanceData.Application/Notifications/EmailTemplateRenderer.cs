@@ -49,14 +49,23 @@ public static partial class EmailTemplateRenderer
     private const string UnsubscribePlaceholder = "UnsubscribeUrl";
 
     // Markdown, because the body goes to Notify as Markdown.
+    private const string DigestUnsubscribeFooter =
+        "\n\n[Stop getting emails about the pages you follow]({{" + UnsubscribePlaceholder + "}})";
+
+    // The same, for a page-change or welcome email.
     private const string PageUnsubscribeFooter =
         "\n\n[Stop getting emails about this page]({{" + UnsubscribePlaceholder + "}})";
 
     private const string ListUnsubscribeFooter =
         "\n\n[Leave this mailing list]({{" + UnsubscribePlaceholder + "}})";
 
-    private static string FooterFor(string trigger) =>
-        trigger == EmailTemplateTriggers.ListJoined ? ListUnsubscribeFooter : PageUnsubscribeFooter;
+    // A digest covers every page the person follows, so its link says so. A list email leaves the list.
+    private static string FooterFor(string trigger) => trigger switch
+    {
+        EmailTemplateTriggers.ListJoined => ListUnsubscribeFooter,
+        EmailTemplateTriggers.PageDigest => DigestUnsubscribeFooter,
+        _ => PageUnsubscribeFooter
+    };
 
     // The one place that decides about the footer, so a real send, a preview and a test send all
     // show the same email. A page-change or welcome body that places the link itself gets nothing added, so
@@ -74,6 +83,7 @@ public static partial class EmailTemplateRenderer
     private static bool NeedsUnsubscribeFooter(string trigger, string body) =>
         trigger is EmailTemplateTriggers.PagePublished or EmailTemplateTriggers.PageFollowWelcome
             or EmailTemplateTriggers.ListJoined
+            or EmailTemplateTriggers.PageDigest
         && !PlaceholdersIn(body).Contains(UnsubscribePlaceholder, StringComparer.OrdinalIgnoreCase);
 
     // Looks a value up by name, ignoring case, like Interpolate does.
@@ -158,6 +168,10 @@ public static partial class EmailTemplateRenderer
                     pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase));
                 value = found.Value;
             }
+
+            // Built by the service, which escapes each title and checks each link as it goes. A
+            // subject never carries one (the validator refuses it), so a stray value is dropped.
+            if (placeholder.Kind == PlaceholderKind.Markdown) return inSubject ? string.Empty : value ?? string.Empty;
 
             if (placeholder.Kind == PlaceholderKind.Url)
             {

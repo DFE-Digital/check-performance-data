@@ -12,9 +12,10 @@ public static class EmailTemplateTriggers
     public const string PageFollowConfirmation = "PageFollowConfirmation";
     public const string PageFollowWelcome = "PageFollowWelcome";
     public const string ListJoined = "ListJoined";
+    public const string PageDigest = "PageDigest";
 
     public static readonly IReadOnlyList<string> All =
-        [PagePublished, ListSignupConfirmation, PageFollowConfirmation, PageFollowWelcome, ListJoined];
+        [PagePublished, ListSignupConfirmation, PageFollowConfirmation, PageFollowWelcome, ListJoined, PageDigest];
 }
 
 /// <summary>
@@ -26,7 +27,13 @@ public static class EmailTemplateTriggers
 public enum PlaceholderKind
 {
     Text,
-    Url
+    Url,
+
+    /// <summary>
+    /// A block of Markdown the service builds itself (a digest list). Inserted as it is: the service
+    /// escapes every title and checks every link while it builds the block. Not allowed in a subject.
+    /// </summary>
+    Markdown
 }
 
 /// <summary>
@@ -64,6 +71,8 @@ public static class EmailTemplateCatalogue
     public const string PageFollowConfirmationKey = "page-follow-confirmation";
     public const string PageFollowWelcomeKey = "page-follow-welcome";
     public const string ListWelcomeKey = "list-welcome";
+    public const string DigestDailyKey = "digest-daily";
+    public const string DigestWeeklyKey = "digest-weekly";
 
     public static IReadOnlyList<EmailTriggerDefinition> Triggers { get; } =
     [
@@ -154,6 +163,26 @@ public static class EmailTemplateCatalogue
                 new TemplatePlaceholder(
                     "UnsubscribeUrl",
                     "A link that leaves this mailing list. Optional: when the email does not use it, the service adds a link at the end",
+                    PlaceholderKind.Url, PageChangedEmailValues.PreviewLinkPath)
+            ]),
+        new EmailTriggerDefinition(
+            EmailTemplateTriggers.PageDigest,
+            "A summary of the pages a person follows that changed",
+            "Sent once a day or once a week to people who chose a summary instead of an email each time a page changes.",
+            [
+                new TemplatePlaceholder(
+                    "DigestItems", "The list of pages that changed, with a link and the date for each", PlaceholderKind.Markdown,
+                    "* [Key stage 4 performance tables: what has changed](/guidance/key-stage-4-performance-tables) (changed 4 March 2026)",
+                    RequiredToPublish: true)
+                {
+                    RequiredMessage = "The email must include {{DigestItems}} so people can see which pages changed"
+                },
+                new TemplatePlaceholder(
+                    "ManageUrl", "A link to the person's email preferences", PlaceholderKind.Url,
+                    PageChangedEmailValues.PreviewLinkPath),
+                new TemplatePlaceholder(
+                    "UnsubscribeUrl",
+                    "A link that stops emails about every page the person follows. Optional: when the email does not use it, the service adds a link at the end",
                     PlaceholderKind.Url, PageChangedEmailValues.PreviewLinkPath)
             ])
     ];
@@ -249,6 +278,44 @@ public static class EmailTemplateCatalogue
             ---
 
             ^ [Manage your email updates]({{ManageUrl}}) or [leave this mailing list]({{UnsubscribeUrl}}).
+            """),
+        new SystemEmailTemplate(
+            DigestDailyKey,
+            "Daily digest",
+            "Lists the pages a person follows that changed in the last day.",
+            EmailTemplateTriggers.PageDigest,
+            "Pages you follow that changed today",
+            """
+            # Pages you follow that changed today
+
+            These pages on Check performance data have changed.
+
+            {{DigestItems}}
+
+            You are getting this email because you asked for a daily summary of changes to the pages you follow.
+
+            ---
+
+            ^ [Manage your email updates]({{ManageUrl}}) or [stop getting emails about the pages you follow]({{UnsubscribeUrl}}).
+            """),
+        new SystemEmailTemplate(
+            DigestWeeklyKey,
+            "Weekly digest",
+            "Lists the pages a person follows that changed in the last week.",
+            EmailTemplateTriggers.PageDigest,
+            "Pages you follow that changed this week",
+            """
+            # Pages you follow that changed this week
+
+            These pages on Check performance data have changed.
+
+            {{DigestItems}}
+
+            You are getting this email because you asked for a weekly summary of changes to the pages you follow.
+
+            ---
+
+            ^ [Manage your email updates]({{ManageUrl}}) or [stop getting emails about the pages you follow]({{UnsubscribeUrl}}).
             """)
     ];
 
@@ -274,8 +341,16 @@ public static class EmailTemplateCatalogue
 
         return definition.Placeholders.ToDictionary(
             p => p.Name,
-            string? (p) => p.Kind == PlaceholderKind.Url
+            string? (p) => p.Kind == PlaceholderKind.Markdown
+                ? SampleMarkdown(p.SampleValue, linkBaseUrl)
+                : p.Kind == PlaceholderKind.Url
                 ? EmailLinkGuard.Absolute(p.SampleValue, linkBaseUrl)
                 : p.SampleValue);
     }
+
+    // The sample list holds root-relative links; made absolute so a preview shows what a real send would.
+    private static string SampleMarkdown(string sample, string? linkBaseUrl) =>
+        string.IsNullOrWhiteSpace(linkBaseUrl)
+            ? sample
+            : sample.Replace("](/", "](" + linkBaseUrl.TrimEnd('/') + "/", StringComparison.Ordinal);
 }

@@ -318,4 +318,40 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
         Assert.NotNull(detail.Draft);
         Assert.Equal("S2", detail.Draft!.Subject);
     }
+
+    [Fact]
+    public async Task DigestTemplates_AreSeededPublished_AndNeverOverwritten()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = new EmailTemplateService(ctx, notifySettings: null, new SteppableTimeProvider(DateTimeOffset.UtcNow));
+        var digest = EmailTemplateCatalogue.SystemTemplates
+            .Where(t => t.Trigger == EmailTemplateTriggers.PageDigest).ToList();
+        Assert.Equal(["digest-daily", "digest-weekly"], digest.Select(t => t.Key).Order().ToList());
+        _keys.AddRange(digest.Select(t => t.Key));
+
+        await sut.EnsureSystemTemplatesAsync(digest);
+
+        foreach (var template in digest)
+        {
+            var summary = await sut.GetByKeyAsync(template.Key);
+            Assert.NotNull(summary);
+            Assert.Equal(1, summary!.PublishedVersion);
+        }
+
+        // An edited version survives a second seeding pass.
+        var daily = await sut.GetByKeyAsync("digest-daily");
+        await using (var raw = fixture.CreateContext())
+        {
+            var version = await raw.EmailTemplateVersions.Where(v => v.EmailTemplateId == daily!.Id).SingleAsync();
+            version.Subject = "Edited by an administrator";
+            await raw.SaveChangesAsync();
+        }
+
+        var created = await sut.EnsureSystemTemplatesAsync(digest);
+
+        Assert.Equal(0, created);
+        await using var check = fixture.CreateContext();
+        Assert.Equal("Edited by an administrator",
+            await check.EmailTemplateVersions.Where(v => v.EmailTemplateId == daily!.Id).Select(v => v.Subject).SingleAsync());
+    }
 }

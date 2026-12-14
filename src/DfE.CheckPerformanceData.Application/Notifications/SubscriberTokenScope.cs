@@ -29,5 +29,12 @@ public enum SubscriberTokenScope
     /// list from it. Appended last for the same reason as <see cref="ConfirmAddress"/>. It does not
     /// expire and is not single-use, like an unsubscribe link, because it travels in emails too.
     /// </summary>
-    ManagePreferences
+    ManagePreferences,
+
+    /// <summary>
+    /// Stop emails about every page the address follows and keep its mailing lists. Sent in a digest
+    /// email, where "stop everything" would also drop lists the person chose to stay on. Appended last
+    /// so existing stored values are unmoved. Like the other unsubscribe scopes it is not single-use
+    /// </summary>
+    UnsubscribeAllPages
 }

@@ -29,13 +29,14 @@ internal static class ConfirmLinkRevoker
     /// <summary>As above, for every address in <paramref name="emailsNormalised"/>.</summary>
     public static Task<int> RevokeAsync(
         IPortalDbContext dbContext, IQueryable<string> emailsNormalised, Guid? mailingListId, Guid? pageNodeId,
-        Guid? exceptTokenId, CancellationToken cancellationToken) =>
+        Guid? exceptTokenId, CancellationToken cancellationToken, bool pagesOnly = false) =>
         RevokeAsync(dbContext, t => emailsNormalised.Contains(t.Subscriber.EmailNormalised),
-            mailingListId, pageNodeId, exceptTokenId, cancellationToken);
+            mailingListId, pageNodeId, exceptTokenId, cancellationToken, pagesOnly);
 
     private static Task<int> RevokeAsync(
         IPortalDbContext dbContext, Expression<Func<SubscriberToken, bool>> forAddress,
-        Guid? mailingListId, Guid? pageNodeId, Guid? exceptTokenId, CancellationToken cancellationToken)
+        Guid? mailingListId, Guid? pageNodeId, Guid? exceptTokenId, CancellationToken cancellationToken,
+        bool pagesOnly = false)
     {
         var all = mailingListId is null && pageNodeId is null;
         var now = DateTime.UtcNow;
@@ -44,6 +45,7 @@ internal static class ConfirmLinkRevoker
             .Where(t => t.Scope == ConfirmScope
                 && t.RevokedAtUtc == null && t.UsedAtUtc == null
                 && (exceptTokenId == null || t.Id != exceptTokenId)
+                && (!pagesOnly || t.PageNodeId != null)
                 && (all
                     || (mailingListId != null && t.MailingListId == mailingListId)
                     || (pageNodeId != null && t.PageNodeId == pageNodeId)))

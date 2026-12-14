@@ -464,6 +464,67 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task Claiming_KeepsTheConfirmationTime_AndTheOrigin()
+    {
+        var anonId = await AnonymousAsync();
+        DateTime? before;
+        string origin;
+        await using (var seed = fixture.CreateContext())
+        {
+            var anon = await seed.Subscribers.SingleAsync(s => s.Id == anonId);
+            before = anon.ConfirmedAtUtc;
+            origin = anon.Origin;
+        }
+        Assert.NotNull(before);
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.Subscribers.SingleAsync(s => s.Id == anonId);
+        Assert.Equal(before, row.ConfirmedAtUtc);
+        Assert.Equal(origin, row.Origin);
+    }
+
+    [Fact]
+    public async Task Claiming_WritesOneClaimAuditEntry_WithNoAddressInIt()
+    {
+        var anonId = await AnonymousAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var claim = await verify.AuditEntries.SingleAsync(
+            a => a.EntityType == "Subscriber" && a.EntityId == anonId.ToString() && a.Action == "ClaimSubscriber");
+        Assert.Equal(_sub, claim.UserId);
+        Assert.DoesNotContain('@', claim.OldValues ?? string.Empty);
+        Assert.DoesNotContain('@', claim.NewValues ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task Refreshing_AnExistingRow_WritesNoClaimAuditEntry()
+    {
+        var id = Guid.NewGuid();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = _sub, EmailNormalised = _email, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.AuditEntries.AnyAsync(
+            a => a.EntityId == id.ToString() && a.Action == "ClaimSubscriber"));
+    }
+
+    [Fact]
     public async Task ClaimingAnUnconfirmedRow_ConfirmsIt()
     {
         // Signing in proves the address at least as well as clicking a link we emailed to it.

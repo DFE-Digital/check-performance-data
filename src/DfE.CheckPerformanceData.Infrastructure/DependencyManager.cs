@@ -348,7 +348,7 @@ public static class DependencyManager
                             var reconciler = ctx.HttpContext.RequestServices
                                 .GetRequiredService<ISubscriberReconciler>();
 
-                            await reconciler.ReconcileAsync(new SubscriberIdentity
+                            var reconcileOutcome = await reconciler.ReconcileAsync(new SubscriberIdentity
                             {
                                 UserSub = subject,
                                 Email = email,
@@ -359,6 +359,10 @@ public static class DependencyManager
                                 OrganisationLaestab = rolesIdentity.FindFirst("organisation_laestab")?.Value,
                                 OrganisationTypeId = rolesIdentity.FindFirst("organisation_type_id")?.Value
                             });
+
+                            // Tell the person, once, on the page they land on. Failing to store the
+                            // notice must not block the sign-in (the surrounding catch logs it).
+                            SubscriberClaimNotice.Remember(ctx.HttpContext, reconcileOutcome, email);
                         }
                     }
                     catch (Exception ex)

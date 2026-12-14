@@ -121,6 +121,19 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
                 // so attaching a subject to the row grants no capability that did not already exist.
                 var claimed = byAddress[0];
                 claimed.UserSub = identity.UserSub;
+
+                // A distinct action, so the trail shows a claim and not only the blanket update.
+                // It holds ids only: the address and the subject stay out of the payload. The
+                // person's own subject is the actor.
+                _dbContext.AuditEntries.Add(new AuditEntry
+                {
+                    EntityType = "Subscriber",
+                    EntityId = claimed.Id.ToString(),
+                    Action = "ClaimSubscriber",
+                    NewValues = JsonSerializer.Serialize(new { subscriberId = claimed.Id }),
+                    Timestamp = DateTime.UtcNow,
+                    UserId = identity.UserSub
+                });
                 await RevokePreferencesLinksAsync(claimed.Id, cancellationToken);
                 Refresh(claimed, identity, email);
                 outcome = ReconcileOutcome.Claimed;

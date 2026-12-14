@@ -1,0 +1,22 @@
+@using DfE.CheckPerformanceData.Infrastructure.Authentication
+@{
+    // Set in the sign-in callback when the person's email updates were linked to their account.
+    // Reading TempData marks the key consumed, so the banner shows once. It shows the person's own
+    // address to that person only.
+    var claimedEmail = TempData[SubscriberClaimNotice.TempDataKey] as string;
+}
+@if (!string.IsNullOrEmpty(claimedEmail))
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="subscriber-claimed-banner-title" data-module="govuk-notification-banner"
+         data-testid="subscriber-claimed-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="subscriber-claimed-banner-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">
+                We linked your email updates for @claimedEmail to your account.
+            </p>
+        </div>
+    </div>
+}

@@ -151,6 +151,9 @@ Entity id,Checking window,Output types,Status`. No cap; rows stream straight to 
   LAESTAB) are replaced by a fixed marker in `OldValues`/`NewValues`, while `ChangedColumns` still
   names which column changed. The audit trail is immutable, so erasing a subscriber cannot remove
   anything from it.
+- When a person signs in and takes over the anonymous subscriber row for their address, the
+  service writes one `ClaimSubscriber` audit entry for that row. The actor is the person's own
+  sign-in subject. The entry holds the row id only, with no address.
 - The email log (`/admin/notifications/email-log`) is separate from the audit trail and holds
   recipient addresses and the content of every email the service tries to send. The token in each
   confirm, preferences and unsubscribe link is stored masked, so the log holds no live link. It is visible only

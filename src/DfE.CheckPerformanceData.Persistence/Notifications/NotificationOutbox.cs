@@ -289,6 +289,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                         sub.email_normalised        AS "Email",
                         s.email_template_version_id AS "EmailTemplateVersionId",
                         s.page_node_id              AS "PageNodeId",
+                        s.kind                      AS "Kind",
                         s.created_by                AS "SentBy",
                         r.attempts                  AS "Attempts",
                         r.claim_token               AS "ClaimToken",
@@ -321,6 +322,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                     Email = r.Email,
                     EmailTemplateVersionId = r.EmailTemplateVersionId,
                     PageNodeId = r.PageNodeId,
+                    Kind = r.Kind,
                     SentBy = r.SentBy,
                     Attempts = r.Attempts,
                     ClaimToken = r.ClaimToken,
@@ -842,6 +844,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         public string Email { get; set; } = string.Empty;
         public Guid? EmailTemplateVersionId { get; set; }
         public Guid? PageNodeId { get; set; }
+        public string Kind { get; set; } = string.Empty;
         public string? SentBy { get; set; }
         public int Attempts { get; set; }
         public Guid ClaimToken { get; set; }

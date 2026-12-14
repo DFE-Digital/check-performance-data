@@ -113,6 +113,7 @@ public static class WorkerServiceExtensions
         services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddScoped<INotificationOutbox, NotificationOutbox>();
+        services.AddScoped<INotificationEmailComposer, PageChangedEmailComposer>();
         services.AddScoped<IUnconfirmedSignupPurgeService, UnconfirmedSignupPurgeService>();
         services.AddScoped<IRateLimitPurgeService, RateLimitPurgeService>();
         services.AddScoped<ISubscriberTokenPurgeService, SubscriberTokenPurgeService>();

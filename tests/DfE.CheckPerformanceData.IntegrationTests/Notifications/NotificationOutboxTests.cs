@@ -124,6 +124,15 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
+    public async Task Claim_ReturnsTheSendKind()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (_, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
+
+        Assert.Equal("PageChanged", claimed.Kind);
+    }
+
+    [Fact]
     public async Task MarkUnavailable_SpendsNoAttempt_StampsTheFirstFailure_AndBacksOff()
     {
         var now = DateTimeOffset.UtcNow;

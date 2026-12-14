@@ -113,6 +113,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         if (templates is null) services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         else services.AddSingleton(templates);
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
+        services.AddScoped<INotificationEmailComposer, PageChangedEmailComposer>();
         services.AddSingleton(_pageNodes);
         services.AddSingleton(Options.Create(new NotifySettings
         {
@@ -385,6 +386,44 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             Arg.Is<string>(b => b.StartsWith("We updated Exclusions guidance.", StringComparison.Ordinal)
                 && b.Contains("/notifications/unsubscribe/", StringComparison.Ordinal)),
             Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Drain_PageChangedSend_StillRendersThePageEmail()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.Received(1).SendRenderedAsync(
+            Arg.Any<string>(),
+            "Exclusions guidance has changed",
+            Arg.Is<string>(b => b.StartsWith("We updated Exclusions guidance.", StringComparison.Ordinal)),
+            Arg.Is<string?>(u => u != null && u.Contains("/notifications/unsubscribe/", StringComparison.Ordinal)),
+            sendId.ToString(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Drain_UnknownKind_ParksTheRowAsFailedAndSendsNothing()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSends.Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.Kind, "NoSuchKind"));
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default, default);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Null(row.NextAttemptAtUtc);
+        Assert.Contains("Unknown send kind", row.LastError);
     }
 
     [Fact]
@@ -862,6 +901,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             services.AddScoped<INotificationOutbox, NotificationOutbox>();
             services.AddScoped<IEmailTemplateService, EmailTemplateService>();
             services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
+            services.AddScoped<INotificationEmailComposer, PageChangedEmailComposer>();
             services.AddSingleton(recordingMailer);
             services.AddSingleton(_lookup);
             services.AddSingleton<ILogger<EmailLog>>(NullLogger<EmailLog>.Instance);
@@ -1315,7 +1355,7 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             ? Enumerable.Range(0, 50).Select(_ => new ClaimedRecipient
             {
                 RecipientId = Guid.NewGuid(), SendId = Guid.NewGuid(), SubscriberId = Guid.NewGuid(),
-                Email = "x@school.test", Attempts = 1
+                Email = "x@school.test", Kind = "PageChanged", Attempts = 1
             }).ToList()
             : [];
         var claim = new OutboxClaim(recipients, budgetExhausted);

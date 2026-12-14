@@ -13,6 +13,9 @@ public sealed record ClaimedRecipient
 
     public Guid? PageNodeId { get; init; }
 
+    /// <summary>The kind of the send, which picks the code that builds the email.</summary>
+    public required string Kind { get; init; }
+
     /// <summary>Who started the send, so the email log can say who it was sent by.</summary>
     public string? SentBy { get; init; }
 

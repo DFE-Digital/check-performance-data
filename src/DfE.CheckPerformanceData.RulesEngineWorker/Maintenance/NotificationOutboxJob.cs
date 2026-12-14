@@ -144,8 +144,8 @@ public sealed class NotificationOutboxJob : BackgroundService
         var templates = services.GetRequiredService<IEmailTemplateService>();
         var tokens = services.GetRequiredService<ISubscriberTokenService>();
         var mailer = services.GetRequiredService<INotificationMailer>();
-        var pages = services.GetRequiredService<Application.PageTree.IPageNodeService>();
-        var notifySettings = services.GetRequiredService<IOptions<NotifySettings>>();
+        var composers = services.GetServices<INotificationEmailComposer>()
+            .ToDictionary(c => c.Kind, StringComparer.Ordinal);
         var settings = services.GetRequiredService<ISettingService>();
         var notifyRuntime = services.GetRequiredService<INotifyRuntime>();
         var notifyLookup = services.GetRequiredService<INotifyAcceptedLookup>();
@@ -209,7 +209,7 @@ public sealed class NotificationOutboxJob : BackgroundService
                 started++;
 
                 var result = await ProcessOneAsync(
-                    recipient, outbox, templates, tokens, mailer, pages, notifySettings, notifyLookup, emailLog,
+                    recipient, outbox, templates, tokens, mailer, composers, notifyLookup, emailLog,
                     logger, cancellationToken);
 
                 if (result == RowResult.KeyRejected)
@@ -274,8 +274,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         IEmailTemplateService templates,
         ISubscriberTokenService tokens,
         INotificationMailer mailer,
-        Application.PageTree.IPageNodeService pages,
-        IOptions<NotifySettings> notifySettings,
+        IReadOnlyDictionary<string, INotificationEmailComposer> composers,
         INotifyAcceptedLookup notifyLookup,
         IEmailLog emailLog,
         ILogger logger,
@@ -331,7 +330,7 @@ public sealed class NotificationOutboxJob : BackgroundService
             }
 
             return await SendOneAsync(
-                recipient, outbox, templates, tokens, mailer, pages, notifySettings, logger, cancellationToken);
+                recipient, outbox, templates, tokens, mailer, composers, logger, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -451,8 +450,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         IEmailTemplateService templates,
         ISubscriberTokenService tokens,
         INotificationMailer mailer,
-        Application.PageTree.IPageNodeService pages,
-        IOptions<NotifySettings> notifySettings,
+        IReadOnlyDictionary<string, INotificationEmailComposer> composers,
         ILogger logger,
         CancellationToken cancellationToken)
     {
@@ -460,7 +458,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         try
         {
             return await SendOneCoreAsync(
-                recipient, outbox, templates, tokens, mailer, pages, notifySettings, logger, minted, cancellationToken);
+                recipient, outbox, templates, tokens, mailer, composers, logger, minted, cancellationToken);
         }
         finally
         {
@@ -489,8 +487,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         IEmailTemplateService templates,
         ISubscriberTokenService tokens,
         INotificationMailer mailer,
-        Application.PageTree.IPageNodeService pages,
-        IOptions<NotifySettings> notifySettings,
+        IReadOnlyDictionary<string, INotificationEmailComposer> composers,
         ILogger logger,
         MintedLinks minted,
         CancellationToken cancellationToken)
@@ -505,34 +502,29 @@ public sealed class NotificationOutboxJob : BackgroundService
             return RowResult.Done;
         }
 
-        if (recipient.EmailTemplateVersionId is null || recipient.PageNodeId is null)
+        // A kind with no composer cannot be built by any worker, so retrying would fail the same
+        // way. The row is parked instead of left to crash-loop the drain.
+        if (!composers.TryGetValue(recipient.Kind, out var composer))
         {
-            await outbox.MarkSkippedAsync(recipient, "NoTemplate", cancellationToken);
+            await outbox.MarkFailedAsync(recipient, "Unknown send kind", retryable: false,
+                cancellationToken: cancellationToken);
             return RowResult.Done;
         }
 
-        // The person stopped following the page after the rows of this send were written. The
-        // unsubscribe is the newer instruction, so nothing is sent.
-        if (!recipient.StillFollowing)
+        // The links are minted through the context, which records them. The finally block in
+        // SendOneAsync revokes them when the email does not go out.
+        var context = new EmailComposeContext(tokens, ct => outbox.RenewClaimAsync(recipient, ct));
+        ComposedEmail composed;
+        try
         {
-            await outbox.MarkSkippedAsync(recipient, "Unsubscribed", cancellationToken);
-            return RowResult.Done;
+            composed = await composer.ComposeAsync(recipient, context, cancellationToken);
+        }
+        finally
+        {
+            minted.Tokens.AddRange(context.MintedTokens);
         }
 
-        // IgnoreQueryFilters is not available through the service, so a page deleted between
-        // enqueue and drain comes back null. Skipped rather than failed: there is nothing wrong
-        // with the send, the thing it was about has gone.
-        var page = await pages.GetNodeByIdAsync(recipient.PageNodeId.Value);
-        if (page is null)
-        {
-            await outbox.MarkSkippedAsync(recipient, "PageRemoved", cancellationToken);
-            return RowResult.Done;
-        }
-
-        // The claim's time covers the whole batch, which can be slow. Renewed here, the lease
-        // covers this send, and each call to Notify ends well inside it. When the renewal finds
-        // that another worker took the row back, that worker sends it, so this one does not.
-        if (!await outbox.RenewClaimAsync(recipient, cancellationToken))
+        if (composed.IsTakenBack)
         {
             logger.LogWarning(
                 "Notification recipient {RecipientId} was taken back by another worker before it was sent; " +
@@ -540,31 +532,18 @@ public sealed class NotificationOutboxJob : BackgroundService
             return RowResult.Done;
         }
 
-        // Minted before rendering so the link guard sees the real unsubscribe URL rather than a
-        // placeholder — the token and the rendered words are built from the same page in one pass.
-        var token = await tokens.MintAsync(
-            recipient.SubscriberId, SubscriberTokenScope.UnsubscribePage,
-            pageNodeId: recipient.PageNodeId, cancellationToken: cancellationToken);
-        minted.Tokens.Add(token);
-        var unsubscribeUrl = EmailLinkRedaction.UnsubscribePath(token);
-
-        // A follower with no DfE Sign-in account cannot open the signed-in settings page, so their
-        // "manage" link opens a preferences page of their own.
-        string? managePath = null;
-        if (!recipient.SignedIn)
+        if (composed.SkipReason is not null)
         {
-            var manageToken = await tokens.MintAsync(
-                recipient.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken);
-            minted.Tokens.Add(manageToken);
-            managePath = EmailLinkRedaction.PreferencesPath(manageToken);
+            await outbox.MarkSkippedAsync(recipient, composed.SkipReason, cancellationToken);
+            return RowResult.Done;
         }
+
+        var unsubscribeUrl = composed.UnsubscribeUrl;
 
         // Rendered from the version recorded on the send, not the currently published one, so a
         // reword part-way through a fan-out cannot give half the audience different words.
         var rendered = await templates.RenderVersionByIdAsync(
-            recipient.EmailTemplateVersionId.Value,
-            PageChangedEmailValues.For(page.Title, page.Path, unsubscribeUrl, notifySettings.Value.LinkBaseUrl, managePath),
-            cancellationToken);
+            composed.TemplateVersionId!.Value, composed.Values!, cancellationToken);
 
         if (rendered is null)
         {

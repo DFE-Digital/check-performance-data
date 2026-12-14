@@ -102,7 +102,8 @@ public sealed class OpenSignupResponseParityTests(PostgresFixture fixture) : IAs
             Substitute.For<IPageNodeService>(), Substitute.For<ICurrentUserService>(), new FakeSourceCheck(),
             Substitute.For<ITokenPreferencesService>(), Substitute.For<IPageFollowWelcomeService>(),
             new ListJoinIntents(TimeProvider.System),
-            new EphemeralDataProtectionProvider(), NullLogger<NotificationsController>.Instance);
+            new EphemeralDataProtectionProvider(), NullLogger<NotificationsController>.Instance,
+            Substitute.For<IDigestSendTimeTextProvider>());
         var http = new DefaultHttpContext();
         controller.ControllerContext = new ControllerContext { HttpContext = http };
         controller.TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>());

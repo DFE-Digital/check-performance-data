@@ -61,6 +61,40 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
     }
 
     [Fact]
+    public async Task ChoosingDailySummary_OnThePreferencesLinkPage_IsSaved()
+    {
+        var address = $"e2e-follow-{Guid.NewGuid():N}@example.test";
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        await ClearRateLimitsAsync(conn);
+        try
+        {
+            await using var anonymous = await Browser.NewContextAsync();
+            var visitor = await SignedOutVisitorAsync(anonymous);
+            await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/pages/{TestPageId}/follow");
+            await visitor.Locator("#email").FillAsync(address);
+            await visitor.GetByRole(AriaRole.Button, new() { Name = "Submit" }).ClickAsync();
+            var confirmPath = await ConfirmPathFromTheEmailLogAsync(conn, address);
+            await visitor.GotoAsync($"{Fixture.BaseUrl}{confirmPath}");
+            await visitor.GetByRole(AriaRole.Button, new() { Name = "Confirm" }).ClickAsync();
+            await visitor.GetByRole(AriaRole.Link, new() { Name = "your email notifications page" }).ClickAsync();
+            await Assertions.Expect(visitor).ToHaveURLAsync(new Regex("/notifications/preferences/[A-Za-z0-9_-]+$"));
+
+            await visitor.GetByLabel("Daily summary").CheckAsync();
+            await visitor.GetByRole(AriaRole.Button, new() { Name = "Save how often" }).ClickAsync();
+
+            await Assertions.Expect(visitor.Locator(".govuk-notification-banner"))
+                .ToContainTextAsync("Your email preference has been saved.");
+            await visitor.ReloadAsync();
+            await Assertions.Expect(visitor.GetByLabel("Daily summary")).ToBeCheckedAsync();
+            await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/preferences/{token} (how often)");
+        }
+        finally
+        {
+            await CleanUpAsync(conn, address);
+        }
+    }
+
+    [Fact]
     public async Task ThePreviewLinkPage_OpensSignedOut_AndExplainsTheLinkOnlyWorksInARealEmail()
     {
         await using var anonymous = await Browser.NewContextAsync();

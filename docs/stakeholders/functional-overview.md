@@ -73,6 +73,7 @@ For the full timeline of a window, from the supplier's files to the corrections 
 - **Welcome to a list.** When an admin turns the List welcome rule on, a person who joins a list gets one welcome email. The service sends it with the other queued emails, so a person who has left the list before it goes gets nothing.
 - **Confirm by email.** A visitor who is not signed in enters an email address. The service sends a link. The visitor must open the link before any email starts. This is double opt-in.
 - **Stop at any time.** Every email has an unsubscribe link and a link to a preferences page. Both work without a sign-in. A stopped person receives nothing more.
+- **Choose how often.** A person who follows pages chooses to get an email each time a page changes, a daily summary or a weekly summary. The preferences pages show the choice, with the London send time of each summary.
 - **Blocked addresses.** The service does not send to an address that bounced or that blocked the service.
 
 **What admins can do.** Admins see who follows each page and remove a follower. They edit the wording of each email in a template editor. The editor checks each template before it saves. The email log lists each email, its status and its delivery result. An admin can send an email again from the log, with fresh links. If GOV.UK Notify is down or refuses the service key, page emails wait and go when Notify is back. An admin can put the failed emails of a send back in the queue from the send history.

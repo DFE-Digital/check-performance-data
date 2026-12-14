@@ -39,7 +39,9 @@ public sealed class NotificationsController : Controller
     private readonly IPageFollowWelcomeService _welcome;
     private readonly ListJoinIntents _joinIntents;
     private readonly IDataProtector _manageTokenProtector;
-    private readonly ILogger<NotificationsController> _logger;
+        private const string CadenceSavedBanner = "Your email preference has been saved.";
+private readonly ILogger<NotificationsController> _logger;
+    private readonly IDigestSendTimeTextProvider _sendTime;
 
     public NotificationsController(
         ISubscriptionService subscriptions,
@@ -53,7 +55,8 @@ public sealed class NotificationsController : Controller
         IPageFollowWelcomeService welcome,
         ListJoinIntents joinIntents,
         IDataProtectionProvider dataProtection,
-        ILogger<NotificationsController> logger)
+        ILogger<NotificationsController> logger,
+        IDigestSendTimeTextProvider sendTime)
     {
         _subscriptions = subscriptions;
         _tokens = tokens;
@@ -67,6 +70,7 @@ public sealed class NotificationsController : Controller
         _joinIntents = joinIntents;
         _manageTokenProtector = dataProtection.CreateProtector(ManageTokenPurpose);
         _logger = logger;
+        _sendTime = sendTime;
     }
 
     // ── Preferences ─────────────────────────────────────────────────────────
@@ -85,8 +89,23 @@ public sealed class NotificationsController : Controller
         return View("~/Views/Notifications/Index.cshtml", new NotificationPreferencesViewModel
         {
             Preferences = preferences,
-            Email = _currentUser.Email
+            Email = _currentUser.Email,
+            SendTime = await _sendTime.GetAsync()
         });
+    }
+
+    // ── How often ───────────────────────────────────────────────────────────
+
+    [HttpPost("how-often")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SetCadence(string cadence, CancellationToken cancellationToken)
+    {
+        var userSub = UserSub();
+        if (userSub is null) return Challenge();
+
+        if (await _subscriptions.SetCadenceAsync(userSub, cadence, cancellationToken))
+            TempData["NotificationBanner"] = CadenceSavedBanner;
+        return new SeeOtherRedirectResult("/notifications");
     }
 
     // ── Page watching ───────────────────────────────────────────────────────
@@ -345,7 +364,8 @@ public sealed class NotificationsController : Controller
         return View("~/Views/Notifications/StopAll.cshtml", new NotificationPreferencesViewModel
         {
             Preferences = preferences,
-            Email = _currentUser.Email
+            Email = _currentUser.Email,
+            SendTime = await _sendTime.GetAsync()
         });
     }
 
@@ -454,7 +474,8 @@ public sealed class NotificationsController : Controller
         return View("~/Views/Notifications/TokenPreferences.cshtml", new TokenPreferencesViewModel
         {
             Token = token,
-            Preferences = await _tokenPreferences.GetAsync(token, cancellationToken)
+            Preferences = await _tokenPreferences.GetAsync(token, cancellationToken),
+            SendTime = await _sendTime.GetAsync()
         });
     }
 
@@ -476,6 +497,16 @@ public sealed class NotificationsController : Controller
         if (await _tokenPreferences.LeaveListAsync(token, listId, cancellationToken))
             TempData["NotificationBanner"] = "You have left the mailing list.";
         return RedirectToAction(nameof(TokenPreferences), new { token });
+    }
+
+    [HttpPost("preferences/{token}/how-often")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SetCadenceFromPreferences(string token, string cadence, CancellationToken cancellationToken)
+    {
+        if (await _tokenPreferences.SetCadenceAsync(token, cadence, cancellationToken))
+            TempData["NotificationBanner"] = CadenceSavedBanner;
+        return new SeeOtherRedirectResult("/notifications/preferences/" + Uri.EscapeDataString(token));
     }
 
     // ── Open mailing-list signup ────────────────────────────────────────────

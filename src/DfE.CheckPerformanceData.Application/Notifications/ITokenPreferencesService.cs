@@ -8,7 +8,8 @@ public sealed record TokenPreferencesList(Guid Id, string Name);
 
 /// <summary>What the holder of a preferences link gets emails about, each in title order.</summary>
 public sealed record TokenPreferences(
-    IReadOnlyList<TokenPreferencesPage> Pages, IReadOnlyList<TokenPreferencesList> Lists);
+    IReadOnlyList<TokenPreferencesPage> Pages, IReadOnlyList<TokenPreferencesList> Lists,
+    string Cadence = DigestCadences.Immediate);
 
 /// <summary>
 /// The preferences page for a subscriber with no DfE Sign-in account, reached only by the
@@ -28,4 +29,8 @@ public interface ITokenPreferencesService
     /// <summary>Takes the token holder off one mailing list. False when the token does not open a
     /// preferences page.</summary>
     Task<bool> LeaveListAsync(string token, Guid mailingListId, CancellationToken cancellationToken = default);
+
+    /// <summary>Sets how often the token holder gets emails about pages. False when the token does
+    /// not open a preferences page or the value is not one of <see cref="DigestCadences"/>.</summary>
+    Task<bool> SetCadenceAsync(string token, string cadence, CancellationToken cancellationToken = default);
 }

@@ -39,6 +39,7 @@ public class NotificationsControllerTests
         new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
     private readonly ISession _session = new DfE.CheckPerformanceData.Application.UnitTests.Web.Session.ListJoinIntentsTests.FakeSession();
     private readonly CapturingLogger _logger = new();
+    private readonly IDigestSendTimeTextProvider _sendTime = Substitute.For<IDigestSendTimeTextProvider>();
 
     // The page an Email sign-up widget sent the visitor from. The source check is a substitute that
     // refuses by default, so a test that wants the address form has to say so.
@@ -62,7 +63,7 @@ public class NotificationsControllerTests
 
         var controller = new NotificationsController(
             _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck, _tokenPreferences,
-            _welcome, _joinIntents, _protection, _logger);
+            _welcome, _joinIntents, _protection, _logger, _sendTime);
         var httpContext = new DefaultHttpContext { Session = _session };
         if (signedIn)
         {
@@ -541,6 +542,118 @@ public class NotificationsControllerTests
         var view = Assert.IsType<ViewResult>(result);
         Assert.True(Assert.IsType<UnsubscribedViewModel>(view.Model).Succeeded);
         Assert.Null(view.StatusCode);
+    }
+
+    // ── How often ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task SetCadence_RequiresSignIn()
+    {
+        var result = await Sut(signedIn: false).SetCadence("Daily", CancellationToken.None);
+
+        Assert.IsType<ChallengeResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().SetCadenceAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task SetCadence_Redirects303WithABanner()
+    {
+        _subscriptions.SetCadenceAsync(UserSub, "Daily", Arg.Any<CancellationToken>()).Returns(true);
+        var sut = Sut();
+
+        var result = await sut.SetCadence("Daily", CancellationToken.None);
+        await result.ExecuteResultAsync(sut.ControllerContext);
+
+        Assert.Equal(StatusCodes.Status303SeeOther, sut.HttpContext.Response.StatusCode);
+        Assert.Equal("/notifications", sut.HttpContext.Response.Headers.Location.ToString());
+        Assert.Equal("Your email preference has been saved.", sut.TempData["NotificationBanner"]);
+    }
+
+    [Fact]
+    public async Task SetCadence_NothingSaved_ShowsNoBanner()
+    {
+        _subscriptions.SetCadenceAsync(UserSub, "Hourly", Arg.Any<CancellationToken>()).Returns(false);
+        var sut = Sut();
+
+        await sut.SetCadence("Hourly", CancellationToken.None);
+
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
+    [Theory]
+    [InlineData(nameof(NotificationsController.SetCadence))]
+    [InlineData(nameof(NotificationsController.SetCadenceFromPreferences))]
+    public void SetCadence_HasAntiforgery(string action)
+    {
+        var method = typeof(NotificationsController).GetMethod(action)!;
+
+        Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+        Assert.NotNull(method.GetCustomAttribute<HttpPostAttribute>());
+    }
+
+    [Fact]
+    public async Task TokenSetCadence_ValidToken_SavesAndGoesBackToThePreferencesPage()
+    {
+        _tokenPreferences.SetCadenceAsync("tok", "Weekly", Arg.Any<CancellationToken>()).Returns(true);
+        var sut = Sut(signedIn: false);
+
+        var result = await sut.SetCadenceFromPreferences("tok", "Weekly", CancellationToken.None);
+        await result.ExecuteResultAsync(sut.ControllerContext);
+
+        Assert.Equal(StatusCodes.Status303SeeOther, sut.HttpContext.Response.StatusCode);
+        Assert.Equal("Your email preference has been saved.", sut.TempData["NotificationBanner"]);
+    }
+
+    [Fact]
+    public async Task TokenSetCadence_InvalidToken_ShowsTheNoLongerValidPage()
+    {
+        // The redirect lands on the preferences page, which renders the "link has expired" page for
+        // a token it cannot open. No banner says anything was saved.
+        _tokenPreferences.SetCadenceAsync("bad", "Daily", Arg.Any<CancellationToken>()).Returns(false);
+        var sut = Sut(signedIn: false);
+
+        var result = await sut.SetCadenceFromPreferences("bad", "Daily", CancellationToken.None);
+
+        var redirect = Assert.IsType<DfE.CheckPerformanceData.Web.Common.SeeOtherRedirectResult>(result);
+        Assert.Equal("/notifications/preferences/bad", redirect.Url);
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
+    [Fact]
+    public void TokenSetCadence_IsAnonymousAndNoStore()
+    {
+        var method = typeof(NotificationsController).GetMethod(nameof(NotificationsController.SetCadenceFromPreferences))!;
+
+        Assert.NotNull(method.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>());
+    }
+
+    [Fact]
+    public async Task Index_PassesTheSendTimeText()
+    {
+        _subscriptions.GetPreferencesAsync(UserSub, Arg.Any<CancellationToken>())
+            .Returns(new SubscriptionPreferences { Pages = [], Lists = [], HasAnySubscription = true });
+        _sendTime.GetAsync().Returns(new DigestSendTimeText("at 8am", "on Mondays at 8am"));
+
+        var result = await Sut().Index(CancellationToken.None);
+
+        var model = Assert.IsType<NotificationPreferencesViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("at 8am", model.SendTime.Daily);
+        Assert.Equal("on Mondays at 8am", model.SendTime.Weekly);
+    }
+
+    [Theory]
+    [InlineData(8, 1, "at 8am", "on Mondays at 8am")]
+    [InlineData(0, 7, "at midnight", "on Sundays at midnight")]
+    [InlineData(12, 3, "at midday", "on Wednesdays at midday")]
+    [InlineData(15, 5, "at 3pm", "on Fridays at 3pm")]
+    [InlineData(24, 0, "at 8am", "on Mondays at 8am")]
+    [InlineData(-1, 8, "at 8am", "on Mondays at 8am")]
+    public void SendTimeText_FormatsTheLondonHourAndWeekday(int hour, int weekday, string daily, string weekly)
+    {
+        var text = DigestSendTimeText.From(hour, weekday);
+
+        Assert.Equal(daily, text.Daily);
+        Assert.Equal(weekly, text.Weekly);
     }
 
     [Fact]

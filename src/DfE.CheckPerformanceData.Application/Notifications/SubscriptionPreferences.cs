@@ -24,6 +24,9 @@ public sealed record SubscriptionPreferences
     /// turn-off, which is not evidence of a bad address.</summary>
     public string? SuppressionReason { get; init; }
 
+    /// <summary>One of <see cref="DigestCadences"/>. Immediate when there is no subscriber row.</summary>
+    public string Cadence { get; init; } = DigestCadences.Immediate;
+
     public bool IsSuppressed => SuppressedAtUtc is not null;
 }
 

@@ -39,6 +39,10 @@ public interface ISubscriptionService
     Task<SubscriptionPreferences> GetPreferencesAsync(
         string userSub, CancellationToken cancellationToken = default);
 
+    /// <summary>Sets how often this person gets emails about pages, on every subscriber row of the
+    /// person. False, with nothing changed, for an unknown value or a person with no subscriber row.</summary>
+    Task<bool> SetCadenceAsync(string userSub, string cadence, CancellationToken cancellationToken = default);
+
     /// <summary>Remove every subscription this person has, keeping the subscriber row for audit.</summary>
     Task<int> UnsubscribeFromEverythingAsync(
         string userSub, CancellationToken cancellationToken = default);

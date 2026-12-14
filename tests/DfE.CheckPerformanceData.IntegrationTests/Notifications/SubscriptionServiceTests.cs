@@ -141,6 +141,79 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.False(await verify.Subscribers.AnyAsync(s => s.UserSub == _userSub));
     }
 
+    private async Task<Guid> SeedSubscriberAsync(string userSub, string cadence = "Immediate")
+    {
+        await using var ctx = fixture.CreateContext();
+        var id = Guid.NewGuid();
+        ctx.Subscribers.Add(new DfE.CheckPerformanceData.Persistence.Entities.Subscriber
+        {
+            Id = id, UserSub = userSub, EmailNormalised = $"{id:N}@example.test", Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow, DigestCadence = cadence
+        });
+        await ctx.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<string> CadenceOfAsync(Guid id)
+    {
+        await using var verify = fixture.CreateContext();
+        return await verify.Subscribers.Where(s => s.Id == id).Select(s => s.DigestCadence).SingleAsync();
+    }
+
+    [Theory]
+    [InlineData("Daily")]
+    [InlineData("Weekly")]
+    [InlineData("Immediate")]
+    public async Task SetCadence_UpdatesEveryRowOfTheUser(string cadence)
+    {
+        var mine = await SeedSubscriberAsync(_userSub, cadence == "Immediate" ? "Weekly" : "Immediate");
+        var theirs = await SeedSubscriberAsync(_otherSub);
+        await using var ctx = fixture.CreateContext();
+
+        Assert.True(await Sut(ctx).SetCadenceAsync(_userSub, cadence));
+
+        Assert.Equal(cadence, await CadenceOfAsync(mine));
+        Assert.Equal("Immediate", await CadenceOfAsync(theirs));
+    }
+
+    [Theory]
+    [InlineData("Hourly")]
+    [InlineData("daily")]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task SetCadence_UnknownValue_ChangesNothing(string? cadence)
+    {
+        var mine = await SeedSubscriberAsync(_userSub, "Weekly");
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).SetCadenceAsync(_userSub, cadence!));
+
+        Assert.Equal("Weekly", await CadenceOfAsync(mine));
+    }
+
+    [Fact]
+    public async Task SetCadence_NoSubscriberRow_CreatesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).SetCadenceAsync(_userSub, "Daily"));
+        Assert.False(await Sut(ctx).SetCadenceAsync("  ", "Daily"));
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.UserSub == _userSub));
+    }
+
+    [Fact]
+    public async Task GetPreferences_ReturnsTheCadence()
+    {
+        await SeedSubscriberAsync(_userSub, "Daily");
+        await using var ctx = fixture.CreateContext();
+
+        var preferences = await Sut(ctx).GetPreferencesAsync(_userSub);
+
+        Assert.Equal("Daily", preferences.Cadence);
+    }
+
     [Fact]
     public async Task FollowPage_CreatesTheSubscriberOnFirstUse_AndNormalisesTheAddress()
     {

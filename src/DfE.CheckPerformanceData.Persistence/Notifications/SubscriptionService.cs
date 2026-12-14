@@ -132,6 +132,17 @@ public sealed class SubscriptionService : ISubscriptionService
             _dbContext, s => s.UserSub == userSub, null, list.Id, cancellationToken);
     }
 
+    public async Task<bool> SetCadenceAsync(
+        string userSub, string cadence, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userSub) || !DigestCadences.IsKnown(cadence)) return false;
+
+        var changed = await _dbContext.Subscribers
+            .Where(s => s.UserSub == userSub)
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.DigestCadence, cadence), cancellationToken);
+        return changed > 0;
+    }
+
     public async Task<SubscriptionPreferences> GetPreferencesAsync(
         string userSub, CancellationToken cancellationToken = default)
     {
@@ -144,7 +155,7 @@ public sealed class SubscriptionService : ISubscriptionService
 
         var found = await _dbContext.Subscribers
             .Where(s => s.UserSub == userSub)
-            .Select(s => new { s.Id, s.SuppressedAtUtc, s.EmailNormalised })
+            .Select(s => new { s.Id, s.SuppressedAtUtc, s.EmailNormalised, s.DigestCadence })
             .SingleOrDefaultAsync(cancellationToken);
 
         if (found is null) return empty;
@@ -210,7 +221,8 @@ public sealed class SubscriptionService : ISubscriptionService
             HasAnySubscription = pages.Count > 0 || lists.Count > 0,
             SuppressedAtUtc = suppressedAtUtc,
             SuppressedEmail = suppressedAtUtc is null ? null : found.EmailNormalised,
-            SuppressionReason = suppression?.SuppressionReason
+            SuppressionReason = suppression?.SuppressionReason,
+            Cadence = found.DigestCadence
         };
     }
 

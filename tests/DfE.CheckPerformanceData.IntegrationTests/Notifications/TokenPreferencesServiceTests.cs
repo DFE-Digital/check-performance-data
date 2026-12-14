@@ -456,4 +456,69 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         Assert.False(await IsRevokedAsync(keptLink));
         Assert.False(await IsRevokedAsync(strangersLink));
     }
+
+    private async Task<string> CadenceOfAsync(Guid id)
+    {
+        await using var verify = fixture.CreateContext();
+        return await verify.Subscribers.Where(s => s.Id == id).Select(s => s.DigestCadence).SingleAsync();
+    }
+
+    [Fact]
+    public async Task SetCadence_WithAPreferencesToken_UpdatesThatSubscriber()
+    {
+        var token = await ManageTokenAsync();
+        await using var ctx = fixture.CreateContext();
+
+        Assert.True(await Sut(ctx).SetCadenceAsync(token, "Weekly"));
+
+        Assert.Equal("Weekly", await CadenceOfAsync(_subscriberId));
+        Assert.Equal("Immediate", await CadenceOfAsync(_otherSubscriberId));
+        Assert.Equal("Weekly", (await Sut(ctx).GetAsync(token))!.Cadence);
+    }
+
+    [Fact]
+    public async Task SetCadence_UnknownValue_ChangesNothing()
+    {
+        var token = await ManageTokenAsync();
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).SetCadenceAsync(token, "Hourly"));
+
+        Assert.Equal("Immediate", await CadenceOfAsync(_subscriberId));
+    }
+
+    [Fact]
+    public async Task SetCadence_WithAnUnsubscribeToken_IsRefused()
+    {
+        string token;
+        await using (var mint = fixture.CreateContext())
+            token = await new SubscriberTokenService(mint).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).SetCadenceAsync(token, "Daily"));
+
+        Assert.Equal("Immediate", await CadenceOfAsync(_subscriberId));
+    }
+
+    [Fact]
+    public async Task SetCadence_WithARevokedToken_IsRefused()
+    {
+        var token = await ManageTokenAsync();
+        await using (var revoke = fixture.CreateContext())
+            await revoke.SubscriberTokens.Where(t => t.SubscriberId == _subscriberId)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAtUtc, DateTime.UtcNow));
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).SetCadenceAsync(token, "Daily"));
+
+        Assert.Equal("Immediate", await CadenceOfAsync(_subscriberId));
+    }
+
+    [Fact]
+    public async Task SetCadence_WithAnUnknownToken_IsRefused()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).SetCadenceAsync("not-a-token", "Daily"));
+    }
 }

@@ -1,4 +1,5 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.TokenPreferencesViewModel
+@using DfE.CheckPerformanceData.Web.Models.Notifications
 @{
     ViewData["Title"] = Model.Preferences is null ? "This link has expired" : "Your email notifications";
 }
@@ -30,6 +31,7 @@
         else
         {
             <h1 class="govuk-heading-xl">Your email notifications</h1>
+            var howOften = new HowOftenViewModel($"/notifications/preferences/{Uri.EscapeDataString(Model.Token)}/how-often", preferences.Cadence, Model.SendTime);
 
             @if (preferences.Pages.Count == 0 && preferences.Lists.Count == 0)
             {
@@ -101,6 +103,8 @@
                     </tbody>
                 </table>
             }
+
+            <partial name="_HowOften" model="howOften" />
 
             <p class="govuk-body">
                 Keep this link to yourself. Anybody who has it can change these settings.

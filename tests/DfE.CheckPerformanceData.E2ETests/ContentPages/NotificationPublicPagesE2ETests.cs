@@ -226,6 +226,37 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
     // A direct visit to the join page shows a page that asks. Only its button, a POST with an
     // antiforgery token, joins.
     [Fact]
+    public async Task ChoosingDailySummary_IsSavedAndShownAfterReload()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        await StopEverythingAsync();
+        try
+        {
+            // Joining a list gives the signed-in user a subscriber row, so the choice is offered.
+            await Page.GotoAsync($"{Fixture.BaseUrl}/notifications/lists/development-testing/join?from={SignUpPageId}");
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Join this list" }).ClickAsync();
+            await Page.WaitForURLAsync($"**{FixtureContent.WidgetsPath}/{SignUpPagePath}");
+
+            await Page.GotoAsync($"{Fixture.BaseUrl}/notifications");
+            await Expect(Page.GetByLabel("Immediately each time a page changes")).ToBeCheckedAsync();
+            await Page.GetByLabel("Daily summary").CheckAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Save how often" }).ClickAsync();
+
+            await Expect(Page.Locator(".govuk-notification-banner"))
+                .ToContainTextAsync("Your email preference has been saved.");
+            await Page.ReloadAsync();
+            await Expect(Page.GetByLabel("Daily summary")).ToBeCheckedAsync();
+            await AxeChecks.ExpectNoViolationsAsync(Page, "/notifications (how often)");
+        }
+        finally
+        {
+            await StopEverythingAsync();
+            await ExecuteAsync(conn, "UPDATE subscribers SET digest_cadence = 'Immediate' WHERE user_sub = @sub",
+                ("sub", SuiteUserSub));
+        }
+    }
+
+    [Fact]
     public async Task SignedIn_ADirectVisitToTheJoinPage_AsksFirst_AndOnlyTheButtonJoins()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();

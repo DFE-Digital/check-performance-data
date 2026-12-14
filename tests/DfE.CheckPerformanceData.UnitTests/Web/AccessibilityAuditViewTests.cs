@@ -1400,6 +1400,21 @@ public sealed class AccessibilityAuditViewTests
 		Assert.True(offenders.Count == 0, "Views using UK time: " + string.Join(", ", offenders));
 	}
 
+	[Theory]
+	[InlineData("Index.cshtml")]
+	[InlineData("TokenPreferences.cshtml")]
+	public void PreferencesPages_HowOften_IsAFieldsetWithALegendAndLabelledRadios(string viewName)
+	{
+		var page = ReadView("Views", "Notifications", viewName);
+		var partial = ReadView("Views", "Shared", "_HowOften.cshtml");
+
+		Assert.Contains("<partial name=\"_HowOften\"", page);
+		Assert.Contains("<fieldset class=\"govuk-fieldset\"", partial);
+		Assert.Contains("How often do you want emails about pages?", partial);
+		Assert.Contains("class=\"govuk-label govuk-radios__label\" for=\"@id\"", partial);
+		Assert.Contains("aria-describedby=\"@hintId\"", partial);
+	}
+
 	[Fact]
 	public void FollowPage_RateLimitedEmailField_HasAnInlineMessageAndDescribedBy()
 	{

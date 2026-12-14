@@ -1,8 +1,10 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationPreferencesViewModel
+@using DfE.CheckPerformanceData.Web.Models.Notifications
 @using DfE.CheckPerformanceData.Application.Notifications
 @{
     ViewData["Title"] = "Your email notifications";
     var isManualTurnOff = Model.Preferences.SuppressionReason == SuppressionReasons.Manual;
+    var howOften = new HowOftenViewModel("/notifications/how-often", Model.Preferences.Cadence, Model.SendTime);
 }
 
 <partial name="_NotificationBanner" />
@@ -117,6 +119,8 @@
                     </tbody>
                 </table>
             }
+
+            <partial name="_HowOften" model="howOften" />
 
             <h2 class="govuk-heading-m">Stop all emails</h2>
             <p class="govuk-body">

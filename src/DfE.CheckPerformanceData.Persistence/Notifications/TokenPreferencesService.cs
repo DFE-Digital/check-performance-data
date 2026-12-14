@@ -33,7 +33,12 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
             .Select(s => new TokenPreferencesList(s.MailingListId, s.MailingList.Name))
             .ToListAsync(cancellationToken);
 
-        return new TokenPreferences(pages, lists);
+        var cadence = await dbContext.Subscribers
+            .Where(s => s.Id == subscriberId)
+            .Select(s => s.DigestCadence)
+            .SingleAsync(cancellationToken);
+
+        return new TokenPreferences(pages, lists, cadence);
     }
 
     public async Task<bool> StopPageAsync(string token, Guid pageNodeId, CancellationToken cancellationToken = default)
@@ -52,6 +57,17 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
         await SubscriptionRemoval.RemoveAsync(
             dbContext, s => s.EmailNormalised == address, null, mailingListId, cancellationToken);
         return true;
+    }
+
+    public async Task<bool> SetCadenceAsync(string token, string cadence, CancellationToken cancellationToken = default)
+    {
+        if (!DigestCadences.IsKnown(cadence)) return false;
+        if (await SubscriberForAsync(token, cancellationToken) is not { } subscriberId) return false;
+
+        // Only the row the link names. A person who also has a sign-in account chooses there.
+        return await dbContext.Subscribers
+            .Where(s => s.Id == subscriberId)
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.DigestCadence, cadence), cancellationToken) > 0;
     }
 
     private async Task<string?> AddressForAsync(string token, CancellationToken cancellationToken)

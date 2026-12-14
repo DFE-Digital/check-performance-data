@@ -60,7 +60,7 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
             await visitor.GotoAsync($"{Fixture.BaseUrl}{FixtureContent.WidgetsPath}/email-sign-up-test-page");
             await visitor.Locator(".cpb-content a", new() { HasTextString = "Join the development testing list" }).ClickAsync();
             await visitor.Locator("#email").FillAsync(address);
-            await visitor.GetByRole(AriaRole.Button, new() { Name = "Submit" }).ClickAsync();
+            await visitor.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Check your email");
 
             var confirm = await WaitForEmailAsync(address, e => e.Contains("/notifications/confirm/", StringComparison.Ordinal));

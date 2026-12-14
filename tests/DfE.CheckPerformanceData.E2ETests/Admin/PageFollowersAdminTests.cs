@@ -391,7 +391,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         const string pageId = "00000000-cd94-4a01-8f01-0000000e010a";
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT parent_id FROM page_nodes WHERE id = @id";
+        cmd.CommandText = "SELECT \"ParentId\" FROM \"PageNodes\" WHERE \"Id\" = @id";
         cmd.Parameters.AddWithValue("id", Guid.Parse(pageId));
         var parentId = (Guid)(await cmd.ExecuteScalarAsync())!;
 

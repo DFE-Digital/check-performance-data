@@ -422,6 +422,12 @@ public sealed class MailingListAdminService : IMailingListAdminService
             JoinedAtUtc = s.CreatedAtUtc,
             LastSeenAtUtc = s.Subscriber.LastSeenAtUtc,
             Confirmed = s.Subscriber.ConfirmedAtUtc != null,
-            Suppressed = AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised)
+            Suppressed = AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised),
+            // A deleted page keeps its path, so the filter is off: the row still says where the
+            // person joined from.
+            SourcePagePath = _dbContext.PageNodes.IgnoreQueryFilters()
+                .Where(n => n.Id == s.SourcePageNodeId)
+                .Select(n => "/" + n.Path)
+                .FirstOrDefault()
         });
 }

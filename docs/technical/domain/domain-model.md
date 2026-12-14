@@ -170,7 +170,7 @@ it cannot be used again. Code that must still see a deleted list says so with `I
 Two examples are the key check when a list is created, and the erasure of a person's data. The delete
 writes an audit entry with the list name, key and member count, and never an address.
 
-A `ListSubscription` also has a nullable `SourcePageNodeId`, the page the person joined from. It is not a foreign key and has no navigation, because pages are soft-deleted and the id must outlive the page. The service stores it only when the page offers the list (`IOpenSignupSourceCheck.OffersListAsync`), so a forged `from` value writes nothing. A person who is already a member keeps the first page. An import or an older membership has none.
+A `ListSubscription` also has a nullable `SourcePageNodeId`, the page the person joined from. It is not a foreign key and has no navigation, because pages are soft-deleted and the id must outlive the page. The service stores it only when the page offers the list (`IOpenSignupSourceCheck.OffersListAsync`), so a forged `from` value writes nothing. A person who is already a member keeps the first page. An import or an older membership has none. The member export has a last column, `Source page`. It holds the stored page's path with a leading slash. `MailingListAdminService` reads it with the page query filter off, so a deleted page still shows its path. The cell is blank when the membership has no source page or the page row no longer exists. Only the CSV has the column; the member table on the screen does not.
 
 **PageFollowerList** — the name an admin gives to the followers of one page
 (`Persistence/Entities/PageFollowerList.cs`, table `page_follower_lists`). The page id is the key.

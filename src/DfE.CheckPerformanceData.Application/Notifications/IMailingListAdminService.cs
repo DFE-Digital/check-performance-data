@@ -46,6 +46,10 @@ public sealed record MailingListMember
     public DateTime? LastSeenAtUtc { get; init; }
     public required bool Confirmed { get; init; }
     public required bool Suppressed { get; init; }
+
+    /// <summary>The page the person joined from, as a path with a leading slash. Null when the
+    /// join did not come from a page, or the page no longer exists at all.</summary>
+    public string? SourcePagePath { get; init; }
 }
 
 /// <summary>Which members a filter selects. Replaces a bare "mailable only" toggle so the same

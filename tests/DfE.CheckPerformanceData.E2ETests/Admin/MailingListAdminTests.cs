@@ -293,6 +293,41 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
     }
 
     [Fact]
+    public async Task JoiningFromAPublishedPage_ShowsThatPageInTheExport()
+    {
+        Guid? pageId = null;
+        try
+        {
+            await SignInAsAdminOnThePageAsync();
+            var key = NewKey();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists/new");
+            await Page.Locator("#Key").FillAsync(key);
+            await Page.Locator("#Name").FillAsync($"E2E source {key}");
+            await Page.Locator("form[action$='/new'] button[type=submit]").ClickAsync();
+            await Page.WaitForURLAsync($"**/admin/notifications/lists/{key}");
+
+            pageId = await JoinFromAPublishedPageAsync(key);
+            var sourcePath = new Uri(Page.Url).AbsolutePath;
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists/{key}?status=all");
+            var download = await Page.RunAndWaitForDownloadAsync(async () =>
+            {
+                await Page.Locator("a[href*='/export.csv']").ClickAsync();
+            });
+            var text = System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync((await download.PathAsync())!));
+            var lines = text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+            Assert.EndsWith(",Source page", lines[0]);
+            Assert.EndsWith("," + sourcePath, lines[1]);
+        }
+        finally
+        {
+            if (pageId is { } page) await CmsSeedHelpers.TryDeletePageAsync(_fixture.SeedClient, page);
+            await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
+        }
+    }
+
+    [Fact]
     public async Task ClosingAList_ChangesItsTagToClosed()
     {
         try

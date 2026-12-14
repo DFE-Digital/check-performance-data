@@ -43,12 +43,12 @@ public class MailingListCsvTests
     }
 
     [Fact]
-    public void Header_IncludesFirstAndLastName_AfterEmail() =>
+    public void Header_EndsWithSourcePageAfterSuppressed() =>
         Assert.Equal(
             new[]
             {
                 "Email", "First name", "Last name", "Sign-in name", "Organisation", "URN", "LAESTAB",
-                "Organisation type", "UKPRN", "Joined", "Last signed in", "Confirmed", "Suppressed"
+                "Organisation type", "UKPRN", "Joined", "Last signed in", "Confirmed", "Suppressed", "Source page"
             },
             MailingListCsv.Header);
 
@@ -78,6 +78,25 @@ public class MailingListCsvTests
         Assert.Equal("2026-06-01", fields[10]);
         Assert.Equal("Yes", fields[11]);
         Assert.Equal("Yes", fields[12]);
+    }
+
+    [Fact]
+    public void Row_SourcePage_IsThePath() =>
+        Assert.Equal("/help/sign-up", MailingListCsv.Fields(Member() with { SourcePagePath = "/help/sign-up" })[13]);
+
+    [Fact]
+    public void Row_SourcePage_IsBlankWhenUnknown() =>
+        Assert.Null(MailingListCsv.Fields(Member() with { SourcePagePath = null })[13]);
+
+    [Fact]
+    public async Task Row_SourcePage_IsNeutralised()
+    {
+        var writer = new StringWriter();
+
+        await MailingListCsv.WriteAsync(
+            writer, AsyncOf(Member() with { SourcePagePath = "=cmd" }), CancellationToken.None);
+
+        Assert.Contains("'=cmd", writer.ToString());
     }
 
     [Fact]

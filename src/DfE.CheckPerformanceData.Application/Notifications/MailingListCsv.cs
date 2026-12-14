@@ -13,7 +13,7 @@ public static class MailingListCsv
     public static readonly string[] Header =
     [
         "Email", "First name", "Last name", "Sign-in name", "Organisation", "URN", "LAESTAB",
-        "Organisation type", "UKPRN", "Joined", "Last signed in", "Confirmed", "Suppressed"
+        "Organisation type", "UKPRN", "Joined", "Last signed in", "Confirmed", "Suppressed", "Source page"
     ];
 
     public static string?[] Fields(MailingListMember member) =>
@@ -30,7 +30,8 @@ public static class MailingListCsv
         member.JoinedAtUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         member.LastSeenAtUtc?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         member.Confirmed ? "Yes" : "No",
-        member.Suppressed ? "Yes" : "No"
+        member.Suppressed ? "Yes" : "No",
+        member.SourcePagePath
     ];
 
     /// <summary>Writes the header and one row per member, every field through <see

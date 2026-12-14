@@ -28,6 +28,24 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         await ctx.ListSubscriptions.Where(s => _listIds.Contains(s.MailingListId)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.MailingLists.Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(n => _pageIds.Contains(n.Id)).ExecuteDeleteAsync();
+    }
+
+    private readonly List<Guid> _pageIds = [];
+
+    private async Task<Guid> NewPageAsync(string path, bool deleted = false)
+    {
+        var id = Guid.NewGuid();
+        _pageIds.Add(id);
+        await using var ctx = fixture.CreateContext();
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = id, Segment = path[(path.LastIndexOf('/') + 1)..], Path = path, Title = "Source",
+            PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow,
+            DeletedDate = deleted ? DateTime.UtcNow : null
+        });
+        await ctx.SaveChangesAsync();
+        return id;
     }
 
     private MailingListAdminService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
@@ -44,7 +62,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         Guid listId, string? organisation = "Test School", bool confirmed = true, bool suppressed = false,
         string? laestab = null, string? typeId = null, string? urn = null,
         DateTime? joinedAtUtc = null, DateTime? lastSeenAtUtc = null, string? email = null,
-        string? firstName = null, string? lastName = null)
+        string? firstName = null, string? lastName = null, Guid? sourcePageNodeId = null)
     {
         var id = Guid.NewGuid();
         _subscriberIds.Add(id);
@@ -62,7 +80,8 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         ctx.ListSubscriptions.Add(new ListSubscription
         {
             Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId,
-            CreatedAtUtc = joinedAtUtc ?? DateTime.UtcNow, FirstName = firstName, LastName = lastName
+            CreatedAtUtc = joinedAtUtc ?? DateTime.UtcNow, FirstName = firstName, LastName = lastName,
+            SourcePageNodeId = sourcePageNodeId
         });
         await ctx.SaveChangesAsync();
         return id;
@@ -751,5 +770,47 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter());
 
         Assert.Equal(subscriberId, Assert.Single(members).SubscriberId);
+    }
+
+    [Fact]
+    public async Task Members_CarryTheSourcePagePath()
+    {
+        var path = $"src-{Guid.NewGuid():N}/sign-up";
+        var pageId = await NewPageAsync(path);
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, sourcePageNodeId: pageId);
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter());
+
+        Assert.Equal("/" + path, Assert.Single(members).SourcePagePath);
+    }
+
+    [Fact]
+    public async Task Members_SourcePageOfADeletedPage_StillShowsItsPath()
+    {
+        var path = $"gone-{Guid.NewGuid():N}";
+        var pageId = await NewPageAsync(path, deleted: true);
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, sourcePageNodeId: pageId);
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter());
+
+        Assert.Equal("/" + path, Assert.Single(members).SourcePagePath);
+    }
+
+    [Fact]
+    public async Task Members_SourcePageMissing_IsNull()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId);
+        await AddMemberAsync(listId, sourcePageNodeId: Guid.NewGuid());
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(listId, new MailingListMemberFilter());
+
+        Assert.Equal(2, members.Count);
+        Assert.All(members, m => Assert.Null(m.SourcePagePath));
     }
 }

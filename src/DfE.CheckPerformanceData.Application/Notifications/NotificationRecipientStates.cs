@@ -17,6 +17,10 @@ public enum RecipientStateFilter
 /// </summary>
 public static class NotificationRecipientStates
 {
+    /// <summary>The skip reason on a recipient row whose person gets the change in a daily or weekly
+    /// summary email instead of an email of its own. It is not a failure.</summary>
+    public const string HeldForDigest = "HeldForDigest";
+
     public static string StateLabel(string status) => status switch
     {
         "Pending" => "Waiting",
@@ -52,7 +56,7 @@ public static class NotificationRecipientStates
         "Erased" => "The address was erased before this was sent",
         "Unsubscribed" => "The person stopped following the page before this was sent",
         "ListRemoved" => "The mailing list was deleted before this was sent",
-        "HeldForDigest" => "Goes in the person's daily or weekly summary",
+        HeldForDigest => "Goes in the person's daily or weekly summary",
         _ => reason
     };
 

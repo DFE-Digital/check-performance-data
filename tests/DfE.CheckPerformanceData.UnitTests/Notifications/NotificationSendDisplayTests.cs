@@ -25,9 +25,21 @@ public sealed class NotificationSendDisplayTests
 
     [Theory]
     [InlineData("PageChanged", "Page changed")]
+    [InlineData("ListWelcome", "List welcome")]
+    [InlineData("DailyDigest", "Daily summary")]
+    [InlineData("WeeklyDigest", "Weekly summary")]
     [InlineData("Other", "Other")]
-    public void KindLabel_MapsKnownKinds(string kind, string expected) =>
+    public void KindLabel_NamesEveryKind(string kind, string expected) =>
         Assert.Equal(expected, NotificationSendDisplay.KindLabel(kind));
+
+    [Fact]
+    public void DeliveryText_AddsTheHeldCount_AndDoesNotCallItNotSent()
+    {
+        var counts = new NotificationSendCounts(0, 0, 5, 0, 0, 0, new DeliveryBreakdown(3, 1, 1), Held: 4);
+
+        Assert.Equal("3 delivered · 1 failed · 1 unknown · 4 in a summary email",
+            NotificationSendDisplay.DeliveryText(counts));
+    }
 
     private static NotificationSendSummary Summary(DateTime? recipientsPurgedAtUtc) => new()
     {

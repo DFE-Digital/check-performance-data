@@ -23,8 +23,16 @@ public static class NotificationSendDisplay
         var waiting = counts.Waiting + counts.InFlight;
         if (waiting > 0) parts.Add($"{waiting:N0} waiting");
         if (counts.Skipped > 0) parts.Add($"{counts.Skipped:N0} not sent");
+        if (counts.Held > 0) parts.Add($"{counts.Held:N0} in a summary email");
         return string.Join(" · ", parts);
     }
 
-    public static string KindLabel(string kind) => kind switch { "PageChanged" => "Page changed", _ => kind };
+    public static string KindLabel(string kind) => kind switch
+    {
+        NotificationSendKinds.PageChanged => "Page changed",
+        NotificationSendKinds.ListWelcome => "List welcome",
+        NotificationSendKinds.DailyDigest => "Daily summary",
+        NotificationSendKinds.WeeklyDigest => "Weekly summary",
+        _ => kind
+    };
 }

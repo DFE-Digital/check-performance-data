@@ -1607,6 +1607,8 @@ These settings decide when the health strip on the Pipeline dashboard changes co
 
 The email rule *List welcome* sends one email to a person when they join a mailing list. It is off until an admin turns it on. The service sends the email only when a person's own new membership starts. It does not send it to someone who already belongs to the list, or to an address that is blocked. The email goes through the same queue as page emails, so the sending switch and the delay for failed emails apply to it. It uses the published version of the *List welcome* email template.
 
+The send history and the statistics page list every email send. Each row names its kind: *Page changed*, *List welcome*, *Daily summary* or *Weekly summary*. A summary send is not about one page, so its Page column says *Not about one page*, and the page filter does not list it. A list welcome row names the mailing list. A person who chose a daily or weekly summary does not get an email for each page change. The service holds that change for their summary. The send shows these held emails as *in a summary email*. They are not counted as *not sent*.
+
 ### Search analytics
 
 | Setting | What it does | Default |

@@ -566,7 +566,7 @@ else
                         }
                         else
                         {
-                            @(row.PageTitle ?? "—")
+                            @(row.PageTitle ?? (row.PageNodeId is null ? DfE.CheckPerformanceData.Web.Models.Notifications.NotificationSendDisplay.KindLabel(row.Kind) : "—"))
                         }
                     </td>
                     <td class="govuk-table__cell">
@@ -590,6 +590,10 @@ else
                         @if (row.Skipped > 0)
                         {
                             <text>&middot; @N(row.Skipped) skipped</text>
+                        }
+                        @if (row.Held > 0)
+                        {
+                            <text>&middot; @N(row.Held) in a summary email</text>
                         }
                     </td>
                     <td class="govuk-table__cell">

@@ -5,9 +5,11 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// <summary>The counts behind a send's progress tag, and the delivery outcomes for whatever has
 /// actually been attempted. <paramref name="Skipped"/> already excludes duplicate-address rows —
 /// they were never sendable, so they are not part of what the drain has "processed" — and those
-/// are reported separately as <paramref name="Duplicates"/>.</summary>
+/// are reported separately as <paramref name="Duplicates"/>. Rows held for a summary email are in
+/// <paramref name="Held"/> and are not in <paramref name="Skipped"/> either.</summary>
 public sealed record NotificationSendCounts(
-    int Waiting, int InFlight, int Sent, int Failed, int Skipped, int Duplicates, DeliveryBreakdown Delivery)
+    int Waiting, int InFlight, int Sent, int Failed, int Skipped, int Duplicates, DeliveryBreakdown Delivery,
+    int Held = 0)
 {
     public int Processed => Sent + Failed + Skipped;
 }
@@ -24,6 +26,8 @@ public sealed record NotificationSendSummary
     public Guid? PageNodeId { get; init; }
     public string? PageTitle { get; init; }
     public string? PagePath { get; init; }
+    public Guid? MailingListId { get; init; }
+    public string? MailingListName { get; init; }
     public bool PageDeleted { get; init; }
     public Guid? TemplateId { get; init; }
     public string? TemplateName { get; init; }

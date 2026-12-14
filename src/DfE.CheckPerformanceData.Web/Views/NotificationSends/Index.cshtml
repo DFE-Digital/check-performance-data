@@ -100,7 +100,15 @@ else
                         }
                     </td>
                     <td class="govuk-table__cell">
-                        @if (send.PageDeleted)
+                        @if (send.Kind is NotificationSendKinds.DailyDigest or NotificationSendKinds.WeeklyDigest)
+                        {
+                            <span>Not about one page</span>
+                        }
+                        else if (send.Kind == NotificationSendKinds.ListWelcome)
+                        {
+                            <span>@(send.MailingListName ?? "Mailing list no longer exists")</span>
+                        }
+                        else if (send.PageDeleted)
                         {
                             <text>@(send.PageTitle ?? "Page no longer exists") <strong class="govuk-tag govuk-tag--grey">Deleted</strong></text>
                         }

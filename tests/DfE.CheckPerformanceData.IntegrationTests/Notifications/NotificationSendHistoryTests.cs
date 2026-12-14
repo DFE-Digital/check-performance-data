@@ -50,14 +50,15 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
         DateTime createdAtUtc, string subject, IReadOnlyList<SeededRow> rows,
         DateTime? completedAtUtc = null, DateTime? cancelledAtUtc = null, string? cancelledBy = null,
         string? createdBy = "editor@school.test", string? ruleKey = null, Guid? templateVersionId = null,
-        Guid? pageNodeId = null)
+        Guid? pageNodeId = null, string kind = "PageChanged", bool noPage = false, Guid? mailingListId = null)
     {
         var sendId = Guid.NewGuid();
         _sendIds.Add(sendId);
         await using var ctx = fixture.CreateContext();
         ctx.NotificationSends.Add(new NotificationSend
         {
-            Id = sendId, Kind = "PageChanged", PageNodeId = pageNodeId ?? _pageId, Subject = subject,
+            Id = sendId, Kind = kind, PageNodeId = noPage ? null : pageNodeId ?? _pageId,
+            MailingListId = mailingListId, Subject = subject,
             CreatedAtUtc = createdAtUtc, CreatedBy = createdBy, RecipientCount = rows.Count,
             CompletedAtUtc = completedAtUtc, CancelledAtUtc = cancelledAtUtc, CancelledBy = cancelledBy,
             RuleKey = ruleKey, EmailTemplateVersionId = templateVersionId
@@ -283,6 +284,91 @@ public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsy
         Assert.Equal(2, summary!.Counts.Duplicates);
         Assert.Equal(0, summary.Counts.Skipped);
         Assert.Equal(1, summary.Counts.Processed);
+    }
+
+    [Fact]
+    public async Task Counts_HeldForDigest_IsNotCountedAsNotSent_AndHasItsOwnCount()
+    {
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Held", [
+            new SeededRow("Sent"),
+            new SeededRow("Skipped", SkipReason: "Suppressed"),
+            new SeededRow("Skipped", SkipReason: NotificationRecipientStates.HeldForDigest),
+            new SeededRow("Skipped", SkipReason: NotificationRecipientStates.HeldForDigest),
+            new SeededRow("Skipped", SkipReason: NotificationRecipientStates.HeldForDigest)
+        ]);
+        await using var ctx = fixture.CreateContext();
+
+        var summary = await Sut(ctx).GetAsync(sendId);
+
+        Assert.Equal(3, summary!.Counts.Held);
+        Assert.Equal(1, summary.Counts.Skipped);
+        Assert.Equal(0, summary.Counts.Duplicates);
+        Assert.Equal(2, summary.Counts.Processed);
+        Assert.Equal(NotificationSendProgress.Finished, summary.Progress);
+    }
+
+    [Fact]
+    public async Task Header_DigestSend_HasNoPage_AndShowsTheKind()
+    {
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Your daily summary", [new SeededRow("Sent")],
+            kind: "DailyDigest", noPage: true);
+        await using var ctx = fixture.CreateContext();
+
+        var summary = await Sut(ctx).GetAsync(sendId);
+
+        Assert.Equal("DailyDigest", summary!.Kind);
+        Assert.Null(summary.PageNodeId);
+        Assert.False(summary.PageDeleted);
+        Assert.Null(summary.MailingListName);
+    }
+
+    [Fact]
+    public async Task List_PageFilter_ExcludesDigestSends_AndStillListsThemUnfiltered()
+    {
+        var baseline = DateTime.UtcNow.AddYears(5);
+        var digestId = await SeedSendAsync(baseline, "Digest", [new SeededRow("Sent")], kind: "WeeklyDigest", noPage: true);
+        var pageSendId = await SeedSendAsync(baseline.AddMinutes(-1), "Page", [new SeededRow("Sent")]);
+        await using var ctx = fixture.CreateContext();
+
+        var filtered = await Sut(ctx).ListAsync(1, 50, _pageId);
+        var all = await Sut(ctx).ListAsync(1, 50);
+
+        Assert.DoesNotContain(filtered.Sends, s => s.Id == digestId);
+        Assert.Contains(filtered.Sends, s => s.Id == pageSendId);
+        Assert.Contains(all.Sends, s => s.Id == digestId);
+    }
+
+    [Fact]
+    public async Task Header_ListWelcome_ShowsTheListName_EvenWhenTheListWasDeleted()
+    {
+        var listId = Guid.NewGuid();
+        await using (var setup = fixture.CreateContext())
+        {
+            setup.MailingLists.Add(new MailingList
+            {
+                Id = listId, Key = $"hist-{listId:N}"[..24], Name = "Autumn briefing", IsActive = true,
+                CreatedAtUtc = DateTime.UtcNow, DeletedAtUtc = DateTime.UtcNow
+            });
+            await setup.SaveChangesAsync();
+        }
+        try
+        {
+            var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Welcome", [new SeededRow("Sent")],
+                kind: "ListWelcome", noPage: true, mailingListId: listId);
+            await using var ctx = fixture.CreateContext();
+
+            var summary = await Sut(ctx).GetAsync(sendId);
+
+            Assert.Equal("Autumn briefing", summary!.MailingListName);
+            Assert.Equal(listId, summary.MailingListId);
+        }
+        finally
+        {
+            await using var cleanup = fixture.CreateContext();
+            await cleanup.NotificationSendRecipients.Where(r => _sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+            await cleanup.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
+            await cleanup.MailingLists.IgnoreQueryFilters().Where(l => l.Id == listId).ExecuteDeleteAsync();
+        }
     }
 
     [Fact]

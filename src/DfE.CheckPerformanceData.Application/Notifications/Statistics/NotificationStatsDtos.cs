@@ -42,7 +42,9 @@ public sealed record RecentSendRow(
     int InFlight,
     int Skipped,
     bool Cancelled,
-    bool Completed);
+    bool Completed,
+    string Kind = "PageChanged",
+    int Held = 0);
 
 public sealed record StaleWatchedPageRow(
     Guid PageNodeId, string Title, string Path, bool IsDeleted, int Watchers, DateTime? LastPublishedUtc);

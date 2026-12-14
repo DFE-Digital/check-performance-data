@@ -134,6 +134,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
             Subject = s.Subject,
             Kind = s.Kind,
             PageNodeId = s.PageNodeId,
+            MailingListId = s.MailingListId,
             EmailTemplateVersionId = s.EmailTemplateVersionId,
             RuleKey = s.RuleKey,
             CreatedBy = s.CreatedBy,
@@ -178,6 +179,16 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 .Select(p => new { p.Id, p.Title, p.Path, Deleted = p.DeletedDate != null })
                 .ToListAsync(ct);
 
+        var listIds = headers.Where(h => h.MailingListId is not null)
+            .Select(h => h.MailingListId!.Value).Distinct().ToList();
+        // A deleted list is hidden by a query filter, but its welcome sends still name it.
+        var lists = listIds.Count == 0
+            ? []
+            : await _dbContext.MailingLists.IgnoreQueryFilters()
+                .Where(l => listIds.Contains(l.Id))
+                .Select(l => new { l.Id, l.Name })
+                .ToListAsync(ct);
+
         var ruleKeys = headers.Where(h => h.RuleKey is not null).Select(h => h.RuleKey!).Distinct().ToList();
         var rules = ruleKeys.Count == 0
             ? []
@@ -195,6 +206,9 @@ public sealed class NotificationSendHistory : INotificationSendHistory
             var duplicates = forSend
                 .Where(c => c.Status == "Skipped" && c.SkipReason == "DuplicateAddress")
                 .Sum(c => c.Count);
+            var held = forSend
+                .Where(c => c.Status == "Skipped" && c.SkipReason == NotificationRecipientStates.HeldForDigest)
+                .Sum(c => c.Count);
 
             var delivery = DeliveryBreakdown.From(forSend
                 .Where(c => c.Status is "Sent" or "Failed")
@@ -206,9 +220,10 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 // A duplicate-address row was never a candidate to send — it is recorded so the
                 // audit shows the address was seen, not because the drain had anything left to do
                 // with it — so it is not part of what "processed" or "not sent" mean here.
-                Skipped: CountOf("Skipped") - duplicates,
+                Skipped: CountOf("Skipped") - duplicates - held,
                 Duplicates: duplicates,
-                Delivery: delivery);
+                Delivery: delivery,
+                Held: held);
 
             var version = header.EmailTemplateVersionId is { } vId
                 ? versions.SingleOrDefault(v => v.Id == vId) : null;
@@ -225,6 +240,8 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 PageNodeId = header.PageNodeId,
                 PageTitle = page?.Title,
                 PagePath = page?.Path,
+                MailingListId = header.MailingListId,
+                MailingListName = header.MailingListId is { } lId ? lists.SingleOrDefault(l => l.Id == lId)?.Name : null,
                 PageDeleted = header.PageNodeId is not null && (page is null || page.Deleted),
                 // The template's own id, so the drill-in's link resolves the admin template route —
                 // that route is keyed on the template, not on any one of its versions.
@@ -253,6 +270,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
         public string Subject { get; set; } = string.Empty;
         public string Kind { get; set; } = string.Empty;
         public Guid? PageNodeId { get; set; }
+        public Guid? MailingListId { get; set; }
         public Guid? EmailTemplateVersionId { get; set; }
         public string? RuleKey { get; set; }
         public string? CreatedBy { get; set; }

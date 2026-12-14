@@ -1,4 +1,5 @@
 @using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Models.Notifications
 @using DfE.CheckPerformanceData.Application.Notifications.Statistics
 @model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationSendDetailViewModel
 @{
@@ -64,9 +65,17 @@
         <dd class="govuk-summary-list__value">@(send.SentBy ?? "Unknown")</dd>
     </div>
     <div class="govuk-summary-list__row">
-        <dt class="govuk-summary-list__key">Page</dt>
+        <dt class="govuk-summary-list__key">@(send.Kind == NotificationSendKinds.ListWelcome ? "Mailing list" : "Page")</dt>
         <dd class="govuk-summary-list__value notification-send-wrap-text">
-            @if (send.PageDeleted)
+            @if (send.Kind is NotificationSendKinds.DailyDigest or NotificationSendKinds.WeeklyDigest)
+            {
+                <text>@NotificationSendDisplay.KindLabel(send.Kind) (all the pages a person follows)</text>
+            }
+            else if (send.Kind == NotificationSendKinds.ListWelcome)
+            {
+                <text>@(send.MailingListName ?? "Mailing list no longer exists")</text>
+            }
+            else if (send.PageDeleted)
             {
                 <text>@(send.PageTitle ?? "Page no longer exists") <strong class="govuk-tag govuk-tag--grey">Deleted</strong></text>
             }
@@ -153,6 +162,15 @@
             }
         </dd>
     </div>
+    @if (send.Counts.Held > 0)
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">In a summary email</dt>
+            <dd class="govuk-summary-list__value">
+                @send.Counts.Held.ToString("N0") @(send.Counts.Held == 1 ? "email is" : "emails are") held for the daily or weekly summary email that each person chose.
+            </dd>
+        </div>
+    }
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Finished</dt>
         <dd class="govuk-summary-list__value">

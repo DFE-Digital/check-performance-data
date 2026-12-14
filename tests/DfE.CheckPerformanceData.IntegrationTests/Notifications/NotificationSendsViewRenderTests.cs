@@ -37,6 +37,86 @@ public sealed class NotificationSendsViewRenderTests
             RuleKey = ruleKey, RuleName = ruleKey is not null ? "Page change" : null
         };
 
+    private static NotificationSendSummary DigestSend(int held = 0, int sent = 2) => new()
+    {
+        Id = Guid.NewGuid(), QueuedAtUtc = DateTime.UtcNow, Subject = "Your daily summary",
+        Kind = "DailyDigest", RecipientCount = sent + held,
+        Counts = new NotificationSendCounts(0, 0, sent, 0, 0, 0, new DeliveryBreakdown(sent, 0, 0), Held: held)
+    };
+
+    [Fact]
+    public async Task Index_DigestRow_ShowsDailySummary_NoPageLink()
+    {
+        var model = new NotificationSendsIndexViewModel
+        {
+            Page = new NotificationSendPage([DigestSend()], 1), CurrentPage = 1, TotalPages = 1,
+            CanOpenPages = true, CanOpenTemplates = false
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("Daily summary", html);
+        Assert.DoesNotContain("/admin/pages/", html);
+        Assert.DoesNotContain("Page no longer exists", html);
+    }
+
+    [Fact]
+    public async Task Index_ListWelcomeRow_NamesTheList()
+    {
+        var send = DigestSend() with { Kind = "ListWelcome", MailingListId = Guid.NewGuid(), MailingListName = "Autumn briefing" };
+        var model = new NotificationSendsIndexViewModel
+        {
+            Page = new NotificationSendPage([send], 1), CurrentPage = 1, TotalPages = 1,
+            CanOpenPages = true, CanOpenTemplates = false
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("List welcome", html);
+        Assert.Contains("Autumn briefing", html);
+        Assert.DoesNotContain("Page no longer exists", html);
+    }
+
+    [Fact]
+    public async Task Detail_HeldRows_ShowInASummary()
+    {
+        var send = DigestSend(held: 3, sent: 0) with
+        {
+            Kind = "PageChanged", PageNodeId = Guid.NewGuid(), PageTitle = "KS4 guidance", PagePath = "ks4"
+        };
+        var recipients = new NotificationRecipientPage(
+            [new NotificationRecipientRow(
+                Guid.NewGuid(), "j•••@s•••.test", "Skipped", NotificationRecipientStates.HeldForDigest, null, 0, null, null, null)],
+            1);
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send, Recipients = recipients, Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 1, CanStop = false, PageSize = 20,
+            CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains("In a summary email", html);
+        Assert.Contains("3 emails", html);
+    }
+
+    [Fact]
+    public async Task Detail_DigestSend_HasNoPageRow()
+    {
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = DigestSend(), Recipients = new NotificationRecipientPage([], 0), Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 0, CanStop = false, PageSize = 20,
+            CanOpenPages = true, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains("Daily summary", html);
+        Assert.DoesNotContain("Page no longer exists", html);
+    }
+
     [Fact]
     public async Task Index_WithNoSends_ExplainsWhereSendsComeFrom()
     {

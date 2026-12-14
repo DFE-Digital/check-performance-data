@@ -754,6 +754,50 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task Skipped_ExcludesHeldForDigest()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var send = await SendAsync(ctx, page, now.AddHours(-1));
+        var held = await SubscriberAsync(ctx, true);
+        var skipped = await SubscriberAsync(ctx, true);
+        await RecipientAsync(ctx, send, held, "Skipped", null, null, skipReason: NotificationRecipientStates.HeldForDigest);
+        await RecipientAsync(ctx, send, skipped, "Skipped", null, null, skipReason: "Suppressed");
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rows = await Sut(ctx, now).GetRecentSendsAsync(window, 10);
+
+        var row = rows.Single(r => r.SendId == send);
+        Assert.Equal(1, row.Skipped);
+        Assert.Equal(1, row.Held);
+    }
+
+    [Fact]
+    public async Task RecentSends_IncludeDigestSends()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriber = await SubscriberAsync(ctx, true);
+        var send = Guid.NewGuid();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = send, Kind = "DailyDigest", PageNodeId = null, Subject = "Your daily summary",
+            CreatedAtUtc = now.AddHours(-1), RecipientCount = 1
+        });
+        await ctx.SaveChangesAsync();
+        await RecipientAsync(ctx, send, subscriber, "Sent", "delivered", now);
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rows = await Sut(ctx, now).GetRecentSendsAsync(window, 10);
+
+        var row = rows.Single(r => r.SendId == send);
+        Assert.Equal("DailyDigest", row.Kind);
+        Assert.Null(row.PageNodeId);
+        Assert.Equal(1, row.Delivery.Delivered);
+    }
+
+    [Fact]
     public async Task StalePages_ListsNeverPublishedOldAndDeleted_NotRecent()
     {
         var now = DateTime.UtcNow;

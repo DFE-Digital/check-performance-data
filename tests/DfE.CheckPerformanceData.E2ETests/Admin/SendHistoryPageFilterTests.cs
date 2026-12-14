@@ -70,6 +70,33 @@ public sealed class SendHistoryPageFilterTests(PlaywrightFixture fixture) : Page
     }
 
     [Fact]
+    public async Task SendHistory_ShowsADigestSend()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        var send = await NotificationSendSeedHelper.SeedSentSendAsync(conn, "E2E digest");
+        try
+        {
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "UPDATE notification_sends SET kind = 'DailyDigest', page_node_id = NULL WHERE id = @id";
+                cmd.Parameters.AddWithValue("id", send);
+                await cmd.ExecuteNonQueryAsync();
+            }
+            await SignInAsAdminAsync();
+
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/sends");
+
+            var row = Page.Locator("main.admin-main table.govuk-table tr", new() { HasText = send.ToString("N") });
+            await Expect(row).ToContainTextAsync("Daily summary");
+            await Expect(row).Not.ToContainTextAsync("Page no longer exists");
+        }
+        finally
+        {
+            await NotificationSendSeedHelper.CleanupAsync(conn, send);
+        }
+    }
+
+    [Fact]
     public async Task AGarbledPageId_ShowsTheWholeHistory()
     {
         await SignInAsAdminAsync();

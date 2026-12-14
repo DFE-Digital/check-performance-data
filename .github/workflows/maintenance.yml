@@ -8,6 +8,7 @@ on:
         type: choice
         options:
         - development
+        - qa
         - production
       mode:
         required: true

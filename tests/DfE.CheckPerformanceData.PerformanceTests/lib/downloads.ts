@@ -326,6 +326,8 @@ export function validateBaselinePageCoverage(
     baseline: DownloadBaseline,
     windows: WindowKey[]
 ): void {
+    authenticate(BASE_URL, "editor");
+
     for (const window of windows) {
         const windowBaseline = baseline.windows[window];
 

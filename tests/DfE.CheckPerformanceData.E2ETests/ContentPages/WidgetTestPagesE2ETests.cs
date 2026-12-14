@@ -630,6 +630,18 @@ public sealed class WidgetTestPagesE2ETests(PlaywrightFixture fixture) : Seeding
         await Expect(Content.Locator("a[href*='development-testing-closed']")).ToHaveCountAsync(0);
     }
 
+    // The button rules live in site.css. If they are missing, the button shows as a plain browser
+    // button. Computed style is the check, because a class name alone proves nothing.
+    [Fact]
+    public async Task EmailSignUp_ListButton_HasAOnePixelBorder_AndNoUnderline()
+    {
+        await OpenAsync("email-sign-up-test-page");
+
+        var button = Content.Locator("button.gem-c-single-page-notification-button__submit").First;
+        await Expect(button).ToHaveCSSAsync("border-top-width", "1px");
+        await Expect(button).ToHaveCSSAsync("text-decoration-line", "none");
+    }
+
     // The suite's user has no names on the sign-in, so the join answers with the names form and
     // joins nothing.
     [Fact]

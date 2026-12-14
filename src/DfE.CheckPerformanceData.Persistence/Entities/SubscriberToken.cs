@@ -57,4 +57,8 @@ public sealed class SubscriberToken
     // save either way, so a stranger's typed name never lands on a membership unseen.
     public string? PendingFirstName { get; set; }
     public string? PendingLastName { get; set; }
+
+    // The page a list sign-up form was on, parked the same way. Stored on the membership when the
+    // link is used, then cleared with the names. Not a foreign key: a page may be soft-deleted.
+    public Guid? PendingSourcePageNodeId { get; set; }
 }

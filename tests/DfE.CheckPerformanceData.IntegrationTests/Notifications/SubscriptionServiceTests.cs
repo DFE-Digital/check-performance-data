@@ -313,6 +313,50 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     // ── Mailing lists ───────────────────────────────────────────────────────
 
     [Fact]
+    public async Task JoinList_WithASourcePage_StoresIt()
+    {
+        var key = await SeedListAsync();
+        var page = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(Identity(), key, sourcePageNodeId: page);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.ListSubscriptions.SingleAsync(s => s.Subscriber.UserSub == _userSub);
+        Assert.Equal(page, row.SourcePageNodeId);
+    }
+
+    [Fact]
+    public async Task JoinList_AlreadyMember_KeepsTheFirstSourcePage()
+    {
+        var key = await SeedListAsync();
+        var first = await SeedPageAsync();
+        var second = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        await sut.JoinListAsync(Identity(), key, sourcePageNodeId: first);
+        await sut.JoinListAsync(Identity(), key, sourcePageNodeId: second);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.ListSubscriptions.SingleAsync(s => s.Subscriber.UserSub == _userSub);
+        Assert.Equal(first, row.SourcePageNodeId);
+    }
+
+    [Fact]
+    public async Task JoinList_WithNoSourcePage_StoresNull()
+    {
+        var key = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).JoinListAsync(Identity(), key);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.ListSubscriptions.SingleAsync(s => s.Subscriber.UserSub == _userSub);
+        Assert.Null(row.SourcePageNodeId);
+    }
+
+    [Fact]
     public async Task JoinList_Twice_IsIdempotent()
     {
         var key = await SeedListAsync();

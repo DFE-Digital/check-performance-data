@@ -214,7 +214,7 @@ public class NotificationsControllerTests
                 i.OrganisationUrn == "100000" &&
                 i.OrganisationLaestab == "9334070" &&
                 i.OrganisationTypeId == "11"),
-            "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
+            "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
     }
 
     [Fact]
@@ -232,7 +232,7 @@ public class NotificationsControllerTests
                 i.OrganisationUrn == null &&
                 i.OrganisationLaestab == null &&
                 i.OrganisationTypeId == null),
-            "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
+            "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
     }
 
     // ── Redirect behaviour ──────────────────────────────────────────────────
@@ -343,7 +343,7 @@ public class NotificationsControllerTests
     public async Task JoinList_WhenNamesAreNeeded_ShowsTheNameForm_AndNoBanner()
     {
         _subscriptions.JoinListAsync(
-                Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+                Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(JoinListResult.NamesNeeded);
         _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
         {
@@ -657,6 +657,60 @@ public class NotificationsControllerTests
             Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task JoinList_PassesFromWhenThePageOffersTheList()
+    {
+        OfferTheListOnTheSourcePage();
+
+        await Sut().JoinList("ks4", null, CancellationToken.None, SourcePage);
+
+        await _subscriptions.Received(1).JoinListAsync(
+            Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(),
+            SourcePage);
+    }
+
+    [Fact]
+    public async Task JoinListWithNames_PassesFrom()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+        OfferTheListOnTheSourcePage();
+
+        await Sut().JoinListWithNames("ks4", "Zebedee", "Quennell", CancellationToken.None, SourcePage);
+
+        await _subscriptions.Received(1).JoinListAsync(
+            Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(),
+            SourcePage);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RequestJoinList_PassesFromOnlyWhenThePageOffersTheList(bool offered)
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Optional
+        });
+        _openSignup.RequestAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(),
+                Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
+            .Returns(OpenSignupOutcome.Accepted);
+        AllowOpenSignupFromTheSourcePage();
+        if (offered) OfferTheListOnTheSourcePage();
+
+        await Sut(signedIn: false).RequestJoinList(
+            "ks4", "someone@example.test", null, null, CancellationToken.None, SourcePage);
+
+        await _openSignup.Received(1).RequestAsync(
+            "someone@example.test", "ks4", Arg.Any<string>(), Arg.Any<SubscriberNames?>(),
+            Arg.Any<CancellationToken>(), offered ? SourcePage : null);
+    }
+
     [Theory]
     [InlineData("2001:db8:1:2::1", "2001:db8:1:2:ffff::9")]
     [InlineData("203.0.113.7", "::ffff:203.0.113.7")]
@@ -913,7 +967,7 @@ public class NotificationsControllerTests
 
         await _subscriptions.Received(1).JoinListAsync(
             Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), "ks4",
-            Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
+            Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
         Assert.Equal(nameof(NotificationsController.Index), Assert.IsType<RedirectToActionResult>(first).ActionName);
         Assert.Equal("You have been added to the mailing list.", sut.TempData["NotificationBanner"]);
         Assert.True(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(second).Model).ConfirmJoin);
@@ -929,7 +983,7 @@ public class NotificationsControllerTests
         });
         OfferTheListOnTheSourcePage();
         _subscriptions.JoinListAsync(
-                Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+                Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(JoinListResult.NamesNeeded);
         var value = _joinIntents.Issue(_session, "ks4");
         var sut = Sut();
@@ -1107,7 +1161,7 @@ public class NotificationsControllerTests
         await _subscriptions.Received(1).JoinListAsync(
             Arg.Any<SubscriberIdentity>(), "ks4",
             Arg.Is<SubscriberNames?>(n => n!.First == "Zebedee" && n.Last == "Quennell"),
-            Arg.Any<CancellationToken>());
+            Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
         Assert.IsType<RedirectToActionResult>(result);
     }
 

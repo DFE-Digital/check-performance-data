@@ -62,7 +62,7 @@ public sealed class SubscriptionService : ISubscriptionService
 
     public async Task<JoinListResult> JoinListAsync(
         SubscriberIdentity identity, string listKey, SubscriberNames? typedNames = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? sourcePageNodeId = null)
     {
         var list = await FindListAsync(listKey, cancellationToken);
 
@@ -101,7 +101,8 @@ public sealed class SubscriptionService : ISubscriptionService
             MailingListId = list.Id,
             CreatedAtUtc = DateTime.UtcNow,
             FirstName = names.First,
-            LastName = names.Last
+            LastName = names.Last,
+            SourcePageNodeId = sourcePageNodeId
         });
 
         await SaveToleratingDuplicateAsync(cancellationToken);

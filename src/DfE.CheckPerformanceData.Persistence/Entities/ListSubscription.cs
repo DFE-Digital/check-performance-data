@@ -18,4 +18,9 @@ public sealed class ListSubscription
     // or the person skipped an optional field.
     public string? FirstName { get; set; }
     public string? LastName { get; set; }
+
+    // The page the person joined from, when the join came from a page that offers the list. Null
+    // for admin imports, older memberships and joins with no page. Not a foreign key and no
+    // navigation: pages are soft-deleted behind a query filter, and the id must outlive the page.
+    public Guid? SourcePageNodeId { get; set; }
 }

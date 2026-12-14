@@ -32,6 +32,7 @@ internal sealed class SubscriberTokenConfiguration : IEntityTypeConfiguration<Su
             .HasColumnName("pending_first_name").HasMaxLength(50).IsPersonalData();
         builder.Property(x => x.PendingLastName)
             .HasColumnName("pending_last_name").HasMaxLength(50).IsPersonalData();
+        builder.Property(x => x.PendingSourcePageNodeId).HasColumnName("pending_source_page_node_id");
 
         // Unique, not merely indexed: the hash is the identity of the capability, and two rows
         // sharing one would make which subscription a click unsubscribes depend on row order.

@@ -18,7 +18,7 @@ internal static class ConfirmAddressToken
     public static async Task<string> MintAsync(
         IPortalDbContext dbContext, ISubscriberTokenService tokens, TimeSpan lifetime,
         Guid subscriberId, Guid? mailingListId, Guid? pageNodeId, SubscriberNames names,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Guid? sourcePageNodeId = null)
     {
         var token = await tokens.MintAsync(
             subscriberId, SubscriberTokenScope.ConfirmAddress,
@@ -31,6 +31,7 @@ internal static class ConfirmAddressToken
         row.ExpiresAtUtc = DateTime.UtcNow.Add(lifetime);
         row.PendingFirstName = names.First;
         row.PendingLastName = names.Last;
+        row.PendingSourcePageNodeId = sourcePageNodeId;
         await dbContext.SaveChangesAsync(cancellationToken);
         return token;
     }

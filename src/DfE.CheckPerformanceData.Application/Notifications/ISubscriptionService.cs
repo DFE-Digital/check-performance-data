@@ -24,10 +24,13 @@ public interface ISubscriptionService
     /// claims nor <paramref name="typedNames"/> hold them. <paramref name="typedNames"/>
     /// is used in place of the sign-in claims when given — the caller has already asked the person
     /// directly, typically because the claims came back blank for a list that requires a name.
+    /// <paramref name="sourcePageNodeId"/> is the page the person joined from. It is stored on a new
+    /// membership only; a person already on the list keeps the page they first joined from. The
+    /// caller must have checked that the page offers the list.
     /// </summary>
     Task<JoinListResult> JoinListAsync(
         SubscriberIdentity identity, string listKey, SubscriberNames? typedNames = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, Guid? sourcePageNodeId = null);
 
     /// <summary>Leave a list. Leaving a closed list is still permitted — people may always get out.</summary>
     Task LeaveListAsync(string userSub, string listKey, CancellationToken cancellationToken = default);

@@ -18,6 +18,7 @@ internal sealed class ListSubscriptionConfiguration : IEntityTypeConfiguration<L
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.FirstName).HasColumnName("first_name").HasMaxLength(50).IsPersonalData();
         builder.Property(x => x.LastName).HasColumnName("last_name").HasMaxLength(50).IsPersonalData();
+        builder.Property(x => x.SourcePageNodeId).HasColumnName("source_page_node_id");
 
         // Matches the filter on MailingList, so a membership of a deleted list is hidden with it.
         // Erasure and merging two rows of one person use IgnoreQueryFilters() to reach every row.

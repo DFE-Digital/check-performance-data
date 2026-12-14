@@ -2105,6 +2105,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("mailing_list_id");
 
+                    b.Property<Guid?>("SourcePageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_page_node_id");
+
                     b.Property<Guid>("SubscriberId")
                         .HasColumnType("uuid")
                         .HasColumnName("subscriber_id");
@@ -3386,6 +3390,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("pending_last_name")
                         .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<Guid?>("PendingSourcePageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("pending_source_page_node_id");
 
                     b.Property<DateTime?>("RevokedAtUtc")
                         .HasColumnType("timestamp with time zone")

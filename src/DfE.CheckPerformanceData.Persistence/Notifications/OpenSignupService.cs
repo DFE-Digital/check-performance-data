@@ -44,7 +44,7 @@ public sealed class OpenSignupService : IOpenSignupService
 
     public async Task<OpenSignupOutcome> RequestAsync(
         string email, string listKey, string clientKey, SubscriberNames? names = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? sourcePageNodeId = null)
     {
         if (!EmailAddressNormaliser.TryNormalise(email, out var normalised))
             return OpenSignupOutcome.InvalidAddress;
@@ -61,7 +61,7 @@ public sealed class OpenSignupService : IOpenSignupService
                 $"list {list.Key}", MailingListId: list.Id, PageNodeId: null,
                 (subscriberId, ct) => _dbContext.ListSubscriptions.AnyAsync(
                     s => s.SubscriberId == subscriberId && s.MailingListId == list.Id, ct),
-                SignupConfirmationKind.List, list.Name),
+                SignupConfirmationKind.List, list.Name, sourcePageNodeId),
             cancellationToken);
     }
 
@@ -163,7 +163,8 @@ public sealed class OpenSignupService : IOpenSignupService
                 MailingListId = found.List!.Id,
                 CreatedAtUtc = DateTime.UtcNow,
                 FirstName = names.First,
-                LastName = names.Last
+                LastName = names.Last,
+                SourcePageNodeId = row.PendingSourcePageNodeId
             });
         }
 
@@ -172,6 +173,7 @@ public sealed class OpenSignupService : IOpenSignupService
         row.UsedAtUtc = DateTime.UtcNow;
         row.PendingFirstName = null;
         row.PendingLastName = null;
+        row.PendingSourcePageNodeId = null;
 
         try
         {
@@ -233,7 +235,8 @@ public sealed class OpenSignupService : IOpenSignupService
         Guid? PageNodeId,
         Func<Guid, CancellationToken, Task<bool>> IsAlreadyMemberAsync,
         SignupConfirmationKind Kind,
-        string Title);
+        string Title,
+        Guid? SourcePageNodeId = null);
 
     private async Task<OpenSignupOutcome> StartAsync(
         string normalised, string clientKey, NameCollection nameCollection, SubscriberNames? names,
@@ -317,7 +320,8 @@ public sealed class OpenSignupService : IOpenSignupService
 
         var token = await ConfirmAddressToken.MintAsync(
             _dbContext, _tokens, _abuse.ConfirmationLifetime, subscriber.Id,
-            target.MailingListId, target.PageNodeId, validatedNames, cancellationToken);
+            target.MailingListId, target.PageNodeId, validatedNames, cancellationToken,
+            target.SourcePageNodeId);
 
         // The email is queued, not sent here. A known address above returns without an email, so
         // a wait on GOV.UK Notify here would make a new address measurably slower. A background
@@ -464,7 +468,8 @@ public sealed class OpenSignupService : IOpenSignupService
             .Where(t => t.SubscriberId == subscriberId
                 && t.MailingListId == target.MailingListId && t.PageNodeId == target.PageNodeId
                 && t.Scope == scope
-                && (t.PendingFirstName != null || t.PendingLastName != null))
+                && (t.PendingFirstName != null || t.PendingLastName != null
+                    || t.PendingSourcePageNodeId != null))
             .ToListAsync(cancellationToken);
 
         if (earlier.Count == 0) return;
@@ -473,6 +478,7 @@ public sealed class OpenSignupService : IOpenSignupService
         {
             row.PendingFirstName = null;
             row.PendingLastName = null;
+            row.PendingSourcePageNodeId = null;
         }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
@@ -499,6 +505,7 @@ public sealed class OpenSignupService : IOpenSignupService
         {
             row.PendingFirstName = names.First;
             row.PendingLastName = names.Last;
+            row.PendingSourcePageNodeId = target.SourcePageNodeId;
         }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
@@ -516,7 +523,8 @@ public sealed class OpenSignupService : IOpenSignupService
             .ExecuteUpdateAsync(u => u
                 .SetProperty(t => t.RevokedAtUtc, DateTime.UtcNow)
                 .SetProperty(t => t.PendingFirstName, (string?)null)
-                .SetProperty(t => t.PendingLastName, (string?)null), cancellationToken);
+                .SetProperty(t => t.PendingLastName, (string?)null)
+                .SetProperty(t => t.PendingSourcePageNodeId, (Guid?)null), cancellationToken);
     }
 
     private static string BuildConfirmUrl(string token) => EmailLinkRedaction.ConfirmPath(token);

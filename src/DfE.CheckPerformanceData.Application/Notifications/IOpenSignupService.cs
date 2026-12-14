@@ -88,11 +88,13 @@ public interface IOpenSignupService
     /// Starts a signup. Creates an unconfirmed subscriber if the address is new, mints a
     /// single-use confirmation token and queues its email on <see cref="ISignupConfirmationQueue"/>.
     /// It does not wait for the send. Nothing joins the list until that link is clicked, so an
-    /// address typed by somebody else never receives list mail.
+    /// address typed by somebody else never receives list mail. <paramref name="sourcePageNodeId"/> is
+    /// the page the form was on. It rides on the confirmation link and is stored on the membership
+    /// when the link is used. The caller must have checked that the page offers the list.
     /// </summary>
     Task<OpenSignupOutcome> RequestAsync(
         string email, string listKey, string clientKey, SubscriberNames? names = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, Guid? sourcePageNodeId = null);
 
     /// <summary>
     /// Starts a page follow. The same as <see cref="RequestAsync"/>, but the confirmation email names

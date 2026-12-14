@@ -291,7 +291,7 @@ public sealed class NotificationsController : Controller
         string userSub, string listKey, Guid? from, string? returnPath, CancellationToken cancellationToken)
     {
         var joined = await _subscriptions.JoinListAsync(
-            await IdentityAsync(userSub), listKey, cancellationToken: cancellationToken);
+            await IdentityAsync(userSub), listKey, cancellationToken: cancellationToken, sourcePageNodeId: from);
 
         if (joined == JoinListResult.NamesNeeded)
         {
@@ -596,8 +596,11 @@ public sealed class NotificationsController : Controller
         }
 
         var names = new SubscriberNames(firstName, lastName);
+
+        // The source is a request value, so it is kept only for a page that offers this list.
+        var sourcePage = await _sourceCheck.OffersListAsync(from, listKey, cancellationToken) ? from : null;
         var outcome = await _openSignup.RequestAsync(
-            email ?? string.Empty, listKey, ClientKey(), names, cancellationToken);
+            email ?? string.Empty, listKey, ClientKey(), names, cancellationToken, sourcePage);
 
         if (outcome is OpenSignupOutcome.InvalidAddress or OpenSignupOutcome.NoSuchList
             or OpenSignupOutcome.RateLimited or OpenSignupOutcome.InvalidName)
@@ -669,7 +672,7 @@ public sealed class NotificationsController : Controller
         }
 
         await _subscriptions.JoinListAsync(
-            await IdentityAsync(userSub), listKey, validation.Names, cancellationToken);
+            await IdentityAsync(userSub), listKey, validation.Names, cancellationToken, sourcePageNodeId: from);
 
         TempData["NotificationBanner"] = "You have been added to the mailing list.";
         return RedirectToAction(nameof(Index));

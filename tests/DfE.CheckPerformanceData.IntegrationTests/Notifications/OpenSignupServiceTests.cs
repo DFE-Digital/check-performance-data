@@ -165,6 +165,56 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     [Fact]
+    public async Task Request_ThenConfirm_StoresTheSourcePageOnTheMembership()
+    {
+        var address = NewAddress();
+        var page = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: page);
+
+        await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null);
+
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var row = await ctx.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriber.Id);
+        Assert.Equal(page, row.SourcePageNodeId);
+    }
+
+    [Fact]
+    public async Task Request_Twice_WithALiveLink_KeepsTheLatestSourcePage()
+    {
+        var address = NewAddress();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: first);
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: second);
+
+        await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null);
+
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var row = await ctx.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriber.Id);
+        Assert.Equal(second, row.SourcePageNodeId);
+    }
+
+    [Fact]
+    public async Task Confirm_ClearsThePendingSourcePage()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: Guid.NewGuid());
+
+        await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null);
+
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var tokens = await ctx.SubscriberTokens.Where(t => t.SubscriberId == subscriber.Id).ToListAsync();
+        Assert.NotEmpty(tokens);
+        Assert.All(tokens, t => Assert.Null(t.PendingSourcePageNodeId));
+    }
+
+    [Fact]
     public async Task Confirm_IsSingleUse()
     {
         // Unlike an unsubscribe token. This one grants joining something, so a replayed link is

@@ -70,8 +70,10 @@ runs, the app logs nothing and this alert stays silent. StatusCake covers that c
 **Find the cause.**
 
 1. In Logit, search the web deployment for `_exists_:app.RequestMethod AND http.response.status_code:>=500`.
-   The request log is the only web entry with `app.RequestMethod`. DfE Sign-in lookups also
-   log a `StatusCode`, for the response of DfE Sign-in, and Logit moves it to the same field.
+   In the application's code, only the request log writes both `RequestMethod` and `StatusCode`.
+   The entry for a failed antiforgery check (`AntiforgeryValidationFailed`, 4003) writes
+   `RequestMethod` and no status code. DfE Sign-in lookups write a `StatusCode`, for the response
+   of DfE Sign-in, and no `RequestMethod`. Logit moves that `StatusCode` to the same field.
    `url.path` shows which pages fail. Read the entries logged at the same time for the exception.
 2. Check if a deploy finished just before the errors started.
 3. Open `/healthcheck`. If it fails, see [StatusCake alerts](#statuscake-alerts).

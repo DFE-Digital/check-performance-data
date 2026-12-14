@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using NSubstitute;
 
@@ -196,8 +197,8 @@ public sealed class DfeSignInTokenChecksTests
         http.Request.Host = new HostString("check-performance-data.education.gov.uk");
         http.Request.Path = CallbackPath;
         http.Request.ContentType = "application/x-www-form-urlencoded";
-        http.Request.Form = new Microsoft.AspNetCore.Http.FormCollection(
-            new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>
+        http.Request.Form = new FormCollection(
+            new Dictionary<string, StringValues>
             {
                 ["id_token"] = MadeUpToken,
                 ["state"] = "made-up-state",

@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Infrastructure;
 using DfE.CheckPerformanceData.Infrastructure.Authentication;
+using DfE.CheckPerformanceData.Infrastructure.DfeSignInApiClient;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -25,6 +26,24 @@ public sealed class DfeSignInTokenChecksTests
     private const string CallbackPath = "/auth/callback";
     private const string NoAccessPath = "/Account/NoAccess";
     private const string MadeUpToken = "made-up-token-value";
+    private const string MadeUpCode = "made-up-code";
+    private const string InvalidState = "made-up-state";
+    private const string RelativeMetadata = "/.well-known/openid-configuration";
+    private const string FormContentType = "application/x-www-form-urlencoded";
+    private const string CallbackHost = "check-performance-data.education.gov.uk";
+    private const string FakeSecret = "not-a-real-secret";
+    private const string FakeClientId = "CheckPerformanceData";
+    private const string FakeAudience = "signin.education.gov.uk";
+    private const string ApiClientSecretKey = "DfeSignIn:ApiClientSecret";
+    private const string ClientIdKey = "DfeSignIn:ClientId";
+    private const string AudienceKey = "DfeSignIn:Audience";
+    private const string MetadataAddressKey = "DfeSignIn:MetadataAddress";
+    private const string ClientSecretKey = "DfeSignIn:ClientSecret";
+    private const string IdTokenField = "id_token";
+    private const string StateField = "state";
+    private const string CorrelationPropertyKey = ".xsrf";
+    private const string CorrelationMarker = "N";
+    private const string CorrelationId = "made-up-correlation-id";
 
     [Fact]
     public void Production_WithHttpsMetadata_ChecksEveryTokenProperty()
@@ -68,8 +87,8 @@ public sealed class DfeSignInTokenChecksTests
     }
 
     [Theory]
-    [InlineData("Production", HttpsMetadata)]
-    [InlineData("Production", HttpMetadata)]
+    [InlineData(Production, HttpsMetadata)]
+    [InlineData(Production, HttpMetadata)]
     [InlineData("QA", HttpsMetadata)]
     [InlineData("QA", HttpMetadata)]
     [InlineData("Preproduction", HttpsMetadata)]
@@ -85,7 +104,7 @@ public sealed class DfeSignInTokenChecksTests
     }
 
     [Theory]
-    [InlineData("Production")]
+    [InlineData(Production)]
     [InlineData("QA")]
     [InlineData("Preproduction")]
     [InlineData("Review")]
@@ -95,6 +114,46 @@ public sealed class DfeSignInTokenChecksTests
             () => OidcOptions(environmentName, HttpsMetadata, requireHttps: "false"));
 
         Assert.Contains(RequireHttpsMetadataKey, exception.Message);
+    }
+
+    [Theory]
+    [InlineData(Production)]
+    [InlineData("QA")]
+    [InlineData("Preproduction")]
+    [InlineData("Review")]
+    public void AreRelaxed_OutsideDevelopment_IsFalseWhenAllowedWithHttpMetadata(string environmentName)
+    {
+        var settings = Settings(HttpMetadata, allow: true);
+
+        Assert.False(DfeSignInTokenChecks.AreRelaxed(settings, Environment(environmentName)));
+    }
+
+    [Fact]
+    public void AreRelaxed_InDevelopment_IsTrueWhenAllowedWithHttpMetadata()
+    {
+        var settings = Settings(HttpMetadata, allow: true);
+
+        Assert.True(DfeSignInTokenChecks.AreRelaxed(settings, Environment(Development)));
+    }
+
+    [Theory]
+    [InlineData(HttpsMetadata)]
+    [InlineData(RelativeMetadata)]
+    [InlineData("")]
+    [InlineData(null)]
+    public void AreRelaxed_InDevelopment_IsFalseWhenAllowedWithoutAbsoluteHttpMetadata(string? metadata)
+    {
+        var settings = Settings(metadata, allow: true);
+
+        Assert.False(DfeSignInTokenChecks.AreRelaxed(settings, Environment(Development)));
+    }
+
+    [Fact]
+    public void AreRelaxed_InDevelopment_IsFalseWhenNotAllowedWithHttpMetadata()
+    {
+        var settings = Settings(HttpMetadata, allow: false);
+
+        Assert.False(DfeSignInTokenChecks.AreRelaxed(settings, Environment(Development)));
     }
 
     [Theory]
@@ -122,7 +181,7 @@ public sealed class DfeSignInTokenChecksTests
     [InlineData(Development, HttpMetadata, "true")]
     public void Callback_AcceptsAnAuthorisationCodeOnly(string environmentName, string metadata, string? allow)
     {
-        var context = ReceiveMessage(environmentName, metadata, allow, new OpenIdConnectMessage { Code = "made-up-code" });
+        var context = ReceiveMessage(environmentName, metadata, allow, new OpenIdConnectMessage { Code = MadeUpCode });
 
         Assert.Null(context.Result);
     }
@@ -131,26 +190,70 @@ public sealed class DfeSignInTokenChecksTests
     public async Task CallbackPost_WithAnIdToken_EndsOnTheNoAccessPageWithoutASignIn()
     {
         Exception? failure = null;
-        using var provider = BuildProvider(Production, HttpsMetadata, requireHttps: null, allow: null, services =>
-            services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
-            {
-                var original = o.Events.OnRemoteFailure;
-                o.Events.OnRemoteFailure = ctx =>
-                {
-                    failure = ctx.Failure;
-                    return original(ctx);
-                };
-            }));
-        var http = CallbackPostWithAnIdToken(provider);
+        using var provider = BuildProvider(
+            Production, HttpsMetadata, requireHttps: null, allow: null, CaptureRemoteFailure(f => failure = f));
+        var http = CallbackPostWithAnIdToken(provider, InvalidState);
 
         var handled = await HandleRequest(provider, http);
 
         Assert.True(handled);
+        AssertEndsOnNoAccessWithoutASignIn(http);
+        Assert.Equal(DfeSignInTokenChecks.CallbackRefusalMessage, failure?.Message);
+    }
+
+    [Fact]
+    public async Task CallbackPost_InDevelopmentWithAValidStateAndAnIdToken_EndsOnTheNoAccessPageWithoutASignIn()
+    {
+        Exception? failure = null;
+        using var provider = BuildProvider(
+            Development, HttpMetadata, requireHttps: "false", allow: "true", CaptureRemoteFailure(f => failure = f));
+        var options = provider.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>()
+            .Get(OpenIdConnectDefaults.AuthenticationScheme);
+        var properties = new AuthenticationProperties();
+        properties.Items[CorrelationPropertyKey] = CorrelationId;
+        var http = CallbackPostWithAnIdToken(provider, options.StateDataFormat.Protect(properties));
+        http.Request.Headers.Cookie = $"{options.CorrelationCookie.Name}{CorrelationId}={CorrelationMarker}";
+
+        var handled = await HandleRequest(provider, http);
+
+        Assert.True(handled);
+        AssertEndsOnNoAccessWithoutASignIn(http);
+        Assert.Equal(DfeSignInTokenChecks.CallbackRefusalMessage, failure?.Message);
+    }
+
+    private static Action<IServiceCollection> CaptureRemoteFailure(Action<Exception?> record) =>
+        services => services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
+        {
+            var original = o.Events.OnRemoteFailure;
+            o.Events.OnRemoteFailure = ctx =>
+            {
+                record(ctx.Failure);
+                return original(ctx);
+            };
+        });
+
+    private static void AssertEndsOnNoAccessWithoutASignIn(HttpContext http)
+    {
         Assert.Equal(NoAccessPath, http.Response.Headers.Location.ToString());
         Assert.DoesNotContain(
             http.Response.Headers.SetCookie.ToArray(),
             cookie => cookie!.StartsWith(CookieAuthenticationDefaults.CookiePrefix, StringComparison.Ordinal));
-        Assert.Equal(DfeSignInTokenChecks.CallbackRefusalMessage, failure?.Message);
+    }
+
+    private static DfeSigninSettings Settings(string? metadata, bool allow) => new()
+    {
+        ApiClientSecret = FakeSecret,
+        ClientId = FakeClientId,
+        Audience = FakeAudience,
+        MetadataAddress = metadata,
+        AllowUnvalidatedTokens = allow,
+    };
+
+    private static IHostEnvironment Environment(string environmentName)
+    {
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns(environmentName);
+        return environment;
     }
 
     private static void AssertChecksAreOn(OpenIdConnectOptions options)
@@ -189,19 +292,19 @@ public sealed class DfeSignInTokenChecksTests
         return context;
     }
 
-    private static DefaultHttpContext CallbackPostWithAnIdToken(IServiceProvider provider)
+    private static DefaultHttpContext CallbackPostWithAnIdToken(IServiceProvider provider, string state)
     {
         var http = new DefaultHttpContext { RequestServices = provider };
         http.Request.Method = HttpMethods.Post;
         http.Request.Scheme = Uri.UriSchemeHttps;
-        http.Request.Host = new HostString("check-performance-data.education.gov.uk");
+        http.Request.Host = new HostString(CallbackHost);
         http.Request.Path = CallbackPath;
-        http.Request.ContentType = "application/x-www-form-urlencoded";
+        http.Request.ContentType = FormContentType;
         http.Request.Form = new FormCollection(
             new Dictionary<string, StringValues>
             {
-                ["id_token"] = MadeUpToken,
-                ["state"] = "made-up-state",
+                [IdTokenField] = MadeUpToken,
+                [StateField] = state,
             });
         return http;
     }
@@ -230,10 +333,7 @@ public sealed class DfeSignInTokenChecksTests
         services.AddDataProtection();
         services.AddDistributedMemoryCache();
 
-        var environment = Substitute.For<IHostEnvironment>();
-        environment.EnvironmentName.Returns(environmentName);
-
-        services.AddDfeSignInAuthentication(Config(metadata, requireHttps, allow), environment);
+        services.AddDfeSignInAuthentication(Config(metadata, requireHttps, allow), Environment(environmentName));
         configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
@@ -242,11 +342,11 @@ public sealed class DfeSignInTokenChecksTests
     {
         var values = new Dictionary<string, string?>
         {
-            ["DfeSignIn:ApiClientSecret"] = "not-a-real-secret",
-            ["DfeSignIn:ClientId"] = "CheckPerformanceData",
-            ["DfeSignIn:Audience"] = "signin.education.gov.uk",
-            ["DfeSignIn:MetadataAddress"] = metadata,
-            ["DfeSignIn:ClientSecret"] = "not-a-real-secret",
+            [ApiClientSecretKey] = FakeSecret,
+            [ClientIdKey] = FakeClientId,
+            [AudienceKey] = FakeAudience,
+            [MetadataAddressKey] = metadata,
+            [ClientSecretKey] = FakeSecret,
         };
         if (requireHttps is not null) values[RequireHttpsMetadataKey] = requireHttps;
         if (allow is not null) values[AllowUnvalidatedTokensKey] = allow;

@@ -70,13 +70,23 @@ public sealed class AntiforgeryFailureFilter(
         await next();
     }
 
-    private static async Task<bool> HasRequestTokenAsync(HttpRequest request, AntiforgeryOptions options)
+    // Returns "unknown" when the form cannot be read, for example a body over the size limit or a
+    // client that disconnects. The antiforgery check fails for the same reason, and the form
+    // feature keeps the failed read, so a second read throws again.
+    private static async Task<string> HasRequestTokenAsync(HttpRequest request, AntiforgeryOptions options)
     {
-        if (options.HeaderName is { } header && request.Headers.ContainsKey(header)) return true;
-        if (!request.HasFormContentType) return false;
+        if (options.HeaderName is { } header && request.Headers.ContainsKey(header)) return bool.TrueString;
+        if (!request.HasFormContentType) return bool.FalseString;
 
-        var form = await request.ReadFormAsync();
-        return form.ContainsKey(options.FormFieldName);
+        try
+        {
+            var form = await request.ReadFormAsync();
+            return form.ContainsKey(options.FormFieldName).ToString();
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            return "unknown";
+        }
     }
 
     // The page that held the form, from the Referer. Only a same-site address is used, so the link

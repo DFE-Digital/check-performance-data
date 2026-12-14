@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Web;
 
@@ -79,6 +80,25 @@ public sealed class AntiforgeryFailureFilterTests
 
         var model = Assert.IsType<AntiforgeryFailureViewModel>(Assert.IsType<ViewResult>(context.Result).ViewData.Model);
         Assert.Equal("/", model.ReturnUrl);
+    }
+
+    [Theory]
+    [InlineData(typeof(InvalidDataException))]
+    [InlineData(typeof(IOException))]
+    public async Task Failure_WhenTheFormCannotBeRead_StillShowsTheSessionChangedPage(Type exceptionType)
+    {
+        var http = Post(userId: "dsi-user-1", cookie: true, token: true);
+        var formFeature = NSubstitute.Substitute.For<Microsoft.AspNetCore.Http.Features.IFormFeature>();
+        formFeature.HasFormContentType.Returns(true);
+        formFeature.ReadFormAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<IFormCollection>>(_ => throw (Exception)Activator.CreateInstance(exceptionType, "too large")!);
+        http.Features.Set(formFeature);
+
+        var context = await RunAsync(http, new AntiforgeryValidationFailedResult());
+
+        Assert.IsType<ViewResult>(context.Result);
+        Assert.Contains("request token present unknown", Assert.Single(_logger.Entries).Message,
+            StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

@@ -538,6 +538,13 @@ public sealed class NotificationOutboxJob : BackgroundService
             return RowResult.Done;
         }
 
+        if (composed.Refusal is not null)
+        {
+            await outbox.MarkFailedAsync(recipient, composed.Refusal, retryable: false,
+                cancellationToken: cancellationToken);
+            return RowResult.Done;
+        }
+
         var unsubscribeUrl = composed.UnsubscribeUrl;
 
         // Rendered from the version recorded on the send, not the currently published one, so a

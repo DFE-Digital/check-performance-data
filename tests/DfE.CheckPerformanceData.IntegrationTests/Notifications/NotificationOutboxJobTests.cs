@@ -30,6 +30,9 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
     private readonly List<Guid> _subscriberIds = [];
     private readonly Guid _listId = Guid.NewGuid();
     private readonly Guid _listTemplateId = Guid.NewGuid();
+    private readonly List<Guid> _digestTemplateIds = [];
+    private readonly List<Guid> _digestPageIds = [];
+    private readonly List<Guid> _digestSendIds = [];
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
     private readonly IPageNodeService _pageNodes = Substitute.For<IPageNodeService>();
     private readonly INotifyAcceptedLookup _lookup = Substitute.For<INotifyAcceptedLookup>();
@@ -79,6 +82,17 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         var listReferences = listSendIds.Select(id => id.ToString()).ToList();
         await ctx.EmailLogEntries.Where(e => listReferences.Contains(e.ClientReference!)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => listSendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.NotificationSendRecipients
+            .Where(r => _digestSendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
+        var digestReferences = _digestSendIds.Select(id => id.ToString()).ToList();
+        await ctx.EmailLogEntries.Where(e => digestReferences.Contains(e.ClientReference!)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => _digestSendIds.Contains(s.Id)).ExecuteDeleteAsync();
+        await ctx.NotificationSends.Where(s => s.PageNodeId != null && _digestPageIds.Contains(s.PageNodeId.Value)).ExecuteDeleteAsync();
+        await ctx.PageSubscriptions.Where(s => _digestPageIds.Contains(s.PageNodeId)).ExecuteDeleteAsync();
+        await ctx.PageNodeVersions.Where(v => _digestPageIds.Contains(v.PageNodeId)).ExecuteDeleteAsync();
+        await ctx.PageNodes.IgnoreQueryFilters().Where(p => _digestPageIds.Contains(p.Id)).ExecuteDeleteAsync();
+        await ctx.EmailTemplateVersions.Where(v => _digestTemplateIds.Contains(v.EmailTemplateId)).ExecuteDeleteAsync();
+        await ctx.EmailTemplates.Where(t => _digestTemplateIds.Contains(t.Id)).ExecuteDeleteAsync();
         await ctx.ListSubscriptions.Where(s => s.MailingListId == _listId).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
@@ -129,6 +143,9 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
         services.AddScoped<INotificationEmailComposer, PageChangedEmailComposer>();
         services.AddScoped<IListWelcomeDetailsReader, ListWelcomeDetailsReader>();
         services.AddScoped<INotificationEmailComposer, ListWelcomeEmailComposer>();
+        services.AddScoped<IDigestItemReader, DigestItemReader>();
+        services.AddScoped<INotificationEmailComposer, DailyDigestEmailComposer>();
+        services.AddScoped<INotificationEmailComposer, WeeklyDigestEmailComposer>();
         services.AddSingleton(_pageNodes);
         services.AddSingleton(Options.Create(new NotifySettings
         {
@@ -366,6 +383,360 @@ public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsync
             Arg.Is<string>(b => b.Contains("Manage: /notifications/preferences/", StringComparison.Ordinal)
                 && !b.Contains("Manage: /notifications ", StringComparison.Ordinal)),
             Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    private sealed record SeededDigest(
+        Guid SendId, Guid RecipientId, Guid SubscriberId, IReadOnlyList<Guid> PageIds, IReadOnlyList<Guid> SubscriptionIds);
+
+    // A digest as the gather job leaves it: one send, one Pending row for the person, and one item
+    // for each page that changed, pointing at the row and at the page-change send of that page.
+    private async Task<SeededDigest> SeedDigestAsync(
+        string kind = "DailyDigest", bool signedIn = true, int pages = 2, bool livePages = true,
+        bool erased = false)
+    {
+        await using var ctx = fixture.CreateContext();
+        var templateId = Guid.NewGuid();
+        _digestTemplateIds.Add(templateId);
+        ctx.EmailTemplates.Add(new EmailTemplate
+        {
+            Id = templateId, Key = $"dg-{templateId:N}"[..20], Name = "Digest",
+            Trigger = EmailTemplateTriggers.PageDigest, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        var templates = new EmailTemplateService(ctx);
+        await templates.GetOrCreateDraftAsync(templateId, "admin");
+        await templates.SaveDraftAsync(
+            templateId, "Pages that changed",
+            "Changed:\n{{DigestItems}}\nManage: {{ManageUrl}} Stop: {{UnsubscribeUrl}}", "admin");
+        await templates.PublishDraftAsync(templateId, "admin");
+        var versionId = await ctx.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == templateId && v.PublishFromUtc != null)
+            .OrderByDescending(v => v.VersionId).Select(v => v.Id).FirstAsync();
+
+        var subscriberId = Guid.NewGuid();
+        _subscriberIds.Add(subscriberId);
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = subscriberId, UserSub = signedIn ? $"dsi-{subscriberId:N}" : null,
+            EmailNormalised = $"{subscriberId:N}@school.test", Origin = signedIn ? "SignedIn" : "Anonymous",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        var digestSendId = Guid.NewGuid();
+        _digestSendIds.Add(digestSendId);
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = digestSendId, Kind = kind, EmailTemplateVersionId = versionId, Subject = "Pages that changed",
+            CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+        });
+        var recipientId = Guid.NewGuid();
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = recipientId, NotificationSendId = digestSendId, SubscriberId = erased ? null : subscriberId,
+            Status = "Pending", CreatedAtUtc = DateTime.UtcNow
+        });
+        var pageIds = new List<Guid>();
+        var subscriptionIds = new List<Guid>();
+        for (var i = 1; i <= pages; i++)
+        {
+            var pageId = Guid.NewGuid();
+            _digestPageIds.Add(pageId);
+            pageIds.Add(pageId);
+            var slug = pageId.ToString("N")[..12];
+            ctx.PageNodes.Add(new PageNode
+            {
+                Id = pageId, Segment = slug, Path = $"dg-{slug}", Title = $"Digest page {i}",
+                PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+            });
+            if (livePages)
+            {
+                ctx.PageNodeVersions.Add(new PageNodeVersion
+                {
+                    Id = Guid.NewGuid(), PageNodeId = pageId, VersionId = 1, IsCurrent = true,
+                    PublishFrom = DateTime.UtcNow.AddDays(-30), CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
+                });
+            }
+            var subscriptionId = Guid.NewGuid();
+            subscriptionIds.Add(subscriptionId);
+            ctx.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = subscriptionId, SubscriberId = subscriberId, PageNodeId = pageId, CreatedAtUtc = DateTime.UtcNow
+            });
+            var changeSendId = Guid.NewGuid();
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = changeSendId, Kind = "PageChanged", PageNodeId = pageId, Subject = "changed",
+                CreatedAtUtc = new DateTime(2026, 3, 4, 12, 0, 0, DateTimeKind.Utc), CompletedAtUtc = DateTime.UtcNow
+            });
+            ctx.NotificationDigestItems.Add(new NotificationDigestItem
+            {
+                Id = Guid.NewGuid(), NotificationSendId = changeSendId, PageSubscriptionId = subscriptionId,
+                DigestRecipientId = recipientId, CreatedAtUtc = DateTime.UtcNow
+            });
+        }
+        // The rows are saved in two steps so the recipient row exists before an item points at it.
+        await ctx.SaveChangesAsync();
+        return new SeededDigest(digestSendId, recipientId, subscriberId, pageIds, subscriptionIds);
+    }
+
+    private (string Subject, string Body, string? OneClick) SentFor(Guid sendId)
+    {
+        var call = _mailer.ReceivedCalls()
+            .Single(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync)
+                && (string?)c.GetArguments()[4] == sendId.ToString());
+        var args = call.GetArguments();
+        return ((string)args[1]!, (string)args[2]!, (string?)args[3]);
+    }
+
+    private async Task<NotificationSendRecipient> DigestRowAsync(Guid sendId)
+    {
+        await using var verify = fixture.CreateContext();
+        return await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_ListsEveryChangedPage_WithLinks()
+    {
+        var digest = await SeedDigestAsync(pages: 2);
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var (_, body, _) = SentFor(digest.SendId);
+        Assert.Matches(@"\* \[Digest page 1\]\(https://cpd\.test/dg-[0-9a-f]{12}\) \(changed 4 March 2026\)", body);
+        Assert.Matches(@"\* \[Digest page 2\]\(https://cpd\.test/dg-[0-9a-f]{12}\) \(changed 4 March 2026\)", body);
+        Assert.Equal("Sent", (await DigestRowAsync(digest.SendId)).Status);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_PageUnfollowedAfterGather_IsLeftOut()
+    {
+        var digest = await SeedDigestAsync(pages: 2);
+        await using (var ctx = fixture.CreateContext())
+        {
+            // An unfollow deletes the subscription, and the item goes with it.
+            await ctx.PageSubscriptions.Where(s => s.Id == digest.SubscriptionIds[0]).ExecuteDeleteAsync();
+        }
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var (_, body, _) = SentFor(digest.SendId);
+        Assert.DoesNotContain("Digest page 1", body, StringComparison.Ordinal);
+        Assert.Contains("Digest page 2", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_EveryItemGone_IsSkippedNothingToSend()
+    {
+        var digest = await SeedDigestAsync(pages: 2);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.PageSubscriptions.Where(s => digest.SubscriptionIds.Contains(s.Id)).ExecuteDeleteAsync();
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        var row = await DigestRowAsync(digest.SendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("NothingToSend", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_PageDeleted_IsLeftOut()
+    {
+        var digest = await SeedDigestAsync(pages: 2);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.PageNodes.Where(p => p.Id == digest.PageIds[0])
+                .ExecuteUpdateAsync(set => set.SetProperty(p => p.DeletedDate, DateTime.UtcNow));
+        }
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var (_, body, _) = SentFor(digest.SendId);
+        Assert.DoesNotContain("Digest page 1", body, StringComparison.Ordinal);
+        Assert.Contains("Digest page 2", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_EveryPageDeleted_IsSkippedNothingToSend()
+    {
+        var digest = await SeedDigestAsync(pages: 2);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.PageNodes.Where(p => digest.PageIds.Contains(p.Id))
+                .ExecuteUpdateAsync(set => set.SetProperty(p => p.DeletedDate, DateTime.UtcNow));
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        Assert.Equal("NothingToSend", (await DigestRowAsync(digest.SendId)).SkipReason);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_EveryPageUnpublished_IsSkippedNothingToSend()
+    {
+        var digest = await SeedDigestAsync(pages: 2, livePages: false);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        Assert.Equal("NothingToSend", (await DigestRowAsync(digest.SendId)).SkipReason);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_Suppressed_IsSkipped()
+    {
+        var digest = await SeedDigestAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.Subscribers.Where(s => s.Id == digest.SubscriberId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow));
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        Assert.Equal("Suppressed", (await DigestRowAsync(digest.SendId)).SkipReason);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_SendingOff_RowWaits()
+    {
+        var digest = await SeedDigestAsync();
+        await using var services = BuildServices(mode: NotifyMode.SendingOff);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        Assert.Equal("Pending", (await DigestRowAsync(digest.SendId)).Status);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_FakeMode_MarksMocked()
+    {
+        var digest = await SeedDigestAsync();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome
+            {
+                Succeeded = true, MessageId = "notify-fake-1", Mocked = true, MockReason = NotifyMockReason.NoKey
+            });
+        await using var services = BuildServices(mode: NotifyMode.NoKey);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await DigestRowAsync(digest.SendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.True(row.Mocked);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_UnsubscribeLinkIsPagesOnly()
+    {
+        var digest = await SeedDigestAsync();
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var (_, body, oneClick) = SentFor(digest.SendId);
+        Assert.NotNull(oneClick);
+        Assert.Contains($"https://cpd.test{oneClick}", body, StringComparison.Ordinal);
+        await using var verify = fixture.CreateContext();
+        var tokens = await verify.SubscriberTokens.Where(t => t.SubscriberId == digest.SubscriberId).ToListAsync();
+        var scopes = tokens.Select(t => t.Scope).ToList();
+        Assert.Contains(nameof(SubscriberTokenScope.UnsubscribeAllPages), scopes);
+        Assert.DoesNotContain(nameof(SubscriberTokenScope.UnsubscribeAll), scopes);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_AnonymousSubscriber_GetsAPreferencesLink()
+    {
+        var digest = await SeedDigestAsync(signedIn: false);
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var (_, body, _) = SentFor(digest.SendId);
+        Assert.Matches(@"Manage: https://cpd\.test/notifications/preferences/[A-Za-z0-9_-]{43}", body);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_SignedIn_ManageLinkIsNotifications()
+    {
+        var digest = await SeedDigestAsync(signedIn: true);
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var (_, body, _) = SentFor(digest.SendId);
+        Assert.Contains("Manage: https://cpd.test/notifications ", body, StringComparison.Ordinal);
+        await using var verify = fixture.CreateContext();
+        Assert.DoesNotContain(
+            nameof(SubscriberTokenScope.ManagePreferences),
+            await verify.SubscriberTokens.Where(t => t.SubscriberId == digest.SubscriberId)
+                .Select(t => t.Scope).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Drain_Digest_Erased_IsSkippedErased()
+    {
+        var digest = await SeedDigestAsync(erased: true);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        var row = await DigestRowAsync(digest.SendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("Erased", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_ALinkThatFailsTheGuard_IsFailedAndNeverSent()
+    {
+        var digest = await SeedDigestAsync(pages: 1);
+        await using (var ctx = fixture.CreateContext())
+        {
+            // A path with a character that breaks a link must stop the whole digest.
+            await ctx.PageNodes.Where(p => p.Id == digest.PageIds[0])
+                .ExecuteUpdateAsync(set => set.SetProperty(p => p.Path, "bad\"path"));
+        }
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        var row = await DigestRowAsync(digest.SendId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Null(row.NextAttemptAtUtc);
+    }
+
+    [Fact]
+    public async Task EveryKind_CarriesAnUnsubscribeHeaderAndBodyLink()
+    {
+        var change = await SeedSendAsync(watchers: 1);
+        var (welcome, _) = await SeedListWelcomeAsync();
+        var daily = await SeedDigestAsync("DailyDigest");
+        var weekly = await SeedDigestAsync("WeeklyDigest");
+        await using var services = BuildServices(linkBaseUrl: "https://cpd.test/");
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        foreach (var sendId in new[] { change, welcome, daily.SendId, weekly.SendId })
+        {
+            var (_, body, oneClick) = SentFor(sendId);
+            Assert.Matches(@"^/notifications/unsubscribe/[A-Za-z0-9_-]{43}$", oneClick);
+            Assert.Contains($"https://cpd.test{oneClick}", body, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

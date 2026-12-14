@@ -46,6 +46,18 @@ public sealed class SettingDefinitionsTests
         Assert.NotNull(SettingDefinitions.Find(key));
     }
 
+    [Theory]
+    [InlineData("Notifications:DigestHour", "8")]
+    [InlineData("Notifications:DigestWeekday", "1")]
+    public void All_ContainsTheDigestScheduleKeys_AsIntsWithDefaults(string key, string expectedDefault)
+    {
+        var definition = SettingDefinitions.Find(key);
+
+        Assert.NotNull(definition);
+        Assert.Equal(expectedDefault, definition!.DefaultValue);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+    }
+
     [Fact]
     public void All_KeysAreUnique()
     {

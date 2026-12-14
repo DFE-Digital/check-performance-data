@@ -40,6 +40,8 @@ public static class SettingKeys
     public const string NotificationsSendRecipientRetentionDays = "Notifications:SendRecipientRetentionDays";
     public const string NotificationsLinkLifetimeMonths = "Notifications:LinkLifetimeMonths";
     public const string NotificationsUnconfirmedSignupPurgeEnabled = "Notifications:UnconfirmedSignupPurgeEnabled";
+    public const string NotificationsDigestHour = "Notifications:DigestHour";
+    public const string NotificationsDigestWeekday = "Notifications:DigestWeekday";
     public const string NotificationsUnconfirmedSignupPurgeDays = "Notifications:UnconfirmedSignupPurgeDays";
 
     // Site-wide CSS and JavaScript for the public pages. Edited on their own admin page rather
@@ -189,6 +191,14 @@ public static class SettingDefinitions
         new(SettingKeys.NotificationsLinkLifetimeMonths,
             "Number of months the unsubscribe and preferences links in a sent email keep working. A link in an older email then shows a page that says it has expired. Applies to links in emails sent after the change.",
             "12",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsDigestHour,
+            "The hour of the day, in UK time, at which the service queues the daily and weekly summary emails. Use a whole number from 0 to 23. A value outside that range uses 8.",
+            "8",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsDigestWeekday,
+            "The day of the week on which the service queues the weekly summary emails: 1 is Monday and 7 is Sunday. A value outside that range uses 1.",
+            "1",
             SettingKind.Int),
         new(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled,
             "Whether sign-ups and page follows that nobody confirmed are deleted automatically. Edited under Email settings.",

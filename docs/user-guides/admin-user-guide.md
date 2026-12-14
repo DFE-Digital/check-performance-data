@@ -1602,6 +1602,8 @@ These settings decide when the health strip on the Pipeline dashboard changes co
 | Setting | What it does | Default |
 |---|---|---|
 | `Notify:UseFake` | When on, the service does not send real emails. It writes them to a log instead. Turn this off in an environment where emails need to go out, such as the dead-letter queue alerts. | On |
+| `Notifications:DigestHour` | The hour of the day, in UK time, at which the service queues the daily and weekly summary emails. Use a whole number from 0 to 23. A value outside that range uses 8. | 8 |
+| `Notifications:DigestWeekday` | The day of the week on which the service queues the weekly summary emails: 1 is Monday and 7 is Sunday. A value outside that range uses 1. | 1 |
 
 The email rule *List welcome* sends one email to a person when they join a mailing list. It is off until an admin turns it on. The service sends the email only when a person's own new membership starts. It does not send it to someone who already belongs to the list, or to an address that is blocked. The email goes through the same queue as page emails, so the sending switch and the delay for failed emails apply to it. It uses the published version of the *List welcome* email template.
 

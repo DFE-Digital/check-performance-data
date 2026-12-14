@@ -21,6 +21,10 @@ import type {
 } from "../lib/downloads.ts";
 
 import {
+    setupTimeout,
+} from "../lib/workload-config.ts";
+
+import {
     summaryOutputs,
 } from "../lib/report.ts";
 
@@ -52,6 +56,7 @@ const workload = resolveDownloadWorkload();
 const baselineMode = downloadBaselineMode();
 
 export const options = {
+    setupTimeout: setupTimeout(),
     ...workload.options,
     summaryTrendStats: [
         "avg",

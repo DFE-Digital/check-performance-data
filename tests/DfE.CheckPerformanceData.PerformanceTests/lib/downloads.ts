@@ -398,8 +398,12 @@ function isCount(value: unknown): value is number {
     return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
+function isPositiveCount(value: unknown): value is number {
+    return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
 function isZipSize(value: unknown): value is number {
-    return isCount(value) && value < ZIP32_SENTINEL_32;
+    return isPositiveCount(value) && value < ZIP32_SENTINEL_32;
 }
 
 function duplicateJsonKeys(text: string): string[] {
@@ -589,31 +593,43 @@ function parseBaseline(path: string, text: string): DownloadBaseline {
         const window = value as Partial<WindowBaseline> | null;
 
         if (
-            window !== null &&
-            typeof window.zipEntries === "object" &&
-            window.zipEntries !== null
+            window === null ||
+            typeof window.zipEntries !== "object" ||
+            window.zipEntries === null
         ) {
-            const sentinelSize = Object.values(window.zipEntries)
-                .find((size) => size === ZIP32_SENTINEL_32);
+            throw invalid(`window "${key}" has no zipEntries object`);
+        }
 
-            if (sentinelSize !== undefined) {
-                throw invalid(`window "${key}" has a ZIP64 sentinel entry size`);
-            }
+        const invalidZipSize = Object.values(window.zipEntries)
+            .find((size) => !isZipSize(size));
+
+        if (invalidZipSize !== undefined) {
+            throw invalid(
+                `window "${key}" has a ZIP size that is not from 1 to 4294967294 bytes`
+            );
         }
 
         if (
-            window === null ||
-            typeof window.zipEntries !== "object" ||
-            window.zipEntries === null ||
-            !Object.values(window.zipEntries).every(isZipSize) ||
             typeof window.csv !== "object" ||
-            window.csv === null ||
-            !Object.values(window.csv).every((csv) =>
-                isCount(csv?.bytes) &&
-                isCount(csv?.rows) &&
-                typeof csv?.header === "string")
+            window.csv === null
         ) {
-            throw invalid(`window "${key}" has missing or invalid values`);
+            throw invalid(`window "${key}" has no csv object`);
+        }
+
+        for (const [label, csv] of Object.entries(window.csv)) {
+            if (
+                typeof csv !== "object" ||
+                csv === null ||
+                !isPositiveCount(csv.bytes) ||
+                !isPositiveCount(csv.rows) ||
+                typeof csv.header !== "string" ||
+                csv.header.trim() === ""
+            ) {
+                throw invalid(
+                    `window "${key}" CSV "${label}" needs bytes and rows of at least 1 ` +
+                    "and a non-empty header"
+                );
+            }
         }
     }
 

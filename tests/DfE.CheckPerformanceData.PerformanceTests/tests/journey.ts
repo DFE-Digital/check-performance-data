@@ -68,6 +68,10 @@ import {
 } from "../lib/workload.ts";
 
 import {
+    setupTimeout,
+} from "../lib/workload-config.ts";
+
+import {
     summaryOutputs,
 } from "../lib/report.ts";
 
@@ -109,25 +113,13 @@ const evidenceFile = {
  */
 const workload = resolveWorkload();
 
-const DEFAULT_SETUP_TIMEOUT = "5m";
-const SETUP_TIMEOUT_PATTERN = /^\d+[sm]$/;
-
-const setupTimeout = env("SETUP_TIMEOUT") ?? DEFAULT_SETUP_TIMEOUT;
-
-const setupTimeoutMatch = SETUP_TIMEOUT_PATTERN.exec(setupTimeout);
-
-if (setupTimeoutMatch === null || Number(setupTimeout.slice(0, -1)) < 1) {
-    throw new Error(
-        `SETUP_TIMEOUT must be a whole number greater than zero followed by s or m, got "${setupTimeout}"`
-    );
-}
 
 /*
  * "count" is needed for the business-metric sample counts in
  * the HTML report. k6 omits it from trend summaries by default.
  */
 export const options = {
-    setupTimeout,
+    setupTimeout: setupTimeout(),
     ...workload.options,
     summaryTrendStats: [
         "avg",

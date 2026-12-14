@@ -739,7 +739,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `BASE_URL` | all | Target URL. Defaults to local application |
-| `SETUP_TIMEOUT` | journey runs | k6 setup timeout using `Ns` or `Nm`, default `5m` |
+| `SETUP_TIMEOUT` | journey and download runs | k6 setup timeout using `Ns` or `Nm`, default `5m` |
 | `PROFILE` | all | `smoke`, `single`, `regression`, `sequential`, `concurrent` or `load` |
 | `JOURNEY` | single/regression | Journey ID. `all` is accepted with regression |
 | `RUN_ID` | Add Pupil | Optional run identifier. Generated in `setup()` when unset |
@@ -971,7 +971,7 @@ The baseline holds the host, and for each window:
 
 Exercise UUIDs are replaced by `<uuid>` in baseline link labels. The baseline stays valid after reseeding changes exercise ids.
 
-It holds no pupil data. The file names hold the school URN, the window type and the year only. Baseline entry sizes must be ordinary positive 32-bit sizes below `4294967295`.
+It holds no pupil data. The file names hold the school URN, the window type and the year only. Baseline entry sizes must be ordinary positive 32-bit sizes below `4294967295`. Each CSV baseline entry needs bytes and rows of at least 1 and a non-empty header.
 
 The baseline and ZIP checks fail when entry names, CSV file names or CSV link labels are duplicated. This prevents two files from being treated as one file. Baseline JSON duplicate keys also fail setup.
 
@@ -984,7 +984,7 @@ To record a baseline:
    k6 run -e PROFILE=smoke -e DOWNLOAD_BASELINE_RECORD=true -e RUN_ID=baseline-dev tests/downloads.ts
    ```
 
-   Setup downloads each file of each selected window once without pacing. It stops when a ZIP entry and its single CSV are a different size, or when a CSV has no data rows. Then the iterations compare their downloads with the new baseline.
+   Setup downloads each file of each selected window once without pacing. A large window or several selected windows may need a larger `SETUP_TIMEOUT`, for example `-e SETUP_TIMEOUT=10m`. It stops when a ZIP entry and its single CSV are a different size, or when a CSV has no data rows. Then the iterations compare their downloads with the new baseline.
 
    The baseline reflects the data that `BASE_URL` held when setup ran. It is a snapshot, not proof that the data is correct. Check the source data before recording it. Refresh or reseed the environment and record a new baseline after a new data release.
 
@@ -999,7 +999,7 @@ k6 run -e PROFILE=load -e DOWNLOAD_BASELINE=../reports/baseline-dev-download-bas
 
 - A relative path resolves from the `tests/` folder.
 - The baseline must have the same host as `BASE_URL`.
-- At init, each selected window must be in the baseline. A window with CSV targets must have CSV entries. A window with ZIP targets must have ZIP entries.
+- At init, each selected window must be in the baseline. ZIP sizes and CSV sizes, rows and headers must be positive and valid. A window with CSV targets must have CSV entries. A window with ZIP targets must have ZIP entries.
 - In setup, k6 opens one Check your pupil data page for each selected window. It checks that every rendered CSV link has a baseline label and that every baseline label is still rendered. It also checks the ZIP entry count against the page's CSV link count.
 - These checks fail before the load or stress iterations start.
 - The comparison is exact. Record a new baseline after each new data release.
@@ -1183,7 +1183,7 @@ The business metrics section shows:
 
 A measure with no samples shows "not recorded". A measure for a kind or type of iteration that the run does not do shows "n/a". A ZIP-only run shows "n/a" for the CSV duration row. For example, a download-only run shows "n/a" for the journey figures.
 
-`SETUP_TIMEOUT` controls the k6 setup timeout. The default is `5m`. Increase it when setup downloads or scans several windows. Use `-e SETUP_TIMEOUT=10m` to allow ten minutes.
+`SETUP_TIMEOUT` controls the k6 setup timeout for journey and download runs. The default is `5m`. Download record mode downloads every selected file in setup, so increase it for a large window. Use `-e SETUP_TIMEOUT=10m` to allow ten minutes.
 
 The console prints the result and the two paths. 
 

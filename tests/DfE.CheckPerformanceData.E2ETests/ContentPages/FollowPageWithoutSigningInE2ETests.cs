@@ -16,7 +16,7 @@ namespace DfE.CheckPerformanceData.E2ETests.ContentPages;
 public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture) : SeedingPageTest(fixture)
 {
     private const string TestPagePath = "email-sign-up-test-page/follow-without-signing-in";
-    private const string TestPageId = "00000000-cd94-4a01-8f01-0000000e010b";
+    internal const string TestPageId = "00000000-cd94-4a01-8f01-0000000e010b";
     private const string TestPageTitle = "Email sign-up without signing in test page";
 
     private async Task<IPage> SignedOutVisitorAsync(IBrowserContext context)
@@ -159,7 +159,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
     // there. It checks that the logged email holds the masked link. Then it gives the newest
     // confirm token of the address a token it knows, stored as a SHA-256 hash like the app does.
     // A background service sends the email after the response, so the test waits for the row.
-    private static async Task<string> ConfirmPathFromTheEmailLogAsync(NpgsqlConnection conn, string address)
+    internal static async Task<string> ConfirmPathFromTheEmailLogAsync(NpgsqlConnection conn, string address)
     {
         string? body = null;
         var deadline = DateTime.UtcNow.AddSeconds(15);
@@ -212,14 +212,14 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
     // browser tests comes from one address. The counters are cleared before each test that submits
     // the form, so running the suite again within the hour does not reach the limit. Only sign-up
     // and test-send counters live in this table.
-    private static async Task ClearRateLimitsAsync(NpgsqlConnection conn)
+    internal static async Task ClearRateLimitsAsync(NpgsqlConnection conn)
     {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "DELETE FROM notification_rate_limits";
         await cmd.ExecuteNonQueryAsync();
     }
 
-    private static async Task CleanUpAsync(NpgsqlConnection conn, string address)
+    internal static async Task CleanUpAsync(NpgsqlConnection conn, string address)
     {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """

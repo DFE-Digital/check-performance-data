@@ -85,6 +85,17 @@ public sealed class SessionCookieLifetimeTests
         }
     }
 
+    // The sign-in callback is a cross-site form post, so the browser withholds a Lax session cookie
+    // from it and the app starts a new session there. The notice shown after sign-in rides in that
+    // new session. It reaches the next page only because Lax cookies go with a top-level GET
+    // redirect; Strict would drop it, so Strict must never be set here.
+    [Fact]
+    public void SessionCookie_IsLax_SoTheSignInRedirectCarriesIt()
+    {
+        var options = BuildSessionOptions(new Dictionary<string, string?>());
+        Assert.Equal(SameSiteMode.Lax, options.Cookie.SameSite);
+    }
+
     private static SessionOptions BuildSessionOptions(
         IDictionary<string, string?> settings,
         string environmentName = "Production")

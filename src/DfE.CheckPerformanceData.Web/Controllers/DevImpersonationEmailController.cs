@@ -116,7 +116,7 @@ public sealed class DevImpersonationEmailController(
 
         try
         {
-            await reconciler.ReconcileAsync(new SubscriberIdentity
+            var outcome = await reconciler.ReconcileAsync(new SubscriberIdentity
             {
                 UserSub = subject,
                 Email = email,
@@ -127,6 +127,9 @@ public sealed class DevImpersonationEmailController(
                 OrganisationLaestab = User.FindFirst("organisation_laestab")?.Value,
                 OrganisationTypeId = User.FindFirst("organisation_type_id")?.Value
             }, cancellationToken);
+
+            // The move is the dev stand-in for a sign-in, so it tells the person the same way.
+            DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNotice.Remember(TempData, outcome, email);
         }
         catch (Exception ex)
         {

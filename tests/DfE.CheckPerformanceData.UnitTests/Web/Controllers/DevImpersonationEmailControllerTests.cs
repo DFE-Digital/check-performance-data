@@ -150,6 +150,33 @@ public sealed class DevImpersonationEmailControllerTests
     }
 
     [Fact]
+    public async Task Save_WhenTheMoveClaimsAnAnonymousRow_LeavesTheOneTimeNoticeForTheNextPage()
+    {
+        _reconciler.ReconcileAsync(Arg.Any<SubscriberIdentity>(), Arg.Any<CancellationToken>())
+            .Returns(ReconcileOutcome.Claimed);
+        var controller = Sut();
+
+        await controller.Save("jo@example.org", CancellationToken.None);
+
+        Assert.Equal(
+            "jo@example.org",
+            controller.TempData[DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNotice.TempDataKey]);
+    }
+
+    [Fact]
+    public async Task Save_WhenTheMoveClaimsNothing_LeavesNoNotice()
+    {
+        _reconciler.ReconcileAsync(Arg.Any<SubscriberIdentity>(), Arg.Any<CancellationToken>())
+            .Returns(ReconcileOutcome.Refreshed);
+        var controller = Sut();
+
+        await controller.Save("jo@example.org", CancellationToken.None);
+
+        Assert.False(controller.TempData.ContainsKey(
+            DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNotice.TempDataKey));
+    }
+
+    [Fact]
     public async Task Save_MovesTheImpersonatedSubscriberOntoTheNewAddress()
     {
         // Sign-in is what normally moves a subscriber's stored address, and an impersonated

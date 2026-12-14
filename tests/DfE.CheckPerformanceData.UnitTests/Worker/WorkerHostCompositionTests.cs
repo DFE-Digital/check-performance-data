@@ -111,6 +111,7 @@ public sealed class WorkerHostCompositionTests
         Assert.Single(hostedServices.OfType<ContentStagingSessionRetentionJob>());
         Assert.Single(hostedServices.OfType<EmailLogRetentionJob>());
         Assert.Single(hostedServices.OfType<NotificationOutboxJob>());
+        Assert.Single(hostedServices.OfType<NotificationDigestJob>());
         Assert.Single(hostedServices.OfType<NotificationStatusReconcileJob>());
         Assert.Single(hostedServices.OfType<UnconfirmedSignupPurgeJob>());
         Assert.Single(hostedServices.OfType<RateLimitPurgeJob>());

@@ -113,6 +113,7 @@ public static class WorkerServiceExtensions
         services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
         services.AddScoped<INotificationOutbox, NotificationOutbox>();
+        services.AddScoped<INotificationDigestGatherer, NotificationDigestGatherer>();
         services.AddScoped<INotificationEmailComposer, PageChangedEmailComposer>();
         services.AddScoped<IListWelcomeDetailsReader, DfE.CheckPerformanceData.Persistence.Notifications.ListWelcomeDetailsReader>();
         services.AddScoped<INotificationEmailComposer, ListWelcomeEmailComposer>();
@@ -193,6 +194,13 @@ public static class WorkerServiceExtensions
             new NotificationOutboxJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<ILogger<NotificationOutboxJob>>()));
+
+        // Queues the daily and weekly summaries from the page changes held for them. It only writes
+        // rows; the outbox job above sends them.
+        services.AddHostedService(sp =>
+            new NotificationDigestJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<NotificationDigestJob>>()));
 
         // Polls Notify for delivery outcomes and suppresses addresses that prove undeliverable.
         // Registered after the outbox job so a send is always at least attempted before anything

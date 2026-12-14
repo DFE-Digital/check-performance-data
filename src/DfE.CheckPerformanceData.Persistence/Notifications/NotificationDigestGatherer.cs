@@ -1,0 +1,257 @@
+using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
+using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace DfE.CheckPerformanceData.Persistence.Notifications;
+
+/// <summary>
+/// Gathers the page changes held for people who chose a daily or weekly summary into one summary
+/// send for each cadence.
+///
+/// One transaction for each cadence does all of it: take a transaction-scoped advisory lock, write the
+/// run row for the cadence and London date, resolve the live version of the summary template, write
+/// the send with one recipient row for each address, and point every item at its address's row. The
+/// unique index on the run row is what makes it happen once: a second pass finds the row, and a
+/// second replica that read before the first committed either waits on the lock and then finds the
+/// row, or meets the index and rolls back. Either way the summary is queued once.
+///
+/// It only queues. The outbox drain sends the rows.
+/// </summary>
+public sealed class NotificationDigestGatherer(
+    IPortalDbContext dbContext,
+    ISettingService settings,
+    TimeProvider? clock = null,
+    ILogger<NotificationDigestGatherer>? logger = null) : INotificationDigestGatherer
+{
+    // One lock key for each cadence: the daily and the weekly gathers do not need to wait for each
+    // other. ASCII "DIGEST" followed by the cadence number, the convention the outbox lock uses.
+    private const long LockKeyBase = 0x4449_4745_5354_0000L;
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    public async Task<IReadOnlyList<DigestGatherResult>> RunAsync(CancellationToken cancellationToken = default) =>
+        [
+            await RunCadenceAsync(DigestCadence.Daily, cancellationToken),
+            await RunCadenceAsync(DigestCadence.Weekly, cancellationToken)
+        ];
+
+    public async Task<DigestGatherResult> RunCadenceAsync(string cadence, CancellationToken cancellationToken = default)
+    {
+        if (cadence is not (DigestCadence.Daily or DigestCadence.Weekly))
+        {
+            throw new ArgumentOutOfRangeException(nameof(cadence), cadence, "A summary is Daily or Weekly.");
+        }
+
+        var now = _clock.GetUtcNow();
+        var hour = await settings.GetIntAsync(SettingKeys.NotificationsDigestHour);
+        var weekday = await settings.GetIntAsync(SettingKeys.NotificationsDigestWeekday);
+        if (!DigestSchedule.IsHourValid(hour) || !DigestSchedule.IsWeekdayValid(weekday))
+        {
+            logger?.LogWarning(
+                "Summary schedule settings are out of range (hour {Hour}, weekday {Weekday}); using the defaults.",
+                hour, weekday);
+        }
+
+        var period = DigestSchedule.PeriodDate(DigestSchedule.MostRecentDue(cadence, hour, weekday, now));
+
+        DigestGatherResult result;
+        if (await RunExistsAsync(cadence, period, cancellationToken))
+        {
+            result = new DigestGatherResult(cadence, DigestGatherStatus.AlreadyDone);
+        }
+        else
+        {
+            try
+            {
+                result = await GatherAsync(cadence, period, now, cancellationToken);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UniqueViolation
+            })
+            {
+                // A second replica wrote this period's run row first. Its summary is the one.
+                dbContext.ChangeTracker.Clear();
+                result = new DigestGatherResult(cadence, DigestGatherStatus.AlreadyDone);
+            }
+        }
+
+        await CompleteFinishedSendsAsync(now.UtcDateTime, cancellationToken);
+        return result;
+    }
+
+    private Task<bool> RunExistsAsync(string cadence, DateOnly period, CancellationToken cancellationToken) =>
+        dbContext.NotificationDigestRuns.AnyAsync(r => r.Cadence == cadence && r.PeriodDate == period, cancellationToken);
+
+    private async Task<DigestGatherResult> GatherAsync(
+        string cadence, DateOnly period, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var nowUtc = now.UtcDateTime;
+        var kind = cadence == DigestCadence.Daily ? NotificationSendKinds.DailyDigest : NotificationSendKinds.WeeklyDigest;
+
+        return await dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            // The strategy re-runs this delegate on a transient fault; start from a clean tracker.
+            dbContext.ChangeTracker.Clear();
+
+            // Transaction-scoped: released at commit on this connection. A second replica waits here,
+            // then finds the committed run row.
+            var lockKey = LockKeyBase + (cadence == DigestCadence.Daily ? 1 : 2);
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock({lockKey})", cancellationToken);
+
+            if (await RunExistsAsync(cadence, period, cancellationToken))
+            {
+                return new DigestGatherResult(cadence, DigestGatherStatus.AlreadyDone);
+            }
+
+            var templateVersionId = await LiveTemplateVersionAsync(cadence, nowUtc, cancellationToken);
+            if (templateVersionId is null)
+            {
+                // Hold, never drop: no run row, so the next pass tries again.
+                return new DigestGatherResult(cadence, DigestGatherStatus.TemplateNotLive);
+            }
+
+            var held = await LoadHeldItemsAsync(cadence, cancellationToken);
+            var run = new NotificationDigestRun
+            {
+                Id = Guid.NewGuid(), Cadence = cadence, PeriodDate = period, CreatedAtUtc = nowUtc
+            };
+            dbContext.NotificationDigestRuns.Add(run);
+
+            if (held.Count == 0)
+            {
+                await dbContext.SaveChangesAsync(cancellationToken);
+                return new DigestGatherResult(cadence, DigestGatherStatus.NoItems);
+            }
+
+            var (keep, _) = AudienceDedupe.Dedupe(held
+                .DistinctBy(h => h.SubscriberId)
+                .Select(h => new AudienceMember(h.SubscriberId, h.Email, h.SignedIn, h.SubscriberCreatedAtUtc)));
+            var rowIdByEmail = keep.ToDictionary(m => m.Email, _ => Guid.NewGuid(), StringComparer.Ordinal);
+
+            var sendId = Guid.NewGuid();
+            run.NotificationSendId = sendId;
+            dbContext.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId,
+                Kind = kind,
+                EmailTemplateVersionId = templateVersionId,
+                RuleKey = null,
+                Subject = cadence == DigestCadence.Daily ? "Daily summary" : "Weekly summary",
+                CreatedAtUtc = nowUtc,
+                RecipientCount = keep.Count
+            });
+
+            // In subscriber id order, the order every other path locks subscriber rows in.
+            foreach (var member in keep.OrderBy(m => m.SubscriberId))
+            {
+                dbContext.NotificationSendRecipients.Add(new NotificationSendRecipient
+                {
+                    Id = rowIdByEmail[member.Email],
+                    NotificationSendId = sendId,
+                    SubscriberId = member.SubscriberId,
+                    Status = "Pending",
+                    CreatedAtUtc = nowUtc
+                });
+            }
+
+            dbContext.AuditEntries.Add(new AuditEntry
+            {
+                EntityType = "NotificationSend",
+                EntityId = sendId.ToString(),
+                Action = "Queue",
+                NewValues = JsonSerializer.Serialize(new
+                {
+                    sendId, kind, emailTemplateVersionId = templateVersionId,
+                    recipientCount = keep.Count, items = held.Count
+                }),
+                Timestamp = nowUtc
+            });
+
+            var subscriberIds = keep.Select(m => m.SubscriberId).ToArray();
+            await dbContext.Database
+                .SqlQuery<Guid>($"""
+                    SELECT id AS "Value" FROM subscribers
+                    WHERE id = ANY({subscriberIds})
+                    ORDER BY id
+                    FOR KEY SHARE
+                    """)
+                .ToListAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
+
+            // Point every item at its address's row, in one statement. An item deleted since it was
+            // read (the person unfollowed) is simply not updated.
+            var itemIds = held.Select(h => h.ItemId).ToArray();
+            var rowIds = held.Select(h => rowIdByEmail[h.Email]).ToArray();
+            var pointed = await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE notification_digest_items i
+                SET digest_recipient_id = u.row_id
+                FROM unnest({itemIds}, {rowIds}) AS u(item_id, row_id)
+                WHERE i.id = u.item_id AND i.digest_recipient_id IS NULL
+                """, cancellationToken);
+
+            return new DigestGatherResult(cadence, DigestGatherStatus.Queued, sendId, keep.Count, pointed);
+        }, cancellationToken);
+    }
+
+    private sealed record HeldItem(
+        Guid ItemId, Guid SubscriberId, string Email, bool SignedIn, DateTime SubscriberCreatedAtUtc);
+
+    // Items still waiting, from sends nobody stopped. A person who switched back to immediate still
+    // has their waiting items go out in the next daily summary, so no item is stranded.
+    private async Task<List<HeldItem>> LoadHeldItemsAsync(string cadence, CancellationToken cancellationToken)
+    {
+        var items = dbContext.NotificationDigestItems
+            .Where(i => i.DigestRecipientId == null && i.NotificationSend.CancelledAtUtc == null);
+        items = cadence == DigestCadence.Weekly
+            ? items.Where(i => i.PageSubscription.Subscriber.DigestCadence == DigestCadence.Weekly)
+            : items.Where(i => i.PageSubscription.Subscriber.DigestCadence != DigestCadence.Weekly);
+
+        return await items
+            .Select(i => new HeldItem(
+                i.Id,
+                i.PageSubscription.SubscriberId,
+                i.PageSubscription.Subscriber.EmailNormalised,
+                i.PageSubscription.Subscriber.UserSub != null,
+                i.PageSubscription.Subscriber.CreatedAtUtc))
+            .ToListAsync(cancellationToken);
+    }
+
+    private async Task<Guid?> LiveTemplateVersionAsync(string cadence, DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        var key = cadence == DigestCadence.Daily
+            ? EmailTemplateCatalogue.DigestDailyKey : EmailTemplateCatalogue.DigestWeeklyKey;
+        var templateId = await dbContext.EmailTemplates
+            .Where(t => t.Key == key && t.ArchivedAtUtc == null)
+            .Select(t => (Guid?)t.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (templateId is not { } id) return null;
+
+        var windows = await EmailTemplateLiveVersions.WindowsAsync(dbContext, [id], cancellationToken);
+        var live = EmailTemplateLiveVersions.LiveAt(windows.GetValueOrDefault(id, []), nowUtc);
+        if (live is null) return null;
+
+        return await dbContext.EmailTemplateVersions
+            .Where(v => v.EmailTemplateId == id && v.VersionId == live && v.DeletedAtUtc == null)
+            .Select(v => (Guid?)v.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    // A page-change send that held changes for summaries is finished when no row is waiting to be
+    // sent and no change is waiting to be gathered. That covers the send whose items were all
+    // gathered, and the send whose items were all deleted because everyone unfollowed or was erased.
+    private async Task CompleteFinishedSendsAsync(DateTime nowUtc, CancellationToken cancellationToken) =>
+        await dbContext.NotificationSends
+            .Where(s => s.CompletedAtUtc == null && s.CancelledAtUtc == null
+                && s.Recipients.Any(r => r.SkipReason == NotificationRecipientStates.HeldForDigest)
+                && !s.Recipients.Any(r => r.Status == "Pending" || r.Status == "Sending")
+                && !dbContext.NotificationDigestItems.Any(i => i.NotificationSendId == s.Id && i.DigestRecipientId == null))
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.CompletedAtUtc, nowUtc), cancellationToken);
+}

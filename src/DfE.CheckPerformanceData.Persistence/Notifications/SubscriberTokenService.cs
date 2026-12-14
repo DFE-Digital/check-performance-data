@@ -52,6 +52,19 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         var subscriber = await _dbContext.Subscribers.FindAsync([subscriberId], cancellationToken)
             ?? throw new InvalidOperationException("A token can only be minted for an existing subscriber.");
 
+        // A new preferences link replaces the earlier ones. The revocation and the new row go in one
+        // SaveChanges, so one transaction. Two emails minted for one subscriber in one batch leave
+        // only the later link live. Other scopes are not touched.
+        if (scope == SubscriberTokenScope.ManagePreferences)
+        {
+            var scopeName = scope.ToString();
+            var now = DateTime.UtcNow;
+            var earlier = await _dbContext.SubscriberTokens
+                .Where(t => t.SubscriberId == subscriberId && t.Scope == scopeName && t.RevokedAtUtc == null)
+                .ToListAsync(cancellationToken);
+            foreach (var old in earlier) old.RevokedAtUtc = now;
+        }
+
         _dbContext.SubscriberTokens.Add(new SubscriberToken
         {
             Id = Guid.NewGuid(),

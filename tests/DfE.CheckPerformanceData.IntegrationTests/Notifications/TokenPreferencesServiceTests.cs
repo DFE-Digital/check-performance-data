@@ -158,6 +158,34 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         Assert.Null(await Sut(ctx).GetAsync(token));
     }
 
+    // A new preferences link replaces the earlier ones at once. Other scopes, and other
+    // subscribers' links, stay live.
+    [Fact]
+    public async Task MintingAPreferencesToken_RevokesTheEarlierOnes_AndNothingElse()
+    {
+        var first = await ManageTokenAsync();
+        var otherSubscriber = await ManageTokenAsync(_otherSubscriberId);
+        string unsubscribe;
+        await using (var ctx = fixture.CreateContext())
+        {
+            unsubscribe = await new SubscriberTokenService(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+        }
+
+        var second = await ManageTokenAsync();
+
+        await using var read = fixture.CreateContext();
+        Assert.Null(await Sut(read).GetAsync(first));
+        Assert.NotNull(await Sut(read).GetAsync(second));
+        Assert.NotNull(await Sut(read).GetAsync(otherSubscriber));
+        Assert.Equal(1, await read.SubscriberTokens.CountAsync(t =>
+            t.SubscriberId == _subscriberId && t.Scope == nameof(SubscriberTokenScope.UnsubscribeAll) && t.RevokedAtUtc == null));
+        Assert.NotNull(unsubscribe);
+        Assert.Equal(2, await read.SubscriberTokens.CountAsync(t =>
+            t.SubscriberId == _subscriberId && t.Scope == nameof(SubscriberTokenScope.ManagePreferences)));
+        Assert.Equal(1, await read.SubscriberTokens.CountAsync(t =>
+            t.SubscriberId == _subscriberId && t.Scope == nameof(SubscriberTokenScope.ManagePreferences) && t.RevokedAtUtc == null));
+    }
+
     private async Task SetExpiryAsync(DateTime expiresAtUtc)
     {
         await using var ctx = fixture.CreateContext();

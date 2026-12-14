@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.AmendmentRequests;
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
 using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Impersonation;
 using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.LandingPage;
 using DfE.CheckPerformanceData.Application.Notify;
@@ -215,6 +216,22 @@ public sealed class BulkSubmissionServiceTests
         Assert.Empty(result.Submitted);
         await _notify.DidNotReceive().NotifyBulkSubmissionConfirmedAsync(
             Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<IReadOnlyList<BulkSubmissionReference>>(), Arg.Any<EmailSubstitutions>());
+    }
+
+    [Fact]
+    public async Task Submit_WhenTheWriteGuardRefuses_ThrowsAndSubmitsNothing()
+    {
+        OneReadyDraft();
+        var writeGuard = Substitute.For<IImpersonationWriteGuard>();
+        writeGuard.EnsureCanWriteAsync(WindowId)
+            .Returns(Task.FromException(new ImpersonationWriteDeniedException()));
+        var sut = new BulkSubmissionService(
+            _repo, _requestService, _notify, _pupilData, _currentUser, _analytics, _checkingExercises, writeGuard);
+
+        await Assert.ThrowsAsync<ImpersonationWriteDeniedException>(
+            () => sut.SubmitAsync(WindowId, new[] { "R1" }));
+
+        await _requestService.DidNotReceive().SubmitRequestAsync(Arg.Any<Guid>(), Arg.Any<RequestState>());
     }
 
     [Fact]

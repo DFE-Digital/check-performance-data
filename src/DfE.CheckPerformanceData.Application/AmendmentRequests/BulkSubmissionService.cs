@@ -77,6 +77,11 @@ public sealed class BulkSubmissionService(
 
     public async Task<BulkSubmissionResult> SubmitAsync(Guid windowId, IReadOnlyList<string> references)
     {
+        // Refuse the whole batch before any work when impersonation is read-only or the
+        // establishment context is stale. RequestService guards each submit too, but this fails
+        // closed before the review and classification run.
+        if (writeGuard is not null) await writeGuard.EnsureCanWriteAsync(windowId);
+
         // Re-run classification defensively so a tampered/stale POST cannot submit a duplicate.
         var review = await BuildReviewAsync(windowId, references);
         var toSubmit = review.Submittable;

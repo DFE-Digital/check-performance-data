@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Filters;
 using DfE.CheckPerformanceData.Application.ContentStaging;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -66,6 +67,10 @@ public static class CoreWebExtensions
             // collection this large in the first place. Only the endpoints that opt in with
             // [RequestFormLimits] can reach the higher number.
             options.MaxModelBindingCollectionSize = ContentStagingFormLimits.MaxDecisions;
+
+            // Logs a failed antiforgery check at Warning and shows "Your session has changed",
+            // not the bare 400 that the status code page shows as "Page not found".
+            options.Filters.Add<AntiforgeryFailureFilter>();
         })
         // Keep flash messages on the server.
         //

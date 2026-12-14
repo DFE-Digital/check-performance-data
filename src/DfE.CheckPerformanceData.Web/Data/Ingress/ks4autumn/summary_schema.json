@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "summary_schema.json",
   "title": "KS4 summary",
-  "description": "One row per school of the supplier's KS4 school summary file, transcribed from the LDS Data Spec tab 'KS4 Summary Data report'. The fields are the state schools report, in its order; the reports for independent schools, FE colleges and non-maintained special schools are subsets, and each field's description names the reports it is in. The EBacc indicators marked removed (2026) are left out. Field references (indicator names) are the CSV headers; the 'Summary Report CE website description' is the heading of the CSV a school downloads and the label schools see. Values are strings, because a suppressed value is sent as 'NA' or '+'.",
+  "description": "One row per school of the supplier's KS4 school summary file, transcribed from the LDS Data Spec tab 'KS4 Summary Data report'. The fields are the state schools summary CSV, in its order; the summary CSVs for independent schools, FE colleges and non-maintained special schools are subsets, and each field's description names the summary CSVs it is in. The EBacc indicators marked removed (2026) are left out. Field references (indicator names) are the CSV headers; the 'Summary Report CE website description' is the heading of the CSV a school downloads and the label schools see. Values are strings, because a suppressed value is sent as 'NA' or '+'.",
   "type": "object",
   "additionalProperties": false,
   "x-ingress": {
@@ -72,6 +72,12 @@
         },
         "heading": "DfE Establishment number"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "DfE Establishment number",
         "visible": true,
@@ -83,13 +89,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "B"
         },
         "heading": "Number of pupils at the end of Key Stage 4"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Number of pupils at the end of Key Stage 4",
         "visible": true,
@@ -109,6 +121,9 @@
         },
         "heading": "Number of key stage 4 pupils who are non-mobile"
       },
+      "x-summary-csv": [
+        "state"
+      ],
       "x-display": {
         "label": "Number of key stage 4 pupils who are non-mobile",
         "visible": true,
@@ -128,6 +143,9 @@
         },
         "heading": "% of key stage 4 pupils who are non-mobile"
       },
+      "x-summary-csv": [
+        "state"
+      ],
       "x-display": {
         "label": "% of key stage 4 pupils who are non-mobile",
         "visible": true,
@@ -140,13 +158,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the report for FE colleges.",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "E"
         },
         "heading": "Number of disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of disadvantaged pupils",
         "visible": true,
@@ -159,13 +181,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the report for FE colleges.",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "F"
         },
         "heading": "% of disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of disadvantaged pupils",
         "visible": true,
@@ -178,13 +204,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "G"
         },
         "heading": "Low prior attainment band: number of pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Low prior attainment band: number of pupils",
         "visible": true,
@@ -197,13 +227,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "H"
         },
         "heading": "Low prior attainment band: % of pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Low prior attainment band: % of pupils",
         "visible": true,
@@ -216,13 +250,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "I"
         },
         "heading": "Middle prior attainment band: number of pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Middle prior attainment band: number of pupils",
         "visible": true,
@@ -235,13 +273,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "J"
         },
         "heading": "Middle prior attainment band: % of pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Middle prior attainment band: % of pupils",
         "visible": true,
@@ -254,13 +296,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "K"
         },
         "heading": "High prior attainment band: number of pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "High prior attainment band: number of pupils",
         "visible": true,
@@ -273,13 +319,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "L"
         },
         "heading": "High prior attainment band: % of pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "High prior attainment band: % of pupils",
         "visible": true,
@@ -299,6 +349,9 @@
         },
         "heading": "Number of pupils with English as an additional language"
       },
+      "x-summary-csv": [
+        "state"
+      ],
       "x-display": {
         "label": "Number of pupils with English as an additional language",
         "visible": true,
@@ -318,6 +371,9 @@
         },
         "heading": "% of pupils with English as an additional language"
       },
+      "x-summary-csv": [
+        "state"
+      ],
       "x-display": {
         "label": "% of pupils with English as an additional language",
         "visible": true,
@@ -330,13 +386,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the report for non-maintained special schools. 'NA' for special schools (NFTYPE ACCS, ACS, CYS, FDS, FS, NMSS).",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the summary CSV for non-maintained special schools. 'NA' for special schools (NFTYPE ACCS, ACS, CYS, FDS, FS, NMSS).",
       "x-csv": {
         "columns": {
           "default": "O"
         },
         "heading": "Number of KS4 pupils who have SEN with an EHC plan"
       },
+      "x-summary-csv": [
+        "state",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Number of KS4 pupils who have SEN with an EHC plan",
         "visible": true,
@@ -349,13 +409,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the report for non-maintained special schools. 'NA' for special schools (NFTYPE ACCS, ACS, CYS, FDS, FS, NMSS).",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the summary CSV for non-maintained special schools. 'NA' for special schools (NFTYPE ACCS, ACS, CYS, FDS, FS, NMSS).",
       "x-csv": {
         "columns": {
           "default": "P"
         },
         "heading": "% of KS4 pupils who have SEN with an EHC plan"
       },
+      "x-summary-csv": [
+        "state",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% of KS4 pupils who have SEN with an EHC plan",
         "visible": true,
@@ -368,13 +432,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the report for non-maintained special schools. 'NA' for special schools (NFTYPE ACCS, ACS, CYS, FDS, FS, NMSS).",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the summary CSV for non-maintained special schools. 'NA' for special schools (NFTYPE ACCS, ACS, CYS, FDS, FS, NMSS).",
       "x-csv": {
         "columns": {
           "default": "Q"
         },
         "heading": "Number of KS4 pupils who have SEN without an EHC plan"
       },
+      "x-summary-csv": [
+        "state",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Number of KS4 pupils who have SEN without an EHC plan",
         "visible": true,
@@ -387,13 +455,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the report for non-maintained special schools. 'NA' for special schools (NFTYPE ACCS, ACS, CYS, FDS, FS, NMSS).",
+      "description": "Website heading: Cohort information for pupils at the end of key stage 4. Also in the summary CSV for non-maintained special schools. 'NA' for special schools (NFTYPE ACCS, ACS, CYS, FDS, FS, NMSS).",
       "x-csv": {
         "columns": {
           "default": "R"
         },
         "heading": "% of KS4 pupils who have SEN without an EHC plan"
       },
+      "x-summary-csv": [
+        "state",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% of KS4 pupils who have SEN without an EHC plan",
         "visible": true,
@@ -406,13 +478,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Headline measures. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Headline measures. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "S"
         },
         "heading": "Progress 8 score after adjustment for extreme pupil scores"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score after adjustment for extreme pupil scores",
         "visible": true,
@@ -425,13 +501,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Headline measures. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Headline measures. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "T"
         },
         "heading": "Progress 8 lower confidence interval for adjusted score"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower confidence interval for adjusted score",
         "visible": true,
@@ -444,13 +524,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Headline measures. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Headline measures. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "U"
         },
         "heading": "Progress 8 upper confidence interval for adjusted score"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper confidence interval for adjusted score",
         "visible": true,
@@ -463,13 +547,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Headline measures. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Headline measures. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "V"
         },
         "heading": "Average attainment 8 score per pupil"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Average attainment 8 score per pupil",
         "visible": true,
@@ -482,13 +572,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Headline measures. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Headline measures. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "W"
         },
         "heading": "% achieving grade 5 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% achieving grade 5 or above in English and maths",
         "visible": true,
@@ -501,13 +597,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Additional measures.",
+      "description": "Website heading: Additional measures. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "X"
         },
         "heading": "% achieving grade 7 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% achieving grade 7 or above in English and maths",
         "visible": true,
@@ -520,13 +622,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Additional measures. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Additional measures. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "Y"
         },
         "heading": "% achieving grade 4 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% achieving grade 4 or above in English and maths",
         "visible": true,
@@ -539,13 +647,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Additional measures. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Additional measures. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "Z"
         },
         "heading": "% entering more than one language"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% entering more than one language",
         "visible": true,
@@ -558,13 +672,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Additional measures. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Additional measures. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "AA"
         },
         "heading": "% entering three single sciences"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "% entering three single sciences",
         "visible": true,
@@ -577,13 +697,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AB"
         },
         "heading": "Number of pupils included in the Progress 8 score"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils included in the Progress 8 score",
         "visible": true,
@@ -596,13 +720,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AC"
         },
         "heading": "% of pupils included in the Progress 8 score"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils included in the Progress 8 score",
         "visible": true,
@@ -615,13 +743,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AD"
         },
         "heading": "Number of pupils who have had P8 score adjusted in measure"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils who have had P8 score adjusted in measure",
         "visible": true,
@@ -634,13 +766,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AE"
         },
         "heading": "Unadjusted Progress 8 score"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score",
         "visible": true,
@@ -653,13 +789,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AF"
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval",
         "visible": true,
@@ -672,13 +812,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AG"
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval",
         "visible": true,
@@ -691,13 +835,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AH"
         },
         "heading": "Progress 8 score for English element (all Progress 8 elements are unadjusted)"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for English element (all Progress 8 elements are unadjusted)",
         "visible": true,
@@ -710,13 +858,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AI"
         },
         "heading": "Progress 8 score for maths element (all Progress 8 elements are unadjusted)"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for maths element (all Progress 8 elements are unadjusted)",
         "visible": true,
@@ -729,13 +881,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AJ"
         },
         "heading": "Progress 8 score for English Baccalaureate element (all Progress 8 elements are unadjusted)"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for English Baccalaureate element (all Progress 8 elements are unadjusted)",
         "visible": true,
@@ -748,13 +904,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Progress 8 metadata. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AK"
         },
         "heading": "Progress 8 score for Open element (all Progress 8 elements are unadjusted)"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for Open element (all Progress 8 elements are unadjusted)",
         "visible": true,
@@ -767,13 +927,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Attainment 8 metadata. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Attainment 8 metadata. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "AL"
         },
         "heading": "Attainment 8 score for English element"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Attainment 8 score for English element",
         "visible": true,
@@ -786,13 +952,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Attainment 8 metadata. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Attainment 8 metadata. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "AM"
         },
         "heading": "Attainment 8 score for maths element"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Attainment 8 score for maths element",
         "visible": true,
@@ -805,13 +977,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Attainment 8 metadata. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Attainment 8 metadata. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "AN"
         },
         "heading": "Attainment 8 score for English Baccalaureate element"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Attainment 8 score for English Baccalaureate element",
         "visible": true,
@@ -824,13 +1002,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Attainment 8 metadata. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Attainment 8 metadata. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "AO"
         },
         "heading": "Attainment 8 score for Open element"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Attainment 8 score for Open element",
         "visible": true,
@@ -843,13 +1027,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Attainment 8 metadata. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Attainment 8 metadata. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "AP"
         },
         "heading": "Open element - GCSE only"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Open element - GCSE only",
         "visible": true,
@@ -862,13 +1052,19 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Attainment 8 metadata. Also in the report for independent schools, FE colleges, non-maintained special schools.",
+      "description": "Website heading: Attainment 8 metadata. Also in the summary CSV for independent schools, FE colleges, non-maintained special schools.",
       "x-csv": {
         "columns": {
           "default": "AQ"
         },
         "heading": "Open element – Non-GCSE only"
       },
+      "x-summary-csv": [
+        "state",
+        "independent",
+        "fe-college",
+        "non-maintained-special"
+      ],
       "x-display": {
         "label": "Open element – Non-GCSE only",
         "visible": true,
@@ -881,13 +1077,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AR"
         },
         "heading": "Number of pupils with low prior attainment in the Progress 8 score"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils with low prior attainment in the Progress 8 score",
         "visible": true,
@@ -900,13 +1100,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AS"
         },
         "heading": "Progress 8 score for pupils with low prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for pupils with low prior attainment",
         "visible": true,
@@ -919,13 +1123,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AT"
         },
         "heading": "Progress 8 lower 95% confidence interval for pupils with low prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower 95% confidence interval for pupils with low prior attainment",
         "visible": true,
@@ -938,13 +1146,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AU"
         },
         "heading": "Progress 8 upper 95% confidence interval for pupils with low prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper 95% confidence interval for pupils with low prior attainment",
         "visible": true,
@@ -957,13 +1169,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AV"
         },
         "heading": "Unadjusted Progress 8 score for pupils with low prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score for pupils with low prior attainment",
         "visible": true,
@@ -976,13 +1192,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AW"
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval for pupils with low prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval for pupils with low prior attainment",
         "visible": true,
@@ -995,13 +1215,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AX"
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval for pupils with low prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval for pupils with low prior attainment",
         "visible": true,
@@ -1014,13 +1238,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AY"
         },
         "heading": "Average Attainment 8 score per pupils with low prior attainment pupil"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Average Attainment 8 score per pupils with low prior attainment pupil",
         "visible": true,
@@ -1033,13 +1261,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid).",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "AZ"
         },
         "heading": "% of pupils with low prior attainment achieving grade 7 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with low prior attainment achieving grade 7 or above in English and maths",
         "visible": true,
@@ -1052,13 +1284,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Low prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BA"
         },
         "heading": "% of pupils with low prior attainment achieving grade 5 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with low prior attainment achieving grade 5 or above in English and maths",
         "visible": true,
@@ -1071,13 +1307,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BB"
         },
         "heading": "Number of pupils with middle prior attainment in the Progress 8 score"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils with middle prior attainment in the Progress 8 score",
         "visible": true,
@@ -1090,13 +1330,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BC"
         },
         "heading": "Progress 8 score for pupils with middle prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for pupils with middle prior attainment",
         "visible": true,
@@ -1109,13 +1353,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BD"
         },
         "heading": "Progress 8 lower 95% confidence interval for pupils with middle prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower 95% confidence interval for pupils with middle prior attainment",
         "visible": true,
@@ -1128,13 +1376,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BE"
         },
         "heading": "Progress 8 upper 95% confidence interval for pupils with middle prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper 95% confidence interval for pupils with middle prior attainment",
         "visible": true,
@@ -1147,13 +1399,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BF"
         },
         "heading": "Unadjusted Progress 8 score for pupils with middle prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score for pupils with middle prior attainment",
         "visible": true,
@@ -1166,13 +1422,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BG"
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval for pupils with middle prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval for pupils with middle prior attainment",
         "visible": true,
@@ -1185,13 +1445,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BH"
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval for pupils with middle prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval for pupils with middle prior attainment",
         "visible": true,
@@ -1204,13 +1468,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BI"
         },
         "heading": "Average Attainment 8 score per pupils with middle prior attainment pupil"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Average Attainment 8 score per pupils with middle prior attainment pupil",
         "visible": true,
@@ -1223,13 +1491,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid).",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BJ"
         },
         "heading": "% of pupils with middle prior attainment achieving grade 7 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with middle prior attainment achieving grade 7 or above in English and maths",
         "visible": true,
@@ -1242,13 +1514,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - Middle prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BK"
         },
         "heading": "% of pupils with middle prior attainment achieving grade 5 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with middle prior attainment achieving grade 5 or above in English and maths",
         "visible": true,
@@ -1261,13 +1537,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BL"
         },
         "heading": "Number of pupils with high prior attainment in the Progress 8 score"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of pupils with high prior attainment in the Progress 8 score",
         "visible": true,
@@ -1280,13 +1560,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BM"
         },
         "heading": "Progress 8 score for pupils with high prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for pupils with high prior attainment",
         "visible": true,
@@ -1299,13 +1583,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BN"
         },
         "heading": "Progress 8 lower 95% confidence interval for pupils with high prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower 95% confidence interval for pupils with high prior attainment",
         "visible": true,
@@ -1318,13 +1606,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BO"
         },
         "heading": "Progress 8 upper 95% confidence interval for pupils with high prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper 95% confidence interval for pupils with high prior attainment",
         "visible": true,
@@ -1337,13 +1629,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BP"
         },
         "heading": "Unadjusted Progress 8 score for pupils with high prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score for pupils with high prior attainment",
         "visible": true,
@@ -1356,13 +1652,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BQ"
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval for pupils with high prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval for pupils with high prior attainment",
         "visible": true,
@@ -1375,13 +1675,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BR"
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval for pupils with high prior attainment"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval for pupils with high prior attainment",
         "visible": true,
@@ -1394,13 +1698,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BS"
         },
         "heading": "Average Attainment 8 score per pupils with high prior attainment pupil"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Average Attainment 8 score per pupils with high prior attainment pupil",
         "visible": true,
@@ -1413,13 +1721,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BT"
         },
         "heading": "% of pupils with high prior attainment achieving grade 7 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with high prior attainment achieving grade 7 or above in English and maths",
         "visible": true,
@@ -1432,13 +1744,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Measures by pupil type - High prior attainers. Also in the report for FE colleges.",
+      "description": "Website heading: Measures by pupil type - High prior attainers. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BU"
         },
         "heading": "% of pupils with high prior attainment achieving grade 5 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of pupils with high prior attainment achieving grade 5 or above in English and maths",
         "visible": true,
@@ -1451,13 +1767,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BV"
         },
         "heading": "Number of disadvantaged pupils in the Progress 8 score"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Number of disadvantaged pupils in the Progress 8 score",
         "visible": true,
@@ -1470,13 +1790,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BW"
         },
         "heading": "Progress 8 score for disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged pupils",
         "visible": true,
@@ -1489,13 +1813,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BX"
         },
         "heading": "Progress 8 lower 95% confidence interval for disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 lower 95% confidence interval for disadvantaged pupils",
         "visible": true,
@@ -1508,13 +1836,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BY"
         },
         "heading": "Progress 8 upper 95% confidence interval for disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 upper 95% confidence interval for disadvantaged pupils",
         "visible": true,
@@ -1527,13 +1859,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "BZ"
         },
         "heading": "Unadjusted Progress 8 score for disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 score for disadvantaged pupils",
         "visible": true,
@@ -1546,13 +1882,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CA"
         },
         "heading": "Unadjusted Progress 8 lower 95% confidence interval for disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 lower 95% confidence interval for disadvantaged pupils",
         "visible": true,
@@ -1565,13 +1905,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CB"
         },
         "heading": "Unadjusted Progress 8 upper 95% confidence interval for disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Unadjusted Progress 8 upper 95% confidence interval for disadvantaged pupils",
         "visible": true,
@@ -1584,13 +1928,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CC"
         },
         "heading": "Progress 8 score for disadvantaged - English element"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged - English element",
         "visible": true,
@@ -1603,13 +1951,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CD"
         },
         "heading": "Progress 8 score for disadvantaged - maths element"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged - maths element",
         "visible": true,
@@ -1622,13 +1974,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CE"
         },
         "heading": "Progress 8 score for disadvantaged - Ebacc element"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged - Ebacc element",
         "visible": true,
@@ -1641,13 +1997,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Null in 2025 and 2026: there is no KS2 prior attainment data from 2020 and 2021 (Covid). Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CF"
         },
         "heading": "Progress 8 score for disadvantaged - open element"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Progress 8 score for disadvantaged - open element",
         "visible": true,
@@ -1660,13 +2020,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CG"
         },
         "heading": "Average Attainment 8 score per disadvantaged pupil"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Average Attainment 8 score per disadvantaged pupil",
         "visible": true,
@@ -1679,13 +2043,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CH"
         },
         "heading": "Attainment 8 score for disadvantaged - English element"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Attainment 8 score for disadvantaged - English element",
         "visible": true,
@@ -1698,13 +2066,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CI"
         },
         "heading": "Attainment 8 score for disadvantaged - mathematics element"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Attainment 8 score for disadvantaged - mathematics element",
         "visible": true,
@@ -1717,13 +2089,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CJ"
         },
         "heading": "Attainment 8 score for disadvantaged - EBacc element"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Attainment 8 score for disadvantaged - EBacc element",
         "visible": true,
@@ -1736,13 +2112,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CK"
         },
         "heading": "Attainment 8 score for disadvantaged - Open element"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Attainment 8 score for disadvantaged - Open element",
         "visible": true,
@@ -1755,13 +2135,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CL"
         },
         "heading": "Open element - GCSE only - disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Open element - GCSE only - disadvantaged pupils",
         "visible": true,
@@ -1774,13 +2158,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CM"
         },
         "heading": "Open element - non-GCSE only - disadvantaged pupils"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "Open element - non-GCSE only - disadvantaged pupils",
         "visible": true,
@@ -1793,13 +2181,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CN"
         },
         "heading": "% of disadvantaged pupils achieving grade 7 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of disadvantaged pupils achieving grade 7 or above in English and maths",
         "visible": true,
@@ -1812,13 +2204,17 @@
         "string",
         "null"
       ],
-      "description": "Website heading: Disadvantaged. Also in the report for FE colleges.",
+      "description": "Website heading: Disadvantaged. Also in the summary CSV for FE colleges.",
       "x-csv": {
         "columns": {
           "default": "CO"
         },
         "heading": "% of disadvantaged pupils achieving grade 5 or above in English and maths"
       },
+      "x-summary-csv": [
+        "state",
+        "fe-college"
+      ],
       "x-display": {
         "label": "% of disadvantaged pupils achieving grade 5 or above in English and maths",
         "visible": true,

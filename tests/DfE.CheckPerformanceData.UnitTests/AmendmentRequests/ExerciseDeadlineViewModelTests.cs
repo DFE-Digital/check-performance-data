@@ -38,4 +38,44 @@ public sealed class ExerciseDeadlineViewModelTests
 
         Assert.Equal(expected, vm.Sentence);
     }
+
+    // FR-001, FR-002, FR-005: the two "You can edit your ..." sentences use the edit noun. On the
+    // pupil-data exercises that is "<learner> amendments"; the results-enquiry exercise keeps
+    // "result enquiries". The word follows the window, never hard-coded.
+    [Theory]
+    [InlineData(CheckingExerciseType.PupilData, CheckingWindowType.KS4June, "pupil amendments")]
+    [InlineData(CheckingExerciseType.PupilData, CheckingWindowType.Post16, "student amendments")]
+    [InlineData(CheckingExerciseType.ResultsEnquiry, CheckingWindowType.KS4June, "result enquiries")]
+    public void EditLabel_UsesTheEditNoun(
+        CheckingExerciseType exercise, CheckingWindowType windowType, string expected)
+    {
+        var vm = new ExerciseDeadlineViewModel
+        {
+            Exercise = exercise,
+            EndDate = EndDate,
+            IsOpen = true,
+            LearnerNoun = LearnerNoun.For(windowType),
+        };
+
+        Assert.Equal(expected, vm.EditLabel);
+    }
+
+    // FR-003, FR-004: EditLabel must never leak into the past-tense sentence. A closed pupil-data
+    // exercise keeps "amendment requests" (not the new "amendments"), for both learner words.
+    [Theory]
+    [InlineData(CheckingWindowType.KS4June)]
+    [InlineData(CheckingWindowType.Post16)]
+    public void ClosedSentence_KeepsAmendmentRequests(CheckingWindowType windowType)
+    {
+        var vm = new ExerciseDeadlineViewModel
+        {
+            Exercise = CheckingExerciseType.PupilData,
+            EndDate = EndDate,
+            IsOpen = false,
+            LearnerNoun = LearnerNoun.For(windowType),
+        };
+
+        Assert.Contains("amendment requests", vm.Sentence);
+        Assert.DoesNotContain("amendments", vm.Sentence);
+    }
 }

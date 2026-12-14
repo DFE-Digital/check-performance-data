@@ -10,6 +10,7 @@ import {
 
 import {
     getAntiforgeryToken,
+    getEstablishmentContext,
 } from "../lib/antiforgery.ts";
 
 import type {
@@ -70,7 +71,8 @@ export function startResultsEnquiry(
 
                 amendment_type:
                     "ResultsEnquiry",
-            }
+            },
+            getEstablishmentContext(pupilDataPage)
         );
 
     return checkRedirect(

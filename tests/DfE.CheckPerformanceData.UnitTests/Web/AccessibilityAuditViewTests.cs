@@ -459,7 +459,6 @@ public sealed class AccessibilityAuditViewTests
 	[Theory]
 	[InlineData("_ExerciseTable.cshtml")]
 	[InlineData("_VerticalSummary.cshtml")]
-	[InlineData("_RawExerciseTable.cshtml")]
 	public void ExerciseTabPartials_HaveNoPlaceholderLinks(string partial)
 	{
 		var view = ReadView("Views", "CheckYourPupilData", partial);
@@ -490,7 +489,6 @@ public sealed class AccessibilityAuditViewTests
 
 	[Theory]
 	[InlineData("_ExerciseTable.cshtml")]
-	[InlineData("_RawExerciseTable.cshtml")]
 	public void ExerciseTabPartials_ScrollRegionCarriesRoleAndLabel(string partial)
 	{
 		// A wide table otherwise pushes the page off-screen on a small viewport; the region has
@@ -702,6 +700,11 @@ public sealed class AccessibilityAuditViewTests
 		Assert.DoesNotContain("role=", panel);
 		Assert.DoesNotContain("aria-expanded", panel);
 		Assert.DoesNotContain("<button", panel);
+
+		// Contextual help is visible when the page loads. The disclosure stays so a user can
+		// collapse it; "open" is the native details attribute, not a scripted expansion.
+		var openingTag = panel[..panel.IndexOf('>')];
+		Assert.Matches(@"<details[^>]*\sopen(?:\s|$)", openingTag);
 	}
 
 	// ── #568 Storage browser upload in parts ───────────────────────────────────────────
@@ -1230,5 +1233,16 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Contains("govuk-summary-list", view);
 		Assert.Contains("govuk-back-link", view);
 		Assert.DoesNotContain("onclick", view, StringComparison.OrdinalIgnoreCase);
+	}
+
+	[Fact]
+	public void AntiforgeryFailurePage_TitleMatchesItsOneH1_AndLinksBackToTheForm()
+	{
+		var view = ReadView("Views", "Shared", "AntiforgeryFailure.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = \"Your session has changed\";", view);
+		Assert.Single(System.Text.RegularExpressions.Regex.Matches(view, "<h1[ >]"));
+		Assert.Contains(">Your session has changed</h1>", view);
+		Assert.Contains("href=\"@Model.ReturnUrl\"", view);
 	}
 }

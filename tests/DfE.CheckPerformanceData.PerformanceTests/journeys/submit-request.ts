@@ -10,6 +10,7 @@ import {
 
 import {
     getAntiforgeryToken,
+    getEstablishmentContext,
 } from "../lib/antiforgery.ts";
 
 import type {
@@ -77,7 +78,8 @@ export function submitRequest({
             {
                 transaction:
                     "submit-amendment-request",
-            }
+            },
+            getEstablishmentContext(summaryPage)
         );
 
     const confirmationLocation =

@@ -166,7 +166,8 @@ function downloadBlob(
         http.get(
             `${baseUrl}` +
             `/admin/storage/app/${windowId}` +
-            `/download?blob=${encodeURIComponent(blob)}`
+            `/download?blob=${encodeURIComponent(blob)}`,
+            { redirects: 0 }
         );
 
     if (response.status !== 200) {

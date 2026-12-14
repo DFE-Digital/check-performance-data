@@ -15,6 +15,9 @@ public sealed class AccountController
     [AllowAnonymous]
     public IActionResult NoAccess() => View();
 
+    [AllowAnonymous]
+    public IActionResult SignInAgain() => View();
+
     public async Task<IActionResult> DfeSignOut()
     {
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);

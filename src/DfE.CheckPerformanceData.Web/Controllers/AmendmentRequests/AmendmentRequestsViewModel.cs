@@ -62,6 +62,18 @@ public sealed class ExerciseDeadlineViewModel
         _ => $"{LearnerNoun.Singular} amendment requests",
     };
 
+    /// <summary>
+    /// The noun for the two "You can edit your ..." sentences: the window's learner plus
+    /// "amendments" on the pupil-data exercise, and "result enquiries" on the results-enquiry
+    /// exercise. Distinct from <see cref="RequestsLabel"/>, which the submit and past-tense
+    /// sentences keep.
+    /// </summary>
+    public string EditLabel => Exercise switch
+    {
+        CheckingExerciseType.ResultsEnquiry => "result enquiries",
+        _ => $"{LearnerNoun.Singular} amendments",
+    };
+
     // Checking-window dates are UK wall-clock values rather than UTC instants, so they are
     // formatted as they stand and never routed through LondonTime. DeadlineTime shows the minutes
     // when there are some: an exercise closed early (AB#301022) does not end on the hour.

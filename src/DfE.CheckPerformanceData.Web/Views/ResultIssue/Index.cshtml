@@ -9,7 +9,6 @@
     var hasError = !ViewData.ModelState.IsValid;
     var fieldErrorMessage = ViewData.ModelState[nameof(Model.IssueType)]?.Errors.FirstOrDefault()?.ErrorMessage;
     var guidance = Model.LateResultsGuidance;
-    var editingGuidanceBody = Context.Request.Query["edit"].ToString() == guidance.BodyKey;
 }
 
 <a asp-action="Index" asp-controller="CheckYourPupilData" asp-route-windowId="@Model.WindowId" class="govuk-back-link">Back</a>
@@ -58,7 +57,7 @@
 </form>
 
 @* Guidance, not a gate (BA, 2026-08-17), so it sits below Continue. *@
-<details class="govuk-details" data-module="govuk-details" open="@editingGuidanceBody">
+<details class="govuk-details" data-module="govuk-details" open>
     <summary class="govuk-details__summary">
         <span class="govuk-details__summary-text">@await Component.InvokeAsync("ContentText", new { key = guidance.SummaryKey, defaultText = LateResultsGuidanceBlocks.SummaryDefault })</span>
     </summary>

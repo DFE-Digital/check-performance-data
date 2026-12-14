@@ -13,9 +13,13 @@ public static class AuthenticationTicketStoreExtensions
     // callback runs. Configuring named CookieAuthenticationOptions with the dependency resolves it
     // when the options are first materialised, by which time the cache is registered — and it
     // leaves the ordering of AddCpdSessionStore and AddDfeSignInAuthentication in Program.cs free.
-    public static IServiceCollection AddCpdAuthenticationTicketStore(this IServiceCollection services)
+    public static IServiceCollection AddCpdAuthenticationTicketStore(
+        this IServiceCollection services, Action<AuthenticationTicketStoreOptions>? configure = null)
     {
         services.TryAddSingleton<DistributedCacheTicketStore>();
+
+        var storeOptions = services.AddOptions<AuthenticationTicketStoreOptions>();
+        if (configure is not null) storeOptions.Configure(configure);
 
         services.AddOptions<CookieAuthenticationOptions>(
                 CookieAuthenticationDefaults.AuthenticationScheme)

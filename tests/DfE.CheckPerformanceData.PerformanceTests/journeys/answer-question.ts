@@ -10,6 +10,7 @@ import {
 
 import {
     getAntiforgeryToken,
+    getEstablishmentContext,
 } from "../lib/antiforgery.ts";
 
 import {
@@ -72,6 +73,9 @@ export function answerQuestionPage({
             page
         );
 
+    let establishmentContext: string | undefined =
+        getEstablishmentContext(page);
+
     if (uploadEvidence) {
         if (!evidenceFile) {
             throw new Error(
@@ -79,15 +83,18 @@ export function answerQuestionPage({
             );
         }
 
-        token =
-            timed(evidenceUploadDuration, () =>
-                uploadEvidenceFile({
-                    baseUrl,
-                    location,
-                    antiforgeryToken: token,
-                    evidenceFile,
-                })
-            ).antiforgeryToken;
+        const uploadResult = timed(evidenceUploadDuration, () =>
+            uploadEvidenceFile({
+                baseUrl,
+                location,
+                antiforgeryToken: token,
+                establishmentContext,
+                evidenceFile,
+            })
+        );
+
+        token = uploadResult.antiforgeryToken;
+        establishmentContext = uploadResult.establishmentContext;
     }
 
     const response =
@@ -106,7 +113,8 @@ export function answerQuestionPage({
             {
                 transaction:
                     `${pageId}-submit`,
-            }
+            },
+            establishmentContext
         );
 
     return checkRedirect(

@@ -31,7 +31,8 @@ function listFolder(
     const response =
         http.get(
             `${baseUrl}/admin/storage/app/${windowId}` +
-            `?prefix=${encodeURIComponent(prefix)}`
+            `?prefix=${encodeURIComponent(prefix)}`,
+            { redirects: 0 }
         );
 
     if (response.status !== 200) {

@@ -152,8 +152,11 @@ public sealed class CheckingDataReader(BlobServiceClient blobs, IMemoryCache? ca
         var key = $"checking-data:{windowId}:{name}";
         if (cache.TryGetValue(key, out byte[]? cached)) return cached;
 
+        // Cache only content. A missing blob can appear later, and a missing schema makes the page
+        // throw, so a cached miss would keep the page down after the blob is there.
         var bytes = await DownloadAsync(windowId, name, cancellationToken);
-        cache.Set(key, bytes, new MemoryCacheEntryOptions { SlidingExpiration = CacheSlidingExpiry });
+        if (bytes is { Length: > 0 })
+            cache.Set(key, bytes, new MemoryCacheEntryOptions { SlidingExpiration = CacheSlidingExpiry });
         return bytes;
     }
 

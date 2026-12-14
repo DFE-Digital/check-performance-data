@@ -192,8 +192,12 @@ Session readiness for the journey requires only `SelectedWhatToChange` and `Chec
 - **The schema decides the layout, not the tab name or the kind.** `IExerciseDisplayService`
   (Application) parses each uploaded schema's `x-display` / `x-csv` / `x-ingress` and returns
   view-ready records: `x-display.layout: "vertical"` pivots one record per school to label/value
-  rows, anything else is a searched, paged table, and an exercise with no schemas falls back to a
-  raw column-per-key table. A mix of layouts on one exercise renders as a table and logs a warning.
+  rows, and anything else is a searched, paged table. A mix of layouts on one exercise renders as a
+  table and logs a warning. An exercise with no published dataset shows an empty tab ("There is no
+  data available for this exercise"). If `ExerciseTabBuilder` cannot read a published dataset's
+  schema, it throws `InvalidOperationException` with the exercise id and dataset id, and the request
+  goes to the error page. Validation read the schema, so the page never shows the school's file
+  without it. A school cannot download the raw JSON of an exercise.
   A tab lists its datasets by the schema's `x-display.selectorOrder`, lowest first. A schema with
   none comes last, and ties keep the order the files were published. A schema with
   `x-download.columnVariant` exports only the fields that have a column letter under that key.
@@ -217,6 +221,21 @@ Session readiness for the journey requires only `SelectedWhatToChange` and `Chec
   `ShippedSchemaGroupTests` checks the shipped schemas. The KS2 summary schemas and the KS4
   Autumn summary schema declare one-level groups. The four 16-19 summary schemas declare groups
   with sub-groups, in the heading and sub-heading order of the 1618 Summary Data specification.
+- **A school sees only the fields of its own summary CSV.** A field of the KS4 autumn
+  summary schema lists the summary CSVs it is in with `x-summary-csv` (a list of summary CSV
+  keys), and each list contains `state`. A field with no list is in every summary CSV. The four
+  summary CSVs are `state` (every field, the superset), `independent`, `fe-college` and
+  `non-maintained-special`. `SummaryCsv.For` picks the school's
+  summary CSV from the sign-in `organisation_type_id` claim: GIAS 1, 2, 3, 5, 6, 7, 12, 28, 33,
+  34, 35, 36, 40, 41 and 44 give `state`; 10 and 11 give `independent`; 18 gives `fe-college`;
+  8 gives `non-maintained-special`. Any other, missing or non-numeric id gives
+  `SummaryCsv.None`, and the school sees no field: an unknown type fails closed. An impersonated
+  establishment has no type in its session, so an admin chooses the report type on the
+  impersonation form. `ExerciseDisplayService.BuildVertical` filters the fields and the download
+  once, so the tab and the CSV always agree. The filter runs only when the schema declares at
+  least one `x-summary-csv`; a schema without one keeps every field for every key, so a KS2 or
+  16-19 summary does not change. A group
+  whose fields all leave the summary CSV is left out, as for a field missing from the file.
 - `ExerciseDisplayService.DatasetFor` resolves which dataset a row belongs to by `DATASET`, then
   then `INCLUDED`, then best field match — and **refuses to guess on a tie**. Picking
   the first would show a school another dataset's records; a test pins the refusal. It names no

@@ -194,6 +194,9 @@ files of the current release, or the complete slots when there is no release.
 - `CheckYourPupilDataRepository` used `pupils:{windowId}:{laestab}`. The key now also has the
   current release of each pupil-data exercise. This costs one small indexed query on each read,
   and a new release is seen at once, not after the 30-minute sliding expiry.
+- `CheckingDataReader` caches a release's output and a schema under its checksum folder, because
+  they never change. It caches only a blob that it found. A missing blob is read from storage
+  again on the next request, so the page recovers when the blob is there.
 
 ## The admin screens
 

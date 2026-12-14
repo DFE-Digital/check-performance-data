@@ -37,6 +37,42 @@ public sealed class AuthenticationTicketStoreWiringTests
         Assert.IsType<DistributedCacheTicketStore>(options.SessionStore);
     }
 
+    [Fact]
+    public void AddDfeSignInAuthentication_AllowsOneSessionForEachUser_WhenTheSettingIsAbsent()
+    {
+        var options = StoreOptionsFrom(MinimalDfeSignInConfig());
+
+        Assert.True(options.SingleSessionPerUser);
+    }
+
+    [Fact]
+    public void AddDfeSignInAuthentication_PassesTheSingleSessionSettingToTheStore()
+    {
+        var config = new ConfigurationBuilder()
+            .AddConfiguration(MinimalDfeSignInConfig())
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["DfeSignIn:SingleSessionPerUser"] = "false",
+            })
+            .Build();
+
+        var options = StoreOptionsFrom(config);
+
+        Assert.False(options.SingleSessionPerUser);
+    }
+
+    private static AuthenticationTicketStoreOptions StoreOptionsFrom(IConfiguration config)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDataProtection();
+        services.AddDistributedMemoryCache();
+        services.AddDfeSignInAuthentication(config, Substitute.For<IHostEnvironment>());
+
+        return services.BuildServiceProvider()
+            .GetRequiredService<IOptions<AuthenticationTicketStoreOptions>>().Value;
+    }
+
     private static CookieAuthenticationOptions CookieOptionsFrom(Action<IServiceCollection> register)
     {
         var services = new ServiceCollection();

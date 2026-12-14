@@ -10,6 +10,7 @@ import {
 
 import {
     getAntiforgeryToken,
+    getEstablishmentContext,
 } from "../lib/antiforgery.ts";
 
 import type {
@@ -28,6 +29,7 @@ import type {
 export interface PupilSearchStart {
     location: string;
     antiforgeryToken: string;
+    establishmentContext: string | undefined;
 }
 
 export interface OpenPupilSearchOptions {
@@ -48,6 +50,7 @@ export interface SelectPupilOptions {
     amendmentType: AmendmentType;
     location: string;
     antiforgeryToken: string;
+    establishmentContext: string | undefined;
     pupil: Pupil;
     config: PupilSearchConfig;
 }
@@ -144,6 +147,8 @@ export function openPupilSearch({
             getAntiforgeryToken(
                 searchPage
             ),
+        establishmentContext:
+            getEstablishmentContext(searchPage),
     };
 }
 
@@ -157,6 +162,7 @@ export function selectPupil({
     amendmentType,
     location,
     antiforgeryToken,
+    establishmentContext,
     pupil,
     config,
 }: SelectPupilOptions): string {
@@ -184,7 +190,8 @@ export function selectPupil({
 
                 amendment_type:
                     amendmentType,
-            }
+            },
+            establishmentContext
         );
 
     return checkRedirect(
@@ -264,7 +271,8 @@ export function selectSecondPupil({
 
                 amendment_type:
                     amendmentType,
-            }
+            },
+            getEstablishmentContext(searchPage)
         );
 
     return checkRedirect(

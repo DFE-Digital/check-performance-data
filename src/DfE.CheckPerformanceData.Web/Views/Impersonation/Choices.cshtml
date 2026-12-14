@@ -21,6 +21,10 @@
         <dt class="govuk-summary-list__key">Age range</dt>
         <dd class="govuk-summary-list__value">@Model.Selection.LowestAge to @Model.Selection.HighestAge</dd>
     </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Summary report</dt>
+        <dd class="govuk-summary-list__value">@Model.ReportTypeLabel</dd>
+    </div>
 </dl>
 
 <form asp-action="Begin" asp-controller="Impersonation" method="post" class="govuk-!-margin-bottom-6">

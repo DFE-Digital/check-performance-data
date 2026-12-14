@@ -142,6 +142,8 @@ export function runJourney({
                         search.location,
                     antiforgeryToken:
                         search.antiforgeryToken,
+                    establishmentContext:
+                        search.establishmentContext,
                     pupil,
                     config:
                         searchConfig,

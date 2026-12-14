@@ -17,12 +17,12 @@ A content block is one piece of text with a name, called its **key**. For exampl
 | `home-title`, `home-content_v2` | The home page |
 | `contact-title`, `contact-intro`, `contact-highlight` | The Contact us page. The highlight is hidden from visitors while it is empty. |
 | `privacy` | The Privacy page |
-| `accessibility` | The Accessibility statement |
+| `accessibility-v2` | The Accessibility statement |
 | `footer-support-and-guidance-v2` | The *Support and guidance* text in the footer of every public page |
 
 The pages of the request journey have blocks of their own. The **Content blocks** screen lists them all.
 
-An older `home-content` block may still be listed. It no longer appears on the home page, so editing it changes nothing. Edit `home-content_v2` instead.
+Older `home-content` and `accessibility` blocks may still be listed. They do not appear on a page, so editing them changes nothing. Edit `home-content_v2` and `accessibility-v2` instead.
 
 > **Warning** A content block has no draft. When you select **Save**, the change is live at once, on every page that shows the block. Read it through before you save.
 

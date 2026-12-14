@@ -20,6 +20,8 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
     private ILocator Content => Page.Locator(".cpb-content");
 
+    private ILocator SuccessBanner => Page.Locator(".govuk-notification-banner--success[role=alert]");
+
     private ILocator FollowForms => Content.Locator("form[action='/notifications/page/follow']");
 
     private ILocator UnfollowForms => Content.Locator("form[action='/notifications/page/unfollow']");
@@ -56,12 +58,16 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
             await Expect(firstFollow).ToContainTextAsync("Get emails about this page");
             await firstFollow.ClickAsync();
 
+            await Expect(SuccessBanner).ToContainTextAsync("You will get an email when this page changes.");
+            await Expect(SuccessBanner).ToHaveCountAsync(1);
+
             // Every widget on the page reflects the one follow, so no follow button is left.
             await Expect(FollowForms).ToHaveCountAsync(0);
             await Expect(UnfollowForms.First.Locator("button")).ToContainTextAsync("Stop getting emails about this page");
 
             await UnfollowForms.First.Locator("button").ClickAsync();
 
+            await Expect(SuccessBanner).ToContainTextAsync("You will no longer get emails about this page.");
             await Expect(UnfollowForms).ToHaveCountAsync(0);
             await Expect(FollowForms.First.Locator("button")).ToContainTextAsync("Get emails about this page");
         }
@@ -99,6 +105,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
             // Joining a list returns to the page, which shows the new wording.
             await Page.WaitForURLAsync(new Regex("/email-sign-up-test-page$"));
+            await Expect(SuccessBanner).ToContainTextAsync("You have been added to the mailing list.");
 
             var leaveButton = ListForm("leave").Locator("button", new() { HasTextString = leave });
             await Expect(leaveButton).ToHaveCountAsync(1);
@@ -106,6 +113,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
             await leaveButton.ClickAsync();
             await Page.WaitForURLAsync(new Regex("/email-sign-up-test-page$"));
+            await Expect(SuccessBanner).ToContainTextAsync("You have been removed from the mailing list.");
 
             await Expect(Content.Locator("a", new() { HasTextString = join })).ToHaveCountAsync(1);
             await Expect(Content.GetByRole(AriaRole.Button, new() { Name = leave })).ToHaveCountAsync(0);

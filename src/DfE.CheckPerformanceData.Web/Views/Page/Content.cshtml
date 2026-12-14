@@ -33,6 +33,8 @@
 @* #588 — the guidance front page shows the same banners as the start page. Guarded on
    ShowHomeBanners so no other content page renders them. Sits at the top of the page,
    above the page H1 and the editor preview notice. *@
+<partial name="_NotificationBanner" />
+
 @if (Model.ShowHomeBanners)
 {
     @await Component.InvokeAsync("HomeBanners")

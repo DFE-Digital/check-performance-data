@@ -1602,8 +1602,8 @@ These settings decide when the health strip on the Pipeline dashboard changes co
 | Setting | What it does | Default |
 |---|---|---|
 | `Notify:UseFake` | When on, the service does not send real emails. It writes them to a log instead. Turn this off in an environment where emails need to go out, such as the dead-letter queue alerts. | On |
-| `Notifications:DigestHour` | The hour of the day, in UK time, at which the service queues the daily and weekly summary emails. Use a whole number from 0 to 23. A value outside that range uses 8. | 8 |
-| `Notifications:DigestWeekday` | The day of the week on which the service queues the weekly summary emails: 1 is Monday and 7 is Sunday. A value outside that range uses 1. | 1 |
+| `Notifications:DigestHour` | The hour of the day, in UK time, at which the service queues the daily and weekly summary emails. Use a whole number from 0 to 23. The settings page refuses any other value. | 8 |
+| `Notifications:DigestWeekday` | The day of the week on which the service queues the weekly summary emails: 1 is Monday and 7 is Sunday. The settings page refuses any other value. | 1 |
 
 The service queues each summary in the first five minutes after its due time. To test a summary by hand, set `Notifications:DigestHour` to the current hour in UK time. The service queues the summary within five minutes, once for each day. A weekly summary also needs `Notifications:DigestWeekday` to be today. If no version of the summary template is live and changes wait, the service waits and tries again. A change of the hour or the day does not send an extra summary. The next summary goes out at the next due time of the new schedule.
 

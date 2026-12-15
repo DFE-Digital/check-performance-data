@@ -1,3 +1,5 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+
 namespace DfE.CheckPerformanceData.Application.Settings;
 
 public sealed class SettingService(ISettingRepository repository) : ISettingService
@@ -70,6 +72,7 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
     public async Task SaveAsync(string key, string? value)
     {
         _ = Require(key); // reject unknown keys before touching the store
+        CheckValue(key, value);
         await WriteAsync(key, value);
     }
 
@@ -77,8 +80,11 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
     // Each value is treated exactly as SaveAsync treats it.
     public async Task SaveManyAsync(IReadOnlyDictionary<string, string?> values)
     {
-        foreach (var key in values.Keys)
+        foreach (var (key, value) in values)
+        {
             _ = Require(key); // reject unknown keys before touching the store
+            CheckValue(key, value);
+        }
 
         await repository.ExecuteInTransactionAsync(async () =>
         {
@@ -93,6 +99,22 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
             await repository.DeleteAsync(key); // clearing reverts to the code-declared default
         else
             await repository.UpsertAsync(key, value.Trim());
+    }
+
+    // Settings with a fixed range refuse a value outside it. A blank value is always allowed: it
+    // restores the default.
+    private static void CheckValue(string key, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return;
+        var trimmed = value.Trim();
+
+        if (key == SettingKeys.NotificationsDigestHour
+            && !(int.TryParse(trimmed, out var hour) && DigestSchedule.IsHourValid(hour)))
+            throw new SettingValueException(key, "Enter a whole number from 0 to 23 for the hour");
+
+        if (key == SettingKeys.NotificationsDigestWeekday
+            && !(int.TryParse(trimmed, out var weekday) && DigestSchedule.IsWeekdayValid(weekday)))
+            throw new SettingValueException(key, "Enter a whole number from 1 (Monday) to 7 (Sunday) for the day");
     }
 
     private static SettingDefinition Require(string key) =>

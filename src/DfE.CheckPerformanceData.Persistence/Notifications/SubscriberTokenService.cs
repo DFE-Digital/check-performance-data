@@ -253,13 +253,13 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
             }
 
             case SubscriberTokenScope.UnsubscribeAllPages:
-                return "emails about every page you follow";
+                return "every page you follow";
 
             case SubscriberTokenScope.UnsubscribeAll:
-                return "all email notifications";
+                return "every page you follow and every mailing list you joined";
 
             default:
-                return "these emails";
+                return "a page or mailing list you follow";
         }
     }
 

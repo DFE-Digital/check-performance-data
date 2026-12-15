@@ -275,14 +275,15 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
     }
 
     [Fact]
-    public async Task Describe_ForUnsubscribeAll_NamesAllEmailNotifications()
+    public async Task Describe_ForUnsubscribeAll_NamesEveryPageAndList()
     {
         await using var ctx = fixture.CreateContext();
         var token = await Sut(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
 
         var target = await Sut(ctx).DescribeAsync(token);
 
-        Assert.Equal("all email notifications", target!.Description);
+        // The page reads "You will stop getting emails about <description>".
+        Assert.Equal("every page you follow and every mailing list you joined", target!.Description);
     }
 
     [Theory]
@@ -899,7 +900,7 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         var target = await Sut(ctx).DescribeAsync(token);
 
         Assert.Equal(SubscriberTokenScope.UnsubscribeAllPages, target!.Scope);
-        Assert.Equal("emails about every page you follow", target.Description);
+        Assert.Equal("every page you follow", target.Description);
     }
 
     [Fact]

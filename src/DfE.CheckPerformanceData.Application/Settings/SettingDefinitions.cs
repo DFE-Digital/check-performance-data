@@ -1,3 +1,6 @@
+using System.Globalization;
+using DfE.CheckPerformanceData.Application.Notifications;
+
 namespace DfE.CheckPerformanceData.Application.Settings;
 
 // Stable keys for the settings known to the application. Settings not declared here are
@@ -194,11 +197,11 @@ public static class SettingDefinitions
             SettingKind.Int),
         new(SettingKeys.NotificationsDigestHour,
             "The hour of the day, in UK time, at which the service queues the daily and weekly summary emails. Use a whole number from 0 to 23. The settings page refuses any other value.",
-            "8",
+            DigestSchedule.DefaultHour.ToString(CultureInfo.InvariantCulture),
             SettingKind.Int),
         new(SettingKeys.NotificationsDigestWeekday,
             "The day of the week on which the service queues the weekly summary emails: 1 is Monday and 7 is Sunday. The settings page refuses any other value.",
-            "1",
+            DigestSchedule.DefaultWeekday.ToString(CultureInfo.InvariantCulture),
             SettingKind.Int),
         new(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled,
             "Whether sign-ups and page follows that nobody confirmed are deleted automatically. Edited under Email settings.",

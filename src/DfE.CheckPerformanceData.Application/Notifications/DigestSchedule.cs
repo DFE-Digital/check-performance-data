@@ -17,6 +17,12 @@ public static class DigestSchedule
 
     public static bool IsWeekdayValid(int weekday) => weekday is >= 1 and <= 7;
 
+    /// <summary>The hour, or <see cref="DefaultHour"/> when it is out of range.</summary>
+    public static int HourOrDefault(int hour) => IsHourValid(hour) ? hour : DefaultHour;
+
+    /// <summary>The weekday, or <see cref="DefaultWeekday"/> when it is out of range.</summary>
+    public static int WeekdayOrDefault(int weekday) => IsWeekdayValid(weekday) ? weekday : DefaultWeekday;
+
     /// <summary>
     /// The most recent due instant at or before <paramref name="nowUtc"/>. A value out of range
     /// uses its default. A London hour that does not exist moves one hour later. A London hour
@@ -24,8 +30,8 @@ public static class DigestSchedule
     /// </summary>
     public static DateTimeOffset MostRecentDue(string cadence, int hour, int weekday, DateTimeOffset nowUtc)
     {
-        var h = IsHourValid(hour) ? hour : DefaultHour;
-        var w = IsWeekdayValid(weekday) ? weekday : DefaultWeekday;
+        var h = HourOrDefault(hour);
+        var w = WeekdayOrDefault(weekday);
         var weekly = cadence == DigestCadence.Weekly;
 
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(nowUtc, London).DateTime);

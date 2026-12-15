@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -26,7 +27,7 @@ internal sealed class SubscriberConfiguration : IEntityTypeConfiguration<Subscri
         builder.Property(x => x.ConfirmedAtUtc)
             .HasColumnName("confirmed_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.DigestCadence)
-            .HasColumnName("digest_cadence").IsRequired().HasMaxLength(20).HasDefaultValue("Immediate");
+            .HasColumnName("digest_cadence").IsRequired().HasMaxLength(20).HasDefaultValue(DigestCadence.Immediate);
         builder.Property(x => x.SuppressedAtUtc)
             .HasColumnName("suppressed_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.SuppressionReason)

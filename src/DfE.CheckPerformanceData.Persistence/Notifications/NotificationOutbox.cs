@@ -57,7 +57,7 @@ public sealed class NotificationOutbox : INotificationOutbox
     internal static List<(AudienceMember Member, string Status, string? SkipReason)> OrderForInsert(
         IReadOnlyList<AudienceMember> keep, IReadOnlyList<AudienceMember> duplicates) =>
         keep.Select(m => m.IsHeldForDigest
-                ? (Member: m, Status: "Skipped", SkipReason: (string?)"HeldForDigest")
+                ? (Member: m, Status: "Skipped", SkipReason: (string?)NotificationRecipientStates.HeldForDigest)
                 : (Member: m, Status: "Pending", SkipReason: (string?)null))
             .Concat(duplicates.Select(m => (Member: m, Status: "Skipped", SkipReason: (string?)"DuplicateAddress")))
             .OrderBy(x => x.Member.SubscriberId)

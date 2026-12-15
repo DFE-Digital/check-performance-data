@@ -39,8 +39,7 @@ public sealed class NotificationsController : Controller
     private readonly IPageFollowWelcomeService _welcome;
     private readonly ListJoinIntents _joinIntents;
     private readonly IDataProtector _manageTokenProtector;
-        private const string CadenceSavedBanner = "Your email preference has been saved.";
-private readonly ILogger<NotificationsController> _logger;
+    private readonly ILogger<NotificationsController> _logger;
     private readonly IDigestSendTimeTextProvider _sendTime;
 
     public NotificationsController(
@@ -821,6 +820,7 @@ private readonly ILogger<NotificationsController> _logger;
 
     private const string ConfirmedManageTokenKey = "ConfirmedManageToken";
     private const string ManageTokenPurpose = "Notifications.ConfirmedManageToken";
+    private const string CadenceSavedBanner = "Your email preference has been saved.";
 
     // A value that cannot be read (changed, from an old key, or empty) shows no link rather than
     // failing the page: the person still has the link in their email.

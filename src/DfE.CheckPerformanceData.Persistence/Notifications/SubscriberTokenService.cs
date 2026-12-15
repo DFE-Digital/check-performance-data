@@ -187,7 +187,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
     // ── Internals ───────────────────────────────────────────────────────────
 
-    // Only the three unsubscribe scopes, spelled exactly as stored, are unsubscribe links. A
+    // Only the four unsubscribe scopes, spelled exactly as stored, are unsubscribe links. A
     // confirmation link, a preferences link, or a scope this build does not know stops nothing
     // and is not marked used.
     private static readonly HashSet<string> UnsubscribeScopes = new(StringComparer.Ordinal)

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -49,7 +50,7 @@ public static class SeedDevelopmentTestingPageFollowers
                     DisplayName = $"{FirstNames[n - 1]} Follower",
                     Origin = "SignedIn",
                     ConfirmedAtUtc = now,
-                    DigestCadence = "Immediate",
+                    DigestCadence = DigestCadence.Immediate,
                     OrganisationName = "Example Test School",
                     CreatedAtUtc = now.AddMinutes(-n)
                 };

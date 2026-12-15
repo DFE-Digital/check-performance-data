@@ -10,7 +10,7 @@ public sealed class NotificationSend
 {
     public Guid Id { get; set; }
 
-    /// <summary>What this send is about — currently only "PageChanged".</summary>
+    /// <summary>What this send is about: one of <c>NotificationSendKinds</c>.</summary>
     public string Kind { get; set; } = string.Empty;
 
     /// <summary>The page whose publication triggered it.</summary>

@@ -13,5 +13,5 @@ public sealed class NotificationPreferencesViewModel
     public required string Email { get; init; }
 
     /// <summary>The London send time of each summary email, for the "How often" hint.</summary>
-    public DigestSendTimeText SendTime { get; init; } = DigestSendTimeText.From(8, 1);
+    public DigestSendTimeText SendTime { get; init; } = DigestSendTimeText.Default;
 }

@@ -40,9 +40,9 @@ public sealed class Subscriber
     // double-opt-in click for an anonymous one. Null means "do not email this row".
     public DateTime? ConfirmedAtUtc { get; set; }
 
-    // "Immediate", "Daily" or "Weekly". Stored as the name so a new cadence does not renumber the
-    // existing rows. Immediate is the only one the first release acts on.
-    public string DigestCadence { get; set; } = "Immediate";
+    // "Immediate", "Daily" or "Weekly" (Application.Notifications.DigestCadence). Stored as the
+    // name so a new cadence does not renumber the existing rows.
+    public string DigestCadence { get; set; } = Application.Notifications.DigestCadence.Immediate;
 
     // Set when this address must not be emailed again — a hard bounce, a spam complaint, or a
     // manual suppression. Checked before every send, ahead of any subscription.

@@ -8,11 +8,15 @@ public sealed record DigestSendTimeText(string Daily, string Weekly)
     private static readonly string[] Days =
         ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"];
 
+    /// <summary>The words for the default schedule.</summary>
+    public static DigestSendTimeText Default { get; } =
+        From(DigestSchedule.DefaultHour, DigestSchedule.DefaultWeekday);
+
     /// <summary>An hour outside 0-23 or a weekday outside 1-7 (Monday is 1) uses the default.</summary>
     public static DigestSendTimeText From(int hour, int weekday)
     {
-        if (!DigestSchedule.IsHourValid(hour)) hour = DigestSchedule.DefaultHour;
-        if (!DigestSchedule.IsWeekdayValid(weekday)) weekday = DigestSchedule.DefaultWeekday;
+        hour = DigestSchedule.HourOrDefault(hour);
+        weekday = DigestSchedule.WeekdayOrDefault(weekday);
 
         var time = hour switch
         {

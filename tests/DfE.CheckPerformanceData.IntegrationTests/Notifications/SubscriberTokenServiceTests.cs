@@ -131,7 +131,7 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         Assert.Null((await verify.SubscriberTokens.SingleAsync(t => t.SubscriberId == _subscriberId && t.Scope == scope.ToString())).UsedAtUtc);
     }
 
-    // Only the three unsubscribe scopes, spelled exactly as stored, act as an unsubscribe link. A
+    // Only the four unsubscribe scopes, spelled exactly as stored, act as an unsubscribe link. A
     // scope this build does not know, or a mis-cased one, stops nothing.
     [Theory]
     [InlineData("SomeFutureScope")]

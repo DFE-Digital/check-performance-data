@@ -374,4 +374,20 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
         Assert.Contains("completed_at_utc IS NULL", definition);
         Assert.Contains("cancelled_at_utc IS NULL", definition);
     }
+
+    [Theory]
+    [InlineData(DigestCadence.Daily)]
+    [InlineData(DigestCadence.Weekly)]
+    public async Task SummarySend_StoresTheSubjectOfTheTemplateVersionItUses(string cadence)
+    {
+        await HeldChangeAsync(cadence);
+
+        var result = await GatherAsync(cadence, Utc(3, 28, 8));
+
+        Assert.Equal(DigestGatherStatus.Queued, result.Status);
+        await using var verify = fixture.CreateContext();
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == result.SendId);
+        var version = await verify.EmailTemplateVersions.SingleAsync(v => v.Id == send.EmailTemplateVersionId);
+        Assert.Equal(version.Subject, send.Subject);
+    }
 }

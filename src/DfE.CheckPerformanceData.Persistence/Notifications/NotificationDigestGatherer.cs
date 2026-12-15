@@ -154,8 +154,8 @@ public sealed class NotificationDigestGatherer(
                 return new DigestGatherResult(cadence, DigestGatherStatus.NoItems);
             }
 
-            var templateVersionId = await LiveTemplateVersionAsync(cadence, nowUtc, cancellationToken);
-            if (templateVersionId is null)
+            var template = await LiveTemplateVersionAsync(cadence, nowUtc, cancellationToken);
+            if (template is null)
             {
                 // Hold, never drop: no run row, so the next pass tries again.
                 return new DigestGatherResult(cadence, DigestGatherStatus.TemplateNotLive);
@@ -174,9 +174,10 @@ public sealed class NotificationDigestGatherer(
             {
                 Id = sendId,
                 Kind = kind,
-                EmailTemplateVersionId = templateVersionId,
+                EmailTemplateVersionId = template.Id,
                 RuleKey = null,
-                Subject = cadence == DigestCadence.Daily ? "Daily summary" : "Weekly summary",
+                // The subject of the template version the send uses, so send history shows the real subject.
+                Subject = template.Subject,
                 CreatedAtUtc = nowUtc,
                 RecipientCount = keep.Count
             });
@@ -201,7 +202,7 @@ public sealed class NotificationDigestGatherer(
                 Action = "Queue",
                 NewValues = JsonSerializer.Serialize(new
                 {
-                    sendId, kind, emailTemplateVersionId = templateVersionId,
+                    sendId, kind, emailTemplateVersionId = template.Id,
                     recipientCount = keep.Count, items = held.Count
                 }),
                 Timestamp = nowUtc
@@ -275,7 +276,9 @@ public sealed class NotificationDigestGatherer(
             .ToListAsync(cancellationToken);
     }
 
-    private async Task<Guid?> LiveTemplateVersionAsync(string cadence, DateTime nowUtc, CancellationToken cancellationToken)
+    private sealed record LiveTemplate(Guid Id, string Subject);
+
+    private async Task<LiveTemplate?> LiveTemplateVersionAsync(string cadence, DateTime nowUtc, CancellationToken cancellationToken)
     {
         var key = cadence == DigestCadence.Daily
             ? EmailTemplateCatalogue.DigestDailyKey : EmailTemplateCatalogue.DigestWeeklyKey;
@@ -291,7 +294,7 @@ public sealed class NotificationDigestGatherer(
 
         return await dbContext.EmailTemplateVersions
             .Where(v => v.EmailTemplateId == id && v.VersionId == live && v.DeletedAtUtc == null)
-            .Select(v => (Guid?)v.Id)
+            .Select(v => new LiveTemplate(v.Id, v.Subject))
             .SingleOrDefaultAsync(cancellationToken);
     }
 

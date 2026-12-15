@@ -58,7 +58,8 @@ public sealed class SubmissionConfirmedEmailTests
                 ApiKey = "x",
                 BulkSubmissionNotificationTemplateId = "bulk-template-id"
             }),
-            Substitute.For<ILogger<NotifyService>>());
+            Substitute.For<ILogger<NotifyService>>(),
+            Substitute.For<DfE.CheckPerformanceData.Application.Notifications.IEmailLog>());
 
         await sut.SendNotificationsAsync(
             referenceNumber: "",
@@ -88,7 +89,8 @@ public sealed class SubmissionConfirmedEmailTests
                 ApiKey = "x",
                 SubmissionNotificationTemplateId = "single-template-id"
             }),
-            Substitute.For<ILogger<NotifyService>>());
+            Substitute.For<ILogger<NotifyService>>(),
+            Substitute.For<DfE.CheckPerformanceData.Application.Notifications.IEmailLog>());
 
         // The bulk payload is handed to a single-type send on purpose: the per-type gates must
         // hold both bulk keys back, not a caller happening to pass null (FR-006).

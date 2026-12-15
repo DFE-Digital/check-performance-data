@@ -50,6 +50,7 @@ services:
       - DfeSignIn__MetadataAddress=${DFESIGNIN_METADATAADDRESS:-https://test-oidc.signin.education.gov.uk/.well-known/openid-configuration}
       - DfeSignIn__ClientSecret=${DFESIGNIN_CLIENTSECRET}
       - DfeSignIn__ServiceId=${DFESIGNIN_SERVICEID}
+      - DfeSignIn__AllowUnvalidatedTokens=${DFESIGNIN_ALLOWUNVALIDATEDTOKENS:-false}
       - DfEAnalytics__DatasetId=${DfEAnalytics_DatasetId}
       - DfEAnalytics__ProjectId=${DfEAnalytics_ProjectId}
       - DfEAnalytics__Environment=${DfEAnalytics_Environment}

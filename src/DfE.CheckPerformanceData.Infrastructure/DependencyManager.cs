@@ -35,7 +35,6 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Polly;
-using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Notify.Client;
@@ -155,6 +154,8 @@ public static class DependencyManager
                 "DfeSignIn:Audience and DfeSignIn:ApiClientSecret in appsettings.json " +
                 "or via environment variables (e.g. DfeSignIn__MetadataAddress).");
         Validator.ValidateObject(settings, new ValidationContext(settings), validateAllProperties: true);
+        DfeSignInTokenChecks.EnsureAllowed(settings, environment);
+        var tokenChecksRelaxed = DfeSignInTokenChecks.AreRelaxed(settings, environment);
         var idleTimeout = TimeSpan.FromMinutes(settings.IdleTimeoutMinutes);
         var renewalInterval = TimeSpan.FromMinutes(settings.RenewalIntervalMinutes);
         var signInAgeTolerance = TimeSpan.FromMinutes(settings.SignInAgeToleranceMinutes);
@@ -205,7 +206,7 @@ public static class DependencyManager
                 options.ClientId = settings.ClientId;
                 options.ClientSecret = settings.ClientSecret;
                 options.ResponseType = OpenIdConnectResponseType.Code;
-                options.RequireHttpsMetadata = true;
+                options.RequireHttpsMetadata = settings.RequireHttpsMetadata;
                 options.GetClaimsFromUserInfoEndpoint = true;
                 options.SaveTokens = true;
                 options.CallbackPath = "/auth/callback";
@@ -229,24 +230,13 @@ public static class DependencyManager
                 options.Scope.Add("profile");
                 options.Scope.Add("organisationid");
 
-                if (!settings.RequireHttpsMetadata)
+                if (tokenChecksRelaxed)
                 {
-                    options.TokenValidationParameters = new TokenValidationParameters
-                    {
-                        ValidateIssuer = false,
-                        ValidateAudience = false,
-                        ValidateLifetime = false,
-                        ValidateIssuerSigningKey = false,
-                        RequireSignedTokens = false,
-                        SignatureValidator = delegate (string token, TokenValidationParameters _)
-                        {
-                            return new JsonWebToken(token);
-                        }
-                    };
-                    options.ProtocolValidator.RequireNonce = false;
-                    options.RequireHttpsMetadata = false;
+                    DfeSignInTokenChecks.Relax(options);
                 }
-                
+
+                options.Events.OnMessageReceived = DfeSignInTokenChecks.RefuseTokens;
+
                 // A POST challenged after the sign-in expired would otherwise come back to its own
                 // POST-only URL as a GET and land on "Page not found" — see PostChallengeReturnUrl.
                 // Only the handler's default return address is replaced (the challenged URL); a

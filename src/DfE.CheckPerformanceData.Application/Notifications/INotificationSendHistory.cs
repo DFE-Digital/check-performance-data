@@ -6,10 +6,11 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// actually been attempted. <paramref name="Skipped"/> already excludes duplicate-address rows —
 /// they were never sendable, so they are not part of what the drain has "processed" — and those
 /// are reported separately as <paramref name="Duplicates"/>. Rows held for a summary email are in
-/// <paramref name="Held"/> and are not in <paramref name="Skipped"/> either.</summary>
+/// <paramref name="Held"/> and are not in <paramref name="Skipped"/> either.
+/// <paramref name="HeldWaiting"/> is the part of those changes that no summary has taken yet.</summary>
 public sealed record NotificationSendCounts(
     int Waiting, int InFlight, int Sent, int Failed, int Skipped, int Duplicates, DeliveryBreakdown Delivery,
-    int Held = 0)
+    int Held = 0, int HeldWaiting = 0)
 {
     public int Processed => Sent + Failed + Skipped;
 }
@@ -44,10 +45,10 @@ public sealed record NotificationSendSummary
     public DateTime? RecipientsPurgedAtUtc { get; init; }
 
     public NotificationSendProgress Progress => NotificationSendProgresses.Derive(
-        StoppedAtUtc, Counts.Waiting, Counts.InFlight, Counts.Processed);
+        StoppedAtUtc, Counts.Waiting, Counts.InFlight, Counts.Processed, Counts.HeldWaiting);
 
     public bool CanBeStopped => NotificationSendProgresses.CanBeStopped(
-        StoppedAtUtc, Counts.Waiting, Counts.InFlight);
+        StoppedAtUtc, Counts.Waiting, Counts.InFlight, Counts.HeldWaiting);
 
     /// <summary>Some emails failed and the send was not stopped, so they can go back in the
     /// queue. A stopped send stays stopped.</summary>

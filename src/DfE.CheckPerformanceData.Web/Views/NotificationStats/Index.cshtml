@@ -604,7 +604,7 @@ else
                             // NotificationSendProgresses.
                             var progress = NotificationSendProgresses.Derive(
                                 row.Cancelled ? DateTime.UtcNow : null, row.Pending, row.InFlight,
-                                row.Delivery.Attempted + row.Skipped);
+                                row.Delivery.Attempted + row.Skipped, row.HeldWaiting);
                         }
                         <strong class="govuk-tag @NotificationSendProgresses.TagModifier(progress)">
                             @NotificationSendProgresses.Label(progress)

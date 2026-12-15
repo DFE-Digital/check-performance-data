@@ -44,7 +44,8 @@ public sealed record RecentSendRow(
     bool Cancelled,
     bool Completed,
     string Kind = NotificationSendKinds.PageChanged,
-    int Held = 0);
+    int Held = 0,
+    int HeldWaiting = 0);
 
 public sealed record StaleWatchedPageRow(
     Guid PageNodeId, string Title, string Path, bool IsDeleted, int Watchers, DateTime? LastPublishedUtc);

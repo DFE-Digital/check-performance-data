@@ -1611,6 +1611,8 @@ The email rule *List welcome* sends one email to a person when they join a maili
 
 The send history and the statistics page list every email send. Each row names its kind: *Page changed*, *List welcome*, *Daily summary* or *Weekly summary*. A summary send is not about one page, so its Page column says *Not about one page*, and the page filter does not list it. A list welcome row names the mailing list. A person who chose a daily or weekly summary does not get an email for each page change. The service holds that change for their summary. The send shows these held emails as *in a summary email*. They are not counted as *not sent*.
 
+A held change waits until the next summary takes it. Until then, the send is not *Finished*, and you can stop it. This is also true when every follower chose a summary. Stopping the send removes the held changes that no summary has taken yet. A change that is already in a summary is not removed.
+
 ### Search analytics
 
 | Setting | What it does | Default |

@@ -160,6 +160,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 Count = g.Count()
             })
             .ToListAsync(ct);
+        var heldWaiting = await HeldChangesWaiting.CountBySendAsync(_dbContext, sendIds, ct);
 
         var versionIds = headers.Where(h => h.EmailTemplateVersionId is not null)
             .Select(h => h.EmailTemplateVersionId!.Value).Distinct().ToList();
@@ -223,7 +224,8 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 Skipped: CountOf("Skipped") - duplicates - held,
                 Duplicates: duplicates,
                 Delivery: delivery,
-                Held: held);
+                Held: held,
+                HeldWaiting: heldWaiting.GetValueOrDefault(header.Id));
 
             var version = header.EmailTemplateVersionId is { } vId
                 ? versions.SingleOrDefault(v => v.Id == vId) : null;

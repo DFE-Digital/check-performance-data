@@ -33,6 +33,27 @@ public sealed class NotificationSendProgressesTests
         Assert.Equal(expected, NotificationSendProgresses.CanBeStopped(cancelledAtUtc, waiting, inFlight));
     }
 
+    [Theory]
+    [InlineData(0, 0, 0, 3, NotificationSendProgress.Queued)]   // every follower held, none gathered
+    [InlineData(0, 0, 4, 3, NotificationSendProgress.Sending)]  // the others are sent, held still wait
+    [InlineData(0, 0, 4, 0, NotificationSendProgress.Finished)] // every held change is gathered
+    public void Derive_CountsHeldChangesThatWaitForASummary(
+        int waiting, int inFlight, int processed, int heldWaiting, NotificationSendProgress expected)
+    {
+        Assert.Equal(expected, NotificationSendProgresses.Derive(null, waiting, inFlight, processed, heldWaiting));
+    }
+
+    [Theory]
+    [InlineData(false, 3, true)]
+    [InlineData(true, 3, false)]
+    [InlineData(false, 0, false)]
+    public void CanBeStopped_WhileAHeldChangeWaitsForASummary(bool cancelled, int heldWaiting, bool expected)
+    {
+        var cancelledAtUtc = cancelled ? DateTime.UtcNow : (DateTime?)null;
+
+        Assert.Equal(expected, NotificationSendProgresses.CanBeStopped(cancelledAtUtc, 0, 0, heldWaiting));
+    }
+
     [Fact]
     public void EveryProgress_HasALabelAndATag()
     {

@@ -429,6 +429,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                 g.Key.NotificationSendId, g.Key.Status, g.Key.DeliveryStatus, g.Key.SkipReason, Count = g.Count()
             })
             .ToListAsync(ct);
+        var heldWaitingBySend = await HeldChangesWaiting.CountBySendAsync(_dbContext, sendIds, ct);
 
         var pageIds = sends.Where(s => s.PageNodeId is not null).Select(s => s.PageNodeId!.Value).ToList();
         var pageTitles = await _dbContext.PageNodes
@@ -477,7 +478,8 @@ public sealed class NotificationStatsService : INotificationStatsService
                 send.Id, send.CreatedAtUtc, send.Subject, send.PageNodeId,
                 send.PageNodeId is { } pid && pageTitles.TryGetValue(pid, out var title) ? title : null,
                 triggeredBy, send.RecipientCount, new DeliveryBreakdown(delivered, failed, unknown),
-                pending, inFlight, skipped, send.Cancelled, send.Completed, send.Kind, held));
+                pending, inFlight, skipped, send.Cancelled, send.Completed, send.Kind, held,
+                heldWaitingBySend.GetValueOrDefault(send.Id)));
         }
 
         return result;

@@ -44,10 +44,12 @@ public sealed class ImpersonationSessionService(
 
     public async Task SetSelectionAsync(EstablishmentSelection? selection, CancellationToken ct)
     {
-        if (Binding is null) throw new ImpersonationWriteDeniedException();
-        if (State is not null) previewStore?.RemoveSession(Binding, State.Generation);
+        var binding = Binding ?? throw new ImpersonationWriteDeniedException();
+        var previousGeneration = State?.Generation;
+        if (previewStore is not null && previousGeneration is not null)
+            await previewStore.RemoveSessionAsync(binding, previousGeneration, ct);
         State = new(Guid.NewGuid().ToString("N"), selection, null);
-        await store.SetAsync(Binding, State, ct);
+        await store.SetAsync(binding, State, ct);
         var session = accessor.HttpContext!.Session;
         foreach (var key in session.Keys.Where(k => k.StartsWith("request_", StringComparison.Ordinal)
             || k.StartsWith("bulk_", StringComparison.Ordinal) || k.StartsWith("single_", StringComparison.Ordinal)

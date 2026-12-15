@@ -65,7 +65,7 @@ public static class ChangeRequestProbeHelper
             await using var connection = new NpgsqlConnection(cs);
             await connection.OpenAsync();
             await using var command = new NpgsqlCommand(
-                "SELECT EXISTS (SELECT 1 FROM session_cache WHERE position(convert_to(@value, 'UTF8') in value) > 0)",
+                "SELECT EXISTS (SELECT 1 FROM session_cache WHERE position(convert_to(@value, 'UTF8') in \"Value\") > 0)",
                 connection);
             command.Parameters.AddWithValue("value", value);
             return (bool)(await command.ExecuteScalarAsync())!;

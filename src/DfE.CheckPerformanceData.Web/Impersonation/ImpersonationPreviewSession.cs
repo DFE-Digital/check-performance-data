@@ -4,14 +4,10 @@ using System.Diagnostics.CodeAnalysis;
 namespace DfE.CheckPerformanceData.Web.Impersonation;
 
 /// <summary>
-/// Routes journey state keys to process memory while preserving the normal session for
-/// unrelated session data.
+/// Routes journey state keys to the impersonation preview store while preserving the normal
+/// session for unrelated session data.
 /// </summary>
-public sealed class ImpersonationPreviewSession(
-    ISession inner,
-    IImpersonationPreviewStore previewStore,
-    string binding,
-    string generation) : ISession
+public sealed class ImpersonationPreviewSession(ISession inner, IImpersonationPreviewStore previewStore) : ISession
 {
     private const string RequestStatePrefix = "request_";
     private static readonly string[] OtherPreviewKeys = ["SelectedWindowId", "SelectedWindowType"];
@@ -20,13 +16,13 @@ public sealed class ImpersonationPreviewSession(
     public string Id => inner.Id;
 
     public IEnumerable<string> Keys => inner.Keys
-        .Concat(previewStore.GetKeys(binding, generation).Where(IsPreviewKey))
+        .Concat(previewStore.GetKeys().Where(IsPreviewKey))
         .Distinct(StringComparer.Ordinal);
 
     public void Clear()
     {
         inner.Clear();
-        previewStore.RemoveSession(binding, generation);
+        previewStore.Clear();
     }
 
     public Task LoadAsync(CancellationToken cancellationToken = default) => inner.LoadAsync(cancellationToken);
@@ -35,19 +31,19 @@ public sealed class ImpersonationPreviewSession(
 
     public void Remove(string key)
     {
-        if (IsPreviewKey(key)) previewStore.Remove(binding, generation, key);
+        if (IsPreviewKey(key)) previewStore.Remove(key);
         else inner.Remove(key);
     }
 
     public void Set(string key, byte[] value)
     {
-        if (IsPreviewKey(key)) previewStore.Set(binding, generation, key, value);
+        if (IsPreviewKey(key)) previewStore.Set(key, value);
         else inner.Set(key, value);
     }
 
     public bool TryGetValue(string key, [NotNullWhen(true)] out byte[]? value)
     {
-        if (IsPreviewKey(key)) return previewStore.TryGet(binding, generation, key, out value);
+        if (IsPreviewKey(key)) return previewStore.TryGet(key, out value);
         return inner.TryGetValue(key, out value);
     }
 

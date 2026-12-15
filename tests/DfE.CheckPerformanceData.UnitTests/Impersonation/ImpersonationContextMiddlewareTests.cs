@@ -27,10 +27,9 @@ public sealed class ImpersonationContextMiddlewareTests
     public async Task Exit_action_clears_preview_state_through_the_middleware_session_wrapper()
     {
         var protection = new EphemeralDataProtectionProvider();
-        var store = new DistributedImpersonationSessionStore(
-            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), protection);
-        var preview = new InMemoryImpersonationPreviewStore(
-            new MemoryCache(new MemoryCacheOptions()), TimeProvider.System);
+        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        var store = new DistributedImpersonationSessionStore(cache, protection);
+        var preview = new DistributedImpersonationPreviewStore(cache, protection);
         var original = Substitute.For<ICurrentUserService>();
         original.UserId.Returns("11111111-1111-1111-1111-111111111111");
         original.OrganisationLaestab.Returns("860/4070");
@@ -58,7 +57,9 @@ public sealed class ImpersonationContextMiddlewareTests
         var binding = sessionService.ResolveBinding(context)!;
         const string generation = "active-generation";
         await store.SetAsync(binding, new(generation, new("7654321", "100002", 4, 11)), default);
-        preview.Set(binding, generation, "request_window", [1]);
+        await preview.LoadAsync(binding, generation, default);
+        preview.Set("request_window", [1]);
+        await preview.SaveAsync(default);
 
         var audit = Substitute.For<IImpersonationAuditWriter>();
         audit.RecordAsync(Arg.Any<ImpersonationAuditRecord>(), Arg.Any<CancellationToken>())
@@ -68,7 +69,10 @@ public sealed class ImpersonationContextMiddlewareTests
 
         await middleware.InvokeAsync(context, sessionService, new NoOpSessionLock(), audit, original);
 
-        Assert.False(preview.TryGet(binding, generation, "request_window", out _));
+        // A second store over the same cache stands in for the other web replica.
+        var otherReplica = new DistributedImpersonationPreviewStore(cache, protection);
+        await otherReplica.LoadAsync(binding, generation, default);
+        Assert.False(otherReplica.TryGet("request_window", out _));
         Assert.Null((await store.GetAsync(binding, default))?.Selection);
     }
 

@@ -1,10 +1,16 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.HowOftenViewModel
 @using DfE.CheckPerformanceData.Application.Notifications
 @{
+    // Changes held for a summary are never dropped. A person who changes back to Immediate still
+    // gets them, in one last summary email, so the choice says so.
+    var onASummary = Model.Cadence is DigestCadence.Daily or DigestCadence.Weekly;
+    var immediateHint = onASummary
+        ? "One email each time a page you follow changes. Changes that are already waiting for your summary still come in one last summary email."
+        : "One email each time a page you follow changes.";
     var options = new[]
     {
         (Value: DigestCadence.Immediate, Id: "cadence-immediate", Label: "Immediately each time a page changes",
-            Hint: "One email each time a page you follow changes."),
+            Hint: immediateHint),
         (Value: DigestCadence.Daily, Id: "cadence-daily", Label: "Daily summary",
             Hint: $"One email {Model.SendTime.Daily}, listing the pages that changed."),
         (Value: DigestCadence.Weekly, Id: "cadence-weekly", Label: "Weekly summary",

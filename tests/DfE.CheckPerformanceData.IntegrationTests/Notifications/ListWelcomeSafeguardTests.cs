@@ -274,4 +274,42 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
             if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
         }
     }
+
+    // A clock that always gives the same instant.
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
+    public async Task Welcome_TakesItsTimeFromTheInjectedClock()
+    {
+        var now = new DateTimeOffset(2026, 12, 15, 9, 30, 0, TimeSpan.Zero);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new SubscriptionService(ctx, Rules(ctx), clock: new FixedClock(now)).JoinListAsync(NewIdentity(), _listKey);
+        }
+
+        var row = Assert.Single(await WelcomeRowsAsync());
+        Assert.Equal(now.UtcDateTime, row.CreatedAtUtc);
+        Assert.Equal(now.UtcDateTime, row.NotificationSend.CreatedAtUtc);
+    }
+
+    [Fact]
+    public async Task JoinLeaveJoin_AfterADayOnTheClock_SendsTheSecondWelcome()
+    {
+        var identity = NewIdentity();
+        await JoinAsync(identity);
+        await LeaveAsync(identity);
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            var later = new FixedClock(DateTimeOffset.UtcNow + ListWelcomeSend.RepeatWindow + TimeSpan.FromHours(1));
+            await new SubscriptionService(ctx, Rules(ctx), clock: later).JoinListAsync(identity, _listKey);
+        }
+
+        var rows = await WelcomeRowsAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.Equal("Pending", r.Status));
+    }
 }

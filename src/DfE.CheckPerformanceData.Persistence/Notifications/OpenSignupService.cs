@@ -24,6 +24,7 @@ public sealed class OpenSignupService : IOpenSignupService
     private readonly NotificationAbuseSettings _abuse;
     private readonly ILogger<OpenSignupService> _logger;
     private readonly INotificationRuleService? _rules;
+    private readonly TimeProvider _clock;
 
     public OpenSignupService(
         IPortalDbContext dbContext,
@@ -33,9 +34,11 @@ public sealed class OpenSignupService : IOpenSignupService
         IOpenSignupSourceCheck sourceCheck,
         IOptions<NotificationAbuseSettings> abuse,
         ILogger<OpenSignupService> logger,
-        INotificationRuleService? rules = null)
+        INotificationRuleService? rules = null,
+        TimeProvider? clock = null)
     {
         _rules = rules;
+        _clock = clock ?? TimeProvider.System;
         _dbContext = dbContext;
         _tokens = tokens;
         _confirmations = confirmations;
@@ -170,7 +173,7 @@ public sealed class OpenSignupService : IOpenSignupService
                 SourcePageNodeId = row.PendingSourcePageNodeId
             });
             await ListWelcomeSend.StageAsync(
-                _dbContext, _rules, subscriber, found.List!, null, _logger, cancellationToken);
+                _dbContext, _rules, subscriber, found.List!, null, _clock, _logger, cancellationToken);
         }
 
         // Single-use, unlike the unsubscribe tokens. This one grants joining something, so a

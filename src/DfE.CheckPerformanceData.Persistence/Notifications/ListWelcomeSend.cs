@@ -22,7 +22,7 @@ internal static class ListWelcomeSend
 
     public static async Task StageAsync(
         IPortalDbContext dbContext, INotificationRuleService? rules, Subscriber subscriber, MailingList list,
-        string? userId, ILogger logger, CancellationToken cancellationToken)
+        string? userId, TimeProvider clock, ILogger logger, CancellationToken cancellationToken)
     {
         if (rules is null)
         {
@@ -40,7 +40,7 @@ internal static class ListWelcomeSend
         if (rule is null) return;
 
         var sendId = Guid.NewGuid();
-        var now = DateTime.UtcNow;
+        var now = clock.GetUtcNow().UtcDateTime;
         var repeat = await HadRecentWelcomeAsync(dbContext, subscriber.Id, list.Id, now, cancellationToken);
         var subject = await SubjectAsync(dbContext, rule.TemplateVersionId, list.Name, cancellationToken);
         if (subject.Length > 500) subject = subject[..500];

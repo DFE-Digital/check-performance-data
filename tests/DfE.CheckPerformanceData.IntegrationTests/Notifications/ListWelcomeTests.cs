@@ -310,4 +310,29 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
             return result;
         }
     }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
+    public async Task AnonymousConfirm_TakesTheWelcomeTimeFromTheInjectedClock()
+    {
+        await TurnRuleOnAsync();
+        var token = await PendingConfirmLinkAsync(NewAddress());
+        var now = new DateTimeOffset(2026, 12, 15, 9, 30, 0, TimeSpan.Zero);
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            var service = new OpenSignupService(
+                ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(Substitute.For<INotificationMailer>()),
+                TestRateLimiter.For(ctx), new FakeSourceCheck(), Options.Create(new NotificationAbuseSettings()),
+                NullLogger<OpenSignupService>.Instance, Rules(ctx), clock: new FixedClock(now));
+            await service.ConfirmAsync(token, null, null);
+        }
+
+        var send = Assert.Single(await SendsAsync());
+        Assert.Equal(now.UtcDateTime, send.CreatedAtUtc);
+    }
 }

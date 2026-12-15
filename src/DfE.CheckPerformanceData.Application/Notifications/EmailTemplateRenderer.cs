@@ -171,7 +171,16 @@ public static partial class EmailTemplateRenderer
 
             // Built by the service, which escapes each title and checks each link as it goes. A
             // subject never carries one (the validator refuses it), so a stray value is dropped.
-            if (placeholder.Kind == PlaceholderKind.Markdown) return inSubject ? string.Empty : value ?? string.Empty;
+            // The value is checked again here: a value with an unsafe link is left out, and the
+            // email is not sendable.
+            if (placeholder.Kind == PlaceholderKind.Markdown)
+            {
+                if (inSubject || string.IsNullOrEmpty(value)) return string.Empty;
+                if (MarkdownIsSafe(value, linkBaseUrl)) return value;
+
+                rejected.Add(placeholder.Name);
+                return string.Empty;
+            }
 
             if (placeholder.Kind == PlaceholderKind.Url)
             {
@@ -191,5 +200,30 @@ public static partial class EmailTemplateRenderer
 
             return inSubject ? NotifyMarkdownEscaper.Flatten(value) : NotifyMarkdownEscaper.Escape(value);
         });
+    }
+
+    // True when every link in a Markdown value passes the link check and the value holds no
+    // unescaped "<", which could start an HTML tag or an autolink. An escaped character ("\]") is
+    // text, so the scan steps over it. A "](" with no closing bracket fails.
+    private static bool MarkdownIsSafe(string value, string? linkBaseUrl)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            switch (value[i])
+            {
+                case '\\':
+                    i++;
+                    break;
+                case '<':
+                    return false;
+                case ']' when i + 1 < value.Length && value[i + 1] == '(':
+                    var close = value.IndexOf(')', i + 2);
+                    if (close < 0 || !EmailLinkGuard.TryCheck(value[(i + 2)..close], linkBaseUrl, out _)) return false;
+                    i = close;
+                    break;
+            }
+        }
+
+        return true;
     }
 }

@@ -13,8 +13,8 @@ public sealed record DigestItemsResult(string Markdown, bool Sendable);
 
 /// <summary>
 /// Builds the <c>{{DigestItems}}</c> block of a digest email. Pure string work, so it is unit-testable.
-/// Every title is escaped and every link is checked here, because the template renderer inserts the
-/// block as it is.
+/// Every title is escaped and every link is checked here. The template renderer checks the links
+/// again before it inserts the block.
 /// </summary>
 public static class DigestItemsMarkdown
 {

@@ -20,8 +20,15 @@ services:
       - Dev__ToolsEnabled=${DEV_TOOLS_ENABLED:-true}
       - ASPNETCORE_URLS=http://+:8080
       # Local dev has no GOV.UK Notify secret, so use the console fake (logs emails
-      # instead of sending). Set NOTIFY_USEFAKE=false + supply Notify__ApiKey to send real emails.
+      # instead of sending). To send real emails locally, set NOTIFY_USEFAKE=false,
+      # NOTIFY_APIKEY and the template id for the email type under test in .env (for
+      # example NOTIFY_BULK_TEMPLATE_ID for the bulk submission email). Deployed
+      # environments set the same Notify keys in their own configuration.
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
+      - Notify__ApiKey=${NOTIFY_APIKEY:-}
+      # Section 12 template ids. A type with no id configured logs one warning and
+      # sends nothing, so only the types under test need a value here.
+      - Notify__BulkSubmissionNotificationTemplateId=${NOTIFY_BULK_TEMPLATE_ID:-}
       # AB#294553 review B1: the code/appsettings default is now the real Zendesk client (matching
       # the worker), so the local/E2E stack must opt in to the dev outbox fake explicitly here.
       # This flag drives the WORKER's ticket write: true = worker writes DevZendeskTickets.
@@ -43,6 +50,7 @@ services:
       - DfeSignIn__MetadataAddress=${DFESIGNIN_METADATAADDRESS:-https://test-oidc.signin.education.gov.uk/.well-known/openid-configuration}
       - DfeSignIn__ClientSecret=${DFESIGNIN_CLIENTSECRET}
       - DfeSignIn__ServiceId=${DFESIGNIN_SERVICEID}
+      - DfeSignIn__AllowUnvalidatedTokens=${DFESIGNIN_ALLOWUNVALIDATEDTOKENS:-false}
       - DfEAnalytics__DatasetId=${DfEAnalytics_DatasetId}
       - DfEAnalytics__ProjectId=${DfEAnalytics_ProjectId}
       - DfEAnalytics__Environment=${DfEAnalytics_Environment}

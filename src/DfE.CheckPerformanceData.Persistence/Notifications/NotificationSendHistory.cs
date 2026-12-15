@@ -74,7 +74,9 @@ public sealed class NotificationSendHistory : INotificationSendHistory
         query = filter switch
         {
             RecipientStateFilter.Failed => query.Where(r => r.Status == "Failed"),
-            RecipientStateFilter.NotSent => query.Where(r => r.Status == "Skipped"),
+            // A held row goes in a summary email later, so it is not "not sent".
+            RecipientStateFilter.NotSent => query.Where(r =>
+                r.Status == "Skipped" && r.SkipReason != NotificationRecipientStates.HeldForDigest),
             RecipientStateFilter.Waiting => query.Where(r => r.Status == "Pending" || r.Status == "Sending"),
             RecipientStateFilter.Sent => query.Where(r => r.Status == "Sent"),
             _ => query

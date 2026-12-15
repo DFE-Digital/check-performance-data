@@ -306,7 +306,7 @@ else
                         <strong class="govuk-tag @NotificationRecipientStates.StateTag(row.Status)">
                             @NotificationRecipientStates.StateLabel(row.Status)
                         </strong>
-                        @{ var reasonText = NotificationRecipientStates.SkipReasonText(row.SkipReason); }
+                        @{ var reasonText = NotificationRecipientStates.SkipReasonText(row.SkipReason, send.Kind); }
                         @if (reasonText is not null)
                         {
                             <div class="govuk-hint govuk-!-font-size-14">

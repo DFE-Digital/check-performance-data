@@ -12,7 +12,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 /// screens cannot disagree about what happened to a send.
 /// </summary>
 [Collection(nameof(PostgresCollection))]
-public sealed class NotificationSendHistoryTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class NotificationSendHistoryTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly List<Guid> _sendIds = [];

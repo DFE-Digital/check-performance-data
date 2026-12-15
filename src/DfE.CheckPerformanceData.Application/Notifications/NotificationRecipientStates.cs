@@ -63,7 +63,15 @@ public static class NotificationRecipientStates
         "ListRemoved" => "The mailing list was deleted before this was sent",
         HeldForDigest => "Goes in the person's daily or weekly summary",
         RecentWelcome => "The person had a welcome to this list in the last 24 hours",
+        "NothingToSend" => "Nothing was waiting for this summary email",
         _ => reason
+    };
+
+    /// <summary>Plain English for a skip reason, in words that fit the kind of send.</summary>
+    public static string? SkipReasonText(string? reason, string? sendKind) => (reason, sendKind) switch
+    {
+        ("Unsubscribed", NotificationSendKinds.ListWelcome) => "The person left the mailing list before this was sent",
+        _ => SkipReasonText(reason)
     };
 
     public static RecipientStateFilter ParseFilter(string? value) => value?.ToLowerInvariant() switch

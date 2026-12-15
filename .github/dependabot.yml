@@ -61,8 +61,8 @@ updates:
       - dependency-name: "Serilog.Sinks.PostgreSQL.Alternative"
         versions: [">= 4.4.0"]
       # 8.25.0 would put part of the IdentityModel family on 8.25.0 and part on 8.23.0 in the web
-      # app, because Microsoft.Identity.Web 4.19.0 still depends on 8.23.0. Held on 8.23.x until
-      # Microsoft.Identity.Web moves.
+      # app, because Microsoft.Identity.Web 4.18.0 (the version we use) and 4.19.0 both depend on
+      # 8.23.0. Held on 8.23.x until Microsoft.Identity.Web moves.
       - dependency-name: "System.IdentityModel.Tokens.Jwt"
         versions: [">= 8.25.0"]
 

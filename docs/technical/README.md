@@ -17,7 +17,7 @@ tour of the whole solution, and links to the detail.
 | `content/` | The CMS: page builder, media library, search, guidance pages and content staging |
 | `analytics/` | BigQuery events and search analytics |
 | `frontend/` | Accessibility and shared page components |
-| `security/` | Dependabot, the SBOM and the ZAP scan |
+| `security/` | Dependabot, the SBOM, the ZAP scan and TLS cipher suites |
 | `testing/` | The end-to-end suite and manual test guides |
 | `local-development/` | Running the service on your machine |
 | `samples/` | Sample supplier files and schemas |
@@ -93,6 +93,7 @@ The Lucidchart sources of the diagrams are `architecture/HLD.json` and `architec
 |---|---|
 | [dependabot.md](security/dependabot.md) | Dependency alerts and update pull requests, and how images are pinned |
 | [sbom.md](security/sbom.md) | The software bill of materials for each image |
+| [tls-cipher-suites.md](security/tls-cipher-suites.md) | Where TLS ends, and the check for CBC cipher suites |
 | [zap-baseline.md](security/zap-baseline.md) | The OWASP ZAP scan of each review app |
 
 ## testing/

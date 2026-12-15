@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Startup;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
@@ -381,7 +382,7 @@ public sealed class MailingListAdminViewRenderTests
                     // The shared chrome and the plain-HTML GDS error summary both pull in
                     // GOV.UK Frontend's tag helpers; without them the view fails to activate
                     // rather than failing an assertion.
-                    services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
+                    services.AddCpdGovUkFrontend();
                 });
                 web.Configure(_ => { });
             })

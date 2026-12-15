@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Startup;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
@@ -375,7 +376,7 @@ public sealed class EmailLogViewRenderTests
                 {
                     services.AddControllersWithViews()
                         .AddApplicationPart(typeof(EmailLogController).Assembly);
-                    services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
+                    services.AddCpdGovUkFrontend();
                 });
                 web.Configure(_ => { });
             })

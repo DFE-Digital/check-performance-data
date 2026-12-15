@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Startup;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.Media.Serving;
 using DfE.CheckPerformanceData.Application.Media.Widget;
@@ -437,7 +438,7 @@ public sealed class SubscribeWidgetRenderTests
                     // The shared chrome renders a <form>, which pulls in the GOV.UK Frontend tag
                     // helpers; without them the view fails to activate rather than failing an
                     // assertion, which is a confusing way to learn the harness is incomplete.
-                    services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
+                    services.AddCpdGovUkFrontend();
                     services.AddSingleton(reader);
                     // The page can hold an Image widget too; these tests render none.
                     services.AddSingleton(Substitute.For<IMediaVersionResolver>());

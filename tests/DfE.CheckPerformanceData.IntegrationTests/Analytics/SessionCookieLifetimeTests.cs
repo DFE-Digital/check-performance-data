@@ -86,9 +86,10 @@ public sealed class SessionCookieLifetimeTests
     }
 
     // The sign-in callback is a cross-site form post, so the browser withholds a Lax session cookie
-    // from it and the app starts a new session there. The notice shown after sign-in rides in that
-    // new session. It reaches the next page only because Lax cookies go with a top-level GET
-    // redirect; Strict would drop it, so Strict must never be set here.
+    // from it. The callback does not write the session: the notice shown after sign-in is in its own
+    // short-lived cookie (SubscriberClaimNotice). The person's session cookie still reaches the page
+    // after the sign-in redirect only because Lax cookies go with a top-level GET; Strict would drop
+    // it, so Strict must never be set here.
     [Fact]
     public void SessionCookie_IsLax_SoTheSignInRedirectCarriesIt()
     {

@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Startup;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.Web.Controllers;
@@ -478,7 +479,7 @@ public sealed class NotificationSendsViewRenderTests
                 {
                     services.AddControllersWithViews()
                         .AddApplicationPart(typeof(NotificationSendsController).Assembly);
-                    services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
+                    services.AddCpdGovUkFrontend();
                 });
                 web.Configure(_ => { });
             })

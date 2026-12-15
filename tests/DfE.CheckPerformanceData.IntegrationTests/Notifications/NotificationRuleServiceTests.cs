@@ -16,7 +16,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 /// and restore them in DisposeAsync, which runs even on assertion failure.
 /// </summary>
 [Collection(nameof(PostgresCollection))]
-public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class NotificationRuleServiceTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private readonly List<Guid> _ruleIds = [];
     private readonly List<Guid> _templateIds = [];

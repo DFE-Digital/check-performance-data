@@ -12,7 +12,7 @@ using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
-public sealed class NotificationRulesControllerTests
+public sealed partial class NotificationRulesControllerTests
 {
     private static readonly Guid RuleId = Guid.Parse("22222222-2222-2222-2222-222222222222");
 

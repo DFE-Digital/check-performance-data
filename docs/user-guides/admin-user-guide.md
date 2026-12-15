@@ -379,7 +379,7 @@ An email rule says when the service sends an email, to whom, and with which emai
 To add a rule, select **Add an email rule**. Enter a rule name, then answer **When should this rule send?**
 
 - **Page published**: when an editor publishes a page and chooses to notify, everyone who follows that page gets the email. Enter the path of the pages that the rule covers. Leave it blank to cover every page.
-- **Someone joins a mailing list**: when a person joins a list, only that person gets the email, once. Choose one list in **Which mailing list**, or choose *Any mailing list*. A rule for one list is used instead of the rule for any list. A person who is already a member, and a person added by an admin, get no email.
+- **Someone joins a mailing list**: when a person joins a list, only that person gets the email, once. Choose one list in **Which mailing list**, or choose *Any mailing list*. A rule for one list is used instead of the rule for any list. A person who is already a member, and a person added by an admin, get no email. If the list of a rule is deleted, the rule's edit page shows the list as *(deleted list)*. Choose another list, or *Any mailing list*, before you save.
 
 Choose an email template. The list shows published templates only, grouped by kind. A template of the wrong kind is refused when you save. You cannot change when a rule sends after you save it. To change it, delete the rule and add a new one.
 

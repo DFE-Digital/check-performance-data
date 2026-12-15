@@ -43,7 +43,7 @@ public sealed class NotificationRulesController(
             Trigger = EmailTemplateTriggers.PagePublished,
             TemplateOptions = options,
             HasPublishedTemplates = hasPublished,
-            ListOptions = await BuildListOptionsAsync(cancellationToken)
+            ListOptions = await BuildListOptionsAsync(storedKey: null, cancellationToken)
         };
         return View("Edit", model);
     }
@@ -59,7 +59,7 @@ public sealed class NotificationRulesController(
             model.Trigger = string.IsNullOrWhiteSpace(model.Trigger) ? EmailTemplateTriggers.PagePublished : model.Trigger;
             (model.TemplateOptions, model.HasPublishedTemplates) =
                 await BuildTemplateOptionsAsync(model.EmailTemplateKey, trigger: null, cancellationToken);
-            model.ListOptions = await BuildListOptionsAsync(cancellationToken);
+            model.ListOptions = await BuildListOptionsAsync(storedKey: null, cancellationToken);
             return View("Edit", model);
         }
 
@@ -85,7 +85,7 @@ public sealed class NotificationRulesController(
             IsEnabled = rule.IsEnabled,
             TemplateOptions = options,
             HasPublishedTemplates = hasPublished,
-            ListOptions = await BuildListOptionsAsync(cancellationToken)
+            ListOptions = await BuildListOptionsAsync(rule.ScopeListKey, cancellationToken)
         };
         return View("Edit", model);
     }
@@ -107,7 +107,7 @@ public sealed class NotificationRulesController(
             model.Trigger = existing.Trigger;
             (model.TemplateOptions, model.HasPublishedTemplates) =
                 await BuildTemplateOptionsAsync(model.EmailTemplateKey, existing.Trigger, cancellationToken);
-            model.ListOptions = await BuildListOptionsAsync(cancellationToken);
+            model.ListOptions = await BuildListOptionsAsync(existing.ScopeListKey, cancellationToken);
             return View("Edit", model);
         }
 
@@ -173,12 +173,21 @@ public sealed class NotificationRulesController(
         }
     }
 
-    // "Any mailing list" first (the blank key covers every list), then each list by name.
-    private async Task<IReadOnlyList<SelectListItem>> BuildListOptionsAsync(CancellationToken cancellationToken)
+    // "Any mailing list" first (the blank key covers every list), then each list by name. A rule
+    // can outlive its list. Its stored key is then kept as a "(deleted list)" option, so the form
+    // keeps it selected. Without that option the browser posts "Any mailing list", and a save
+    // widens the rule to every list. The service refuses the deleted key, so the admin must choose.
+    private async Task<IReadOnlyList<SelectListItem>> BuildListOptionsAsync(
+        string? storedKey, CancellationToken cancellationToken)
     {
         var lists = await mailingLists.GetAllAsync(cancellationToken);
         var options = new List<SelectListItem> { new("Any mailing list", "") };
         options.AddRange(lists.Select(l => new SelectListItem(l.Name, l.Key)));
+        if (!string.IsNullOrEmpty(storedKey) && lists.All(l => l.Key != storedKey))
+        {
+            options.Add(new SelectListItem($"{storedKey} (deleted list)", storedKey));
+        }
+
         return options;
     }
 

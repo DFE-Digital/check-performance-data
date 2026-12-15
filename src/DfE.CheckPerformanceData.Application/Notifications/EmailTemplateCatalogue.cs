@@ -282,11 +282,11 @@ public static class EmailTemplateCatalogue
         new SystemEmailTemplate(
             DigestDailyKey,
             "Daily digest",
-            "Lists the pages a person follows that changed in the last day.",
+            "Lists the pages a person follows that changed since their last daily summary.",
             EmailTemplateTriggers.PageDigest,
-            "Pages you follow that changed today",
+            "Pages you follow that changed since your last summary",
             """
-            # Pages you follow that changed today
+            # Pages you follow that changed since your last summary
 
             These pages on Check performance data have changed.
 

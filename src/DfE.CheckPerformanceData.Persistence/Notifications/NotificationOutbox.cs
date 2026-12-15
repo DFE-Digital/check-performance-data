@@ -152,26 +152,37 @@ public sealed class NotificationOutbox : INotificationOutbox
             UserId = userId
         });
 
-        // One item per held person, in the same SaveChanges as the send. Each item hangs off the
-        // person's follow of this page, so ending the follow in any way also ends the item.
-        foreach (var held in keep.Where(m => m.IsHeldForDigest))
-        {
-            _dbContext.NotificationDigestItems.Add(new NotificationDigestItem
-            {
-                Id = Guid.NewGuid(),
-                NotificationSendId = sendId,
-                PageSubscriptionId = held.PageSubscriptionId,
-                CreatedAtUtc = now
-            });
-        }
-
+        var heldFollowIds = keep.Where(m => m.IsHeldForDigest).Select(m => m.PageSubscriptionId).ToArray();
         var subscriberIds = keep.Concat(duplicates).Select(m => m.SubscriberId).Distinct().ToArray();
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
             await LockSubscribersAsync(subscriberIds, cancellationToken);
             await _dbContext.SaveChangesAsync(cancellationToken);
+            if (heldFollowIds.Length > 0) await AddDigestItemsAsync(sendId, heldFollowIds, now, cancellationToken);
         }, cancellationToken);
         return sendId;
+    }
+
+    // One item per held person, in the same transaction as the send. Each item hangs off the
+    // person's follow of this page, so ending the follow in any way also ends the item. The items
+    // are written from the follows that still exist: a person who unfollows after the audience was
+    // read gets no item, and the publish does not fail on the foreign key. The follows are locked
+    // first, so an unfollow that is mid-flight either commits before (no item) or waits for this.
+    private async Task AddDigestItemsAsync(
+        Guid sendId, Guid[] followIds, DateTime now, CancellationToken cancellationToken)
+    {
+        var itemIds = followIds.Select(_ => Guid.NewGuid()).ToArray();
+        await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH follows AS (
+                SELECT id FROM page_subscriptions
+                WHERE id = ANY({followIds})
+                ORDER BY id
+                FOR KEY SHARE)
+            INSERT INTO notification_digest_items (id, notification_send_id, page_subscription_id, created_at_utc)
+            SELECT u.item_id, {sendId}, u.follow_id, {now}
+            FROM unnest({itemIds}, {followIds}) AS u(item_id, follow_id)
+            JOIN follows f ON f.id = u.follow_id
+            """, cancellationToken);
     }
 
     // Every recipient row's INSERT takes a KEY SHARE lock on its subscriber row through the

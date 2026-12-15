@@ -302,10 +302,9 @@ public sealed class NotificationDigestGatherer(
     // sent and no change is waiting to be gathered. That covers the send whose items were all
     // gathered, and the send whose items were all deleted because everyone unfollowed or was erased.
     private async Task CompleteFinishedSendsAsync(DateTime nowUtc, CancellationToken cancellationToken) =>
-        await dbContext.NotificationSends
-            .Where(s => s.CompletedAtUtc == null && s.CancelledAtUtc == null
-                && s.Recipients.Any(r => r.SkipReason == NotificationRecipientStates.HeldForDigest)
-                && !s.Recipients.Any(r => r.Status == "Pending" || r.Status == "Sending")
-                && !dbContext.NotificationDigestItems.Any(i => i.NotificationSendId == s.Id && i.DigestRecipientId == null))
-            .ExecuteUpdateAsync(set => set.SetProperty(s => s.CompletedAtUtc, nowUtc), cancellationToken);
+        await SendCompletion.CompleteDrainedAsync(
+            dbContext,
+            dbContext.NotificationSends.Where(s => s.CancelledAtUtc == null
+                && s.Recipients.Any(r => r.SkipReason == NotificationRecipientStates.HeldForDigest)),
+            nowUtc, cancellationToken);
 }

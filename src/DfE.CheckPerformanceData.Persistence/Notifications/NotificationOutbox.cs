@@ -902,25 +902,12 @@ public sealed class NotificationOutbox : INotificationOutbox
 
     // Stamps the send complete once no row is left to process, so the history can distinguish
     // "still going" from "finished, some failed".
-    private async Task CompleteSendIfDrainedAsync(Guid sendId, CancellationToken cancellationToken)
-    {
-        var outstanding = await _dbContext.NotificationSendRecipients
-            .CountAsync(r => r.NotificationSendId == sendId
-                          && (r.Status == "Pending" || r.Status == "Sending"), cancellationToken);
-
-        if (outstanding > 0) return;
-
-        // A send is not finished while a change it held for a summary is still waiting: the
-        // summary job completes it once it has gathered the last item.
-        if (await _dbContext.NotificationDigestItems.AnyAsync(
-                i => i.NotificationSendId == sendId && i.DigestRecipientId == null, cancellationToken))
-            return;
-
-        await _dbContext.NotificationSends
-            .Where(s => s.Id == sendId && s.CompletedAtUtc == null)
-            .ExecuteUpdateAsync(set => set.SetProperty(s => s.CompletedAtUtc, _clock.GetUtcNow().UtcDateTime),
-                cancellationToken);
-    }
+    // A send is not finished while a change it held for a summary is still waiting: the summary
+    // job completes it once it has gathered the last item.
+    private Task CompleteSendIfDrainedAsync(Guid sendId, CancellationToken cancellationToken) =>
+        SendCompletion.CompleteDrainedAsync(
+            _dbContext, _dbContext.NotificationSends.Where(s => s.Id == sendId),
+            _clock.GetUtcNow().UtcDateTime, cancellationToken);
 
     // Shape returned by the claim statement. A record rather than the DTO because EF materialises
     // SqlQuery results by column name onto a type with settable members.

@@ -152,19 +152,9 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             // The outbox stamps a send complete when its last row settles. Skipping rows here
             // is such a settling, so a send left with no waiting row is stamped now.
             var affectedSends = skippedSendIds.Distinct().ToArray();
-            var completedAt = DateTime.UtcNow;
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE notification_sends SET completed_at_utc = {completedAt}
-                WHERE id = ANY({affectedSends}) AND completed_at_utc IS NULL
-                  AND NOT EXISTS (
-                    SELECT 1 FROM notification_send_recipients r
-                    WHERE r.notification_send_id = notification_sends.id
-                      AND r.status IN ('Pending', 'Sending'))
-                  AND NOT EXISTS (
-                    SELECT 1 FROM notification_digest_items i
-                    WHERE i.notification_send_id = notification_sends.id
-                      AND i.digest_recipient_id IS NULL)
-                """, cancellationToken);
+            await SendCompletion.CompleteDrainedAsync(
+                _dbContext, _dbContext.NotificationSends.Where(s => affectedSends.Contains(s.Id)),
+                DateTime.UtcNow, cancellationToken);
 
             var recipientsAnonymised = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL

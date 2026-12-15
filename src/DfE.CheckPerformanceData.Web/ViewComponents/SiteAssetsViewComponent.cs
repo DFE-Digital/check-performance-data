@@ -15,7 +15,8 @@ public sealed record SiteAssetLinks(string? CssUrl, string? JsUrl)
     // without them for that request.
     public const string EditorPath = "/admin/site-assets";
 
-    public static SiteAssetLinks For(SiteAssetContent content, PathString path, QueryString query)
+    public static SiteAssetLinks For(
+        SiteAssetContent content, PathString path, QueryString query, bool scriptsSuppressed = false)
     {
         if (path.StartsWithSegments(EditorPath, StringComparison.OrdinalIgnoreCase))
             return None;
@@ -27,7 +28,8 @@ public sealed record SiteAssetLinks(string? CssUrl, string? JsUrl)
         // Custom JavaScript can read everything on the page, so it stays off wherever the tag manager
         // and session recording are kept off because the page shows personal data. The same rule
         // decides both, so they cannot drift. Custom CSS cannot read the page and still loads.
-        var runsScripts = !QueryRedaction.SuppressesThirdPartyAnalytics(path.Value);
+        // The caller can also turn scripts off for one response (see ThirdPartyScripts).
+        var runsScripts = !scriptsSuppressed && !QueryRedaction.SuppressesThirdPartyAnalytics(path.Value);
 
         return new SiteAssetLinks(
             content.ServesCss ? Url("/cms/custom.css", content.CssVersion) : null,
@@ -44,7 +46,9 @@ public sealed class SiteAssetsViewComponent(ISiteAssetService assets) : ViewComp
 {
     public async Task<IViewComponentResult> InvokeAsync()
     {
-        var links = SiteAssetLinks.For(await assets.GetAsync(), HttpContext.Request.Path, HttpContext.Request.QueryString);
+        var links = SiteAssetLinks.For(
+            await assets.GetAsync(), HttpContext.Request.Path, HttpContext.Request.QueryString,
+            ThirdPartyScripts.Suppressed(HttpContext, TempData));
         return View(links);
     }
 }

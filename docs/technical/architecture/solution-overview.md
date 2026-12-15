@@ -327,6 +327,7 @@ Personalisation keys: every email carries `email address` and `ref number`; the 
 - Controllers use best-effort `TrackSafeAsync` (analytics can never break a user action); the worker uses `TrackAsync` post-commit. `reference_number` is the only identifier sent, always as a `Hidden` (policy-tag-masked) field.
 - GCP auth is Workload Identity Federation configured via Terraform (`terraform/application/dfe_analytics.tf`); settings come from Terraform per environment. Known upstream bug: service-account `CredentialsJson` auth is broken in the SDK — WIF is the working path.
 - Client-side, GTM + Microsoft Clarity run in parallel behind cookie consent (`GtmSettings`, `ClaritySettings`).
+- `ThirdPartyScripts.Suppressed` decides, for each response, if GTM, Clarity and the site-wide custom JavaScript stay off. They stay off on the paths that `QueryRedaction.SuppressesThirdPartyAnalytics` names. They also stay off on the response that shows the subscriber claim notice ("We linked your email updates for ..."), because the notice shows the person's address. The notice also has `data-clarity-mask`. Sign-out deletes the notice cookie.
 - Event catalogue doc: `docs/technical/analytics/bigquery-analytics.md` (can be behind the code; the `*Event.cs` files are the source of truth).
 
 ## 14. Configuration

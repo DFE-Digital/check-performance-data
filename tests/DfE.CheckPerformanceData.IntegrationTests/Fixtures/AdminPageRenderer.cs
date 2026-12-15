@@ -41,7 +41,9 @@ public static class AdminPageRenderer
 {
     public static async Task<string> RenderAsync<TModel>(
         string viewPath, TModel model, string requestPath, bool analyticsConsentGranted = true,
-        SiteAssetContent? siteAssetContent = null)
+        SiteAssetContent? siteAssetContent = null,
+        Func<HttpContext, ITempDataDictionary, Task>? beforeRender = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         using var host = await new HostBuilder()
             .ConfigureWebHost(web =>
@@ -102,6 +104,7 @@ public static class AdminPageRenderer
                     services.AddSingleton(Substitute.For<ICheckYourPupilDataRepository>());
                     services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
                     services.AddScoped<ImpersonationSessionService>();
+                    configureServices?.Invoke(services);
                 });
                 web.Configure(_ => { });
             })
@@ -138,6 +141,7 @@ public static class AdminPageRenderer
             Model = model
         };
         var tempData = new TempDataDictionary(httpContext, tempDataProvider);
+        if (beforeRender is not null) await beforeRender(httpContext, tempData);
 
         await using var writer = new StringWriter();
         var viewContext = new ViewContext(

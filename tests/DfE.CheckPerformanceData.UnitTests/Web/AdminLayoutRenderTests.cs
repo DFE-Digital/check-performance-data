@@ -38,7 +38,7 @@ public sealed class AdminLayoutRenderTests
         var layout = ReadAdminLayout();
 
         Assert.Contains(
-            "var suppressThirdPartyAnalytics = QueryRedaction.SuppressesThirdPartyAnalytics(Context.Request.Path.Value);",
+            "var suppressThirdPartyAnalytics = ThirdPartyScripts.Suppressed(Context, TempData);",
             layout);
 
         foreach (var partial in new[] { "_GtmHead", "_ClarityHead", "_GtmBody" })
@@ -70,7 +70,7 @@ public sealed class AdminLayoutRenderTests
             "src", "DfE.CheckPerformanceData.Web", "Views", "Shared", "_Layout.cshtml"));
 
         Assert.Contains(
-            "var suppressThirdPartyAnalytics = QueryRedaction.SuppressesThirdPartyAnalytics(Context.Request.Path.Value);",
+            "var suppressThirdPartyAnalytics = ThirdPartyScripts.Suppressed(Context, TempData);",
             layout);
 
         foreach (var partial in new[] { "_GtmHead", "_ClarityHead", "_GtmBody" })

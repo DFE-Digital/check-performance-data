@@ -94,6 +94,13 @@ public static class SubscriberClaimNotice
         return email;
     }
 
+    // True when this request carries a notice that a page will show. Read before the page renders,
+    // so the layout can keep third-party scripts off the page that shows the address.
+    public static bool IsPending(HttpContext context) => context.Items[AddressItemKey] is string;
+
+    // Sign-out: the notice must not outlive the session it belongs to.
+    public static void Forget(HttpContext context) => context.Response.Cookies.Delete(CookieName);
+
     private static bool Applies(ReconcileOutcome outcome, string? email) =>
         outcome == ReconcileOutcome.Claimed && !string.IsNullOrWhiteSpace(email);
 }

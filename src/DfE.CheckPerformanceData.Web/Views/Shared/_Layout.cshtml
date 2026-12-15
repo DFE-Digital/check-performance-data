@@ -59,7 +59,8 @@
     // page and the live URL regardless of what the server sends analytics, so neither loads on
     // them. QueryRedaction.SuppressesThirdPartyAnalytics decides which paths; the same list gives
     // them a no-referrer policy.
-    var suppressThirdPartyAnalytics = QueryRedaction.SuppressesThirdPartyAnalytics(Context.Request.Path.Value);
+    // Also off on a response that shows the subscriber claim notice, which names the person's address.
+    var suppressThirdPartyAnalytics = ThirdPartyScripts.Suppressed(Context, TempData);
 }
 @* Head content goes through the page template's Head section. Writing a head element here
    does nothing: _GovUkPageTemplate owns the document head, and anything outside a section

@@ -389,6 +389,9 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             survivor.SuppressionClearedAtUtc = absorbedCleared;
         }
 
+        // One person may have chosen a summary on either row. Keep the choice with fewer emails.
+        survivor.DigestCadence = DigestCadence.LessFrequent(survivor.DigestCadence, absorbed.DigestCadence);
+
         _dbContext.Subscribers.Remove(absorbed);
 
         _logger.LogInformation(

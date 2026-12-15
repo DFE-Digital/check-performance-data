@@ -101,10 +101,13 @@ public sealed class SubscriberReconcilerMergeSettingsTests(PostgresFixture fixtu
     }
 
     [Theory]
-    [InlineData(DigestCadence.Immediate, DigestCadence.Daily)]
-    [InlineData(DigestCadence.Weekly, DigestCadence.Daily)]
-    [InlineData(DigestCadence.Daily, DigestCadence.Weekly)]
-    public async Task Merge_TheAccountKeepsItsOwnSummaryChoice(string accountCadence, string anonymousCadence)
+    [InlineData(DigestCadence.Immediate, DigestCadence.Daily, DigestCadence.Daily)]
+    [InlineData(DigestCadence.Immediate, DigestCadence.Weekly, DigestCadence.Weekly)]
+    [InlineData(DigestCadence.Daily, DigestCadence.Immediate, DigestCadence.Daily)]
+    [InlineData(DigestCadence.Weekly, DigestCadence.Daily, DigestCadence.Weekly)]
+    [InlineData(DigestCadence.Daily, DigestCadence.Weekly, DigestCadence.Weekly)]
+    [InlineData(DigestCadence.Immediate, DigestCadence.Immediate, DigestCadence.Immediate)]
+    public async Task Merge_KeepsTheLessFrequentChoice(string accountCadence, string anonymousCadence, string expected)
     {
         var mine = await SubscriberAsync(_sub, accountCadence);
         var anonymous = await SubscriberAsync(null, anonymousCadence);
@@ -113,7 +116,7 @@ public sealed class SubscriberReconcilerMergeSettingsTests(PostgresFixture fixtu
 
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.Subscribers.AnyAsync(s => s.Id == anonymous));
-        Assert.Equal(accountCadence, await verify.Subscribers.Where(s => s.Id == mine).Select(s => s.DigestCadence).SingleAsync());
+        Assert.Equal(expected, await verify.Subscribers.Where(s => s.Id == mine).Select(s => s.DigestCadence).SingleAsync());
     }
 
     [Fact]

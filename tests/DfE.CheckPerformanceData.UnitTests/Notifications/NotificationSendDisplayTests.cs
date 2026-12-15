@@ -62,4 +62,42 @@ public sealed class NotificationSendDisplayTests
     {
         Assert.Equal("Not started", NotificationSendDisplay.DeliveryText(Summary(null)));
     }
+
+    [Theory]
+    [InlineData(NotificationSendKinds.DailyDigest, false, true, NotificationSendTopic.Summary)]
+    [InlineData(NotificationSendKinds.WeeklyDigest, true, true, NotificationSendTopic.Summary)]
+    [InlineData(NotificationSendKinds.ListWelcome, true, true, NotificationSendTopic.MailingList)]
+    [InlineData(NotificationSendKinds.PageChanged, true, true, NotificationSendTopic.DeletedPage)]
+    [InlineData(NotificationSendKinds.PageChanged, false, false, NotificationSendTopic.MissingPage)]
+    [InlineData(NotificationSendKinds.PageChanged, false, true, NotificationSendTopic.Page)]
+    public void Topic_ChecksTheKindFirst_ThenWhetherThePageIsThere(
+        string kind, bool pageDeleted, bool hasTitle, NotificationSendTopic expected)
+    {
+        var send = Summary(null) with
+        {
+            Kind = kind, PageDeleted = pageDeleted, PageNodeId = Guid.NewGuid(), PageTitle = hasTitle ? "Results" : null
+        };
+
+        Assert.Equal(expected, NotificationSendDisplay.Topic(send));
+    }
+
+    [Fact]
+    public void Topic_APageSendWithNoPageId_IsAMissingPage() =>
+        Assert.Equal(NotificationSendTopic.MissingPage,
+            NotificationSendDisplay.Topic(Summary(null) with { PageNodeId = null, PageTitle = "Results" }));
+
+    [Fact]
+    public void MailingListText_NamesTheList_OrSaysItIsGone()
+    {
+        Assert.Equal("Heads", NotificationSendDisplay.MailingListText(Summary(null) with { MailingListName = "Heads" }));
+        Assert.Equal("Mailing list no longer exists", NotificationSendDisplay.MailingListText(Summary(null)));
+    }
+
+    [Fact]
+    public void KindAndTemplate_AddsTheTemplateOnlyWhenTheSendNamesOne()
+    {
+        Assert.Equal("Page changed", NotificationSendDisplay.KindAndTemplate(Summary(null)));
+        Assert.Equal("Page changed · Page update version 3", NotificationSendDisplay.KindAndTemplate(
+            Summary(null) with { TemplateName = "Page update", TemplateVersion = 3 }));
+    }
 }

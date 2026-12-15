@@ -65,31 +65,33 @@
         <dd class="govuk-summary-list__value">@(send.SentBy ?? "Unknown")</dd>
     </div>
     <div class="govuk-summary-list__row">
-        <dt class="govuk-summary-list__key">@(send.Kind == NotificationSendKinds.ListWelcome ? "Mailing list" : "Page")</dt>
+        @{ var topic = NotificationSendDisplay.Topic(send); }
+        <dt class="govuk-summary-list__key">@(topic == NotificationSendTopic.MailingList ? "Mailing list" : "Page")</dt>
         <dd class="govuk-summary-list__value notification-send-wrap-text">
-            @if (send.Kind is NotificationSendKinds.DailyDigest or NotificationSendKinds.WeeklyDigest)
+            @switch (topic)
             {
-                <text>@NotificationSendDisplay.KindLabel(send.Kind) (all the pages a person follows)</text>
-            }
-            else if (send.Kind == NotificationSendKinds.ListWelcome)
-            {
-                <text>@(send.MailingListName ?? "Mailing list no longer exists")</text>
-            }
-            else if (send.PageDeleted)
-            {
-                <text>@(send.PageTitle ?? "Page no longer exists") <strong class="govuk-tag govuk-tag--grey">Deleted</strong></text>
-            }
-            else if (send.PageNodeId is null || send.PageTitle is null)
-            {
-                <text>Page no longer exists</text>
-            }
-            else if (Model.CanOpenPages)
-            {
-                <a class="govuk-link" href="/admin/pages/@send.PageNodeId/edit">@send.PageTitle</a>
-            }
-            else
-            {
-                @send.PageTitle
+                case NotificationSendTopic.Summary:
+                    <text>@NotificationSendDisplay.KindLabel(send.Kind) (all the pages a person follows)</text>
+                    break;
+                case NotificationSendTopic.MailingList:
+                    <text>@NotificationSendDisplay.MailingListText(send)</text>
+                    break;
+                case NotificationSendTopic.DeletedPage:
+                    <text>@(send.PageTitle ?? "Page no longer exists") <strong class="govuk-tag govuk-tag--grey">Deleted</strong></text>
+                    break;
+                case NotificationSendTopic.MissingPage:
+                    <text>Page no longer exists</text>
+                    break;
+                default:
+                    if (Model.CanOpenPages)
+                    {
+                        <a class="govuk-link" href="/admin/pages/@send.PageNodeId/edit">@send.PageTitle</a>
+                    }
+                    else
+                    {
+                        @send.PageTitle
+                    }
+                    break;
             }
         </dd>
     </div>

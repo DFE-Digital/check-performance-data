@@ -63,7 +63,7 @@
                         <td class="govuk-table__cell">
                             <a class="govuk-link" href="/admin/notifications/sends/@send.Id">@send.Subject</a>
                             <div class="govuk-hint govuk-!-font-size-16">
-                                @NotificationSendDisplay.KindLabel(send.Kind)@(send.TemplateName is not null ? $" · {send.TemplateName} version {send.TemplateVersion}" : "")
+                                @NotificationSendDisplay.KindAndTemplate(send)
                             </div>
                         </td>
                         <td class="govuk-table__cell">@(send.SentBy ?? "Unknown")</td>

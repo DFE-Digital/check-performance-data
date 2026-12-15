@@ -66,7 +66,8 @@ public sealed class NotificationDigestJob : BackgroundService
         }
     }
 
-    /// <summary>One pass. Gathers both cadences.</summary>
+    /// <summary>One pass. Gathers both cadences. A failure of one cadence comes back as a failed
+    /// result, so the other cadence still runs and its result is still logged.</summary>
     public static Task<IReadOnlyList<DigestGatherResult>> RunOnceAsync(
         IServiceProvider services, CancellationToken cancellationToken) =>
         services.GetRequiredService<INotificationDigestGatherer>().RunAsync(cancellationToken);
@@ -87,6 +88,10 @@ public sealed class NotificationDigestJob : BackgroundService
                     _logger.LogWarning(
                         "No version of the {Cadence} summary template is live; the held changes wait for the next pass.",
                         r.Cadence);
+                    break;
+                case DigestGatherStatus.Failed:
+                    // The held changes are still in the table, so the next pass tries again.
+                    _logger.LogError(r.Error, "{Cadence} summary gather failed; will retry on the next pass.", r.Cadence);
                     break;
             }
         }

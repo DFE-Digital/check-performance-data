@@ -2738,6 +2738,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasDatabaseName("ux_notification_sends_page_node_version_announced")
                         .HasFilter("page_node_version_id IS NOT NULL AND cancelled_at_utc IS NULL");
 
+                    b.HasIndex(new[] { "CreatedAtUtc" }, "ix_notification_sends_open")
+                        .HasFilter("completed_at_utc IS NULL AND cancelled_at_utc IS NULL");
+
                     b.ToTable("notification_sends", (string)null);
                 });
 

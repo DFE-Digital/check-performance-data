@@ -307,4 +307,71 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
         Assert.Equal(DigestGatherStatus.NoItems, result.Status);
         Assert.Equal([new DateOnly(2033, 3, 17)], await RunDatesAsync(DigestCadence.Daily));
     }
+
+    private sealed class CompletionCounter : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public int Completions;
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("UPDATE notification_sends", StringComparison.Ordinal)
+                && command.CommandText.Contains("completed_at_utc", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref Completions);
+            }
+
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_CompletesFinishedSendsOncePerPass()
+    {
+        var counter = new CompletionCounter();
+        await using var ctx = fixture.CreateRetryingContext(counter);
+
+        await new NotificationDigestGatherer(ctx, Settings(), new FakeClock(Utc(3, 21, 8))).RunAsync();
+
+        Assert.Equal(1, counter.Completions);
+    }
+
+    [Fact]
+    public async Task RunAsync_ADailyFailure_StillGathersWeekly_AndCompletesTheSend()
+    {
+        var weeklyChange = await HeldChangeAsync(DigestCadence.Weekly);
+        var settings = Substitute.For<ISettingService>();
+        settings.GetIntAsync(SettingKeys.NotificationsDigestHour)
+            .Returns(_ => throw new InvalidOperationException("settings unavailable"), _ => 8);
+        settings.GetIntAsync(SettingKeys.NotificationsDigestWeekday).Returns(1);
+        await using var ctx = fixture.CreateContext();
+
+        // Monday 14 March 2033, after 08:00 London: both cadences are due.
+        var results = await new NotificationDigestGatherer(ctx, settings, new FakeClock(Utc(3, 14, 8))).RunAsync();
+
+        Assert.Equal([DigestCadence.Daily, DigestCadence.Weekly], results.Select(r => r.Cadence).ToArray());
+        Assert.Equal(DigestGatherStatus.Failed, results[0].Status);
+        Assert.IsType<InvalidOperationException>(results[0].Error);
+        Assert.Equal(DigestGatherStatus.Queued, results[1].Status);
+        Assert.Empty(await RunDatesAsync(DigestCadence.Daily));
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == weeklyChange)).CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task OpenSends_HaveAPartialIndex()
+    {
+        await using var ctx = fixture.CreateContext();
+        var definition = await ctx.Database
+            .SqlQuery<string>($"""
+                SELECT indexdef AS "Value" FROM pg_indexes
+                WHERE tablename = 'notification_sends' AND indexname = 'ix_notification_sends_open'
+                """)
+            .SingleOrDefaultAsync();
+
+        Assert.NotNull(definition);
+        Assert.Contains("completed_at_utc IS NULL", definition);
+        Assert.Contains("cancelled_at_utc IS NULL", definition);
+    }
 }

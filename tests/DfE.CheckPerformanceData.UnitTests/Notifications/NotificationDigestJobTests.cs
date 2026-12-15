@@ -112,4 +112,31 @@ public class NotificationDigestJobTests
             && m.Contains("3") && m.Contains("5"));
         Assert.Contains(logger.Messages, m => m.StartsWith("Warning") && m.Contains("Weekly"));
     }
+
+    [Fact]
+    public async Task RunOnce_LogsAFailedCadenceAsAnError_AndStillLogsTheOther()
+    {
+        var gatherer = Substitute.For<INotificationDigestGatherer>();
+        var sendId = Guid.NewGuid();
+        gatherer.RunAsync(Arg.Any<CancellationToken>()).Returns(new List<DigestGatherResult>
+        {
+            new(DigestCadence.Daily, DigestGatherStatus.Failed, Error: new InvalidOperationException("boom")),
+            new(DigestCadence.Weekly, DigestGatherStatus.Queued, sendId, 1, 1)
+        });
+        var scopes = new ServiceCollection().AddSingleton(gatherer).BuildServiceProvider()
+            .GetRequiredService<IServiceScopeFactory>();
+        var logger = new ErrorLogger();
+        var job = new NotificationDigestJob(scopes, logger, TimeSpan.FromHours(1));
+
+        using var cts = new CancellationTokenSource();
+        await job.StartAsync(cts.Token);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (logger.Messages.Count < 2 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await cts.CancelAsync();
+        await job.StopAsync(CancellationToken.None);
+
+        Assert.Equal(1, logger.Errors);
+        Assert.Contains(logger.Messages, m => m.StartsWith("Error") && m.Contains("Daily"));
+        Assert.Contains(logger.Messages, m => m.StartsWith("Information") && m.Contains(sendId.ToString()));
+    }
 }

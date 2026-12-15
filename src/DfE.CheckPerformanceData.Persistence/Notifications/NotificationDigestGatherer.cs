@@ -41,13 +41,37 @@ public sealed class NotificationDigestGatherer(
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
-    public async Task<IReadOnlyList<DigestGatherResult>> RunAsync(CancellationToken cancellationToken = default) =>
-        [
-            await RunCadenceAsync(DigestCadence.Daily, cancellationToken),
-            await RunCadenceAsync(DigestCadence.Weekly, cancellationToken)
-        ];
+    // Each cadence is gathered on its own, so a failure of one does not hold back the other. The
+    // completion step runs once, after both.
+    public async Task<IReadOnlyList<DigestGatherResult>> RunAsync(CancellationToken cancellationToken = default)
+    {
+        var results = new List<DigestGatherResult>(2);
+        foreach (var cadence in (string[])[DigestCadence.Daily, DigestCadence.Weekly])
+        {
+            try
+            {
+                results.Add(await GatherCadenceAsync(cadence, cancellationToken));
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // The transaction rolled back. Start the next cadence from a clean tracker.
+                dbContext.ChangeTracker.Clear();
+                results.Add(new DigestGatherResult(cadence, DigestGatherStatus.Failed, Error: ex));
+            }
+        }
+
+        await CompleteFinishedSendsAsync(_clock.GetUtcNow().UtcDateTime, cancellationToken);
+        return results;
+    }
 
     public async Task<DigestGatherResult> RunCadenceAsync(string cadence, CancellationToken cancellationToken = default)
+    {
+        var result = await GatherCadenceAsync(cadence, cancellationToken);
+        await CompleteFinishedSendsAsync(_clock.GetUtcNow().UtcDateTime, cancellationToken);
+        return result;
+    }
+
+    private async Task<DigestGatherResult> GatherCadenceAsync(string cadence, CancellationToken cancellationToken)
     {
         if (cadence is not (DigestCadence.Daily or DigestCadence.Weekly))
         {
@@ -88,7 +112,6 @@ public sealed class NotificationDigestGatherer(
             }
         }
 
-        await CompleteFinishedSendsAsync(now.UtcDateTime, cancellationToken);
         return result;
     }
 

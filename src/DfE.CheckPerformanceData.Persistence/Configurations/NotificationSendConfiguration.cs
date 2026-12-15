@@ -36,6 +36,9 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
             .HasColumnName("recipients_purged_at_utc").HasColumnType("timestamp with time zone");
 
         builder.HasIndex(x => x.CreatedAtUtc).HasDatabaseName("ix_notification_sends_created_at_utc");
+        // The sends still open: the summary gather looks for finished ones on every pass.
+        builder.HasIndex(x => x.CreatedAtUtc, "ix_notification_sends_open")
+            .HasFilter("completed_at_utc IS NULL AND cancelled_at_utc IS NULL");
         builder.HasIndex(x => x.PageNodeId).HasDatabaseName("ix_notification_sends_page_node_id");
 
         // The version-deletion guard asks whether any send used a version before allowing it to be

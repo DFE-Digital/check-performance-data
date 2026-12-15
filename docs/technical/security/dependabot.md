@@ -11,7 +11,8 @@ These are repository settings, in the security section of **Settings**, and both
 - **Dependabot alerts** list each advisory that affects a dependency, under
   **Security > Dependabot**.
 - **Dependabot security updates** open a pull request for an alert when a fixed version exists.
-  They do not wait for the weekly run and are not held back by the cooldown below.
+  They do not wait for the weekly run and are not held back by the cooldown below. A version that
+  an `ignore` entry holds may be an exception. See [What is not proposed](#what-is-not-proposed).
 
 Changing either setting needs a repository admin.
 
@@ -55,7 +56,14 @@ Each run shows in **Actions** as **Dependabot Updates**, with its log.
 | `Deque.AxeCore.Playwright` | 4.14.0 and later | It bundles axe-core 4.14, which turns on the `label-content-name-mismatch` rule (WCAG 2.5.3). The rule fails the admin accessibility sweep on the GOV.UK Frontend File upload button. Held on 4.13 until that is dealt with. |
 | `CsvHelper` | 34.0.0 and later | 34.0.0 is a rewrite with a new API, so the build fails. Its defaults also recover malformed data and guess the separator, where 33 threw. Ingress would then accept broken pupil files. Held on 33.x until the port is done, with tests for the ingress CSV rules. |
 | `Serilog.Sinks.PostgreSQL.Alternative` | 4.4.0 and later | 4.4.0 depends on Npgsql 11.0.0. That would put a major Npgsql version into the web app under the EF Core 10 provider. Held on 4.3.x until the .NET 11 upgrade. |
+| `System.IdentityModel.Tokens.Jwt` | 8.25.0 and later | 8.25.0 would put part of the IdentityModel family on 8.25.0 and part on 8.23.0 in the web app, because `Microsoft.Identity.Web` 4.18.0 (the version we use) and 4.19.0 both depend on 8.23.0. Held on 8.23.x until `Microsoft.Identity.Web` moves. |
 | `mcr.microsoft.com/playwright/dotnet` | Any version | Its tag follows the NuGet package. See [Playwright](#playwright). |
+
+A hold that names versions (`Deque.AxeCore.Playwright`, `CsvHelper`,
+`Serilog.Sinks.PostgreSQL.Alternative` and `System.IdentityModel.Tokens.Jwt`) may also stop
+Dependabot from opening a security pull request for that package. GitHub does not say this in so
+many words for `versions`. So when an alert shows for one of these packages, check
+**Security > Dependabot** and update the package by hand.
 
 To stop a dependency being proposed, add an `ignore` entry to `.github/dependabot.yml` with the
 reason as a comment. Commenting `@dependabot ignore this major version` on a pull request also

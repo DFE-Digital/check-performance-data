@@ -267,42 +267,42 @@
       },
       "ReactiveUI.Disposables": {
         "type": "Transitive",
-        "resolved": "10.4.0",
-        "contentHash": "EeLQiK8v95MV89NZiO7CTGgA5r1XWAd78tT/hSOrwMgAxWL51fAshCmX3QoOH102t3qTiVyMq2hN5fd9xtLb5g=="
+        "resolved": "10.4.1",
+        "contentHash": "eCdqFQeAY5T/XjEtN4EZM4bDFNgCQQJTPvDA4WN5Pj8STxYz6lkuG4jLrd/zUQOkN+vlVCnDafvB1k/P7L56LA=="
       },
       "ReactiveUI.Primitives": {
         "type": "Transitive",
-        "resolved": "10.4.0",
-        "contentHash": "UEwBF/V4nkL2i7+EOtm6o0+YBDLAme4IfUQiXLkIr2tBYfiSWoZvakZnuMS7WPLRchdSFfSz8V3Zmta2AeqJdw==",
+        "resolved": "10.4.1",
+        "contentHash": "YfAz+NxLOdplvh1luthqlB+lMFIwam5u69cQZC0XIe5T2RmW8BTlWAr+MMvtP3MBDulKfGuYChlOgCNYRsUofw==",
         "dependencies": {
-          "ReactiveUI.Disposables": "10.4.0",
-          "ReactiveUI.Primitives.Core": "10.4.0"
+          "ReactiveUI.Disposables": "10.4.1",
+          "ReactiveUI.Primitives.Core": "10.4.1"
         }
       },
       "ReactiveUI.Primitives.Core": {
         "type": "Transitive",
-        "resolved": "10.4.0",
-        "contentHash": "dBz6UtJjCbBPk8oZ1YJLWR+CW2IFtMgAuPrkO0Es2qxbMr0giKb0xmuxXGDRzqNi8AUz03BpqKnNmdm/DBpDKA==",
+        "resolved": "10.4.1",
+        "contentHash": "spAzs7zz2URXoF1id79LIyC8aBgV+r1/csbT1Hxa2hgc7Qmnc93yRdrlZOz8mHLl+UBC8oKlNUeiOcHVf0Vfhw==",
         "dependencies": {
-          "ReactiveUI.Disposables": "10.4.0"
+          "ReactiveUI.Disposables": "10.4.1"
         }
       },
       "Refit.HttpClientFactory": {
         "type": "Transitive",
-        "resolved": "17.1.0",
-        "contentHash": "Il4XiSgyxQKV62sUO5BHxJEuCX/z5yD5El6y0mFTGlpsoB2tWhNzyRMYygmVbWcf5qMmxxrXbaDlLq4GvCJaew==",
+        "resolved": "18.0.0",
+        "contentHash": "alFNMvUbJGqNIcOB7zs9ohAPs9EvkkNl3ddLFM6Y0LMcRSSJDi2W6XsR2388Do1/bMwIaT7ASIsL+5DS+IrTcg==",
         "dependencies": {
-          "ReactiveUI.Primitives": "10.4.0",
-          "Refit": "17.1.0"
+          "ReactiveUI.Primitives": "10.4.1",
+          "Refit": "18.0.0"
         }
       },
       "Refit.Reflection": {
         "type": "Transitive",
-        "resolved": "17.1.0",
-        "contentHash": "6NHUrIFbVaybXdYKvCYPfwGyaCdjQrTQux416GMAqmMiAUoRUl6zG6ZjDIVbCn43307KxLz+DY4uoHLOmaLqjg==",
+        "resolved": "18.0.0",
+        "contentHash": "Dr5gsLDGHqEmLPScuDy0K40ooI4LZDVD6JZIxC0g0iG3mz8+AkwNIzcdAnJDgSe5VgeYTJlSyxAsHqaaQA6JoQ==",
         "dependencies": {
-          "ReactiveUI.Primitives": "10.4.0",
-          "Refit": "17.1.0"
+          "ReactiveUI.Primitives": "10.4.1",
+          "Refit": "18.0.0"
         }
       },
       "Serilog": {
@@ -431,9 +431,9 @@
           "Newtonsoft.Json": "[13.0.4, )",
           "Newtonsoft.Json.Schema": "[4.0.2, )",
           "Polly": "[8.9.1, )",
-          "Refit": "[17.1.0, )",
-          "Refit.HttpClientFactory.Reflection": "[17.1.0, )",
-          "Refit.Newtonsoft.Json": "[17.1.0, )",
+          "Refit": "[18.0.0, )",
+          "Refit.HttpClientFactory.Reflection": "[18.0.0, )",
+          "Refit.Newtonsoft.Json": "[18.0.0, )",
           "Riok.Mapperly": "[4.3.1, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.159.0, )",
@@ -578,34 +578,34 @@
       },
       "Refit": {
         "type": "CentralTransitive",
-        "requested": "[17.1.0, )",
-        "resolved": "17.1.0",
-        "contentHash": "npmimKVUdrAJrcz2JWFAFmdRSs1svPcBUYmlSL83jxyTuMEoHhoHE+AUJyHw0JB48wl8KjTEifbYCIqvAhS5Zg==",
+        "requested": "[18.0.0, )",
+        "resolved": "18.0.0",
+        "contentHash": "ofvPwfTf0UMDroQV0LA5lzZLY2VowpkebsCY1+2GeEmD6KN97E5BtHSgMAZuJko+YlE0mp3Qte8MkHNeDF1iGw==",
         "dependencies": {
-          "ReactiveUI.Primitives": "10.4.0"
+          "ReactiveUI.Primitives": "10.4.1"
         }
       },
       "Refit.HttpClientFactory.Reflection": {
         "type": "CentralTransitive",
-        "requested": "[17.1.0, )",
-        "resolved": "17.1.0",
-        "contentHash": "QBIB8gkoT1Rc7mNFhgtRfUwBtU/WlI5eK0MB9AYwCEIPtbcTpCXn02eYKVI6RklgSq1ugboAXFZPDn2GaF+lPA==",
+        "requested": "[18.0.0, )",
+        "resolved": "18.0.0",
+        "contentHash": "2f6yNGK5t7GwVYiv4qFk9Z8cIDJr5vqVmmqzdxq2aADCzgYIKdWZAE9ep8jNSBeBkGsA29Tri/+mXE3If3Kb+A==",
         "dependencies": {
-          "ReactiveUI.Primitives": "10.4.0",
-          "Refit": "17.1.0",
-          "Refit.HttpClientFactory": "17.1.0",
-          "Refit.Reflection": "17.1.0"
+          "ReactiveUI.Primitives": "10.4.1",
+          "Refit": "18.0.0",
+          "Refit.HttpClientFactory": "18.0.0",
+          "Refit.Reflection": "18.0.0"
         }
       },
       "Refit.Newtonsoft.Json": {
         "type": "CentralTransitive",
-        "requested": "[17.1.0, )",
-        "resolved": "17.1.0",
-        "contentHash": "zCZ3a9a26KV09S9WgPdpHNw+hsLib8HOUtpxd/ZbSpSsezPTXXYQr01vt/ZCAxI2QSeeBbXBOEKk6zvNr2hbyQ==",
+        "requested": "[18.0.0, )",
+        "resolved": "18.0.0",
+        "contentHash": "yN6nb/JyE/sky8AcJko5qG++PkkoEML4wm8mU/rZZrrfcrPqLqQCmlYycO/dckwlsZchEFkVvaYqjnQo3bI/YQ==",
         "dependencies": {
           "Newtonsoft.Json": "13.0.4",
-          "ReactiveUI.Primitives": "10.4.0",
-          "Refit": "17.1.0"
+          "ReactiveUI.Primitives": "10.4.1",
+          "Refit": "18.0.0"
         }
       },
       "Riok.Mapperly": {

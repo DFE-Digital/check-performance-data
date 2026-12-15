@@ -27,7 +27,7 @@ public static class PageChangedEmailValues
     {
         ["PageTitle"] = pageTitle,
         ["PageUrl"] = EmailLinkGuard.Absolute("/" + pagePath.TrimStart('/'), linkBaseUrl),
-        ["ManageUrl"] = EmailLinkGuard.Absolute(managePath ?? (unsubscribePath is null ? PreviewLinkPath : "/notifications"), linkBaseUrl),
+        ["ManageUrl"] = EmailLinkGuard.Absolute(managePath ?? (unsubscribePath is null ? PreviewLinkPath : EmailComposeContext.SignedInManagePath), linkBaseUrl),
         ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(unsubscribePath ?? PreviewLinkPath, linkBaseUrl)
     };
 

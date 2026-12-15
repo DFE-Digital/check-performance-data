@@ -52,6 +52,39 @@ public sealed class EmailComposeContext
         _minted.Add(token);
         return token;
     }
+
+    /// <summary>The "manage" link of a signed-in person: the settings page they can open.</summary>
+    public const string SignedInManagePath = "/notifications";
+
+    /// <summary>
+    /// Mints the two links every email to a subscriber carries. The unsubscribe link is minted
+    /// first, with the scope and the page or list given. A person who is not signed in cannot open
+    /// the settings page, so their "manage" link opens a preferences page of their own.
+    /// </summary>
+    public async Task<RecipientLinks> MintLinksAsync(
+        ClaimedRecipient recipient, SubscriberTokenScope unsubscribeScope, Guid? pageNodeId = null,
+        Guid? mailingListId = null, CancellationToken cancellationToken = default)
+    {
+        var unsubscribe = await MintAsync(
+            recipient.SubscriberId, unsubscribeScope, pageNodeId, mailingListId, cancellationToken);
+        string? preferences = null;
+        if (!recipient.SignedIn)
+        {
+            preferences = EmailLinkRedaction.PreferencesPath(await MintAsync(
+                recipient.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken));
+        }
+
+        return new RecipientLinks(EmailLinkRedaction.UnsubscribePath(unsubscribe), preferences);
+    }
+}
+
+/// <summary>The links of one email, as paths on this service.</summary>
+/// <param name="UnsubscribePath">The one-click unsubscribe link.</param>
+/// <param name="PreferencesPath">The preferences page link. Null for a signed-in person.</param>
+public sealed record RecipientLinks(string UnsubscribePath, string? PreferencesPath)
+{
+    /// <summary>The "manage" link: the preferences page, or the settings page when signed in.</summary>
+    public string ManagePath => PreferencesPath ?? EmailComposeContext.SignedInManagePath;
 }
 
 /// <summary>The result of composing one email: a skip, a lost claim, or the words to send.</summary>

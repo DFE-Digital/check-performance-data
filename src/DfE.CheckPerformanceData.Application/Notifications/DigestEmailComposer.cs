@@ -40,27 +40,18 @@ public abstract class DigestEmailComposer(
         if (!await context.RenewClaimAsync(cancellationToken)) return ComposedEmail.TakenBack;
 
         // Pages only: mailing lists the person joined stay.
-        var token = await context.MintAsync(
-            recipient.SubscriberId, SubscriberTokenScope.UnsubscribeAllPages, cancellationToken: cancellationToken);
-        var unsubscribeUrl = EmailLinkRedaction.UnsubscribePath(token);
-
-        var manageUrl = "/notifications";
-        if (!recipient.SignedIn)
-        {
-            var manageToken = await context.MintAsync(
-                recipient.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken);
-            manageUrl = EmailLinkRedaction.PreferencesPath(manageToken);
-        }
+        var links = await context.MintLinksAsync(
+            recipient, SubscriberTokenScope.UnsubscribeAllPages, cancellationToken: cancellationToken);
 
         return ComposedEmail.Ready(
             versionId,
             new Dictionary<string, string?>
             {
                 ["DigestItems"] = list.Markdown,
-                ["ManageUrl"] = EmailLinkGuard.Absolute(manageUrl, baseUrl),
-                ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(unsubscribeUrl, baseUrl)
+                ["ManageUrl"] = EmailLinkGuard.Absolute(links.ManagePath, baseUrl),
+                ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(links.UnsubscribePath, baseUrl)
             },
-            unsubscribeUrl);
+            links.UnsubscribePath);
     }
 }
 

@@ -40,18 +40,9 @@ public sealed class ListWelcomeEmailComposer(
 
         if (!await context.RenewClaimAsync(cancellationToken)) return ComposedEmail.TakenBack;
 
-        var token = await context.MintAsync(
-            recipient.SubscriberId, SubscriberTokenScope.UnsubscribeList,
-            mailingListId: listId, cancellationToken: cancellationToken);
-        var unsubscribeUrl = EmailLinkRedaction.UnsubscribePath(token);
-
-        string manageUrl = "/notifications";
-        if (!recipient.SignedIn)
-        {
-            var manageToken = await context.MintAsync(
-                recipient.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken);
-            manageUrl = EmailLinkRedaction.PreferencesPath(manageToken);
-        }
+        var links = await context.MintLinksAsync(
+            recipient, SubscriberTokenScope.UnsubscribeList, mailingListId: listId,
+            cancellationToken: cancellationToken);
 
         var baseUrl = notifySettings.Value.LinkBaseUrl;
         return ComposedEmail.Ready(
@@ -61,9 +52,9 @@ public sealed class ListWelcomeEmailComposer(
                 ["ListName"] = found.ListName,
                 ["FirstName"] = found.FirstName,
                 ["LastName"] = found.LastName,
-                ["ManageUrl"] = EmailLinkGuard.Absolute(manageUrl, baseUrl),
-                ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(unsubscribeUrl, baseUrl)
+                ["ManageUrl"] = EmailLinkGuard.Absolute(links.ManagePath, baseUrl),
+                ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(links.UnsubscribePath, baseUrl)
             },
-            unsubscribeUrl);
+            links.UnsubscribePath);
     }
 }

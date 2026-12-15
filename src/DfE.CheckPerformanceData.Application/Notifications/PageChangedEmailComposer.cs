@@ -34,25 +34,14 @@ public sealed class PageChangedEmailComposer(
 
         // Minted before rendering so the link guard sees the real unsubscribe URL rather than a
         // placeholder: the token and the rendered words are built from the same page in one pass.
-        var token = await context.MintAsync(
-            recipient.SubscriberId, SubscriberTokenScope.UnsubscribePage,
-            pageNodeId: pageNodeId, cancellationToken: cancellationToken);
-        var unsubscribeUrl = EmailLinkRedaction.UnsubscribePath(token);
-
-        // A follower with no DfE Sign-in account cannot open the signed-in settings page, so their
-        // "manage" link opens a preferences page of their own.
-        string? managePath = null;
-        if (!recipient.SignedIn)
-        {
-            var manageToken = await context.MintAsync(
-                recipient.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken);
-            managePath = EmailLinkRedaction.PreferencesPath(manageToken);
-        }
+        var links = await context.MintLinksAsync(
+            recipient, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageNodeId,
+            cancellationToken: cancellationToken);
 
         return ComposedEmail.Ready(
             versionId,
             PageChangedEmailValues.For(
-                page.Title, page.Path, unsubscribeUrl, notifySettings.Value.LinkBaseUrl, managePath),
-            unsubscribeUrl);
+                page.Title, page.Path, links.UnsubscribePath, notifySettings.Value.LinkBaseUrl, links.ManagePath),
+            links.UnsubscribePath);
     }
 }

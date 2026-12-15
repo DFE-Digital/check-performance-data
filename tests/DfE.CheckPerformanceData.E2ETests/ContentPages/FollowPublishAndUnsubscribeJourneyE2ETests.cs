@@ -23,7 +23,7 @@ namespace DfE.CheckPerformanceData.E2ETests.ContentPages;
 // The test skips, with the reason, where the environment lacks a part: /dev/notify/emails answers
 // 404 (no development capture), or CPD_E2E_WORKER_HEALTH_URL is set and the worker does not answer
 // there (the compose "e2e" profile starts no worker). Otherwise it runs, and a worker that never
-// sends the email fails it. The web host and the worker need Dev:ToolsEnabled and Notify:UseFake. When CPD_E2E_LINK_BASE_URL is set, every
+// sends the email fails it. A worker that answers its health check with an error fails it. The web host and the worker need Dev:ToolsEnabled and Notify:UseFake. When CPD_E2E_LINK_BASE_URL is set, every
 // link must start with it. The test turns sending on and restores the original choice at the end.
 // That is a global setting, so the class is in the Isolated collection.
 [Trait("Category", "FullRegression")]
@@ -62,8 +62,11 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
             // The dev endpoint is for administrators, so the admin's browser reads the emails.
             await SignInAsAdminAsync();
             var captureStatus = (await GetEmailsAsync(address)).Status;
-            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, await WorkerAnswersAsync());
+            var worker = await EmailJourneyPreconditions.WorkerHealthAsync();
+            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, worker.Answered);
             Skip.If(skip is not null, skip);
+            Assert.True(worker.Status is null or (>= 200 and < 300),
+                $"The worker health check answered {worker.Status}. The worker runs but is not healthy.");
             Assert.Empty(await ReadEmailsAsync(address));
 
             // 1. Follow the page without signing in, and confirm with the link from the email.
@@ -150,25 +153,6 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
 
     private Task<IAPIResponse> GetEmailsAsync(string address) =>
         Page.Context.APIRequest.GetAsync($"{Fixture.BaseUrl}/dev/notify/emails?address={Uri.EscapeDataString(address)}");
-
-    // Null when no worker address is set: a deployed environment is taken to run a worker. Any
-    // HTTP answer means the worker process is up; only a failed connection means it is not.
-    private static async Task<bool?> WorkerAnswersAsync()
-    {
-        var url = Environment.GetEnvironmentVariable(EmailJourneyPreconditions.WorkerHealthUrlVariable);
-        if (string.IsNullOrWhiteSpace(url)) return null;
-
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        try
-        {
-            using var _ = await http.GetAsync(url);
-            return true;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            return false;
-        }
-    }
 
     private async Task<IReadOnlyList<CapturedEmail>> ReadEmailsAsync(string address)
     {

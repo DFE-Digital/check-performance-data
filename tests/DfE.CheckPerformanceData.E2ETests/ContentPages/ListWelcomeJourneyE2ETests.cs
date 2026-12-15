@@ -44,7 +44,7 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
         {
             await SignInAsAdminAsync();
             var captureStatus = (await GetEmailsAsync(address)).Status;
-            var worker = await WorkerHealthAsync();
+            var worker = await EmailJourneyPreconditions.WorkerHealthAsync();
             var skip = EmailJourneyPreconditions.SkipReason(captureStatus, worker.Answered);
             Skip.If(skip is not null, skip);
             Assert.True(worker.Status is null or (>= 200 and < 300),
@@ -173,24 +173,6 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
         if (!string.IsNullOrWhiteSpace(expected))
             Assert.StartsWith(expected.TrimEnd('/') + "/", match.Value, StringComparison.OrdinalIgnoreCase);
         return match.Value;
-    }
-
-    // Answered is null when no worker address is set, and false when the connection fails. Status
-    // is the HTTP status of the health check when it answered.
-    private static async Task<(bool? Answered, int? Status)> WorkerHealthAsync()
-    {
-        var url = Environment.GetEnvironmentVariable(EmailJourneyPreconditions.WorkerHealthUrlVariable);
-        if (string.IsNullOrWhiteSpace(url)) return (null, null);
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        try
-        {
-            using var response = await http.GetAsync(url);
-            return (true, (int)response.StatusCode);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            return (false, null);
-        }
     }
 
     private static async Task<long> ListMembershipCountAsync(NpgsqlConnection conn, string address)

@@ -316,7 +316,9 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
             await SignInAsAdminAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}{IndexPath}");
 
-            await Expect(Page.Locator("main h2.govuk-heading-m").First).ToHaveTextAsync(new Regex(@"^\d+ subscribers$"));
+            await Expect(Page.Locator("main h2.govuk-heading-m").First).ToHaveTextAsync(new Regex(@"^[1-9]\d* subscribers$"));
+            var total = int.Parse((await Page.Locator("main h2.govuk-heading-m").First.TextContentAsync())!.Trim().Split(' ')[0]);
+            Assert.True(total > pageLength, $"The heading counts {total} subscribers. The test seeded {pageLength + 1}.");
             await Expect(Page.Locator("main.admin-main")).Not.ToContainTextAsync("people found");
             await Expect(ResultRows).ToHaveCountAsync(pageLength);
             await AxeChecks.ExpectNoViolationsAsync(Page, IndexPath);

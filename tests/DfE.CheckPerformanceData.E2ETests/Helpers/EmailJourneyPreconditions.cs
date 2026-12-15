@@ -34,4 +34,24 @@ public static class EmailJourneyPreconditions
 
         return null;
     }
+
+    /// <summary>
+    /// Calls the worker's health address. <c>Answered</c> is null when no address is set, and
+    /// false when the connection fails. <c>Status</c> is the HTTP status when the worker answered.
+    /// </summary>
+    public static async Task<(bool? Answered, int? Status)> WorkerHealthAsync()
+    {
+        var url = Environment.GetEnvironmentVariable(WorkerHealthUrlVariable);
+        if (string.IsNullOrWhiteSpace(url)) return (null, null);
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        try
+        {
+            using var response = await http.GetAsync(url);
+            return (true, (int)response.StatusCode);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return (false, null);
+        }
+    }
 }

@@ -13,6 +13,18 @@ kubectl -n ${NAMESPACE} delete  --ignore-not-found=true -f maintenance_page/mani
 echo Delete maintenance ingress
 kubectl -n ${NAMESPACE} delete  --ignore-not-found=true -f maintenance_page/manifests/${CONFIG}/ingress_maintenance.yml
 
+# Preproduction and production share one namespace, so they share the maintenance app.
+# Keep the app while an ingress of another environment still sends traffic to it.
+MAINTENANCE_SERVICE=$(awk '/^  name:/ {print $2; exit}' maintenance_page/manifests/maintenance/service_maintenance.yml)
+USERS=$(kubectl -n ${NAMESPACE} get ingress \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.rules[*].http.paths[*].backend.service.name}{"\n"}{end}' \
+    | awk -v svc="${MAINTENANCE_SERVICE}" '{for (i = 2; i <= NF; i++) if ($i == svc) {print $1; break}}')
+if [ -n "${USERS}" ]; then
+    echo Keep maintenance service and app: these ingresses still use them:
+    echo "${USERS}"
+    exit 0
+fi
+
 echo Delete maintenance service
 kubectl -n ${NAMESPACE} delete  --ignore-not-found=true -f maintenance_page/manifests/maintenance/service_maintenance.yml
 

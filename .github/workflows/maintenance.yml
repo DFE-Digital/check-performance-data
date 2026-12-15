@@ -8,6 +8,8 @@ on:
         type: choice
         options:
         - development
+        - qa
+        - preproduction
         - production
       mode:
         required: true
@@ -21,6 +23,10 @@ jobs:
     name: Set maintenance mode
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
 
     steps:
     - name: Checkout

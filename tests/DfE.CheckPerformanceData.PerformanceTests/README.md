@@ -592,6 +592,20 @@ The lookup reads the admin storage browser for the window's container. It walks 
 
 The lookup parses HTML from the storage browser. A change to that page can break it.
 
+The lookup sends one request for each folder, so it can take several minutes when a window has many exercises and releases. Setup logs its progress:
+
+```text
+Loading test data for ks4. This can take several minutes.
+ks4: finding the newest release in admin storage...
+ks4: searching 30 exercises...
+ks4 pupil blob: exercises/<exercise id>/releases/<release id>/data/8604070_pupils.json
+ks4: downloading pupil data...
+Loaded 242 pupils for ks4 in 2.2 s
+Setup complete in 3.7 s. Starting journeys.
+```
+
+The lines hold window keys, counts, blob paths and times only.
+
 > NOTE: The lookup takes the newest release folder. It does not check `CurrentReleaseId`. A newer release that failed or was not published can therefore supply the data. Remove old or failed release folders from storage if this matters.
 
 ## `lib/antiforgery.ts`
@@ -725,7 +739,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `BASE_URL` | all | Target URL. Defaults to local application |
-| `SETUP_TIMEOUT` | journey runs | k6 setup timeout using `Ns` or `Nm`, default `5m` |
+| `SETUP_TIMEOUT` | journey and download runs | k6 setup timeout using `Ns` or `Nm`, default `5m` |
 | `PROFILE` | all | `smoke`, `single`, `regression`, `sequential`, `concurrent` or `load` |
 | `JOURNEY` | single/regression | Journey ID. `all` is accepted with regression |
 | `RUN_ID` | Add Pupil | Optional run identifier. Generated in `setup()` when unset |
@@ -753,6 +767,8 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `DOWNLOAD_MIN_COMPLETED` | load (mixed), downloads load/stress | Optional minimum count of completed downloads. Values must be from 1 to the expected start count. Load defaults to 100 percent of expected starts. Stress defaults to N-1 of expected starts, with a minimum of 1 when N is 1 |
 | `ZIP_P95_THRESHOLD_MS` | all download profiles and mixed load | ZIP p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
 | `CSV_P95_THRESHOLD_MS` | all download profiles and mixed load | CSV p95 limit in milliseconds. Default: 2000, marked PROVISIONAL |
+| `DOWNLOAD_BASELINE` | all download profiles | Path to a download baseline. Every download must match it exactly. See [Download baseline](#download-baseline) |
+| `DOWNLOAD_BASELINE_RECORD` | all download profiles | `true` records a download baseline in setup. Do not set it with `DOWNLOAD_BASELINE` |
 
 Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`. Download-only variables are invalid in `tests/journey.ts`. `ZIP_P95_THRESHOLD_MS` and `CSV_P95_THRESHOLD_MS` require `DOWNLOAD_RATE_PER_MINUTE` in a mixed load. Mixed load uses `LOAD_DURATION`, not `DOWNLOAD_DURATION`.
 
@@ -920,8 +936,10 @@ There are two kinds of download:
 
 | Kind | Link | Checks |
 | --- | --- | --- |
-| `zip` | Download all CSV files as a ZIP file | 200, `application/zip`, a `.zip` attachment, `no-store`, a ZIP signature, at least one entry, and only `.csv` entries |
-| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, at least one header line and at least one nonblank data row. The check stops after finding those lines; it does not copy or log the file content |
+| `zip` | Download all CSV files as a ZIP file | 200, `application/zip`, a `.zip` attachment, `no-store`, a ZIP signature, at least one entry, only `.csv` entries, one entry for each single-file CSV link on the page, and no empty entry |
+| `csv` | One single-file CSV link on the page | 200, `text/csv`, a `.csv` attachment, `no-store`, a header line and at least one nonblank data row, and balanced quotes. A line break inside a quoted field does not end a row. An unterminated quote fails clearly. The check does not copy or log the file content |
+
+The ZIP checks read the entry sizes from the ZIP central directory. They do not unzip the entries. The parser supports ordinary 32-bit entry metadata. It rejects ZIP64 sentinel metadata instead of using `0xFFFFFFFF` as a real entry size.
 
 The `csv` kind takes the links from the page, so it does not need exercise ids. Each pass over the targets moves on to the next link, so a long run reaches every link.
 
@@ -941,6 +959,52 @@ k6 run -e PROFILE=stress -e DOWNLOAD_PEAK_RATE_PER_MINUTE=<rate> -e DOWNLOAD_RAM
 ```
 
 To run downloads beside the journeys, see [Mixed load with downloads](#mixed-load-with-downloads).
+
+## Download baseline
+
+A baseline records the expected contents of each file. A run that uses it fails when a file has a different size, number of rows or header. Use it to find a file that is missing data.
+
+The baseline holds the host, and for each window:
+
+- the size of each ZIP entry, by entry file name
+- the size, the number of data rows and the header line of each single-file CSV, by link label
+
+Exercise UUIDs are replaced by `<uuid>` in baseline link labels. The baseline stays valid after reseeding changes exercise ids.
+
+It holds no pupil data. The file names hold the school URN, the window type and the year only. Baseline entry sizes must be ordinary positive 32-bit sizes below `4294967295`. Each CSV baseline entry needs bytes and rows of at least 1 and a non-empty header.
+
+The baseline and ZIP checks fail when entry names, CSV file names or CSV link labels are duplicated. This prevents two files from being treated as one file. Do not edit a baseline by hand. Record a new one.
+
+To record a baseline:
+
+1. Check the data on the target environment by hand.
+2. Run a smoke test with `DOWNLOAD_BASELINE_RECORD=true`:
+
+   ```bash
+   k6 run -e PROFILE=smoke -e DOWNLOAD_BASELINE_RECORD=true -e RUN_ID=baseline-dev tests/downloads.ts
+   ```
+
+   Setup downloads each file of each selected window once without pacing. A large window or several selected windows may need a larger `SETUP_TIMEOUT`, for example `-e SETUP_TIMEOUT=10m`. It stops when a ZIP entry and its single CSV are a different size, or when a CSV has no data rows. Then the iterations compare their downloads with the new baseline.
+
+   The baseline reflects the data that `BASE_URL` held when setup ran. It is a snapshot, not proof that the data is correct. Check the source data before recording it. Refresh or reseed the environment and record a new baseline after a new data release.
+
+   The setup requests can run several downloads one after another. Do not use record mode for load or stress testing.
+3. The run writes `reports/<RUN_ID>-download-baseline.json`.
+
+To use a baseline, set `DOWNLOAD_BASELINE` on any download profile:
+
+```bash
+k6 run -e PROFILE=load -e DOWNLOAD_BASELINE=../reports/baseline-dev-download-baseline.json ... tests/downloads.ts
+```
+
+- A relative path resolves from the `tests/` folder.
+- The baseline must have the same host as `BASE_URL`.
+- At init, each selected window must be in the baseline. ZIP sizes and CSV sizes, rows and headers must be positive and valid. A window with CSV targets must have CSV entries. A window with ZIP targets must have ZIP entries.
+- In setup, k6 opens one Check your pupil data page for each selected window. It checks that every rendered CSV link has a baseline label and that every baseline label is still rendered. It also checks the ZIP entry count against the page's CSV link count.
+- These checks fail before the load or stress iterations start.
+- The comparison is exact. Record a new baseline after each new data release.
+
+Mixed load in `tests/journey.ts` does not use a baseline.
 
 ## Download thresholds
 
@@ -1119,7 +1183,7 @@ The business metrics section shows:
 
 A measure with no samples shows "not recorded". A measure for a kind or type of iteration that the run does not do shows "n/a". A ZIP-only run shows "n/a" for the CSV duration row. For example, a download-only run shows "n/a" for the journey figures.
 
-`SETUP_TIMEOUT` controls the k6 setup timeout. The default is `5m`. Increase it when setup downloads or scans several windows. Use `-e SETUP_TIMEOUT=10m` to allow ten minutes.
+`SETUP_TIMEOUT` controls the k6 setup timeout for journey and download runs. The default is `5m`. Download record mode downloads every selected file in setup, so increase it for a large window. Use `-e SETUP_TIMEOUT=10m` to allow ten minutes.
 
 The console prints the result and the two paths. 
 

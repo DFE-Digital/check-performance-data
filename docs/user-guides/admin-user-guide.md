@@ -1613,6 +1613,8 @@ The send history and the statistics page list every email send. Each row names i
 
 A held change waits until the next summary takes it. Until then, the send is not *Finished*, and you can stop it. This is also true when every follower chose a summary. Stopping the send removes the held changes that no summary has taken yet. A change that is already in a summary is not removed.
 
+A person who leaves a mailing list and joins it again within 24 hours does not get a second welcome email. The send history shows that welcome as not sent, with the reason *The person had a welcome to this list in the last 24 hours*. A list welcome send shows the subject of its template with the list name. A name in the subject shows the template's fallback text, not the person's name.
+
 ### Search analytics
 
 | Setting | What it does | Default |

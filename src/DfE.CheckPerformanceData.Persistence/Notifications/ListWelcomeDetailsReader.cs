@@ -14,8 +14,9 @@ public sealed class ListWelcomeDetailsReader(IPortalDbContext dbContext) : IList
             .Where(l => l.Id == mailingListId).Select(l => l.Name).SingleOrDefaultAsync(cancellationToken);
         if (name is null) return null;
 
-        // The membership of this subscriber row first, then any confirmed row on the same address,
-        // as the claim's membership check counts the address and not the row.
+        // A membership of any confirmed row on the same address keeps the welcome, as the claim's
+        // membership check counts the address and not the row. The names come only from this
+        // subscriber row's own membership: another account on the mailbox may use another name.
         var email = await dbContext.Subscribers
             .Where(s => s.Id == subscriberId).Select(s => s.EmailNormalised).SingleOrDefaultAsync(cancellationToken);
         if (email is null) return null;
@@ -24,8 +25,11 @@ public sealed class ListWelcomeDetailsReader(IPortalDbContext dbContext) : IList
             .Where(s => s.MailingListId == mailingListId && s.Subscriber.EmailNormalised == email
                      && s.Subscriber.ConfirmedAtUtc != null)
             .OrderByDescending(s => s.SubscriberId == subscriberId)
-            .Select(s => new { s.FirstName, s.LastName })
+            .Select(s => new { Own = s.SubscriberId == subscriberId, s.FirstName, s.LastName })
             .FirstOrDefaultAsync(cancellationToken);
-        return membership is null ? null : new ListWelcomeDetails(name, membership.FirstName, membership.LastName);
+        if (membership is null) return null;
+        return membership.Own
+            ? new ListWelcomeDetails(name, membership.FirstName, membership.LastName)
+            : new ListWelcomeDetails(name, null, null);
     }
 }

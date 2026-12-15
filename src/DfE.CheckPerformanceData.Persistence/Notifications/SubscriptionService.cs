@@ -2,6 +2,8 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
@@ -16,13 +18,17 @@ public sealed class SubscriptionService : ISubscriptionService
 {
     private readonly IPortalDbContext _dbContext;
     private readonly INotificationRuleService? _rules;
+    private readonly ILogger _logger;
 
     // The rules service is optional so that code which only reads or removes subscriptions needs
-    // no rules. Without it a join queues no welcome.
-    public SubscriptionService(IPortalDbContext dbContext, INotificationRuleService? rules = null)
+    // no rules. Without it a join queues no welcome, and logs a warning that says so.
+    public SubscriptionService(
+        IPortalDbContext dbContext, INotificationRuleService? rules = null,
+        ILogger<SubscriptionService>? logger = null)
     {
         _dbContext = dbContext;
         _rules = rules;
+        _logger = logger ?? NullLogger<SubscriptionService>.Instance;
     }
 
     public async Task<bool> FollowPageAsync(
@@ -112,7 +118,7 @@ public sealed class SubscriptionService : ISubscriptionService
         // Staged before the save that creates the membership: a join that loses a duplicate race
         // is rolled back together with its welcome.
         await ListWelcomeSend.StageAsync(
-            _dbContext, _rules, subscriber, list, identity.UserSub, cancellationToken);
+            _dbContext, _rules, subscriber, list, identity.UserSub, _logger, cancellationToken);
 
         await SaveToleratingDuplicateAsync(cancellationToken);
         return JoinListResult.Done;

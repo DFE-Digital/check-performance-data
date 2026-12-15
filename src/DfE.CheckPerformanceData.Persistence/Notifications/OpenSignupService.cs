@@ -170,7 +170,7 @@ public sealed class OpenSignupService : IOpenSignupService
                 SourcePageNodeId = row.PendingSourcePageNodeId
             });
             await ListWelcomeSend.StageAsync(
-                _dbContext, _rules, subscriber, found.List!, null, cancellationToken);
+                _dbContext, _rules, subscriber, found.List!, null, _logger, cancellationToken);
         }
 
         // Single-use, unlike the unsubscribe tokens. This one grants joining something, so a

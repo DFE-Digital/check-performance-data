@@ -21,6 +21,11 @@ public static class NotificationRecipientStates
     /// summary email instead of an email of its own. It is not a failure.</summary>
     public const string HeldForDigest = "HeldForDigest";
 
+    /// <summary>The skip reason on a list welcome that is not sent, because the same subscriber
+    /// already had a welcome to the same list in the last 24 hours. It stops a join and leave loop
+    /// from filling a mailbox.</summary>
+    public const string RecentWelcome = "RecentWelcome";
+
     public static string StateLabel(string status) => status switch
     {
         "Pending" => "Waiting",
@@ -57,6 +62,7 @@ public static class NotificationRecipientStates
         "Unsubscribed" => "The person stopped following the page before this was sent",
         "ListRemoved" => "The mailing list was deleted before this was sent",
         HeldForDigest => "Goes in the person's daily or weekly summary",
+        RecentWelcome => "The person had a welcome to this list in the last 24 hours",
         _ => reason
     };
 

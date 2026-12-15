@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DfE.CheckPerformanceData.Application.Notifications;
@@ -51,7 +53,7 @@ public class NotifyService : INotifyService
         NotificationType notificationType,
         EmailSubstitutions substitutions,
         string? url = null,
-        IReadOnlyCollection<string>? referenceNumbers = null)
+        IReadOnlyCollection<BulkSubmissionReference>? references = null)
     {
         var (templateId, settingName) = TemplateFor(notificationType);
         var subject = SubjectFor(notificationType);
@@ -73,7 +75,7 @@ public class NotifyService : INotifyService
             foreach (var email in recipientEmails)
             {
                 var personalisation = BuildPersonalisation(
-                    email, referenceNumber, deadline, url, referenceNumbers, notificationType, substitutions);
+                    email, referenceNumber, deadline, url, references, notificationType, substitutions);
                 await RecordAsync(
                     notificationType.ToString(), email, subject, templateId: null, personalisation,
                     EmailLogOutcome.NotSent, detail, messageId: null);
@@ -89,7 +91,7 @@ public class NotifyService : INotifyService
         foreach (var email in recipientEmails)
         {
             var personalisation = BuildPersonalisation(
-                email, referenceNumber, deadline, url, referenceNumbers, notificationType, substitutions);
+                email, referenceNumber, deadline, url, references, notificationType, substitutions);
             try
             {
                 var result = await SendEmailAsync(email, templateId, personalisation);
@@ -249,7 +251,7 @@ public class NotifyService : INotifyService
         string refNumber,
         string deadline,
         string? url,
-        IReadOnlyCollection<string>? referenceNumbers,
+        IReadOnlyCollection<BulkSubmissionReference>? references,
         NotificationType notificationType,
         EmailSubstitutions substitutions)
     {
@@ -273,11 +275,24 @@ public class NotifyService : INotifyService
             personalisation["submit others url"] = url;
         }
 
-        if (notificationType is not NotificationType.ResultsEnquirySubmitted
-            && referenceNumbers is { Count: > 0 })
+        if (notificationType is NotificationType.BulkSubmissionConfirmed
+            && references is { Count: > 0 })
         {
-            // Notify renders newline-joined text as separate lines / bullet items.
-            personalisation["references"] = string.Join("\n", referenceNumbers);
+            // Notify renders newline-joined text as separate lines / bullet items. The en-dash
+            // bullet format lives here, beside the other personalisation keys, so a template
+            // change edits this class only.
+            personalisation["references"] = string.Join(
+                "\n",
+                references.Select(r => $"{r.ReferenceNumber} – {r.PupilName} – {r.RequestType}"));
+        }
+
+        // The bulk template declares ((number of requests)); the single-request template does not,
+        // so the key is gated per type (FR-006). The count derives from the item list, so it can
+        // never disagree with the bullets above.
+        if (notificationType is NotificationType.BulkSubmissionConfirmed
+            && references is { Count: > 0 })
+        {
+            personalisation["number of requests"] = references.Count.ToString(CultureInfo.InvariantCulture);
         }
 
         // GOV.UK Notify fails the whole send when a template placeholder is missing from the
@@ -298,8 +313,13 @@ public class NotifyService : INotifyService
             personalisation["learner noun"] = substitutions.LearnerNoun;
         }
 
-        if (notificationType is not NotificationType.ResultsEnquirySubmitted
-            && !string.IsNullOrEmpty(substitutions.TurnaroundCommitment))
+        // The bulk template declares ((turnaround commitment)) unconditionally, so the key is
+        // always sent for it — an empty window commitment renders a blank line, but a missing
+        // key fails the whole Notify send. The other templates keep the omission rule: the key
+        // is sent only when the window sets one, because their wording treats it as optional.
+        if (notificationType is NotificationType.BulkSubmissionConfirmed
+            || (notificationType is not NotificationType.ResultsEnquirySubmitted
+                && !string.IsNullOrEmpty(substitutions.TurnaroundCommitment)))
         {
             personalisation["turnaround commitment"] = substitutions.TurnaroundCommitment;
         }

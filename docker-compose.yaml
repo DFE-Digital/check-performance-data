@@ -25,10 +25,13 @@ services:
       # These are only the fallback: the admin area's Email settings page can set the key,
       # template id, reply-to id and the sending switch itself, taking effect immediately.
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
-      - Notify__ApiKey=${NOTIFY_API_KEY:-}
+      - Notify__ApiKey=${NOTIFY_API_KEY:-${NOTIFY_APIKEY:-}}
       - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
       - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
       - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
+      # Template ids for the journey emails. A type with no id configured logs one warning and
+      # sends nothing, so only the types under test need a value here.
+      - Notify__BulkSubmissionNotificationTemplateId=${NOTIFY_BULK_TEMPLATE_ID:-}
       # Deployed environments set this in terraform/application/config/<env>.yml. Local compose
       # has no equivalent, so without this a real Notify key entered locally could never build a
       # working link (mode NoLinkBase) — localhost:8080 is where the compose stack actually

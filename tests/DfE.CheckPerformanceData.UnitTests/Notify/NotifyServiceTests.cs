@@ -139,15 +139,21 @@ public sealed class NotifyServiceTests
             notificationType: NotificationType.BulkSubmissionConfirmed,
             substitutions: Substitutions,
             url: "https://link",
-            referenceNumbers: new[] { "REF001", "REF002" });
+            references:
+            [
+                new BulkSubmissionReference { ReferenceNumber = "REF001", PupilName = "Ann Alpha", RequestType = "Remove pupil" },
+                new BulkSubmissionReference { ReferenceNumber = "REF002", PupilName = "Ben Beta", RequestType = "Add pupil" }
+            ]);
 
+        // One bullet per request, in the exact template format (FR-002, FR-003).
         await client.Received(1).SendEmailAsync(
             "a@x.gov.uk",
             "bulk-template-id",
             Arg.Is<Dictionary<string, object>>(p =>
                 p.ContainsKey("references") &&
-                ((string)p["references"]).Contains("REF001") &&
-                ((string)p["references"]).Contains("REF002")));
+                ((string)p["references"]) ==
+                    "REF001 – Ann Alpha – Remove pupil\n" +
+                    "REF002 – Ben Beta – Add pupil"));
     }
 
     [Fact]
@@ -233,7 +239,6 @@ public sealed class NotifyServiceTests
 
     [Theory]
     [InlineData(NotificationType.SubmissionConfirmed)]
-    [InlineData(NotificationType.BulkSubmissionConfirmed)]
     [InlineData(NotificationType.DataCheckConfirmed)]
     [InlineData(NotificationType.DataCheckWithdrawn)]
     [InlineData(NotificationType.AmendmentWithdrawn)]
@@ -248,6 +253,24 @@ public sealed class NotifyServiceTests
             Arg.Any<string>(),
             Arg.Any<string>(),
             Arg.Is<Dictionary<string, object>>(p => !p.ContainsKey("turnaround commitment")));
+    }
+
+    [Fact]
+    public async Task SendNotificationsAsync_BulkAlwaysSendsTurnaroundCommitmentKey_EvenWhenEmpty()
+    {
+        // The bulk template declares the placeholder unconditionally: omitting the key fails
+        // the whole Notify send, so an empty window commitment must arrive as an empty string.
+        var recipients = new[] { "test@school.edu" };
+        var emptySubstitutions = new EmailSubstitutions("KS4 June", "Pupil", "");
+
+        await _sut.SendNotificationsAsync(
+            "REF001", DeadlineText, recipients, NotificationType.BulkSubmissionConfirmed, emptySubstitutions);
+
+        await _client.Received(1).SendEmailAsync(
+            Arg.Any<string>(),
+            Arg.Any<string>(),
+            Arg.Is<Dictionary<string, object>>(p =>
+                p.ContainsKey("turnaround commitment") && p["turnaround commitment"].ToString() == ""));
     }
 
     [Fact]

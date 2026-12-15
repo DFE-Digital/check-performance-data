@@ -16,8 +16,9 @@ internal static class ConfirmLinkRevoker
 
     /// <summary>
     /// Revokes every unused, unrevoked ConfirmAddress token for the address that names the given list
-    /// or page, and clears any name parked on it. Pass neither target to revoke them for every list
-    /// and page. <paramref name="exceptTokenId"/> keeps the token that is being used right now.
+    /// or page, and clears the names and the source page parked on it. Pass neither target to revoke
+    /// them for every list and page. <paramref name="exceptTokenId"/> keeps the token that is being
+    /// used right now.
     /// Returns how many tokens were revoked.
     /// </summary>
     public static Task<int> RevokeAsync(
@@ -52,6 +53,7 @@ internal static class ConfirmLinkRevoker
             .ExecuteUpdateAsync(u => u
                 .SetProperty(t => t.RevokedAtUtc, now)
                 .SetProperty(t => t.PendingFirstName, (string?)null)
-                .SetProperty(t => t.PendingLastName, (string?)null), cancellationToken);
+                .SetProperty(t => t.PendingLastName, (string?)null)
+                .SetProperty(t => t.PendingSourcePageNodeId, (Guid?)null), cancellationToken);
     }
 }

@@ -408,150 +408,6 @@ function isZipSize(value: unknown): value is number {
     return isPositiveCount(value) && value < ZIP32_SENTINEL_32;
 }
 
-function duplicateJsonKeys(text: string): string[] {
-    let index = 0;
-    const duplicates = new Set<string>();
-
-    function skipWhitespace(): void {
-        while (/\s/.test(text[index] ?? "")) index++;
-    }
-
-    function parseString(): string {
-        if (text[index] !== "\"") {
-            throw new Error("Expected JSON string");
-        }
-
-        index++;
-        let value = "";
-
-        for (; index < text.length; index++) {
-            const char = text[index]!;
-
-            if (char === "\"") {
-                index++;
-                return value;
-            }
-
-            if (char === "\\") {
-                index++;
-                const escape = text[index]!;
-
-                if (escape === "u") {
-                    const hex = text.slice(index + 1, index + 5);
-                    value += String.fromCharCode(Number.parseInt(hex, 16));
-                    index += 4;
-                } else {
-                    const escapes: Record<string, string> = {
-                        "\"": "\"",
-                        "\\": "\\",
-                        "/": "/",
-                        "b": "\b",
-                        "f": "\f",
-                        "n": "\n",
-                        "r": "\r",
-                        "t": "\t",
-                    };
-                    value += escapes[escape] ?? escape;
-                }
-            } else {
-                value += char;
-            }
-        }
-
-        throw new Error("Unterminated JSON string");
-    }
-
-    function parseObject(): void {
-        index++;
-        skipWhitespace();
-        const keys = new Set<string>();
-
-        if (text[index] === "}") {
-            index++;
-            return;
-        }
-
-        while (index < text.length) {
-            skipWhitespace();
-            const key = parseString();
-
-            if (keys.has(key)) duplicates.add(key);
-            keys.add(key);
-
-            skipWhitespace();
-            index++;
-            skipWhitespace();
-            parseValue();
-            skipWhitespace();
-
-            if (text[index] === "}") {
-                index++;
-                return;
-            }
-
-            if (text[index] === ",") {
-                index++;
-                continue;
-            }
-
-            throw new Error("Invalid JSON object");
-        }
-
-        throw new Error("Unterminated JSON object");
-    }
-
-    function parseArray(): void {
-        index++;
-        skipWhitespace();
-
-        if (text[index] === "]") {
-            index++;
-            return;
-        }
-
-        while (index < text.length) {
-            parseValue();
-            skipWhitespace();
-
-            if (text[index] === "]") {
-                index++;
-                return;
-            }
-
-            if (text[index] === ",") {
-                index++;
-                skipWhitespace();
-                continue;
-            }
-
-            throw new Error("Invalid JSON array");
-        }
-
-        throw new Error("Unterminated JSON array");
-    }
-
-    function parseValue(): void {
-        skipWhitespace();
-
-        if (text[index] === "{") {
-            parseObject();
-        } else if (text[index] === "[") {
-            parseArray();
-        } else if (text[index] === "\"") {
-            parseString();
-        } else {
-            while (index < text.length && !/[\s,}\]]/.test(text[index]!)) index++;
-        }
-
-        skipWhitespace();
-    }
-
-    skipWhitespace();
-    parseValue();
-
-    return [...duplicates];
-}
-
 function parseBaseline(path: string, text: string): DownloadBaseline {
     let parsed: unknown;
 
@@ -559,15 +415,6 @@ function parseBaseline(path: string, text: string): DownloadBaseline {
         parsed = JSON.parse(text);
     } catch {
         throw new Error(`DOWNLOAD_BASELINE ${path} is not valid JSON`);
-    }
-
-    const duplicateKeys = duplicateJsonKeys(text);
-
-    if (duplicateKeys.length > 0) {
-        throw new Error(
-            `DOWNLOAD_BASELINE ${path} is not valid: duplicate JSON key ` +
-            `"${duplicateKeys[0]}"`
-        );
     }
 
     const invalid = (reason: string): Error =>
@@ -1081,7 +928,7 @@ function baselineLinkLabel(
     );
 }
 
-/* Names of baseline entries that are missing or a different size. */
+/* Values that appear more than once. */
 function duplicateValues(values: string[]): string[] {
     const counts = new Map<string, number>();
 
@@ -1094,6 +941,7 @@ function duplicateValues(values: string[]): string[] {
         .map(([value]) => value);
 }
 
+/* Count ZIP entries that are missing, extra or a different size. */
 function zipBaselineDifferences(
     entries: ZipEntry[],
     expected: Record<string, number>

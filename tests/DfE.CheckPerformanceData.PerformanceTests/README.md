@@ -973,7 +973,7 @@ Exercise UUIDs are replaced by `<uuid>` in baseline link labels. The baseline st
 
 It holds no pupil data. The file names hold the school URN, the window type and the year only. Baseline entry sizes must be ordinary positive 32-bit sizes below `4294967295`. Each CSV baseline entry needs bytes and rows of at least 1 and a non-empty header.
 
-The baseline and ZIP checks fail when entry names, CSV file names or CSV link labels are duplicated. This prevents two files from being treated as one file. Baseline JSON duplicate keys also fail setup.
+The baseline and ZIP checks fail when entry names, CSV file names or CSV link labels are duplicated. This prevents two files from being treated as one file. Do not edit a baseline by hand. Record a new one.
 
 To record a baseline:
 

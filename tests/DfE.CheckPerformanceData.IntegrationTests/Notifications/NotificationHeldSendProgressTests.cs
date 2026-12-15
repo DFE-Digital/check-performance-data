@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -73,6 +74,15 @@ public sealed class NotificationHeldSendProgressTests(PostgresFixture fixture) :
     // Points every item of the send at a summary row, as the gather does.
     private async Task GatherAllAsync(Guid sendId)
     {
+        var rowId = await SummaryRowAsync();
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationDigestItems.Where(i => i.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(i => i.DigestRecipientId, rowId));
+    }
+
+    // A summary send with one recipient row, for an item to point at.
+    private async Task<Guid> SummaryRowAsync()
+    {
         await using var ctx = fixture.CreateContext();
         var digestSendId = Guid.NewGuid();
         _digestSendIds.Add(digestSendId);
@@ -86,8 +96,7 @@ public sealed class NotificationHeldSendProgressTests(PostgresFixture fixture) :
         };
         ctx.NotificationSendRecipients.Add(row);
         await ctx.SaveChangesAsync();
-        await ctx.NotificationDigestItems.Where(i => i.NotificationSendId == sendId)
-            .ExecuteUpdateAsync(set => set.SetProperty(i => i.DigestRecipientId, row.Id));
+        return row.Id;
     }
 
     private async Task<NotificationSendProgress> StatsProgressAsync(Guid sendId)
@@ -154,5 +163,45 @@ public sealed class NotificationHeldSendProgressTests(PostgresFixture fixture) :
         Assert.Equal(NotificationSendProgress.Stopped, summary!.Progress);
         Assert.False(summary.CanBeStopped);
         Assert.Equal(0, summary.Counts.HeldWaiting);
+    }
+
+    [Fact]
+    public async Task Stop_WhileAGatherTakesTheItem_LeavesTheGatheredRowAlone()
+    {
+        await FollowerAsync("Daily");
+        var sendId = await EnqueueAsync();
+        var summaryRowId = await SummaryRowAsync();
+
+        // A gather has taken the item and has not committed yet.
+        await using var gather = new NpgsqlConnection(fixture.ConnectionString);
+        await gather.OpenAsync();
+        await using var transaction = await gather.BeginTransactionAsync();
+        await using (var take = new NpgsqlCommand(
+            "UPDATE notification_digest_items SET digest_recipient_id = @row WHERE notification_send_id = @send",
+            gather, transaction))
+        {
+            take.Parameters.AddWithValue("row", summaryRowId);
+            take.Parameters.AddWithValue("send", sendId);
+            Assert.Equal(1, await take.ExecuteNonQueryAsync());
+        }
+
+        var stop = Task.Run(async () =>
+        {
+            await using var ctx = fixture.CreateContext();
+            return await new NotificationOutbox(ctx).CancelAsync(sendId, "admin");
+        });
+        // Long enough for the stop to reach the item the gather holds.
+        await Task.Delay(TimeSpan.FromMilliseconds(750));
+        await transaction.CommitAsync();
+        var outcome = await stop;
+
+        // The change went into the summary, so the stop cannot take it back.
+        Assert.Equal(SendStopResult.Stopped, outcome.Result);
+        Assert.Equal(0, outcome.Stopped);
+        await using var verify = fixture.CreateContext();
+        var item = await verify.NotificationDigestItems.SingleAsync(i => i.NotificationSendId == sendId);
+        Assert.Equal(summaryRowId, item.DigestRecipientId);
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotificationRecipientStates.HeldForDigest, row.SkipReason);
     }
 }

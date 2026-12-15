@@ -717,16 +717,28 @@ public sealed class NotificationOutbox : INotificationOutbox
 
             // Changes held for a summary that has not been built yet are dropped with the send. A
             // held row whose change has already gone into a summary keeps its reason: that email
-            // is out of this send's hands.
-            var heldRows = await _dbContext.NotificationSendRecipients
-                .Where(r => r.NotificationSendId == sendId && r.SkipReason == "HeldForDigest"
-                    && _dbContext.NotificationDigestItems.Any(i =>
-                        i.NotificationSendId == sendId && i.DigestRecipientId == null
-                        && i.PageSubscription.SubscriberId == r.SubscriberId))
-                .ExecuteUpdateAsync(set => set.SetProperty(r => r.SkipReason, "SendCancelled"), cancellationToken);
-            await _dbContext.NotificationDigestItems
-                .Where(i => i.NotificationSendId == sendId && i.DigestRecipientId == null)
-                .ExecuteDeleteAsync(cancellationToken);
+            // is out of this send's hands. The delete comes first and marks only the rows of the
+            // items it actually removed. A gather that takes an item at the same moment holds the
+            // item's row lock: the delete waits, sees the item is now gathered, and leaves it, so
+            // its row keeps its reason.
+            var heldRows = (await _dbContext.Database
+                .SqlQuery<int>($"""
+                    WITH gone AS (
+                        DELETE FROM notification_digest_items
+                        WHERE notification_send_id = {sendId} AND digest_recipient_id IS NULL
+                        RETURNING page_subscription_id),
+                    marked AS (
+                        UPDATE notification_send_recipients r
+                        SET skip_reason = {"SendCancelled"}
+                        FROM page_subscriptions ps
+                        WHERE ps.id IN (SELECT page_subscription_id FROM gone)
+                          AND r.notification_send_id = {sendId}
+                          AND r.subscriber_id = ps.subscriber_id
+                          AND r.skip_reason = {NotificationRecipientStates.HeldForDigest}
+                        RETURNING r.id)
+                    SELECT COUNT(*)::int AS "Value" FROM marked
+                    """)
+                .ToListAsync(cancellationToken)).Single();
             stopped += heldRows;
 
             var inFlight = await _dbContext.NotificationSendRecipients

@@ -14,12 +14,18 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// Gathers the page changes held for people who chose a daily or weekly summary into one summary
 /// send for each cadence.
 ///
-/// One transaction for each cadence does all of it: take a transaction-scoped advisory lock, write the
-/// run row for the cadence and London date, resolve the live version of the summary template, write
-/// the send with one recipient row for each address, and point every item at its address's row. The
-/// unique index on the run row is what makes it happen once: a second pass finds the row, and a
-/// second replica that read before the first committed either waits on the lock and then finds the
-/// row, or meets the index and rolls back. Either way the summary is queued once.
+/// One transaction for each cadence does all of it: take a transaction-scoped advisory lock, load
+/// the held items, write the run row for the cadence and London date, resolve the live version of
+/// the summary template, write the send with one recipient row for each address, and point every
+/// item at its address's row. The unique index on the run row is what makes it happen once: a
+/// second pass finds the row, and a second replica that read before the first committed either
+/// waits on the lock and then finds the row, or meets the index and rolls back. Either way the
+/// summary is queued once.
+///
+/// A period is done when a run exists for it or for any later period of the cadence. So a change
+/// of the weekday or the hour, which can make the most recent due time fall before the last run,
+/// never sends an extra summary. A period with nothing held is recorded at once, even when no
+/// template version is live, so a quiet period never reports a problem.
 ///
 /// It only queues. The outbox drain sends the rows.
 /// </summary>
@@ -86,8 +92,9 @@ public sealed class NotificationDigestGatherer(
         return result;
     }
 
+    // On or after: a run for a later period means this one is covered too (see the class summary).
     private Task<bool> RunExistsAsync(string cadence, DateOnly period, CancellationToken cancellationToken) =>
-        dbContext.NotificationDigestRuns.AnyAsync(r => r.Cadence == cadence && r.PeriodDate == period, cancellationToken);
+        dbContext.NotificationDigestRuns.AnyAsync(r => r.Cadence == cadence && r.PeriodDate >= period, cancellationToken);
 
     private async Task<DigestGatherResult> GatherAsync(
         string cadence, DateOnly period, DateTimeOffset now, CancellationToken cancellationToken)
@@ -111,6 +118,19 @@ public sealed class NotificationDigestGatherer(
                 return new DigestGatherResult(cadence, DigestGatherStatus.AlreadyDone);
             }
 
+            var held = await LoadHeldItemsAsync(cadence, cancellationToken);
+            var run = new NotificationDigestRun
+            {
+                Id = Guid.NewGuid(), Cadence = cadence, PeriodDate = period, CreatedAtUtc = nowUtc
+            };
+
+            if (held.Count == 0)
+            {
+                dbContext.NotificationDigestRuns.Add(run);
+                await dbContext.SaveChangesAsync(cancellationToken);
+                return new DigestGatherResult(cadence, DigestGatherStatus.NoItems);
+            }
+
             var templateVersionId = await LiveTemplateVersionAsync(cadence, nowUtc, cancellationToken);
             if (templateVersionId is null)
             {
@@ -118,18 +138,7 @@ public sealed class NotificationDigestGatherer(
                 return new DigestGatherResult(cadence, DigestGatherStatus.TemplateNotLive);
             }
 
-            var held = await LoadHeldItemsAsync(cadence, cancellationToken);
-            var run = new NotificationDigestRun
-            {
-                Id = Guid.NewGuid(), Cadence = cadence, PeriodDate = period, CreatedAtUtc = nowUtc
-            };
             dbContext.NotificationDigestRuns.Add(run);
-
-            if (held.Count == 0)
-            {
-                await dbContext.SaveChangesAsync(cancellationToken);
-                return new DigestGatherResult(cadence, DigestGatherStatus.NoItems);
-            }
 
             var (keep, _) = AudienceDedupe.Dedupe(held
                 .DistinctBy(h => h.SubscriberId)

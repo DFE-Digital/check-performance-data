@@ -425,37 +425,61 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
     }
 
     // The repair steps in docs/technical/local-development/notify-configuration.md, run as written.
-    [Fact]
-    public async Task GatherAgainByHand_ReleasesTheChanges_AndTheNextPassSendsThemInANewSummary()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GatherAgainByHand_ReleasesOnlyTheUnsentChanges_OfAStoppedSummary(bool sendNow)
     {
-        var change = await HeldChangeAsync(DigestCadence.Daily);
-        var stopped = await GatherAsync(DigestCadence.Daily, Utc(4, 18, 8));
-        var later = await GatherAsync(DigestCadence.Daily, Utc(4, 19, 8));
-        Assert.Equal(DigestGatherStatus.NoItems, later.Status);
+        var sentChange = await HeldChangeAsync(DigestCadence.Daily);
+        var stoppedChange = await HeldChangeAsync(DigestCadence.Daily);
+        var summary = await GatherAsync(DigestCadence.Daily, Utc(4, 18, 8));
+        var summaryId = summary.SendId!.Value;
+        _summarySendIds.Add(summaryId);
         await using (var ctx = fixture.CreateContext())
         {
-            await ctx.NotificationSends.Where(s => s.Id == stopped.SendId)
-                .ExecuteUpdateAsync(set => set.SetProperty(s => s.CancelledAtUtc, DateTime.UtcNow));
-            var summaryId = stopped.SendId!.Value;
-            _summarySendIds.Add(summaryId);
+            // One email went before an admin stopped the summary.
+            var sentRow = (await ctx.NotificationDigestItems.SingleAsync(i => i.NotificationSendId == sentChange)).DigestRecipientId;
+            await ctx.NotificationSendRecipients.Where(r => r.Id == sentRow)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, "Sent"));
+            Assert.Equal(SendStopResult.Stopped, (await new NotificationOutbox(ctx).CancelAsync(summaryId, "admin")).Result);
+        }
+        Assert.Equal(DigestGatherStatus.NoItems, (await GatherAsync(DigestCadence.Daily, Utc(4, 19, 8))).Status);
+
+        await using (var ctx = fixture.CreateContext())
+        {
             await ctx.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE notification_digest_items
                 SET digest_recipient_id = NULL
                 WHERE digest_recipient_id IN (
-                    SELECT id FROM notification_send_recipients WHERE notification_send_id = {summaryId});
+                    SELECT id FROM notification_send_recipients
+                    WHERE notification_send_id = {summaryId}
+                      AND status = 'Skipped' AND skip_reason = 'SendCancelled');
                 """);
-            await ctx.Database.ExecuteSqlInterpolatedAsync($"""
-                DELETE FROM notification_digest_runs
-                WHERE cadence = {DigestCadence.Daily} AND period_date >= {new DateOnly(2033, 4, 18)};
-                """);
+            if (sendNow)
+            {
+                await ctx.Database.ExecuteSqlInterpolatedAsync($"""
+                    DELETE FROM notification_digest_runs
+                    WHERE cadence = {DigestCadence.Daily}
+                      AND period_date = (SELECT max(period_date) FROM notification_digest_runs
+                                         WHERE cadence = {DigestCadence.Daily});
+                    """);
+            }
         }
 
-        var again = await GatherAsync(DigestCadence.Daily, Utc(4, 19, 8, 10));
+        var sameDay = await GatherAsync(DigestCadence.Daily, Utc(4, 19, 8, 10));
+        var nextDay = await GatherAsync(DigestCadence.Daily, Utc(4, 20, 8));
 
+        // Released changes wait for the next due time. Deleting the latest run sends them at once.
+        var again = sendNow ? sameDay : nextDay;
         Assert.Equal(DigestGatherStatus.Queued, again.Status);
+        Assert.Equal(sendNow ? DigestGatherStatus.NoItems : DigestGatherStatus.AlreadyDone,
+            (sendNow ? nextDay : sameDay).Status);
         await using var verify = fixture.CreateContext();
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == again.SendId);
-        Assert.Equal(row.Id, await GatheredIntoAsync(change));
+        Assert.Equal(row.Id, await GatheredIntoAsync(stoppedChange));
+        // The change that was already emailed stays with the stopped summary.
+        Assert.NotEqual(row.Id, await GatheredIntoAsync(sentChange));
+        Assert.NotNull(await GatheredIntoAsync(sentChange));
     }
 
     [Fact]

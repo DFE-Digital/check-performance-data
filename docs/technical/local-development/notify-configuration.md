@@ -375,29 +375,36 @@ The tables and the gather are described in `docs/technical/domain/domain-model.m
 
 ### Gather a summary period again
 
-A stopped summary send keeps its changes, but they do not go out again by themselves. To send them
-in a new summary:
+When an admin stops a summary send, its rows that were not sent become `Skipped` with the reason
+`SendCancelled`. Their changes stay with the stopped summary and do not go out again by
+themselves. To send them in a new summary:
 
 1. Find the id of the stopped summary send (kind `DailyDigest` or `WeeklyDigest`) in send history.
-2. Release its changes, so that the gather sees them as waiting:
+2. Release the changes of the rows that were not sent. The gather then sees them as waiting. Do
+   not release the changes of a row that was sent: that person has them already.
 
    ```sql
    UPDATE notification_digest_items
    SET digest_recipient_id = NULL
    WHERE digest_recipient_id IN (
-       SELECT id FROM notification_send_recipients WHERE notification_send_id = '<summary send id>');
+       SELECT id FROM notification_send_recipients
+       WHERE notification_send_id = '<summary send id>'
+         AND status = 'Skipped' AND skip_reason = 'SendCancelled');
    ```
 
-3. Delete the run of that period, **and every later run of the same cadence**. A period counts as
-   done when a run exists for it or for a later period. A later run therefore stops the gather too.
+3. The released changes go out in the next summary of the cadence, at its usual due time. To send
+   them now, delete the latest run of the cadence. A period counts as done when a run exists for
+   it or for a later period, so the latest run is the one that stops the gather.
 
    ```sql
    DELETE FROM notification_digest_runs
-   WHERE cadence = '<Daily or Weekly>' AND period_date >= '<period date of the stopped summary>';
+   WHERE cadence = '<Daily or Weekly>'
+     AND period_date = (SELECT max(period_date) FROM notification_digest_runs
+                        WHERE cadence = '<Daily or Weekly>');
    ```
 
-4. Wait for the next pass of `NotificationDigestJob`, at most 5 minutes. It gathers the most recent
-   due period again. The new summary holds the released changes and every change that waits.
+4. If you deleted the run, the next pass of `NotificationDigestJob`, within 5 minutes, gathers the
+   most recent due period again. The new summary holds the released changes and every change that waits.
 
 A change that came from a stopped page-change send does not go out. The gather ignores it.
 

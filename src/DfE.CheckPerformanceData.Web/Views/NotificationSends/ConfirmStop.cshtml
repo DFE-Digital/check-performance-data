@@ -27,6 +27,13 @@
         <dt class="govuk-summary-list__key">Still waiting</dt>
         <dd class="govuk-summary-list__value">@send.Counts.Waiting.ToString("N0")</dd>
     </div>
+    @if (send.Counts.HeldWaiting > 0)
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Waiting for a summary email</dt>
+            <dd class="govuk-summary-list__value">@send.Counts.HeldWaiting.ToString("N0")</dd>
+        </div>
+    }
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Already sent</dt>
         <dd class="govuk-summary-list__value">@send.Counts.Sent.ToString("N0")</dd>

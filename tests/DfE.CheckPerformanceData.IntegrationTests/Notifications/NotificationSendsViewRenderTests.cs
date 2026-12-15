@@ -469,6 +469,28 @@ public sealed class NotificationSendsViewRenderTests
         Assert.Contains("__RequestVerificationToken", html);
     }
 
+    [Fact]
+    public async Task ConfirmStop_ASendOfHeldChanges_ShowsWhatWaitsForASummary()
+    {
+        var send = Send(waiting: 0, sent: 0) with
+        {
+            Counts = new NotificationSendCounts(0, 0, 0, 0, 0, 0, new DeliveryBreakdown(0, 0, 0), Held: 7, HeldWaiting: 7)
+        };
+        var model = new NotificationSendStopViewModel { Send = send };
+
+        var html = await RenderAsync("ConfirmStop", model);
+
+        Assert.Matches(@"Waiting for a summary email</dt>\s*<dd class=""govuk-summary-list__value"">7</dd>", html);
+    }
+
+    [Fact]
+    public async Task ConfirmStop_ASendWithNoHeldChanges_HasNoSummaryRow()
+    {
+        var html = await RenderAsync("ConfirmStop", new NotificationSendStopViewModel { Send = Send() });
+
+        Assert.DoesNotContain("Waiting for a summary email", html);
+    }
+
     private static async Task<string> RenderAsync(string viewName, object model)
     {
         using var host = await new HostBuilder()

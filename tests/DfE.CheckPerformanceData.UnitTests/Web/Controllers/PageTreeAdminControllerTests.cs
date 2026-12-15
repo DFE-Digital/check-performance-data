@@ -1237,13 +1237,15 @@ public sealed partial class PageTreeAdminControllerTests
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         _publishNotifier.PublishAndNotifyAsync(
-                id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.Published);
 
-        await Sut().PublishAndNotify(id, 5, "page-change", versionId, false, CancellationToken.None);
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, null, false, CancellationToken.None);
 
         await _publishNotifier.Received(1).PublishAndNotifyAsync(
-            id, 5, "page-change", versionId, Arg.Any<string?>(), false, Arg.Any<CancellationToken>());
+            id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId && a.OverrideCeiling == false),
+            Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -1252,13 +1254,15 @@ public sealed partial class PageTreeAdminControllerTests
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         _publishNotifier.PublishAndNotifyAsync(
-                id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.Published);
 
-        await Sut().PublishAndNotify(id, 5, "page-change", versionId, true, CancellationToken.None);
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, null, true, CancellationToken.None);
 
         await _publishNotifier.Received(1).PublishAndNotifyAsync(
-            id, 5, "page-change", versionId, Arg.Any<string?>(), true, Arg.Any<CancellationToken>());
+            id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId && a.OverrideCeiling == true),
+            Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -1267,14 +1271,15 @@ public sealed partial class PageTreeAdminControllerTests
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         _publishNotifier.PublishAndNotifyAsync(
-                id, 5000, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5000 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.RecipientCeilingExceeded);
         _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
         {
             PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 5000, RecipientCeiling = 100
         });
 
-        var result = await Sut().PublishAndNotify(id, 5000, "page-change", versionId, false, CancellationToken.None);
+        var result = await Sut().PublishAndNotify(id, 5000, "page-change", versionId, null, false, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
@@ -1287,12 +1292,13 @@ public sealed partial class PageTreeAdminControllerTests
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         _publishNotifier.PublishAndNotifyAsync(
-                id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.Published);
         _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSends).Returns(true);
 
         var controller = Sut();
-        await controller.PublishAndNotify(id, 5, "page-change", versionId, false, CancellationToken.None);
+        await controller.PublishAndNotify(id, 5, "page-change", versionId, null, false, CancellationToken.None);
 
         Assert.Contains("5 people", (string)controller.TempData["PublishNotifyResult"]!);
         Assert.True((bool)controller.TempData["PublishNotifyShowHistory"]!);
@@ -1304,11 +1310,12 @@ public sealed partial class PageTreeAdminControllerTests
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         _publishNotifier.PublishAndNotifyAsync(
-                id, 5, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.AlreadyAnnounced);
 
         var controller = Sut();
-        var result = await controller.PublishAndNotify(id, 5, "page-change", versionId, false, CancellationToken.None);
+        var result = await controller.PublishAndNotify(id, 5, "page-change", versionId, null, false, CancellationToken.None);
 
         Assert.Equal($"/admin/pages/{id}/edit", Assert.IsType<RedirectResult>(result).Url);
         Assert.Contains("Nothing was sent again", (string)controller.TempData["PublishNotifyResult"]!);
@@ -1320,11 +1327,12 @@ public sealed partial class PageTreeAdminControllerTests
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         _publishNotifier.PublishAndNotifyAsync(
-                id, 1, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 1 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.Published);
 
         var controller = Sut();
-        await controller.PublishAndNotify(id, 1, "page-change", versionId, false, CancellationToken.None);
+        await controller.PublishAndNotify(id, 1, "page-change", versionId, null, false, CancellationToken.None);
 
         Assert.Null(controller.TempData["NotificationBanner"]);
     }
@@ -1335,7 +1343,8 @@ public sealed partial class PageTreeAdminControllerTests
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         _publishNotifier.PublishAndNotifyAsync(
-                id, 5, "stale-key", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "stale-key" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.RuleChanged);
         _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
         {
@@ -1343,7 +1352,7 @@ public sealed partial class PageTreeAdminControllerTests
             RuleKey = "new-key", RuleName = "New rule", RecipientCeiling = 5000
         });
 
-        var result = await Sut().PublishAndNotify(id, 5, "stale-key", versionId, false, CancellationToken.None);
+        var result = await Sut().PublishAndNotify(id, 5, "stale-key", versionId, null, false, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
@@ -2624,7 +2633,8 @@ public sealed partial class PageTreeAdminControllerTests
         var id = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         _publishNotifier.PublishAndNotifyAsync(
-                id, 5000, "page-change", versionId, Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5000 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.RecipientCeilingExceeded);
         _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
         {
@@ -2632,7 +2642,7 @@ public sealed partial class PageTreeAdminControllerTests
         });
         var sut = Sut();
 
-        await sut.PublishAndNotify(id, 5000, "page-change", versionId, false, CancellationToken.None);
+        await sut.PublishAndNotify(id, 5000, "page-change", versionId, null, false, CancellationToken.None);
 
         Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
     }

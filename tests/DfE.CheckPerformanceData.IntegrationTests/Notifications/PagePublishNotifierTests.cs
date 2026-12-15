@@ -19,7 +19,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 /// words to say is refused rather than quietly publishing.
 /// </summary>
 [Collection(nameof(PostgresCollection))]
-public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly Guid _templateId = Guid.NewGuid();

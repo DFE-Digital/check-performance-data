@@ -289,15 +289,17 @@ public sealed class PageTreeAdminController(
     [RequiresNoStore]
     public async Task<IActionResult> PublishAndNotify(
         Guid id, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        bool overrideCeiling, CancellationToken cancellationToken)
+        int? approvedTargetVersion, bool overrideCeiling, CancellationToken cancellationToken)
     {
         // A refusal re-renders the interstitial with the editor's address and the live figures.
         Response.NoStore();
 
         var user = User;
         var result = await publishNotifier.PublishAndNotifyAsync(
-            id, approvedCount, approvedRuleKey, approvedTemplateVersionId, user?.Identity?.Name,
-            overrideCeiling, cancellationToken);
+            id,
+            new PublishAndNotifyApproval(
+                approvedCount, approvedRuleKey, approvedTemplateVersionId, approvedTargetVersion, overrideCeiling),
+            user?.Identity?.Name, cancellationToken);
 
         if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
 

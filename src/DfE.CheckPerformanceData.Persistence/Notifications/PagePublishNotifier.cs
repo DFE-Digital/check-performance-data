@@ -115,9 +115,24 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
 
     private const string AnnouncedVersionIndex = "ux_notification_sends_page_node_version_announced";
 
-    public async Task<PublishAndNotifyResult> PublishAndNotifyAsync(
+    public Task<PublishAndNotifyResult> PublishAndNotifyAsync(
+        Guid pageNodeId, PublishAndNotifyApproval approval, string? userId,
+        CancellationToken cancellationToken = default) =>
+        PublishAndNotifyCoreAsync(
+            pageNodeId, approval.Count, approval.RuleKey, approval.TemplateVersionId, userId,
+            approval.OverrideCeiling, checkTargetVersion: true, approval.TargetVersion, cancellationToken);
+
+    public Task<PublishAndNotifyResult> PublishAndNotifyAsync(
         Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        string? userId, bool overrideCeiling = false, CancellationToken cancellationToken = default)
+        string? userId, bool overrideCeiling = false, CancellationToken cancellationToken = default) =>
+        PublishAndNotifyCoreAsync(
+            pageNodeId, approvedCount, approvedRuleKey, approvedTemplateVersionId, userId,
+            overrideCeiling, checkTargetVersion: false, approvedTargetVersion: null, cancellationToken);
+
+    private async Task<PublishAndNotifyResult> PublishAndNotifyCoreAsync(
+        Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
+        string? userId, bool overrideCeiling, bool checkTargetVersion, int? approvedTargetVersion,
+        CancellationToken cancellationToken)
     {
         var preview = await PreviewAsync(pageNodeId, cancellationToken);
         if (preview is null) return PublishAndNotifyResult.NoSuchPage;
@@ -147,6 +162,12 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // publish would reasonably believe the emails went out.
         if (preview.TemplateVersionId is null || preview.Subject is null)
             return PublishAndNotifyResult.NoTemplate;
+
+        // The confirmation screen names the page version that goes live, and the editor approves
+        // that version. A newer version saved while the screen was open is a different decision.
+        // A missing value is refused too, unless the screen named no version either.
+        if (checkTargetVersion && approvedTargetVersion != preview.TargetVersion)
+            return PublishAndNotifyResult.PageVersionChanged;
 
         // The editor approved a number, not a button. A page that went from forty watchers to nine
         // hundred between the confirmation page loading and the button being pressed is a different

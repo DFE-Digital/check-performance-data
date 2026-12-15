@@ -9,7 +9,8 @@
     var drifted = Model.Failure is PublishAndNotifyResult.CountDrifted;
     var ruleChanged = Model.Failure is PublishAndNotifyResult.RuleChanged;
     var ceilingRefused = Model.Failure is PublishAndNotifyResult.RecipientCeilingExceeded;
-    ViewData["HasError"] = blocked || drifted || ruleChanged || ceilingRefused;
+    var versionChanged = Model.Failure is PublishAndNotifyResult.PageVersionChanged;
+    ViewData["HasError"] = blocked || drifted || ruleChanged || ceilingRefused || versionChanged;
     var overCeiling = preview.WatcherCount > preview.RecipientCeiling;
 }
 @*
@@ -33,7 +34,7 @@
             </div>
         }
 
-        @if (drifted || blocked || ruleChanged || ceilingRefused)
+        @if (drifted || blocked || ruleChanged || ceilingRefused || versionChanged)
         {
             <div class="govuk-error-summary" data-module="govuk-error-summary">
                 <div role="alert">
@@ -53,6 +54,13 @@
                                     <a class="govuk-link" href="#watcher-count">The number of people following this page has changed</a> since this
                                     screen was opened. It is now @preview.WatcherCount.ToString("N0").
                                     Check the figure and confirm again.
+                                </li>
+                            }
+                            else if (versionChanged)
+                            {
+                                <li>
+                                    <a class="govuk-link" href="#target-version">The version of the page to publish has changed</a>
+                                    since this screen was opened. Check the version and the email, then confirm again.
                                 </li>
                             }
                             else if (ruleChanged)
@@ -106,7 +114,7 @@
             </div>
             <div class="govuk-summary-list__row">
                 <dt class="govuk-summary-list__key">Version to publish</dt>
-                <dd class="govuk-summary-list__value">
+                <dd class="govuk-summary-list__value" id="target-version">
                     @if (preview.TargetVersion is { } targetVersion)
                     {
                         <text>Version @targetVersion</text>
@@ -219,12 +227,13 @@
 
         <form method="post" action="/admin/pages/@preview.PageNodeId/publish-and-notify">
             @Html.AntiForgeryToken()
-            @* The count and the rule the editor was shown travel with the decision, so a page
-               whose audience or applicable rule changed while this screen was open is a decision
-               they get to take again. *@
+            @* The count, the rule and the page version the editor was shown travel with the
+               decision, so a page whose audience, rule or version changed while this screen was
+               open is a decision they get to take again. *@
             <input type="hidden" name="approvedCount" value="@preview.WatcherCount" />
             <input type="hidden" name="approvedRuleKey" value="@preview.RuleKey" />
             <input type="hidden" name="approvedTemplateVersionId" value="@preview.TemplateVersionId" />
+            <input type="hidden" name="approvedTargetVersion" value="@preview.TargetVersion" />
             @if (overCeiling)
             {
                 <div class="govuk-form-group @(ceilingRefused ? "govuk-form-group--error" : null)">

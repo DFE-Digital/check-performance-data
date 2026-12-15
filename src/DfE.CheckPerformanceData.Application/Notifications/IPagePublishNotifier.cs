@@ -73,8 +73,26 @@ public enum PublishAndNotifyResult
     /// This version of the page is already announced by a send that was not stopped. Nothing
     /// published again, nothing queued. A double click or a second editor gets this result.
     /// </summary>
-    AlreadyAnnounced
+    AlreadyAnnounced,
+
+    /// <summary>
+    /// The page version that "publish draft" makes live is not the version the confirmation screen
+    /// showed. For example, an editor saved a newer version. Nothing published, nothing queued.
+    /// </summary>
+    PageVersionChanged
 }
+
+/// <summary>
+/// What the editor saw and approved on the confirmation screen. Each value is checked again when
+/// the editor confirms. A value that changed refuses the send.
+/// </summary>
+/// <param name="Count">The number of people the screen showed.</param>
+/// <param name="RuleKey">The key of the email rule the screen showed.</param>
+/// <param name="TemplateVersionId">The template version the screen rendered.</param>
+/// <param name="TargetVersion">The page version the screen named. Null when it named none.</param>
+/// <param name="OverrideCeiling">True when the editor confirmed a send above the ceiling.</param>
+public sealed record PublishAndNotifyApproval(
+    int Count, string? RuleKey, Guid? TemplateVersionId, int? TargetVersion, bool OverrideCeiling = false);
 
 /// <summary>
 /// Publishing a page and telling the people who follow it, as one decision.
@@ -106,8 +124,19 @@ public interface IPagePublishNotifier
     Task<bool> CanNotifyAsync(Guid pageNodeId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Publishes the draft and queues the send, as the overload below does. It also checks the
+    /// approved page version: when "publish draft" would make a different version live, the send
+    /// is refused with <see cref="PublishAndNotifyResult.PageVersionChanged"/>. The confirm page
+    /// uses this overload.
+    /// </summary>
+    Task<PublishAndNotifyResult> PublishAndNotifyAsync(
+        Guid pageNodeId, PublishAndNotifyApproval approval, string? userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Publishes the draft and queues the send, in that order and in one transaction, so a page
-    /// can never be announced without actually going live.
+    /// can never be announced without actually going live. This overload does not check the page
+    /// version. Use the overload that takes a <see cref="PublishAndNotifyApproval"/>.
     /// </summary>
     /// <param name="approvedRuleKey">
     /// The rule the confirmation screen showed. When the rule that actually applies at commit time

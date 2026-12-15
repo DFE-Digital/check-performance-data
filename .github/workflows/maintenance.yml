@@ -9,6 +9,7 @@ on:
         options:
         - development
         - qa
+        - preproduction
         - production
       mode:
         required: true

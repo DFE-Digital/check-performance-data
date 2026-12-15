@@ -3,7 +3,7 @@
 
 # Test-runner image: Linux Chromium and the .NET 10 SDK both come from
 # playwright/dotnet, which is built on mcr.microsoft.com/dotnet/sdk:10.0
-# (v1.64.1 carries SDK 10.0.402). The digest below fixes the SDK version, and
+# (v1.65.2 carries SDK 10.0.404). The digest below fixes the SDK version, and
 # it changes only when this line does (#663).
 # The working directory is / (see WORKDIR below, and docker-compose.e2e.yml), not the
 # repository at /work. So `dotnet` does not read the repository's global.json, which can
@@ -12,7 +12,7 @@
 # Base image tag MUST track Microsoft.Playwright NuGet version in
 # tests/DfE.CheckPerformanceData.E2ETests/DfE.CheckPerformanceData.E2ETests.csproj
 # (the tests/ projects are not centrally managed). Chromium binary protocol mismatch otherwise.
-FROM mcr.microsoft.com/playwright/dotnet:v1.64.1-noble@sha256:6955861f6e17b2580c00f0970198e446f006cdae6c34fb8f9ad5318aaab50da0
+FROM mcr.microsoft.com/playwright/dotnet:v1.65.2-noble@sha256:11fd17569c432c119b9987c7996dbe2e9f65023149e3b449eb047099ff5c888d
 
 ENV DOTNET_ROOT=/usr/share/dotnet
 ENV PATH=/usr/share/dotnet:${PATH}

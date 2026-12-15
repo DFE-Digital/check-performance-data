@@ -87,7 +87,7 @@ public sealed partial class PageTreeAdminControllerTests
 
         await _service.Received(1).PublishDraftAsync(id, Arg.Any<string?>());
         await _publishNotifier.DidNotReceiveWithAnyArgs()
-            .PublishAndNotifyAsync(default, default, default, default, default);
+            .PublishAndNotifyAsync(default, default(PublishAndNotifyApproval)!, default);
     }
 
     [Fact]
@@ -98,7 +98,7 @@ public sealed partial class PageTreeAdminControllerTests
         await Sut().Unpublish(id);
 
         await _publishNotifier.DidNotReceiveWithAnyArgs()
-            .PublishAndNotifyAsync(default, default, default, default, default);
+            .PublishAndNotifyAsync(default, default(PublishAndNotifyApproval)!, default);
     }
 
     [Fact]

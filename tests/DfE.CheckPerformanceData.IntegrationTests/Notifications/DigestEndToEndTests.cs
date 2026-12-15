@@ -167,8 +167,10 @@ public sealed class DigestEndToEndTests(PostgresFixture fixture) : IAsyncLifetim
             Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() }),
             new NotificationRuleService(ctx, templates), limits);
         var preview = await notifier.PreviewAsync(pageId);
-        var result = await notifier.PublishAndNotifyAsync(
-            pageId, preview!.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await notifier.PublishAndNotifyAsync(pageId,
+            new PublishAndNotifyApproval(
+                preview!.WatcherCount, preview.RuleKey, preview.TemplateVersionId, preview.TargetVersion),
+            "editor");
         Assert.Equal(PublishAndNotifyResult.Published, result);
     }
 

@@ -120,18 +120,11 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         CancellationToken cancellationToken = default) =>
         PublishAndNotifyCoreAsync(
             pageNodeId, approval.Count, approval.RuleKey, approval.TemplateVersionId, userId,
-            approval.OverrideCeiling, checkTargetVersion: true, approval.TargetVersion, cancellationToken);
-
-    public Task<PublishAndNotifyResult> PublishAndNotifyAsync(
-        Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        string? userId, bool overrideCeiling = false, CancellationToken cancellationToken = default) =>
-        PublishAndNotifyCoreAsync(
-            pageNodeId, approvedCount, approvedRuleKey, approvedTemplateVersionId, userId,
-            overrideCeiling, checkTargetVersion: false, approvedTargetVersion: null, cancellationToken);
+            approval.OverrideCeiling, approval.TargetVersion, cancellationToken);
 
     private async Task<PublishAndNotifyResult> PublishAndNotifyCoreAsync(
         Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        string? userId, bool overrideCeiling, bool checkTargetVersion, int? approvedTargetVersion,
+        string? userId, bool overrideCeiling, int? approvedTargetVersion,
         CancellationToken cancellationToken)
     {
         var preview = await PreviewAsync(pageNodeId, cancellationToken);
@@ -166,7 +159,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // The confirmation screen names the page version that goes live, and the editor approves
         // that version. A newer version saved while the screen was open is a different decision.
         // A missing value is refused too, unless the screen named no version either.
-        if (checkTargetVersion && approvedTargetVersion != preview.TargetVersion)
+        if (approvedTargetVersion != preview.TargetVersion)
             return PublishAndNotifyResult.PageVersionChanged;
 
         // The editor approved a number, not a button. A page that went from forty watchers to nine

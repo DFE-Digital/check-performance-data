@@ -124,6 +124,16 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
             new NotificationRuleService(ctx, templates), TestSendLimits, settings, logger);
     }
 
+    // Confirms with the page version the substitute page service gives now. These tests check
+    // the other guards. PagePublishNotifierTargetVersionTests checks the page version guard.
+    private async Task<PublishAndNotifyResult> PublishAtCurrentTargetAsync(
+        PagePublishNotifier sut, Guid pageNodeId, int approvedCount, string? approvedRuleKey,
+        Guid? approvedTemplateVersionId, string? userId, bool overrideCeiling = false) =>
+        await sut.PublishAndNotifyAsync(pageNodeId,
+            new PublishAndNotifyApproval(approvedCount, approvedRuleKey, approvedTemplateVersionId,
+                await _pageNodes.GetPublishTargetVersionAsync(pageNodeId), overrideCeiling),
+            userId);
+
     // Captures warning-level messages so the volume guard's logging can be asserted rather than
     // taken on trust.
     private sealed class CapturingLogger : ILogger<PagePublishNotifier>
@@ -368,8 +378,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(
-            _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
         await _pageNodes.Received(1).PublishDraftAsync(_pageId, "editor");
@@ -425,7 +434,9 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var preview = await sut.PreviewAsync(_pageId);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            sut.PublishAndNotifyAsync(_pageId, 2, preview!.RuleKey, preview.TemplateVersionId, "editor"));
+            sut.PublishAndNotifyAsync(_pageId,
+                new PublishAndNotifyApproval(2, preview!.RuleKey, preview.TemplateVersionId, preview.TargetVersion),
+                "editor"));
 
         // The outbox wrote a send and its rows inside the transaction. Look for that send by its id.
         Assert.NotNull(writtenSendId);
@@ -447,7 +458,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 1, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
         Assert.Equal(versionId, send.PageNodeVersionId);
@@ -462,11 +473,9 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        var first = await Sut(ctx).PublishAndNotifyAsync(
-            _pageId, 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        var first = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
         await using var ctx2 = fixture.CreateContext();
-        var second = await Sut(ctx2).PublishAndNotifyAsync(
-            _pageId, 3, preview.RuleKey, preview.TemplateVersionId, "editor");
+        var second = await PublishAtCurrentTargetAsync(Sut(ctx2), _pageId, 3, preview.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, first);
         Assert.Equal(PublishAndNotifyResult.AlreadyAnnounced, second);
@@ -488,8 +497,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         async Task<PublishAndNotifyResult> SubmitAsync()
         {
             await using var ctx = fixture.CreateContext();
-            return await Sut(ctx).PublishAndNotifyAsync(
-                _pageId, 3, preview.RuleKey, preview.TemplateVersionId, "editor");
+            return await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 3, preview.RuleKey, preview.TemplateVersionId, "editor");
         }
 
         var results = await Task.WhenAll(SubmitAsync(), SubmitAsync());
@@ -508,13 +516,12 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         _pageNodes.PublishDraftAsync(_pageId, Arg.Any<string?>()).Returns(Guid.NewGuid());
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
-        await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, preview!.RuleKey, preview.TemplateVersionId, "editor");
         await ctx.NotificationSends.Where(s => s.PageNodeId == _pageId)
             .ExecuteUpdateAsync(set => set.SetProperty(s => s.CancelledAtUtc, DateTime.UtcNow));
 
         await using var ctx2 = fixture.CreateContext();
-        var again = await Sut(ctx2).PublishAndNotifyAsync(
-            _pageId, 2, preview.RuleKey, preview.TemplateVersionId, "editor");
+        var again = await PublishAtCurrentTargetAsync(Sut(ctx2), _pageId, 2, preview.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, again);
         Assert.Equal(2, await ctx2.NotificationSends.CountAsync(s => s.PageNodeId == _pageId));
@@ -528,11 +535,10 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         _pageNodes.PublishDraftAsync(_pageId, Arg.Any<string?>()).Returns(Guid.NewGuid(), Guid.NewGuid());
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
-        await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         await using var ctx2 = fixture.CreateContext();
-        var again = await Sut(ctx2).PublishAndNotifyAsync(
-            _pageId, 2, preview.RuleKey, preview.TemplateVersionId, "editor");
+        var again = await PublishAtCurrentTargetAsync(Sut(ctx2), _pageId, 2, preview.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, again);
     }
@@ -546,7 +552,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 1, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
         Assert.Equal(preview!.TemplateVersionId, send.EmailTemplateVersionId);
@@ -560,7 +566,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        await Sut(ctx).PublishAndNotifyAsync(_pageId, 1, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 1, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
         Assert.Equal("page-change", send.RuleKey);
@@ -580,8 +586,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
         Assert.Equal(3, preview!.WatcherCount);
-        var result = await Sut(ctx).PublishAndNotifyAsync(
-            _pageId, approvedCount: preview.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, approvedCount: preview.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
         var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
@@ -634,8 +639,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         Assert.Equal(3, recipientCount);
         Assert.Equal(3, preview!.WatcherCount);
 
-        var result = await Sut(readCtx).PublishAndNotifyAsync(
-            _pageId, approvedCount: preview.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(readCtx), _pageId, approvedCount: preview.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
         var send = await readCtx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
@@ -652,7 +656,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var approvedVersionId = (await Sut(ctx).PreviewAsync(_pageId))!.TemplateVersionId;
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, "something-else", approvedVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, "something-else", approvedVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -713,8 +717,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         // actually is in the database, not whatever PreviewAsync's own earlier read left cached in
         // an identity map.
         await using var ctx = fixture.CreateContext();
-        var result = await Sut(ctx).PublishAndNotifyAsync(
-            _pageId, 2, approvedRuleKey, approvedVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, approvedRuleKey, approvedVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -742,8 +745,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
             await seedTemplates.PublishDraftAsync(_templateId, "admin");
         }
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(
-            _pageId, 2, approvedRuleKey, approvedVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, approvedRuleKey, approvedVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -760,7 +762,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var approvedVersionId = (await Sut(ctx).PreviewAsync(_pageId))!.TemplateVersionId;
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, null, approvedVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, null, approvedVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -775,7 +777,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var approvedVersionId = (await Sut(ctx).PreviewAsync(_pageId))!.TemplateVersionId;
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, "  ", approvedVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, "  ", approvedVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
     }
@@ -788,7 +790,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var approvedRuleKey = (await Sut(ctx).PreviewAsync(_pageId))!.RuleKey;
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, approvedRuleKey, null, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, approvedRuleKey, null, "editor");
 
         Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -805,7 +807,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await AddWatchersAsync(2);
         await using var ctx = fixture.CreateContext();
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, null, null, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, null, null, "editor");
 
         Assert.Equal(PublishAndNotifyResult.NoRule, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -860,7 +862,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         }
         await using var ctx = fixture.CreateContext();
 
-        var result2 = await Sut(ctx).PublishAndNotifyAsync(_pageId, 2, null, null, "editor");
+        var result2 = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, 2, null, null, "editor");
 
         Assert.Equal(PublishAndNotifyResult.NoRule, result2);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -873,7 +875,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
 
         Assert.Equal(PublishAndNotifyResult.NoSuchPage,
-            await Sut(ctx).PublishAndNotifyAsync(Guid.NewGuid(), 0, null, null, "editor"));
+            await PublishAtCurrentTargetAsync(Sut(ctx), Guid.NewGuid(), 0, null, null, "editor"));
     }
 
     // ── Count drift ─────────────────────────────────────────────────────────
@@ -888,8 +890,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(
-            _pageId, approvedCount: 900, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, approvedCount: 900, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.CountDrifted, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -906,8 +907,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(
-            _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
     }
@@ -925,8 +925,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
         Assert.Equal(2, preview!.RecipientCeiling);
 
-        var result = await Sut(ctx, settings, logger).PublishAndNotifyAsync(
-            _pageId, approvedCount: 3, preview.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx, settings, logger), _pageId, approvedCount: 3, preview.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.RecipientCeilingExceeded, result);
         await _pageNodes.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default);
@@ -945,8 +944,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx, settings, logger).PublishAndNotifyAsync(
-            _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor", overrideCeiling: true);
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx, settings, logger), _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor", overrideCeiling: true);
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
         Assert.True(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
@@ -982,8 +980,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 1000);
         var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx, settings, logger).PublishAndNotifyAsync(
-            _pageId, approvedCount: 11, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx, settings, logger), _pageId, approvedCount: 11, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
         var warning = Assert.Single(logger.Warnings);
@@ -1002,8 +999,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 1000);
         var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx, settings, logger).PublishAndNotifyAsync(
-            _pageId, approvedCount: 10, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx, settings, logger), _pageId, approvedCount: 10, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
         Assert.Empty(logger.Warnings);
@@ -1023,8 +1019,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var settings = new StubSettingService(SettingKeys.NotificationsMaxRecipientsPerSend, 1000);
         var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx, settings, logger).PublishAndNotifyAsync(
-            _pageId, approvedCount: 11, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx, settings, logger), _pageId, approvedCount: 11, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
         Assert.Empty(logger.Warnings);
@@ -1039,8 +1034,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
 
-        var result = await Sut(ctx, settings).PublishAndNotifyAsync(
-            _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx, settings), _pageId, approvedCount: 3, preview!.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
     }
@@ -1060,8 +1054,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var preview = await Sut(ctx, settings).PreviewAsync(_pageId);
         Assert.Equal(1, preview!.WatcherCount);
 
-        var result = await Sut(ctx, settings).PublishAndNotifyAsync(
-            _pageId, approvedCount: preview.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx, settings), _pageId, approvedCount: preview.WatcherCount, preview.RuleKey, preview.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.Published, result);
     }
@@ -1297,8 +1290,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
             await raw.SaveChangesAsync();
         }
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(
-            _pageId, approved!.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, approved!.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.RuleChanged, result);
         Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
@@ -1347,8 +1339,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var notifyTask = Task.Run(async () =>
         {
             await using var ctxB = fixture.CreateContext();
-            return await Sut(ctxB).PublishAndNotifyAsync(
-                _pageId, approved.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");
+            return await PublishAtCurrentTargetAsync(Sut(ctxB), _pageId, approved.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");
         });
 
         // The notifier's own trailing-sends read for the volume guard is the only query it issues
@@ -1386,8 +1377,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var version = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
         await TemplateWindowTestHelper.EndWindowAsync(templates, _templateId, version.VersionId, version.PublishFromUtc);
 
-        var result = await Sut(ctx).PublishAndNotifyAsync(
-            _pageId, approved!.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");
+        var result = await PublishAtCurrentTargetAsync(Sut(ctx), _pageId, approved!.WatcherCount, approved.RuleKey, approved.TemplateVersionId, "editor");
 
         Assert.Equal(PublishAndNotifyResult.NoRule, result);
         Assert.False(await ctx.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));

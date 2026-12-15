@@ -124,39 +124,18 @@ public interface IPagePublishNotifier
     Task<bool> CanNotifyAsync(Guid pageNodeId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Publishes the draft and queues the send, as the overload below does. It also checks the
-    /// approved page version: when "publish draft" would make a different version live, the send
-    /// is refused with <see cref="PublishAndNotifyResult.PageVersionChanged"/>. The confirm page
-    /// uses this overload.
+    /// Publishes the draft and queues the send, in that order and in one transaction, so a page
+    /// can never be announced without actually going live. Each value in
+    /// <paramref name="approval"/> is checked again at commit time. A different or missing rule
+    /// key or template version gives <see cref="PublishAndNotifyResult.RuleChanged"/>, because the
+    /// same rule can point at different words by the time confirm is pressed. When "publish draft"
+    /// would make a different page version live, the result is
+    /// <see cref="PublishAndNotifyResult.PageVersionChanged"/>. A send above the recipient ceiling
+    /// goes ahead only when the editor ticked the explicit confirmation.
     /// </summary>
     Task<PublishAndNotifyResult> PublishAndNotifyAsync(
         Guid pageNodeId, PublishAndNotifyApproval approval, string? userId,
         CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Publishes the draft and queues the send, in that order and in one transaction, so a page
-    /// can never be announced without actually going live. This overload does not check the page
-    /// version. Use the overload that takes a <see cref="PublishAndNotifyApproval"/>.
-    /// </summary>
-    /// <param name="approvedRuleKey">
-    /// The rule the confirmation screen showed. When the rule that actually applies at commit time
-    /// has a different key — or is missing altogether — the send is refused with
-    /// <see cref="PublishAndNotifyResult.RuleChanged"/> — the same reasoning as the count-drift
-    /// guard.
-    /// </param>
-    /// <param name="approvedTemplateVersionId">
-    /// The template version the confirmation screen rendered. The same rule can point at different
-    /// words by the time confirm is pressed — re-scoped to another template, or republished with a
-    /// newer version — so the key matching is not enough on its own; a mismatch here is also
-    /// <see cref="PublishAndNotifyResult.RuleChanged"/>.
-    /// </param>
-    /// <param name="overrideCeiling">
-    /// True when the editor ticked the explicit confirmation that a send above the configured
-    /// recipient ceiling should go ahead anyway.
-    /// </param>
-    Task<PublishAndNotifyResult> PublishAndNotifyAsync(
-        Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        string? userId, bool overrideCeiling = false, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sends exactly one email, to the acting editor, rendered from the real template with the real

@@ -33,10 +33,13 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
             .Select(s => new TokenPreferencesList(s.MailingListId, s.MailingList.Name))
             .ToListAsync(cancellationToken);
 
+        // The subscriber can be erased after the token was found. The page then fails safe, like a
+        // dead link, and does not show an error.
         var cadence = await dbContext.Subscribers
             .Where(s => s.Id == subscriberId)
             .Select(s => s.DigestCadence)
-            .SingleAsync(cancellationToken);
+            .SingleOrDefaultAsync(cancellationToken);
+        if (cadence is null) return null;
 
         return new TokenPreferences(pages, lists, cadence);
     }

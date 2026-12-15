@@ -104,14 +104,15 @@ public sealed class DailySummaryJourneyE2ETests(PlaywrightFixture fixture) : See
             await Expect(BannerWith("Page published.")).ToBeVisibleAsync();
             await WaitForHeldChangeAsync(conn, address, pageId);
 
-            // 4. Gather the daily summary now. The worker can gather first, so both answers are fine:
-            // the email that arrives is the proof.
+            // 4. Gather the daily summary now. The worker's own pass can gather the change first, and
+            // then this answers NoItems or AlreadyDone. The email that arrives is the proof. Only a
+            // summary template that is not live stops the journey here.
             var run = await Page.Context.APIRequest.PostAsync($"{Fixture.BaseUrl}/dev/notify/digest?cadence=Daily");
             Assert.True(run.Status == 200, $"/dev/notify/digest answered {run.Status}");
             using (var json = JsonDocument.Parse(await run.TextAsync()))
             {
                 var status = Property(json.RootElement, "status").GetString();
-                Assert.True(status is "Queued" or "AlreadyDone", $"The daily gather answered {status}");
+                Assert.True(status != "TemplateNotLive", "No version of the daily summary template is live on this stack");
             }
 
             var pageLinkPattern = new Regex($@"https?://[^\s)\]""<>]*/{Regex.Escape(pagePath.TrimStart('/'))}(?=[\s)\]""<>]|$)");

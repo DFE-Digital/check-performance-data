@@ -700,6 +700,114 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         Assert.Equal("Erased", row.SkipReason);
     }
 
+    private void NotifyRefusesEveryEmail() =>
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = "400 ValidationError", Retryable = false });
+
+    [Fact]
+    public async Task Drain_Digest_RefusedWith4xx_IsFailedAndNotRetried()
+    {
+        NotifyRefusesEveryEmail();
+        var digest = await SeedDigestAsync();
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await DigestRowAsync(digest.SendId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Null(row.NextAttemptAtUtc);
+    }
+
+    [Fact]
+    public async Task Drain_Digest_StoppedSend_SendsNothing()
+    {
+        var digest = await SeedDigestAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            Assert.Equal(SendStopResult.Stopped, (await new NotificationOutbox(ctx).CancelAsync(digest.SendId, "admin")).Result);
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        var row = await DigestRowAsync(digest.SendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("SendCancelled", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task Drain_ListWelcome_Suppressed_IsSkipped()
+    {
+        var (sendId, subscriberId) = await SeedListWelcomeAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.Subscribers.Where(s => s.Id == subscriberId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow));
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        var row = await DigestRowAsync(sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("Suppressed", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task Drain_ListWelcome_Erased_IsSkippedErased()
+    {
+        var (sendId, _) = await SeedListWelcomeAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.SubscriberId, (Guid?)null));
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        var row = await DigestRowAsync(sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("Erased", row.SkipReason);
+    }
+
+    [Fact]
+    public async Task Drain_ListWelcome_RefusedWith4xx_IsFailedAndNotRetried()
+    {
+        NotifyRefusesEveryEmail();
+        var (sendId, _) = await SeedListWelcomeAsync();
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var row = await DigestRowAsync(sendId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Null(row.NextAttemptAtUtc);
+    }
+
+    [Fact]
+    public async Task Drain_ListWelcome_StoppedSend_SendsNothing()
+    {
+        var (sendId, _) = await SeedListWelcomeAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            Assert.Equal(SendStopResult.Stopped, (await new NotificationOutbox(ctx).CancelAsync(sendId, "admin")).Result);
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+        var row = await DigestRowAsync(sendId);
+        Assert.Equal("Skipped", row.Status);
+        Assert.Equal("SendCancelled", row.SkipReason);
+    }
+
     [Fact]
     public async Task Drain_Digest_ALinkThatFailsTheGuard_IsFailedAndNeverSent()
     {

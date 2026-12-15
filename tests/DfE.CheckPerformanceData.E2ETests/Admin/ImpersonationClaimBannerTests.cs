@@ -79,6 +79,9 @@ public sealed class ImpersonationClaimBannerTests(PlaywrightFixture fixture) : P
             {
                 await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
                 await FollowPageWithoutSigningInE2ETests.CleanUpAsync(conn, address);
+                // The admin's account now holds the claimed row and its follow. Remove it, so the
+                // next test starts from the same state as this one.
+                await RemoveAdminRowAsync(conn);
             }
         }
     }

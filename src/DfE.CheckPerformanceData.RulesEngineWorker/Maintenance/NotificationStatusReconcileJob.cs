@@ -19,7 +19,8 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// </summary>
 public sealed class NotificationStatusReconcileJob : BackgroundService
 {
-    private static readonly TimeSpan DefaultInterval = TimeSpan.FromMinutes(15);
+    /// <summary>The wait between passes when no interval is given.</summary>
+    public static readonly TimeSpan DefaultInterval = TimeSpan.FromMinutes(15);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<NotificationStatusReconcileJob> _logger;

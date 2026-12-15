@@ -11,6 +11,7 @@ using DfE.CheckPerformanceData.Application.SiteAssets;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Impersonation;
 using DfE.CheckPerformanceData.Web.Settings;
+using DfE.CheckPerformanceData.Web.Startup;
 using GovUk.Frontend.AspNetCore;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -51,7 +52,7 @@ public static class AdminPageRenderer
                     services.AddControllersWithViews()
                         .AddApplicationPart(typeof(PageController).Assembly)
                         .AddApplicationPart(typeof(PageTemplateHelper).Assembly);
-                    services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
+                    services.AddCpdGovUkFrontend();
 
                     services.AddSingleton<IOptions<GtmSettings>>(Options.Create(new GtmSettings
                     {

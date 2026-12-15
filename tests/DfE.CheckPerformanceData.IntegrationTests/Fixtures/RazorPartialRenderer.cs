@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Startup;
 using GovUk.Frontend.AspNetCore;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -35,7 +36,7 @@ public static class RazorPartialRenderer
                 {
                     services.AddControllersWithViews()
                         .AddApplicationPart(typeof(PageController).Assembly);
-                    services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
+                    services.AddCpdGovUkFrontend();
                     configureServices?.Invoke(services);
                 });
                 web.Configure(_ => { });
@@ -91,7 +92,7 @@ public static class RazorPartialRenderer
                 {
                     services.AddControllersWithViews()
                         .AddApplicationPart(typeof(PageController).Assembly);
-                    services.AddGovUkFrontend(options => options.PrependErrorToTitle = false);
+                    services.AddCpdGovUkFrontend();
                 });
                 web.Configure(_ => { });
             })

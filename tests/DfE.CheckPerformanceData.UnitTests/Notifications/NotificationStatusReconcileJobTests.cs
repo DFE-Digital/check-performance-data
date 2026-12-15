@@ -28,11 +28,13 @@ public sealed class NotificationStatusReconcileJobTests
     {
         var reconciler = Substitute.For<IDeliveryStatusReconciler>();
         var calls = 0;
+        var secondPass = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         reconciler.ReconcileDueAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
                 var thisCall = Interlocked.Increment(ref calls);
                 if (thisCall == 1) throw new InvalidOperationException("simulated failure");
+                secondPass.TrySetResult();
                 return Task.FromResult(new ReconcileSummary(0, 0, 0, 0, 0, 0));
             });
 
@@ -48,11 +50,8 @@ public sealed class NotificationStatusReconcileJobTests
         using var cts = new CancellationTokenSource();
         await job.StartAsync(cts.Token);
 
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (calls < 2 && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(10);
-        }
+        // The second pass signals; the timeout only stops a broken loop from hanging the run.
+        await secondPass.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         await cts.CancelAsync();
         await job.StopAsync(CancellationToken.None);
@@ -65,10 +64,12 @@ public sealed class NotificationStatusReconcileJobTests
     {
         var reconciler = Substitute.For<IDeliveryStatusReconciler>();
         var calls = 0;
+        var firstPass = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         reconciler.ReconcileDueAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
                 Interlocked.Increment(ref calls);
+                firstPass.TrySetResult();
                 return Task.FromResult(new ReconcileSummary(0, 0, 0, 0, 0, 0));
             });
         var services = new ServiceCollection();
@@ -80,8 +81,8 @@ public sealed class NotificationStatusReconcileJobTests
 
         using var cts = new CancellationTokenSource();
         await job.StartAsync(cts.Token);
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (calls < 1 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await firstPass.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // A second pass would follow at once if the loop did not wait. Give it a moment to show.
         await Task.Delay(300);
         await cts.CancelAsync();
         await job.StopAsync(CancellationToken.None);
@@ -92,13 +93,6 @@ public sealed class NotificationStatusReconcileJobTests
     [Fact]
     public void TheDefaultInterval_IsFifteenMinutes()
     {
-        // The wait is Task.Delay with the real clock and there is no clock seam to advance, so a
-        // pass cannot be timed in a test. The closest seam is the field the loop waits on: the
-        // value an unconfigured job uses between passes.
-        var field = typeof(NotificationStatusReconcileJob).GetField(
-            "DefaultInterval", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-
-        Assert.NotNull(field);
-        Assert.Equal(TimeSpan.FromMinutes(15), (TimeSpan)field!.GetValue(null)!);
+        Assert.Equal(TimeSpan.FromMinutes(15), NotificationStatusReconcileJob.DefaultInterval);
     }
 }

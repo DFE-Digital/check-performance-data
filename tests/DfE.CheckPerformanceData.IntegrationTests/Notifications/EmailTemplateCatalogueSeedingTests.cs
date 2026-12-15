@@ -91,18 +91,12 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
     [Fact]
     public async Task ListWelcomeTemplate_IsSeededPublished_AndNeverOverwritten()
     {
-        var shipped = EmailTemplateCatalogue.SystemTemplates
+        // The shipped template's words and trigger, under a key of this test's own. The real key
+        // stays as other test classes seeded it, because the database is shared.
+        var catalogued = EmailTemplateCatalogue.SystemTemplates
             .Single(t => t.Key == EmailTemplateCatalogue.ListWelcomeKey);
-        Assert.Equal(EmailTemplateTriggers.ListJoined, shipped.Trigger);
-        _keys.Add(shipped.Key);
-
-        await using (var cleanup = fixture.CreateContext())
-        {
-            var staleIds = await cleanup.EmailTemplates.Where(t => t.Key == shipped.Key)
-                .Select(t => t.Id).ToListAsync();
-            await cleanup.EmailTemplateVersions.Where(v => staleIds.Contains(v.EmailTemplateId)).ExecuteDeleteAsync();
-            await cleanup.EmailTemplates.Where(t => staleIds.Contains(t.Id)).ExecuteDeleteAsync();
-        }
+        Assert.Equal(EmailTemplateTriggers.ListJoined, catalogued.Trigger);
+        var shipped = catalogued with { Key = UniqueKey("welcome") };
 
         await using var ctx = fixture.CreateContext();
         var sut = new EmailTemplateService(ctx, notifySettings: null, new SteppableTimeProvider(DateTimeOffset.UtcNow));
@@ -324,10 +318,13 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
     {
         await using var ctx = fixture.CreateContext();
         var sut = new EmailTemplateService(ctx, notifySettings: null, new SteppableTimeProvider(DateTimeOffset.UtcNow));
-        var digest = EmailTemplateCatalogue.SystemTemplates
+        var catalogued = EmailTemplateCatalogue.SystemTemplates
             .Where(t => t.Trigger == EmailTemplateTriggers.PageDigest).ToList();
-        Assert.Equal(["digest-daily", "digest-weekly"], digest.Select(t => t.Key).Order().ToList());
-        _keys.AddRange(digest.Select(t => t.Key));
+        Assert.Equal(["digest-daily", "digest-weekly"], catalogued.Select(t => t.Key).Order().ToList());
+        // The shipped words and trigger under keys of this test's own. The real keys stay as other
+        // test classes seeded them, because the database is shared.
+        var digest = catalogued.Select(t => t with { Key = UniqueKey(t.Key) }).ToList();
+        var dailyKey = digest.Single(t => t.DefaultSubject == catalogued.Single(c => c.Key == "digest-daily").DefaultSubject).Key;
 
         await sut.EnsureSystemTemplatesAsync(digest);
 
@@ -339,7 +336,7 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
         }
 
         // An edited version survives a second seeding pass.
-        var daily = await sut.GetByKeyAsync("digest-daily");
+        var daily = await sut.GetByKeyAsync(dailyKey);
         await using (var raw = fixture.CreateContext())
         {
             var version = await raw.EmailTemplateVersions.Where(v => v.EmailTemplateId == daily!.Id).SingleAsync();

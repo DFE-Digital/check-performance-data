@@ -47,9 +47,11 @@ public class NotificationDigestJobTests
     {
         var scopes = Substitute.For<IServiceScopeFactory>();
         var passes = 0;
+        var thirdPass = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         scopes.CreateScope().Returns(_ =>
         {
-            Interlocked.Increment(ref passes);
+            // The third pass starts only after the first two failed and were logged.
+            if (Interlocked.Increment(ref passes) >= 3) thirdPass.TrySetResult();
             throw new InvalidOperationException("database down");
         });
         var logger = new ErrorLogger();
@@ -57,8 +59,7 @@ public class NotificationDigestJobTests
 
         using var cts = new CancellationTokenSource();
         await job.StartAsync(cts.Token);
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (Volatile.Read(ref passes) < 2 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await thirdPass.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await cts.CancelAsync();
         await job.StopAsync(CancellationToken.None);
 

@@ -84,6 +84,25 @@ public sealed class NotificationHoldUnfollowRaceTests(PostgresFixture fixture) :
         Assert.Equal(keptFollow, item.PageSubscriptionId);
     }
 
+    [Fact]
+    public async Task Enqueue_ATransientFaultOnTheItemInsert_RetriesAndWritesEverything()
+    {
+        var follow = await FollowAsync("Daily");
+        var fault = new FailFirstCommandInterceptor("INSERT INTO notification_digest_items");
+
+        await using var ctx = fixture.CreateRetryingContext(fault);
+        var sendId = await new NotificationOutbox(ctx).EnqueuePageChangeAsync(
+            _pageId, "Page updated", null, "editor", null);
+
+        Assert.Equal(2, fault.Matches);
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.NotificationSends.AnyAsync(s => s.Id == sendId));
+        Assert.Equal(1, await verify.NotificationSendRecipients.CountAsync(r => r.NotificationSendId == sendId));
+        var item = Assert.Single(await verify.NotificationDigestItems
+            .Where(i => i.NotificationSendId == sendId).ToListAsync());
+        Assert.Equal(follow, item.PageSubscriptionId);
+    }
+
     // Deletes one follow, on its own connection, the first time the enqueue locks its subscribers:
     // after the audience is read and before anything is written.
     private sealed class UnfollowOnSubscriberLock(string connectionString, Guid followId) : DbCommandInterceptor

@@ -1,5 +1,3 @@
-using System.Text.Json;
-using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -170,7 +168,8 @@ public sealed class NotificationDigestGatherer(
 
             var sendId = Guid.NewGuid();
             run.NotificationSendId = sendId;
-            dbContext.NotificationSends.Add(new NotificationSend
+            // A summary is queued by the job, so the send and its audit entry name no user.
+            var send = new NotificationSend
             {
                 Id = sendId,
                 Kind = kind,
@@ -180,33 +179,19 @@ public sealed class NotificationDigestGatherer(
                 Subject = template.Subject,
                 CreatedAtUtc = nowUtc,
                 RecipientCount = keep.Count
-            });
+            };
 
             // In subscriber id order, the order every other path locks subscriber rows in.
-            foreach (var member in keep.OrderBy(m => m.SubscriberId))
-            {
-                dbContext.NotificationSendRecipients.Add(new NotificationSendRecipient
-                {
-                    Id = rowIdByEmail[member.Email],
-                    NotificationSendId = sendId,
-                    SubscriberId = member.SubscriberId,
-                    Status = "Pending",
-                    CreatedAtUtc = nowUtc
-                });
-            }
-
-            dbContext.AuditEntries.Add(new AuditEntry
-            {
-                EntityType = "NotificationSend",
-                EntityId = sendId.ToString(),
-                Action = "Queue",
-                NewValues = JsonSerializer.Serialize(new
-                {
-                    sendId, kind, emailTemplateVersionId = template.Id,
-                    recipientCount = keep.Count, items = held.Count
-                }),
-                Timestamp = nowUtc
-            });
+            QueuedSendRows.Create(
+                    send,
+                    keep.OrderBy(m => m.SubscriberId)
+                        .Select(m => new QueuedRecipient(m.SubscriberId, "Pending", Id: rowIdByEmail[m.Email])),
+                    new
+                    {
+                        sendId, kind, emailTemplateVersionId = template.Id,
+                        recipientCount = keep.Count, items = held.Count
+                    })
+                .AddTo(dbContext);
 
             await dbContext.SaveChangesAsync(cancellationToken);
 

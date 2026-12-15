@@ -1,6 +1,4 @@
-using System.Text.Json;
 using DfE.CheckPerformanceData.Application.Notifications;
-using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -45,7 +43,7 @@ internal static class ListWelcomeSend
         var subject = await SubjectAsync(dbContext, rule.TemplateVersionId, list.Name, cancellationToken);
         if (subject.Length > 500) subject = subject[..500];
 
-        dbContext.NotificationSends.Add(new NotificationSend
+        var send = new NotificationSend
         {
             Id = sendId,
             Kind = ListWelcomeEmailComposer.SendKind,
@@ -58,34 +56,25 @@ internal static class ListWelcomeSend
             RecipientCount = repeat ? 0 : 1,
             // A skipped welcome has nothing for the outbox to do.
             CompletedAtUtc = repeat ? now : null
-        });
-        dbContext.NotificationSendRecipients.Add(new NotificationSendRecipient
-        {
-            Id = Guid.NewGuid(),
-            NotificationSendId = sendId,
-            SubscriberId = subscriber.Id,
-            Status = repeat ? "Skipped" : "Pending",
-            SkipReason = repeat ? NotificationRecipientStates.RecentWelcome : null,
-            CreatedAtUtc = now
-        });
-        dbContext.AuditEntries.Add(new AuditEntry
-        {
-            EntityType = "NotificationSend",
-            EntityId = sendId.ToString(),
-            Action = "Queue",
-            NewValues = JsonSerializer.Serialize(new
-            {
-                sendId,
-                kind = ListWelcomeEmailComposer.SendKind,
-                mailingListId = list.Id,
-                emailTemplateVersionId = rule.TemplateVersionId,
-                ruleKey = rule.RuleKey,
-                recipientCount = repeat ? 0 : 1,
-                skipReason = repeat ? NotificationRecipientStates.RecentWelcome : null
-            }),
-            Timestamp = now,
-            UserId = userId
-        });
+        };
+        QueuedSendRows.Create(
+                send,
+                [
+                    repeat
+                        ? new QueuedRecipient(subscriber.Id, "Skipped", NotificationRecipientStates.RecentWelcome)
+                        : new QueuedRecipient(subscriber.Id, "Pending")
+                ],
+                new
+                {
+                    sendId,
+                    kind = ListWelcomeEmailComposer.SendKind,
+                    mailingListId = list.Id,
+                    emailTemplateVersionId = rule.TemplateVersionId,
+                    ruleKey = rule.RuleKey,
+                    recipientCount = repeat ? 0 : 1,
+                    skipReason = repeat ? NotificationRecipientStates.RecentWelcome : null
+                })
+            .AddTo(dbContext);
     }
 
     // Any earlier welcome row counts, whatever happened to it, except one this rule skipped: a

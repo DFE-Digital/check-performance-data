@@ -111,51 +111,34 @@ public sealed class NotificationOutbox : INotificationOutbox
             RecipientCount = keep.Count
         };
 
-        var recipients = OrderForInsert(keep, duplicates)
-            .Select(x => new NotificationSendRecipient
-            {
-                Id = Guid.NewGuid(),
-                NotificationSendId = sendId,
-                SubscriberId = x.Member.SubscriberId,
-                Status = x.Status,
-                SkipReason = x.SkipReason,
-                CreatedAtUtc = now
-            })
-            .ToList();
-
         // One explicit entry for the send itself, in the same SaveChangesAsync as the rows it
         // describes, so a failure to write it is also a failure to queue. Neither outbox entity is
         // auto-audited (see PortalDbContext.CollectAuditEntries), because a row per recipient would
         // be thousands of audit rows per send in a table with no retention purge, and this entry
         // already records who queued it and how many inboxes it reached.
-        var payload = JsonSerializer.Serialize(new
-        {
-            sendId,
-            kind = NotificationSendKinds.PageChanged,
-            pageNodeId,
-            pageNodeVersionId,
-            subject,
-            emailTemplateVersionId = templateVersionId,
-            ruleKey,
-            recipientCount = keep.Count,
-            duplicatesSkipped = duplicates.Count,
-            recipientCeilingConfirmed
-        });
-        var audit = new AuditEntry
-        {
-            EntityType = "NotificationSend",
-            EntityId = sendId.ToString(),
-            Action = "Queue",
-            NewValues = payload,
-            Timestamp = now,
-            UserId = userId
-        };
+        var rows = QueuedSendRows.Create(
+            send,
+            OrderForInsert(keep, duplicates)
+                .Select(x => new QueuedRecipient(x.Member.SubscriberId, x.Status, x.SkipReason)),
+            new
+            {
+                sendId,
+                kind = NotificationSendKinds.PageChanged,
+                pageNodeId,
+                pageNodeVersionId,
+                subject,
+                emailTemplateVersionId = templateVersionId,
+                ruleKey,
+                recipientCount = keep.Count,
+                duplicatesSkipped = duplicates.Count,
+                recipientCeilingConfirmed
+            });
 
         var heldFollowIds = keep.Where(m => m.IsHeldForDigest).Select(m => m.PageSubscriptionId).ToArray();
         var subscriberIds = keep.Concat(duplicates).Select(m => m.SubscriberId).Distinct().ToArray();
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
-            StageSendRows(send, recipients, audit);
+            StageSendRows(rows);
             await LockSubscribersAsync(subscriberIds, cancellationToken);
             await _dbContext.SaveChangesAsync(cancellationToken);
             if (heldFollowIds.Length > 0) await AddDigestItemsAsync(sendId, heldFollowIds, now, cancellationToken);
@@ -168,20 +151,18 @@ public sealed class NotificationOutbox : INotificationOutbox
     // run the attempt again. The rollback removed the rows, but the change tracker already marks
     // them saved, so each attempt detaches them and adds them again. Only these rows are touched:
     // a caller's own tracked changes stay as they are.
-    private void StageSendRows(NotificationSend send, List<NotificationSendRecipient> recipients, AuditEntry audit)
+    private void StageSendRows(QueuedSendRows rows)
     {
-        var rows = new HashSet<object>(ReferenceEqualityComparer.Instance) { send, audit };
-        rows.UnionWith(recipients);
-        foreach (var entry in _dbContext.ChangeTracker.Entries().Where(e => rows.Contains(e.Entity)).ToList())
+        var entities = new HashSet<object>(ReferenceEqualityComparer.Instance) { rows.Send, rows.Audit };
+        entities.UnionWith(rows.Recipients);
+        foreach (var entry in _dbContext.ChangeTracker.Entries().Where(e => entities.Contains(e.Entity)).ToList())
         {
             entry.State = EntityState.Detached;
         }
 
         // The audit id comes from the database, so an id from a rolled-back attempt is not reused.
-        audit.Id = 0;
-        _dbContext.NotificationSends.Add(send);
-        _dbContext.NotificationSendRecipients.AddRange(recipients);
-        _dbContext.AuditEntries.Add(audit);
+        rows.Audit.Id = 0;
+        rows.AddTo(_dbContext);
     }
 
     // One item per held person, in the same transaction as the send. Each item hangs off the

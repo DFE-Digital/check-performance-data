@@ -156,8 +156,10 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
 
         // The backstop for an audience that resolves to "everyone": an admin-set ceiling, plus a
         // median-relative anomaly check that only warns (it never blocks) so an unusually large but
-        // legitimate send still goes out.
+        // legitimate send still goes out. The median reads page announcements only: a welcome or a
+        // summary goes to one person, and would pull the median down.
         var trailing = await _dbContext.NotificationSends
+            .Where(s => s.Kind == NotificationSendKinds.PageChanged)
             .OrderByDescending(s => s.CreatedAtUtc)
             .Take(SendVolumeGuard.TrailingSends)
             .Select(s => s.RecipientCount)

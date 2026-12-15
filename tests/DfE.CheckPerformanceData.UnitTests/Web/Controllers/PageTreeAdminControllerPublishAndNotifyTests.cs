@@ -96,4 +96,19 @@ public sealed partial class PageTreeAdminControllerTests
 
         Assert.Contains("name=\"approvedTargetVersion\" value=\"@preview.TargetVersion\"", src);
     }
+
+    [Fact]
+    public async Task PublishAndNotify_Success_SaysFollowersAreToldNowOrInTheirSummary()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(),
+            Arg.Any<CancellationToken>()).Returns(PublishAndNotifyResult.Published);
+        var sut = Sut();
+
+        await sut.PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 1, false, CancellationToken.None);
+
+        Assert.Equal(
+            "Page published. 5 people follow this page. Each gets an email now or in their next summary email.",
+            sut.TempData["PublishNotifyResult"]);
+    }
 }

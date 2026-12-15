@@ -338,7 +338,10 @@ public sealed class PageTreeAdminController(
         // The editor's own banner, not the subscriber-facing "NotificationBanner" key: that one is
         // read by the /notifications preferences page, and a page never redirects there, so
         // writing to it here only ever leaked the message forward to whoever read that key next.
-        TempData["PublishNotifyResult"] = $"Page published. {preview_count(approvedCount)} will be emailed.";
+        // The count is the people who follow the page. Some of them get the change in a summary.
+        TempData["PublishNotifyResult"] =
+            $"Page published. {preview_count(approvedCount)} {(approvedCount == 1 ? "follows" : "follow")} this page. " +
+            "Each gets an email now or in their next summary email.";
         TempData["PublishNotifyShowHistory"] = user is not null
             && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSends);
         return Redirect($"/admin/pages/{id}/edit");

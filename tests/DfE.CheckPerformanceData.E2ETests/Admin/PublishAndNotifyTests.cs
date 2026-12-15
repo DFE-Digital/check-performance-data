@@ -239,7 +239,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
             // The confirm screen: the audience, the rule and template, the subject and a preview.
             await Expect(Page.Locator("h1")).ToHaveTextAsync("Publish and notify subscribers");
             await AxeChecks.ExpectNoViolationsAsync(Page, "/admin/pages/{id}/publish-and-notify");
-            await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "People to email" }))
+            await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "People who follow this page" }))
                 .ToContainTextAsync("2");
             await Expect(Page.Locator(".govuk-summary-list__row", new() { HasText = "Email rule" }))
                 .ToContainTextAsync(ruleName);
@@ -250,9 +250,9 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
 
             await Page.GetByRole(AriaRole.Button, new() { Name = "Publish and notify 2 subscribers" }).ClickAsync();
 
-            // Back on the editor, saying how many people will be emailed.
+            // Back on the editor, saying how many people follow the page.
             await Page.WaitForURLAsync($"**/admin/pages/{seeded.PageId}/edit");
-            await Expect(BannerWith("Page published. 2 people will be emailed.")).ToBeVisibleAsync();
+            await Expect(BannerWith("Page published. 2 people follow this page.")).ToBeVisibleAsync();
 
             // The send history has a row for this page, with two recipients.
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/sends");

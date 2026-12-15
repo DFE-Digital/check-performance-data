@@ -14,6 +14,9 @@ public sealed class CheckingExerciseExtension
     public Guid Id { get; init; }
     public Guid CheckingExerciseId { get; init; }
 
+    /// <summary>The parent exercise. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public CheckingExercise? Exercise { get; init; }
+
     /// <summary>The named schools' end date, a UK wall-clock value like the exercise dates. Always
     /// later than the exercise's end when written; an early close moves it to the close.</summary>
     public DateTime EndDate { get; set; }
@@ -46,6 +49,9 @@ public sealed class CheckingExerciseExtensionSchool
     public Guid Id { get; init; }
     public Guid CheckingExerciseExtensionId { get; init; }
 
+    /// <summary>The parent extension. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public CheckingExerciseExtension? Extension { get; init; }
+
     /// <summary>Copied from the parent so the database can hold "one extension per school per
     /// exercise" as a unique index without a join. Never updated.</summary>
     public Guid CheckingExerciseId { get; init; }
@@ -68,15 +74,18 @@ public sealed class CheckingExerciseExtensionConfiguration : IEntityTypeConfigur
         builder.HasIndex(x => x.CheckingExerciseId);
 
         // The extensions go with their exercise, as its releases do.
-        builder.HasOne<CheckingExercise>()
+        builder.HasOne(x => x.Exercise)
             .WithMany(e => e.Extensions)
             .HasForeignKey(x => x.CheckingExerciseId)
             .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasMany(x => x.Schools)
-            .WithOne()
+            .WithOne(s => s.Extension)
             .HasForeignKey(s => s.CheckingExerciseExtensionId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        // Hides the extension when its exercise's window is deleted.
+        builder.HasQueryFilter(x => x.Exercise!.Window!.DeletedAt == null);
     }
 }
 
@@ -91,5 +100,8 @@ public sealed class CheckingExerciseExtensionSchoolConfiguration : IEntityTypeCo
         // A school is in at most one extension of an exercise. The service checks first so the
         // admin gets a sentence; this is the backstop.
         builder.HasIndex(x => new { x.CheckingExerciseId, x.Laestab }).IsUnique();
+
+        // Hides the school when its extension's window is deleted.
+        builder.HasQueryFilter(x => x.Extension!.Exercise!.Window!.DeletedAt == null);
     }
 }

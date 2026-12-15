@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Web.Startup;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Web;
 
@@ -98,6 +100,10 @@ public sealed class TempDataStorageTests
         builder.Services.AddSession();
         builder.Services.AddControllersWithViews()
             .AddApplicationPart(typeof(TempDataStorageProbeController).Assembly);
+
+        // AddCpdCoreWeb adds DeletedWindowFilter to every action. The probe has no window, so a
+        // stub that knows no deleted window is enough.
+        builder.Services.AddSingleton(Substitute.For<IDeletedWindowService>());
 
         // AddCpdCoreWeb installs a fallback policy requiring an authenticated user, and the
         // flash-message flow only exists for signed-in administrators anyway. A scheme that

@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.ContentStaging;
+using DfE.CheckPerformanceData.Web.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -66,6 +67,9 @@ public static class CoreWebExtensions
             // collection this large in the first place. Only the endpoints that opt in with
             // [RequestFormLimits] can reach the higher number.
             options.MaxModelBindingCollectionSize = ContentStagingFormLimits.MaxDecisions;
+
+            // No page acts on a deleted checking window. See DeletedWindowFilter.
+            options.Filters.Add<DeletedWindowFilter>();
         })
         // Keep flash messages on the server.
         //

@@ -28,6 +28,8 @@
     <a href="@Url.Action("Start", "Title")" role="button" draggable="false" class="govuk-button" data-module="govuk-button">New window</a>
 }
 
+<p class="govuk-body"><a class="govuk-link" href="/admin/deleted-windows">Deleted windows</a></p>
+
 @if (Model.Windows.Count < 1)
 {
     <p class="govuk-body">No valid windows</p>

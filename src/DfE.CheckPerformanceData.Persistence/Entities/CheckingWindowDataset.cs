@@ -16,6 +16,9 @@ public sealed class CheckingWindowDataset
     /// <summary>The exercise that consumes this file pair.</summary>
     public Guid CheckingExerciseId { get; set; }
 
+    /// <summary>The parent exercise. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public CheckingExercise? Exercise { get; init; }
+
     /// <summary>
     /// Legacy. Kept for one release so the release can be rolled back, and dropped by a follow-up
     /// migration once every environment has moved. No reader may use it.
@@ -83,9 +86,12 @@ public sealed class CheckingWindowDatasetConfiguration : IEntityTypeConfiguratio
         // window may each hold a dataset called "pupils".
         builder.HasIndex(x => new { x.CheckingExerciseId, x.Name }).IsUnique();
 
-        builder.HasOne<CheckingExercise>()
+        builder.HasOne(x => x.Exercise)
             .WithMany(e => e.Datasets)
             .HasForeignKey(x => x.CheckingExerciseId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        // Hides the slot when its exercise's window is deleted.
+        builder.HasQueryFilter(x => x.Exercise!.Window!.DeletedAt == null);
     }
 }

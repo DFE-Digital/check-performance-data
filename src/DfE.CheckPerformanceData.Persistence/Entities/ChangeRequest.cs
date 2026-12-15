@@ -9,6 +9,9 @@ public class ChangeRequest
     public required Guid Id { get; init; }
     public required Guid WindowId { get; init; }
 
+    /// <summary>The window of the request. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public CheckingWindow? Window { get; init; }
+
     // Which checking exercise on that window this request belongs to. A window can run pupil data
     // checking and a results enquiry on different date ranges (#319), so WindowId alone cannot say
     // which population an admin is looking at or which deadline applies to this row.

@@ -12,6 +12,9 @@ public sealed class EgressNewLearner
 {
     public Guid Id { get; set; }
     public Guid RunId { get; set; }
+
+    /// <summary>The parent run. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public EgressRun? Run { get; init; }
     public Guid ChangeRequestId { get; set; }
     public long? TicketId { get; set; }
     public string ReferenceNumber { get; set; } = string.Empty;
@@ -40,6 +43,9 @@ public sealed class EgressRemoveLearner
 {
     public Guid Id { get; set; }
     public Guid RunId { get; set; }
+
+    /// <summary>The parent run. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public EgressRun? Run { get; init; }
     public Guid ChangeRequestId { get; set; }
     public long? TicketId { get; set; }
     public string ReferenceNumber { get; set; } = string.Empty;
@@ -78,8 +84,10 @@ public sealed class EgressNewLearnerConfiguration : IEntityTypeConfiguration<Egr
         {
             builder.Property<string>(name).IsRequired().HasMaxLength(200);
         }
-        builder.HasOne<EgressRun>().WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(x => x.Run).WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(x => x.RunId);
+        // Hides the learner row when its run's window is deleted.
+        builder.HasQueryFilter(x => x.Run!.Window!.DeletedAt == null);
     }
 }
 
@@ -98,7 +106,9 @@ public sealed class EgressRemoveLearnerConfiguration : IEntityTypeConfiguration<
         {
             builder.Property<string>(name).IsRequired().HasMaxLength(200);
         }
-        builder.HasOne<EgressRun>().WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(x => x.Run).WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(x => x.RunId);
+        // Hides the learner row when its run's window is deleted.
+        builder.HasQueryFilter(x => x.Run!.Window!.DeletedAt == null);
     }
 }

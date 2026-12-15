@@ -129,6 +129,18 @@ public sealed class ZendeskConsumer : ConsumerBase
 
         var changeRequest = await LoadChangeRequestAsync(message.ReferenceNumber, cancellationToken);
 
+        // The query filters hide a request in a deleted window, so the load finds no row. Do not
+        // send it, and complete the message: a retry finds the same nothing. A row that is missing
+        // for another reason, while its window exists, goes on to the claim below and reaches the
+        // DLQ as before.
+        if (changeRequest is null && !await WindowExistsAsync(message.CheckingWindowId, cancellationToken))
+        {
+            _logger.LogWarning(
+                "Not sending Reference={Reference}: window {WindowId} is deleted or does not exist.",
+                message.ReferenceNumber, message.CheckingWindowId);
+            return;
+        }
+
         // Check-before-create: a redelivery of a request whose ticket already exists
         // (CrmId persisted from a prior delivery) is a no-op, so at-least-once delivery never
         // double-creates a ticket — even across a worker restart. The durable guarantee below
@@ -269,6 +281,11 @@ public sealed class ZendeskConsumer : ConsumerBase
                 referenceNumber);
         }
     }
+
+    // Reads through the query filter, so a deleted window does not exist here. A failed read
+    // throws, and the queue retries.
+    private Task<bool> WindowExistsAsync(Guid windowId, CancellationToken cancellationToken) =>
+        _dbContext.CheckingWindows.AnyAsync(w => w.Id == windowId, cancellationToken);
 
     private async Task<ChangeRequest?> LoadChangeRequestAsync(string referenceNumber, CancellationToken cancellationToken)
     {

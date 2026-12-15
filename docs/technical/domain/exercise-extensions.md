@@ -34,9 +34,10 @@ CheckingWindow
   the backstop for two admins saving at once.
 - `CheckingExerciseId` on the school row is there for that index. A unique index cannot span two
   tables.
-- Both foreign keys cascade. Deleting an exercise or a window deletes its extensions and their
-  schools. `ExerciseDeletionRepository` and `WindowDeletionRepository` need no new statement. The
-  delete page counts the extensions.
+- Both foreign keys cascade. Deleting an exercise deletes its extensions and their schools.
+  `ExerciseDeletionRepository` needs no new statement. The delete page counts the extensions. A
+  deleted window hides its extensions and their schools through the query filters (see
+  [domain-model.md](domain-model.md)).
 - The migration is `AddCheckingExerciseExtensions`. It changes no existing row.
 
 ## The rules, as built

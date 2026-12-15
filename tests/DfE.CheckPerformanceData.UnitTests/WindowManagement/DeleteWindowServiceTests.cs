@@ -9,9 +9,15 @@ public class DeleteWindowServiceTests
     private static readonly Guid WindowId = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
     private readonly IWindowDeletionRepository _repository = Substitute.For<IWindowDeletionRepository>();
-    private readonly IWindowBlobStorage _blobs = Substitute.For<IWindowBlobStorage>();
+    private static readonly DateTimeOffset Now = new(2026, 6, 15, 9, 30, 0, TimeSpan.Zero);
+    private readonly FakeTimeProvider _time = new(Now);
 
-    private DeleteWindowService Build() => new(_repository, _blobs);
+    private sealed class FakeTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private DeleteWindowService Build() => new(_repository, _time);
 
     [Fact]
     public async Task Preview_groups_every_request_status_into_what_the_admin_loses()
@@ -66,38 +72,37 @@ public class DeleteWindowServiceTests
     }
 
     [Fact]
-    public async Task Delete_removes_the_rows_and_then_the_container()
+    public async Task Delete_marks_the_window_deleted_now_by_the_admin()
     {
-        _repository.DeleteAsync(WindowId, Arg.Any<CancellationToken>()).Returns(true);
+        _repository.SoftDeleteAsync(WindowId, Arg.Any<DateTime>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(true);
 
-        Assert.True(await Build().DeleteAsync(WindowId, CancellationToken.None));
+        Assert.True(await Build().DeleteAsync(WindowId, "admin@example.com", CancellationToken.None));
 
-        Received.InOrder(() =>
-        {
-            _repository.DeleteAsync(WindowId, Arg.Any<CancellationToken>());
-            _blobs.DeleteWindowContainerAsync(WindowId, Arg.Any<CancellationToken>());
-        });
+        await _repository.Received(1).SoftDeleteAsync(
+            WindowId,
+            Arg.Is<DateTime>(d => d == Now.UtcDateTime && d.Kind == DateTimeKind.Utc),
+            "admin@example.com",
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task Delete_of_an_unknown_window_touches_no_container()
+    public async Task Delete_of_an_unknown_window_returns_false()
     {
-        _repository.DeleteAsync(WindowId, Arg.Any<CancellationToken>()).Returns(false);
+        _repository.SoftDeleteAsync(WindowId, Arg.Any<DateTime>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(false);
 
-        Assert.False(await Build().DeleteAsync(WindowId, CancellationToken.None));
-
-        await _blobs.DidNotReceiveWithAnyArgs().DeleteWindowContainerAsync(default, default);
+        Assert.False(await Build().DeleteAsync(WindowId, "admin@example.com", CancellationToken.None));
     }
 
-    [Fact]
-    public async Task A_failed_row_delete_keeps_the_container()
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task Delete_without_an_admin_email_deletes_nothing(string deletedBy)
     {
-        _repository.DeleteAsync(WindowId, Arg.Any<CancellationToken>())
-            .Returns<bool>(_ => throw new InvalidOperationException("database down"));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => Build().DeleteAsync(WindowId, deletedBy, CancellationToken.None));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Build().DeleteAsync(WindowId, CancellationToken.None));
-
-        await _blobs.DidNotReceiveWithAnyArgs().DeleteWindowContainerAsync(default, default);
+        await _repository.DidNotReceiveWithAnyArgs().SoftDeleteAsync(default, default, default!, default);
     }
 }

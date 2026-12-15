@@ -214,6 +214,35 @@ public sealed class ZendeskConsumerIdempotencyTests
         await zendesk.DidNotReceive().CreateTicketAsync(Arg.Any<CreateTicketRequestDto>());
     }
 
+    // The query filters hide a request in a deleted window. The message completes without a
+    // ticket, and a retry would find the same nothing, so it must not throw.
+    [Fact]
+    public async Task RequestInADeletedWindow_IsNotSent_AndTheMessageCompletes()
+    {
+        await ResetChangeRequestsAsync();
+        var windowId = await SeedChangeRequestAsync();
+        await using (var del = _fixture.CreateContext())
+        {
+            var window = await del.CheckingWindows.SingleAsync(w => w.Id == windowId);
+            window.DeletedAt = DateTime.UtcNow;
+            window.DeletedBy = "admin@example.com";
+            await del.SaveChangesAsync();
+        }
+
+        var zendesk = Substitute.For<IZendeskService>();
+        await using var ctx = _fixture.CreateContext();
+        var consumer = new ZendeskConsumer(Substitute.For<DfE.CheckPerformanceData.Application.Queue.IQueueService>(), zendesk, ctx);
+
+        await consumer.ProcessMessageBodyAsync(
+            Message.Replace("11111111-1111-1111-1111-111111111111", windowId.ToString()), CancellationToken.None);
+
+        await zendesk.DidNotReceive().CreateTicketAsync(Arg.Any<CreateTicketRequestDto>());
+        await using var verify = _fixture.CreateContext();
+        var row = await verify.ChangeRequests.IgnoreQueryFilters().SingleAsync(r => r.ReferenceNumber == Reference);
+        Assert.Equal(ProcessingStatus.TicketQueued, row.ProcessingStatus);
+        Assert.Null(row.CrmId);
+    }
+
     private async Task<Guid> SeedChangeRequestAsync(
         ProcessingStatus? processingStatus = ProcessingStatus.TicketQueued,
         RequestType requestType = RequestType.Amendment)

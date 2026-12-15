@@ -6,8 +6,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.RetriedTransactions;
 
-// #757: a deletion tracks one removed row and, through SaveChangesAsync, one audit row. A retry
-// must not save the audit row of the failed attempt as well.
+// A deletion tracks one changed row and, through SaveChangesAsync, one audit row. A retry must not
+// save the audit row of the failed attempt as well.
 [Collection(nameof(PostgresCollection))]
 public sealed class DeletionRetryTests(PostgresFixture fixture)
 {
@@ -85,19 +85,20 @@ public sealed class DeletionRetryTests(PostgresFixture fixture)
     }
 
     [Fact]
-    public async Task Window_delete_that_is_retried_after_a_transient_fault_writes_one_audit_row()
+    public async Task Window_soft_delete_that_is_retried_after_a_transient_fault_writes_one_audit_row()
     {
         var seeded = await SeedWindowAsync();
-        var interceptor = new FailFirstCommandInterceptor("DELETE FROM \"CheckingWindows\"");
+        var interceptor = new FailFirstCommandInterceptor("UPDATE \"CheckingWindows\"");
         await using var ctx = _fixture.CreateRetryingContext(interceptor);
 
-        var deleted = await new WindowDeletionRepository(ctx).DeleteAsync(seeded.WindowId, CancellationToken.None);
+        var deleted = await new WindowDeletionRepository(ctx).SoftDeleteAsync(
+            seeded.WindowId, DateTime.UtcNow, "admin@example.com", CancellationToken.None);
 
         Assert.True(deleted);
         Assert.Equal(2, interceptor.Matches);
         await using var verify = _fixture.CreateContext();
         Assert.False(await verify.CheckingWindows.AnyAsync(w => w.Id == seeded.WindowId));
         Assert.Equal(1, await verify.AuditEntries.CountAsync(a =>
-            a.EntityType == nameof(CheckingWindow) && a.Action == "Delete" && a.EntityId == seeded.WindowId.ToString()));
+            a.EntityType == nameof(CheckingWindow) && a.Action == "Update" && a.EntityId == seeded.WindowId.ToString()));
     }
 }

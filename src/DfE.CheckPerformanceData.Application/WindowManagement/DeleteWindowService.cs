@@ -3,15 +3,19 @@ using DfE.CheckPerformanceData.Domain.Enums;
 namespace DfE.CheckPerformanceData.Application.WindowManagement;
 
 /// <inheritdoc cref="IDeleteWindowService"/>
+/// <remarks>
+/// The <see cref="TimeProvider"/> only stamps the UTC instant of the delete. It never compares a
+/// date with the clock.
+/// </remarks>
 public sealed class DeleteWindowService(
     IWindowDeletionRepository repository,
-    IWindowBlobStorage blobStorage) : IDeleteWindowService
+    TimeProvider timeProvider) : IDeleteWindowService
 {
     public async Task<DeleteWindowPreview> PreviewAsync(Guid windowId, CancellationToken cancellationToken)
     {
         var byStatus = await repository.CountRequestsByStatusAsync(windowId, cancellationToken);
         int Count(params RequestStatus[] statuses) => statuses.Sum(s => byStatus.GetValueOrDefault(s));
-        // #536: a submitted request's Status stays Submitted; whether it has gone to Zendesk is its
+        // A submitted request's Status stays Submitted. Whether it has gone to Zendesk is its
         // ProcessingStatus, which the repository counts separately.
         var sent = await repository.CountSentForProcessingAsync(windowId, cancellationToken);
 
@@ -25,15 +29,10 @@ public sealed class DeleteWindowService(
         };
     }
 
-    public async Task<bool> DeleteAsync(Guid windowId, CancellationToken cancellationToken)
+    public Task<bool> DeleteAsync(Guid windowId, string deletedBy, CancellationToken cancellationToken)
     {
-        // The rows go first. If the container delete then fails, what is left is a container that
-        // nothing points at, and a new window never reuses the id. The other order can leave a
-        // window that still shows on every page with none of its files.
-        if (!await repository.DeleteAsync(windowId, cancellationToken))
-            return false;
-
-        await blobStorage.DeleteWindowContainerAsync(windowId, cancellationToken);
-        return true;
+        // Fail closed: a delete must say who did it, or the Deleted windows page cannot.
+        ArgumentException.ThrowIfNullOrWhiteSpace(deletedBy);
+        return repository.SoftDeleteAsync(windowId, timeProvider.GetUtcNow().UtcDateTime, deletedBy, cancellationToken);
     }
 }

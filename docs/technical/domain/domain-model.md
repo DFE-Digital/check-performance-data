@@ -6,6 +6,40 @@ The detailed reference for the entities, features and Application services. `AGE
 
 **CheckingWindow** — a time-bounded data checking period with a `KeyStage`, `Title`, `StartDate`, and `EndDate`. Entities live in `Persistence/Entities/`. Its `StartDate`/`EndDate` is **derived** as the union of its `CheckingExercises` — `CheckingWindowDto.DeriveDatesFromExercises`, called by `WindowService` on every create and update. There is no window-level date step in the admin wizard, so the two can never disagree; to move a window's dates, move an exercise's.
 
+**A deleted window is a soft delete.** `DeleteWindowController` (`admin/windows/{id}/delete`) calls
+`IDeleteWindowService.DeleteAsync`, which sets `DeletedAt` (UTC instant) and `DeletedBy` (the admin's
+email address) on the window. It deletes no row and no blob, and it changes no child row. The confirm page
+asks the admin to type the window name (`WindowNameConfirmation`, the same rule as Close exercise),
+and to tick a box when the window has change requests. The audit log records the delete and the
+restore as `Update` rows on `CheckingWindow`.
+
+- `CheckingWindow` has the query filter `DeletedAt == null`. Each child table has a query filter
+  through its parent, so the window's filter reaches all of them: `CheckingExercises`,
+  `CheckingWindowDatasets`, `CheckingExerciseReleases`, `CheckingExerciseReleaseFiles`,
+  `CheckingExerciseExtensions`, `CheckingExerciseExtensionSchools`, `CheckingWindowSampleSchools`,
+  `ChangeRequests`, `egress_runs`, `egress_run_outputs`, `new_learners` and `remove_learners`. Each
+  child entity has a navigation property to its parent for this filter only. A new child table of a
+  window, an exercise or an egress run gets the same filter.
+- EF Core applies query filters to LINQ only, including `ExecuteUpdate` and `ExecuteDelete`. Do not
+  read these tables with raw SQL. `IgnoreQueryFilters()` turns off every filter of the whole query,
+  also when it is in a subquery.
+- Only `DeletedWindowRepository` (the Deleted windows page, restore and the deleted-window check)
+  and the dev seed wipe (`SeedCheckingWindows`, a purge) call `IgnoreQueryFilters()` on these tables.
+- `IDeletedWindowService` lists deleted windows, tells a deleted window from a missing one, and
+  restores a window. Restore clears the two columns. `DeletedWindowsController`
+  (`admin/deleted-windows`, gated on `ManageWindow`) shows the list and the Restore button. Its
+  routes are outside `admin/windows` so that `DeletedWindowFilter` does not block them.
+- `DeletedWindowFilter` (Web, a global action filter) fails closed for a deleted window. The blobs
+  of a deleted window stay, so a page that reads a blob by window id would still find it. The
+  filter runs before each action. On an `admin/windows` route with an `id` or `windowId`, it shows
+  *This window has been deleted* with a link to Deleted windows. On a school route with a
+  `windowId`, it redirects to the landing page with the message *This checking window is no longer
+  available.* It never returns a 404 to a school.
+- `ZendeskConsumer` finds no row for a request in a deleted window. When the message's window does
+  not exist through the filter either, it sends nothing and completes the message. `RulesConsumer`
+  updates no row for such a request.
+- There is no purge. A deleted window keeps its change requests, which hold personal data.
+
 **CheckingExercise** — one activity inside a window, on its own dates, owning the datasets it ingests. It carries the validation stamp (`ExerciseValidated`). There is no window-level stamp, because one window-level flag can describe only one exercise. The stamp holds the dataset checksums the clean run was taken over, so `CheckingExerciseDto.IsValidated` goes false once a file behind it is replaced — the summary page shows that as "Not since the files changed" rather than as "No".
 
 An exercise is identified by its own **`Id`**, not by its kind, and may have a **null

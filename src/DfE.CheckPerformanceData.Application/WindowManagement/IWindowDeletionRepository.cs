@@ -19,21 +19,15 @@ public interface IWindowDeletionRepository
     Task<int> CountEgressRunsAsync(Guid windowId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Deletes the window and every row that belongs to it, in one transaction. False when no
-    /// window has that id.
+    /// Sets <c>DeletedAt</c> and <c>DeletedBy</c> on the window. Changes no other row. False when
+    /// no window has that id, or the window is already deleted.
     /// </summary>
-    Task<bool> DeleteAsync(Guid windowId, CancellationToken cancellationToken);
+    Task<bool> SoftDeleteAsync(Guid windowId, DateTime deletedAtUtc, string deletedBy, CancellationToken cancellationToken);
 }
 
-/// <summary>The blob half of <see cref="IDeleteWindowService"/>.</summary>
+/// <summary>The blob half of <see cref="IDeleteExerciseService"/>.</summary>
 public interface IWindowBlobStorage
 {
-    /// <summary>
-    /// Deletes the window's <c>{windowId}</c> container: its data, schemas, request state,
-    /// submitted request documents and evidence uploads. No error when there is no container.
-    /// </summary>
-    Task DeleteWindowContainerAsync(Guid windowId, CancellationToken cancellationToken);
-
     /// <summary>
     /// Deletes every blob in the window's container under one exercise's own prefixes
     /// (<see cref="CheckingExerciseBlobPaths.OwnedPrefixes"/>): its uploads, outputs, releases and

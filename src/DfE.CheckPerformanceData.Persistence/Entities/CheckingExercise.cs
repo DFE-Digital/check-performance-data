@@ -19,6 +19,9 @@ public sealed class CheckingExercise
     public Guid Id { get; init; }
     public Guid CheckingWindowId { get; set; }
 
+    /// <summary>The parent window. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public CheckingWindow? Window { get; init; }
+
     /// <summary>
     /// What a school may *do* with this exercise. Null since #466: a display-only data share is an
     /// exercise the admin named and gave files to, with no journey behind it. Every kind lookup
@@ -153,10 +156,13 @@ public sealed class CheckingExerciseConfiguration : IEntityTypeConfiguration<Che
             .IsRequired()
             .HasColumnType("timestamp without time zone");
 
-        builder.HasOne<CheckingWindow>()
+        builder.HasOne(x => x.Window)
             .WithMany(w => w.CheckingExercises)
             .HasForeignKey(x => x.CheckingWindowId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        // Hides the exercise when its window is deleted.
+        builder.HasQueryFilter(x => x.Window!.DeletedAt == null);
 
         builder.Property(x => x.Layout)
             .HasConversion<string>()

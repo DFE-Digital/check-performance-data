@@ -45,7 +45,7 @@ Two patterns, depending on the page:
 
   See `Views/Journey/PupilSearch.cshtml`. This matters doubly for JS-built inputs: accessible-autocomplete creates the input at runtime, so nothing in the server markup carries an accessible name unless a label points at the id the script is told to use.
 
-- **Other content sits between the heading and the control** — give the control its own plain label. On `_FileUpload.cshtml` the uploaded-files table sits between the question heading and the file input, so a `for` reaching back over the table would read out of order; the input gets `<label class="govuk-label" for="fileUpload">Upload a file</label>`.
+- **Other content sits between the heading and the control** — give the control its own plain label. The "To confirm, type the window name" field on Close exercise (`Views/WindowAdmin/Close.cshtml`) and Delete window (`Views/WindowAdmin/Delete.cshtml`) is plain GOV.UK markup with its own label, hint and error. Its `aria-describedby` names the error id only when the error renders. On Delete window the input id is the ModelState key, so the error summary link goes to the field, and the summary lists its errors in page order: the tick box, then the name. On `_FileUpload.cshtml` the uploaded-files table sits between the question heading and the file input, so a `for` reaching back over the table would read out of order; the input gets `<label class="govuk-label" for="fileUpload">Upload a file</label>`.
 
 ## `aria-describedby`
 
@@ -163,6 +163,7 @@ The content page spacing rules key off `body:has(.cpb-breadcrumbs)` and the `.cp
 
 - `Views/AmendmentRequests/Index.cshtml` — Edit, View and Delete each carry ` request {reference} for {pupil name}`. The reference number is in there because it is the only value guaranteed unique when one pupil has two requests.
 - `Views/LandingPage/Index.cshtml` — each window card's "Continue" carries ` to {window title}`.
+- `Views/WindowAdmin/DeletedWindows.cshtml` — each row's "Restore" button carries ` {window title}`.
 
 ## Decorative separators
 

@@ -18,6 +18,9 @@ public sealed class CheckingExerciseRelease
     public Guid Id { get; init; }
     public Guid CheckingExerciseId { get; init; }
 
+    /// <summary>The parent exercise. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public CheckingExercise? Exercise { get; init; }
+
     /// <summary>1, 2, 3 ... within the exercise. Unique per exercise.</summary>
     public int Number { get; init; }
 
@@ -50,6 +53,9 @@ public sealed class CheckingExerciseReleaseFile
     public Guid Id { get; init; }
     public Guid CheckingExerciseReleaseId { get; init; }
 
+    /// <summary>The parent release. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public CheckingExerciseRelease? Release { get; init; }
+
     /// <summary>The slot the file came from. Names the dataset's output folder in the release.
     /// Not a foreign key: the release outlives a slot that is later removed.</summary>
     public Guid DatasetId { get; init; }
@@ -80,15 +86,18 @@ public sealed class CheckingExerciseReleaseConfiguration : IEntityTypeConfigurat
 
         // The releases go with their exercise. An exercise is only deleted when the admin wizard
         // drops one that was never configured, and such a row has no releases to keep.
-        builder.HasOne<CheckingExercise>()
+        builder.HasOne(x => x.Exercise)
             .WithMany(e => e.Releases)
             .HasForeignKey(x => x.CheckingExerciseId)
             .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasMany(x => x.Files)
-            .WithOne()
+            .WithOne(f => f.Release)
             .HasForeignKey(f => f.CheckingExerciseReleaseId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        // Hides the release when its exercise's window is deleted.
+        builder.HasQueryFilter(x => x.Exercise!.Window!.DeletedAt == null);
     }
 }
 
@@ -98,6 +107,9 @@ public sealed class CheckingExerciseReleaseFileConfiguration : IEntityTypeConfig
     {
         builder.ToTable("CheckingExerciseReleaseFiles");
         builder.HasKey(x => x.Id);
+
+        // Hides the file when its release's window is deleted.
+        builder.HasQueryFilter(x => x.Release!.Exercise!.Window!.DeletedAt == null);
 
         // Same limits as the CheckingWindowDatasets columns these are copied from.
         builder.Property(x => x.DatasetName).IsRequired().HasMaxLength(50);

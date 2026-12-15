@@ -85,10 +85,13 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
         // MaxPersistedTraceChars), so a length cap here is not needed.
         builder.Property(x => x.DecisionTrace);
 
-        builder.HasOne<CheckingWindow>()
+        builder.HasOne(x => x.Window)
             .WithMany()
             .HasForeignKey(x => x.WindowId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // Hides the request when its window is deleted.
+        builder.HasQueryFilter(x => x.Window!.DeletedAt == null);
 
         builder.HasIndex(x => x.ReferenceNumber)
             .IsUnique();

@@ -1176,22 +1176,35 @@ The page also tells you when:
 - another exercise replaces this one. That exercise stays, but no longer replaces anything.
 - the exercise was set up before exercises had their own storage. Its files are not deleted, because a new exercise of the same kind could read them.
 
-Every data file uploaded to the exercise, and all the data made from them, is deleted with it. Evidence that schools uploaded with their requests is not part of this. It stays in the window's storage until you delete the window. The summary page then shows a *Success* banner, for example *Pupil data checking deleted.*
+Every data file uploaded to the exercise, and all the data made from them, is deleted with it. Evidence that schools uploaded with their requests is not part of this. It stays in the window's storage. The summary page then shows a *Success* banner, for example *Pupil data checking deleted.*
 
 **Delete a window**
 
 1. Select **Delete window** under *Delete this window* at the bottom of the window summary.
-2. Read the page headed *Delete* and the window title. It says how many checking exercises are deleted, with every data file, schema and release they hold.
-3. If schools have made change requests through the window, tick the box, for example **I understand that 11 change requests will be permanently deleted**.
-4. Select **Delete window**, or select **Cancel**.
+2. Read the page headed *Delete* and the window title. It says how many checking exercises are hidden with the window.
+3. If schools have made change requests through the window, tick the box, for example **I understand that 11 change requests will be hidden from schools and admins**.
+4. Type the window name in the box *To confirm, type the window name*. Type it exactly as the hint shows it. Capital letters must match.
+5. Select **Delete window**, or select **Cancel**.
 
-![The Delete page for a window, with a warning that you cannot undo this, the counts of change requests by status, a tick box and a Delete window button](admin/images/window-delete.png)
+![The Delete page for a window, with the counts of change requests by status, a tick box and a Delete window button](admin/images/window-delete.png)
 *The page for deleting a window.*
 
-Both pages count the change requests by status: *Submitted, not yet sent for processing*, *Sent for processing*, *Drafts* and *Withdrawn or cancelled*. When you delete a window, the requests are deleted with any evidence schools uploaded. When you delete only an exercise, the requests are deleted but the evidence files stay in the window's storage.
+Deleting a window hides it, its checking exercises and every change request made through it from schools and admins. The service keeps all of them, with their data files and any evidence schools uploaded. The windows list then shows a *Success* banner, for example *KS4 June 2026 deleted. You can restore it from Deleted windows.*
 
-- Submitted requests that have not been sent for processing are lost. To send them first, close the exercise, or send its requests for processing, before you delete it.
-- Requests already sent for processing stay in Zendesk. This service no longer holds them, and schools can no longer view them.
+Both pages count the change requests by status: *Submitted, not yet sent for processing*, *Sent for processing*, *Drafts* and *Withdrawn or cancelled*. When you delete only an exercise, the requests are deleted but the evidence files stay in the window's storage.
+
+- Submitted requests that have not been sent for processing are not sent while the window is deleted. To send them first, close the exercise, or send its requests for processing, before you delete it.
+- Requests already sent for processing stay in Zendesk. Schools cannot view them in this service while the window is deleted.
+
+**Restore a deleted window**
+
+1. Select **Deleted windows** on the windows list.
+2. Find the window. The table shows when it was deleted (UTC) and the email address of the admin who deleted it.
+3. Select **Restore** in its row.
+
+The window, its checking exercises and its change requests show again, as they were before the delete. The page shows a *Success* banner, for example *KS4 June 2026 restored.*
+
+If you open a link to a deleted window, the page says *This window has been deleted* and links to Deleted windows.
 
 If you select the delete button without ticking the box, nothing is deleted. The page says *Confirm that you want to delete the change requests made through this window*, or *through this exercise*. The service counts the requests again when you select the button, so it asks if a school made a request while you had the page open.
 
@@ -1482,7 +1495,7 @@ This table lists the actions in the admin area that change or delete data. It sa
 | Window summary | Close an extension early | Ends the extra time for the extension's schools straight away. Does not send their requests. Cannot be undone. | Yes. You must type the window's name. |
 | Window summary | Send an extension's requests for processing | For an extension that has ended: sends its schools' submitted requests for processing and cancels their drafts. Cannot be undone. | Yes. A confirmation page shows the counts. |
 | Window summary | Delete (a checking exercise) | Deletes the exercise, its data files, releases, extensions and uploaded data files, and every change request made through it. Evidence schools uploaded stays in the window's storage. Cannot be undone. | Yes. A confirmation page lists what goes. If there are change requests, you must tick a box. |
-| Window summary | Delete window | Deletes the window, its checking exercises and their files, every change request made through it with any evidence, and its data egress runs. Files already transferred to LDS are not changed. Cannot be undone. | Yes. A confirmation page lists what goes. If there are change requests, you must tick a box. |
+| Window summary | Delete window | Hides the window, its checking exercises, every change request made through it and its data egress runs from schools and admins. Keeps all the data. Files already transferred to LDS are not changed. You can restore the window from *Deleted windows*. | Yes. You must type the window's name. If there are change requests, you must also tick a box. |
 | Data egress | Confirm and transfer | Sends the files to LDS. The same output type cannot be sent again for that window. | No. The screen warns you that this cannot be undone. |
 | Data egress | Abandon run | Ends the run for good. Removes any files a transfer had already written. | No. |
 | Dead-letter queue | Purge | Deletes a message for good. The audit log keeps a record of the purge. | Yes. A dialog asks *Purge this message?* |

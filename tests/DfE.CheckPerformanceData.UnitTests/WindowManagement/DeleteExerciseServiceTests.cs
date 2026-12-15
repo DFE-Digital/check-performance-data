@@ -79,7 +79,6 @@ public class DeleteExerciseServiceTests
         Assert.True(await Build().DeleteAsync(WindowId, ExerciseId, CancellationToken.None));
 
         await _blobs.DidNotReceiveWithAnyArgs().DeleteExerciseBlobsAsync(default, default, default);
-        await _blobs.DidNotReceiveWithAnyArgs().DeleteWindowContainerAsync(default, default);
     }
 
     [Fact]

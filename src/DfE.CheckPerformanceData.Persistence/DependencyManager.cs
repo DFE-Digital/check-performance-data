@@ -74,6 +74,7 @@ public static class DependencyManager
         services.AddScoped<IExerciseExtensionRepository, ExerciseExtensionRepository>();
         services.AddScoped<Application.WindowManagement.SampleData.ISampleSchoolRepository, SampleSchoolRepository>();
         services.AddScoped<IWindowDeletionRepository, WindowDeletionRepository>();
+        services.AddScoped<IDeletedWindowRepository, DeletedWindowRepository>();
         services.AddScoped<IExerciseDeletionRepository, ExerciseDeletionRepository>();
         services.AddScoped<ICheckingDataCatalogue, CheckingDataCatalogue>();
         services.AddScoped<ICheckingExerciseDefinitionRepository, CheckingExerciseDefinitionRepository>();

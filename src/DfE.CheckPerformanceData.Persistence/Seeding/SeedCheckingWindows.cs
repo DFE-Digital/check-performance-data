@@ -389,9 +389,13 @@ public static class SeedCheckingWindows
         // behind — an E2E cleanup that failed part-way is enough — made the window wipe below
         // throw, the host terminated before it listened, and the review app's new pod never became
         // Ready while the old one kept serving. Outputs and learner rows cascade from the run.
-        await dbContext.EgressRuns.ExecuteDeleteAsync();
-        await dbContext.ChangeRequests.ExecuteDeleteAsync();
-        await dbContext.CheckingWindows.ExecuteDeleteAsync();
+        //
+        // This wipe is a purge, so it ignores the query filters: a soft-deleted window and its rows
+        // go too. Without that, a deleted window keeps its fixed seed id, and the insert below
+        // fails on the duplicate key.
+        await dbContext.EgressRuns.IgnoreQueryFilters().ExecuteDeleteAsync();
+        await dbContext.ChangeRequests.IgnoreQueryFilters().ExecuteDeleteAsync();
+        await dbContext.CheckingWindows.IgnoreQueryFilters().ExecuteDeleteAsync();
 
         // Every window opens today, so a developer can test any of them without changing dates.
         var today = DateTime.Today;

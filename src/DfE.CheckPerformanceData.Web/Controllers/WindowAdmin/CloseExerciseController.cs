@@ -80,13 +80,14 @@ public sealed class CloseExerciseController(
         if (!checkingExercises.IsOpen(row))
             return RefuseNotOpen(id, row);
 
-        // "Exactly" is case-sensitive. White space either side is trimmed from both: it is what a
-        // copy and paste adds, and no admin could see it to correct it.
-        var typed = confirmWindowName?.Trim() ?? string.Empty;
-        if (typed.Length == 0)
-            return View(PageView, Page(window, row, confirmWindowName, NameRequiredError));
-        if (!string.Equals(typed, window.Title.Trim(), StringComparison.Ordinal))
-            return View(PageView, Page(window, row, confirmWindowName, NameMismatchError));
+        // The same rule as Delete window: see WindowNameConfirmation.
+        switch (WindowNameConfirmation.Check(confirmWindowName, window.Title))
+        {
+            case WindowNameCheck.Missing:
+                return View(PageView, Page(window, row, confirmWindowName, NameRequiredError));
+            case WindowNameCheck.Mismatch:
+                return View(PageView, Page(window, row, confirmWindowName, NameMismatchError));
+        }
 
         var closure = await earlyClosure.CloseEarlyAsync(
             id, exerciseId, new EarlyClosureActor(currentUser.UserId, currentUser.DisplayName), cancellationToken);

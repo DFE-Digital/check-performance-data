@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
@@ -10,19 +11,21 @@ namespace DfE.CheckPerformanceData.Web.Controllers.WindowAdmin;
 /// Deletes a whole checking window from the window details page.
 /// </summary>
 /// <remarks>
-/// A GET "are you sure" step before the POST, as <see cref="CloseExerciseController"/> does: the
-/// delete cannot be undone, so the admin first sees the change requests and egress runs it takes
-/// with it. When there are requests, the admin must also tick a box to say so.
+/// The delete is a soft delete (<see cref="IDeleteWindowService"/>). An admin can restore the
+/// window from <see cref="DeletedWindowsController"/>. A GET "are you sure" step comes before the
+/// POST, as <see cref="CloseExerciseController"/> does. The admin types the window name to
+/// confirm. When the window has requests, the admin must also tick a box to say so.
 /// </remarks>
 [RequireAdminSection(AdminNavKeys.ManageWindow)]
 public sealed class DeleteWindowController(
     IDeleteWindowService deleteService,
-    IWindowService windowService) : Controller
+    IWindowService windowService,
+    ICurrentUserService currentUser) : Controller
 {
     /// <summary>Carries the outcome sentence to the notification banner on the windows list.</summary>
     public const string TempDataKey = "DeleteWindowOutcome";
 
-    private const string ConfirmError = "Confirm that you want to delete the change requests made through this window";
+    public const string ConfirmError = "Confirm that you understand the change requests made through this window will be hidden";
 
     [HttpGet("admin/windows/{id:guid}/delete")]
     public async Task<IActionResult> Confirm(Guid id, CancellationToken cancellationToken)
@@ -31,45 +34,55 @@ public sealed class DeleteWindowController(
         if (window is null)
             return NotFound();
 
-        return await ConfirmView(window, confirmRequestsDeleted: false, cancellationToken);
+        var preview = await deleteService.PreviewAsync(id, cancellationToken);
+        return ConfirmView(window, preview, confirmWindowName: null, confirmRequestsDeleted: false);
     }
 
     [HttpPost("admin/windows/{id:guid}/delete")]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Delete(
-        Guid id, bool confirmRequestsDeleted, CancellationToken cancellationToken)
+        Guid id, string? confirmWindowName, bool confirmRequestsDeleted, CancellationToken cancellationToken)
     {
         var window = await windowService.GetByIdAsync(id, cancellationToken);
         if (window is null)
             return NotFound();
 
         // Counted again on the POST: a school may have made a request since the page was drawn,
-        // and an admin who saw none must not delete one without being asked.
+        // and an admin who saw none must not hide one without being asked.
         var preview = await deleteService.PreviewAsync(id, cancellationToken);
         if (preview.HasRequests && !confirmRequestsDeleted)
-        {
             ModelState.AddModelError(nameof(DeleteWindowViewModel.ConfirmRequestsDeleted), ConfirmError);
-            return ConfirmView(window, preview, confirmRequestsDeleted);
+
+        // Checked on the POST, not only on the GET: the confirm page does not authorise the delete.
+        switch (WindowNameConfirmation.Check(confirmWindowName, window.Title))
+        {
+            case WindowNameCheck.Missing:
+                ModelState.AddModelError(DeleteWindowViewModel.ConfirmWindowNameField, CloseExerciseController.NameRequiredError);
+                break;
+            case WindowNameCheck.Mismatch:
+                ModelState.AddModelError(DeleteWindowViewModel.ConfirmWindowNameField, CloseExerciseController.NameMismatchError);
+                break;
         }
 
-        if (!await deleteService.DeleteAsync(id, cancellationToken))
+        if (!ModelState.IsValid)
+            return ConfirmView(window, preview, confirmWindowName, confirmRequestsDeleted);
+
+        if (!await deleteService.DeleteAsync(id, currentUser.Email, cancellationToken))
             return NotFound();
 
-        TempData[TempDataKey] = $"{window.Title} deleted.";
+        TempData[TempDataKey] = $"{window.Title} deleted. You can restore it from Deleted windows.";
         return Redirect("/admin/windows");
     }
 
-    private async Task<IActionResult> ConfirmView(
-        CheckingWindowDto window, bool confirmRequestsDeleted, CancellationToken cancellationToken) =>
-        ConfirmView(window, await deleteService.PreviewAsync(window.Id, cancellationToken), confirmRequestsDeleted);
-
-    private ViewResult ConfirmView(CheckingWindowDto window, DeleteWindowPreview preview, bool confirmRequestsDeleted) =>
+    private ViewResult ConfirmView(
+        CheckingWindowDto window, DeleteWindowPreview preview, string? confirmWindowName, bool confirmRequestsDeleted) =>
         View("~/Views/WindowAdmin/Delete.cshtml", new DeleteWindowViewModel
         {
             WindowId = window.Id,
             WindowTitle = window.Title,
             ExerciseCount = window.Exercises.Count,
             Preview = preview,
+            ConfirmWindowName = confirmWindowName,
             ConfirmRequestsDeleted = confirmRequestsDeleted
         });
 }

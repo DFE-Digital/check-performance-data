@@ -1234,4 +1234,38 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Contains("govuk-back-link", view);
 		Assert.DoesNotContain("onclick", view, StringComparison.OrdinalIgnoreCase);
 	}
+
+	// ── Delete window and Deleted windows ───────────────────────────────────────────────
+
+	[Fact]
+	public void DeleteWindowPage_NameFieldHasARealLabel_AndDescribesOnlyIdsItRenders()
+	{
+		var view = ReadView("Views", "WindowAdmin", "Delete.cshtml");
+
+		Assert.Contains("<label class=\"govuk-label govuk-label--m\" for=\"@nameField\">To confirm, type the window name</label>", view);
+		Assert.Contains("id=\"@nameField\"", view);
+		Assert.Contains("<div id=\"@nameField-hint\" class=\"govuk-hint\">Enter exactly: @Model.WindowTitle</div>", view);
+		// The error id is named only when the error message is rendered.
+		Assert.Contains("aria-describedby=\"@nameField-hint@(nameError is not null ? $\" {nameField}-error\" : \"\")\"", view);
+	}
+
+	[Fact]
+	public void DeletedWindowsPage_RestoreButtonNamesItsWindow()
+	{
+		// Every row has a Restore button, so each one names its window for screen readers.
+		var view = ReadView("Views", "WindowAdmin", "DeletedWindows.cshtml");
+
+		Assert.Contains("Restore<span class=\"govuk-visually-hidden\"> @window.Title</span>", view);
+	}
+
+	[Theory]
+	[InlineData("DeletedWindows.cshtml", "ViewData[\"Title\"] = \"Deleted windows\";", "<h1 class=\"govuk-heading-xl\">@ViewData[\"Title\"]</h1>")]
+	[InlineData("WindowDeleted.cshtml", "ViewBag.Title = \"This window has been deleted\";", "<h1 class=\"govuk-heading-l\">This window has been deleted</h1>")]
+	public void DeletedWindowPages_TitleMatchesItsHeading(string file, string title, string heading)
+	{
+		var view = ReadView("Views", "WindowAdmin", file);
+
+		Assert.Contains(title, view);
+		Assert.Contains(heading, view);
+	}
 }

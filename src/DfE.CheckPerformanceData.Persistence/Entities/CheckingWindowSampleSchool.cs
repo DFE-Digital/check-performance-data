@@ -13,6 +13,9 @@ public sealed class CheckingWindowSampleSchool
     public Guid Id { get; init; }
     public Guid CheckingWindowId { get; init; }
 
+    /// <summary>The parent window. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public CheckingWindow? Window { get; init; }
+
     /// <summary>Digits only (9334290), the form that every blob name uses.</summary>
     public string Laestab { get; init; } = string.Empty;
 
@@ -40,9 +43,12 @@ public sealed class CheckingWindowSampleSchoolConfiguration : IEntityTypeConfigu
         builder.HasIndex(x => new { x.CheckingWindowId, x.Laestab }).IsUnique();
 
         // The list goes with its window.
-        builder.HasOne<CheckingWindow>()
+        builder.HasOne(x => x.Window)
             .WithMany()
             .HasForeignKey(x => x.CheckingWindowId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        // Hides the school when its window is deleted.
+        builder.HasQueryFilter(x => x.Window!.DeletedAt == null);
     }
 }

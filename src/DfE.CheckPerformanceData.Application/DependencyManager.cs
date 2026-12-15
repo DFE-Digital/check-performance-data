@@ -125,6 +125,7 @@ public static class DependencyManager
         services.AddScoped<AdminRequests.IAdminRequestsService, AdminRequests.AdminRequestsService>();
         services.AddScoped<WindowManagement.ICloseExerciseService, WindowManagement.CloseExerciseService>();
         services.AddScoped<WindowManagement.IDeleteWindowService, WindowManagement.DeleteWindowService>();
+        services.AddScoped<WindowManagement.IDeletedWindowService, WindowManagement.DeletedWindowService>();
         services.AddScoped<WindowManagement.IDeleteExerciseService, WindowManagement.DeleteExerciseService>();
         // AB#301022: ends an open exercise before its scheduled end. The admin Close action runs
         // this, then ICloseExerciseService above.

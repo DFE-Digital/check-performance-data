@@ -933,6 +933,13 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeletedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
                     b.Property<DateTime>("EndDate")
                         .HasColumnType("timestamp without time zone");
 
@@ -2334,16 +2341,18 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasForeignKey("CheckingExerciseId")
                         .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", "Window")
                         .WithMany()
                         .HasForeignKey("WindowId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Window");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", "Window")
                         .WithMany("CheckingExercises")
                         .HasForeignKey("CheckingWindowId")
                         .OnDelete(DeleteBehavior.Cascade)
@@ -2382,60 +2391,74 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         });
 
                     b.Navigation("Validated");
+
+                    b.Navigation("Window");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtension", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", "Exercise")
                         .WithMany("Extensions")
                         .HasForeignKey("CheckingExerciseId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Exercise");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtensionSchool", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtension", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseExtension", "Extension")
                         .WithMany("Schools")
                         .HasForeignKey("CheckingExerciseExtensionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Extension");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseRelease", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", "Exercise")
                         .WithMany("Releases")
                         .HasForeignKey("CheckingExerciseId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Exercise");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseReleaseFile", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseRelease", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExerciseRelease", "Release")
                         .WithMany("Files")
                         .HasForeignKey("CheckingExerciseReleaseId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Release");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindowDataset", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", "Exercise")
                         .WithMany("Datasets")
                         .HasForeignKey("CheckingExerciseId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Exercise");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindowSampleSchool", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", "Window")
                         .WithMany()
                         .HasForeignKey("CheckingWindowId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Window");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.ContentBlockVersion", b =>
@@ -2451,38 +2474,46 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EgressNewLearner", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EgressRun", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EgressRun", "Run")
                         .WithMany()
                         .HasForeignKey("RunId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Run");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EgressRemoveLearner", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EgressRun", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EgressRun", "Run")
                         .WithMany()
                         .HasForeignKey("RunId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Run");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EgressRun", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.CheckingWindow", "Window")
                         .WithMany()
                         .HasForeignKey("WindowId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Window");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EgressRunOutput", b =>
                 {
-                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EgressRun", null)
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EgressRun", "Run")
                         .WithMany("Outputs")
                         .HasForeignKey("RunId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Run");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.HomeBannerVersion", b =>

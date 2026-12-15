@@ -39,6 +39,16 @@ public sealed class CheckingWindow
     /// wizard derives the outer pair rather than asking for it (#319), so the two cannot disagree.
     /// </summary>
     public List<CheckingExercise> CheckingExercises { get; init; } = [];
+
+    /// <summary>
+    /// UTC instant at which an admin deleted the window. Null for a window that is not deleted.
+    /// A deleted window keeps all its rows and blobs. The query filter below hides the window, and
+    /// the filter on each child table hides its rows. An admin can restore it from Deleted windows.
+    /// </summary>
+    public DateTime? DeletedAt { get; set; }
+
+    /// <summary>The email address of the admin who deleted the window. Null when not deleted.</summary>
+    public string? DeletedBy { get; set; }
 }
 
 public sealed class CheckingWindowConfiguration : IEntityTypeConfiguration<CheckingWindow>
@@ -87,5 +97,15 @@ public sealed class CheckingWindowConfiguration : IEntityTypeConfiguration<Check
         
         builder.Property(x => x.SchemaFileChecksum)
             .HasMaxLength(256);
+
+        builder.Property(x => x.DeletedAt)
+            .HasColumnType("timestamp with time zone");
+
+        builder.Property(x => x.DeletedBy)
+            .HasMaxLength(256);
+
+        // A deleted window is hidden from every query. Each child table has a filter through its
+        // parent, so its rows are hidden too. Only DeletedWindowRepository reads past this filter.
+        builder.HasQueryFilter(w => w.DeletedAt == null);
     }
 }

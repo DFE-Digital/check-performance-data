@@ -13,6 +13,9 @@ public sealed class EgressRun
 {
     public Guid Id { get; set; }
     public Guid WindowId { get; set; }
+
+    /// <summary>The window the run sends. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public CheckingWindow? Window { get; init; }
     public EgressRunStatus Status { get; set; }
     public Guid StartedById { get; set; }
     public string StartedByName { get; set; } = string.Empty;
@@ -40,6 +43,9 @@ public sealed class EgressRunOutput
 {
     public Guid Id { get; set; }
     public Guid RunId { get; set; }
+
+    /// <summary>The parent run. Only the query filter uses it: see <see cref="CheckingWindow.DeletedAt"/>.</summary>
+    public EgressRun? Run { get; init; }
     public Guid WindowId { get; set; }
     public EgressOutputType OutputType { get; set; }
     public bool IsActive { get; set; }
@@ -65,8 +71,10 @@ public sealed class EgressRunConfiguration : IEntityTypeConfiguration<EgressRun>
         builder.Property(x => x.PreprocessedAtUtc).HasColumnType("timestamp with time zone");
         builder.Property(x => x.TransferredAtUtc).HasColumnType("timestamp with time zone");
         builder.Property(x => x.TransferFailureReason).HasMaxLength(1000);
-        builder.HasOne<CheckingWindow>().WithMany().HasForeignKey(x => x.WindowId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasMany(x => x.Outputs).WithOne().HasForeignKey(o => o.RunId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(x => x.Window).WithMany().HasForeignKey(x => x.WindowId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasMany(x => x.Outputs).WithOne(o => o.Run).HasForeignKey(o => o.RunId).OnDelete(DeleteBehavior.Cascade);
+        // Hides the run when its window is deleted.
+        builder.HasQueryFilter(x => x.Window!.DeletedAt == null);
         builder.HasIndex(x => x.WindowId);
         builder.HasIndex(x => x.StartedAtUtc);
     }
@@ -90,5 +98,7 @@ public sealed class EgressRunOutputConfiguration : IEntityTypeConfiguration<Egre
             .HasFilter("\"IsActive\" = TRUE")
             .HasDatabaseName("ix_egress_run_outputs_active_window_output");
         builder.HasIndex(x => x.RunId);
+        // Hides the output when its run's window is deleted.
+        builder.HasQueryFilter(x => x.Run!.Window!.DeletedAt == null);
     }
 }

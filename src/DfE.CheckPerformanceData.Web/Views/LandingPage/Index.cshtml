@@ -6,6 +6,9 @@
     Layout = "_Layout";
 }
 
+@* Set by DeletedWindowFilter when a school opens a link to a deleted window. *@
+<partial name="_ClosedExerciseBanner" />
+
 @* One banner per window, not one sentence listing several: the noun below is the window's own,
    and a school with both a KS4 and a 16-19 window would otherwise need two words in one sentence. *@
 @foreach (var window in Model.NoDataWindows)

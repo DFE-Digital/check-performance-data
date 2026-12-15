@@ -1,35 +1,32 @@
 namespace DfE.CheckPerformanceData.Application.WindowManagement;
 
 /// <summary>
-/// Deletes a whole checking window: its exercises, datasets and releases, every change request
-/// made through it, its egress runs, and its blob container.
+/// Deletes a checking window. The delete is a soft delete: it marks the window as deleted and
+/// keeps every row and blob. Schools and admins no longer see the window, its exercises or its
+/// requests. An admin can restore the window from Deleted windows (<see cref="IDeletedWindowService"/>).
 /// </summary>
-/// <remarks>
-/// Made for environments that are set up by hand (preproduction), where an admin must be able to
-/// remove a window that was set up wrong and start again. There is no undo, so the admin page asks
-/// for <see cref="PreviewAsync"/> first and shows what will go.
-/// </remarks>
 public interface IDeleteWindowService
 {
     /// <summary>
-    /// What a delete would remove, without removing it. A count, not a reservation: a school can
-    /// submit a request between the preview and the press, and the delete removes that one too.
+    /// What a delete would hide, without hiding it. A count, not a reservation: a school can
+    /// submit a request between the preview and the press, and the delete hides that one too.
     /// </summary>
     Task<DeleteWindowPreview> PreviewAsync(Guid windowId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Deletes the window. False when no window has that id. Irreversible.
+    /// Marks the window as deleted by <paramref name="deletedBy"/> (the email address of the admin). False
+    /// when no window has that id, or the window is already deleted.
     /// </summary>
-    Task<bool> DeleteAsync(Guid windowId, CancellationToken cancellationToken);
+    Task<bool> DeleteAsync(Guid windowId, string deletedBy, CancellationToken cancellationToken);
 }
 
-/// <summary>The change requests and egress runs made through a window, by what a delete loses.</summary>
+/// <summary>The change requests and egress runs made through a window, by what a delete hides.</summary>
 public sealed record DeleteWindowPreview
 {
-    /// <summary>Submitted by a school and not yet sent for processing. A delete loses these outright.</summary>
+    /// <summary>Submitted by a school and not yet sent for processing. A delete stops them being sent.</summary>
     public required int SubmittedNotSent { get; init; }
 
-    /// <summary>Already sent to Zendesk. The tickets stay in Zendesk; only this service's copy goes.</summary>
+    /// <summary>Already sent to Zendesk. The tickets stay in Zendesk.</summary>
     public required int SentForProcessing { get; init; }
 
     /// <summary>In progress or ready to submit.</summary>

@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.Web.Controllers.ViewModels.WindowAdmin;
@@ -10,13 +11,17 @@ using NSubstitute;
 namespace DfE.CheckPerformanceData.Application.UnitTests.Admin.WindowAdmin;
 
 // The controller is thin: guard the request, ask IDeleteWindowService, report. What a delete
-// removes is pinned by DeleteWindowServiceTests and WindowDeletionRepositoryTests.
+// changes is pinned by DeleteWindowServiceTests and WindowDeletionRepositoryTests. The name rule
+// is pinned by WindowNameConfirmationTests.
 public class DeleteWindowControllerTests
 {
     private static readonly Guid WindowId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
     private readonly IDeleteWindowService _deleteService = Substitute.For<IDeleteWindowService>();
     private readonly IWindowService _windowService = Substitute.For<IWindowService>();
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+
+    private const string Title = "KS4 June 2026";
 
     private static CheckingWindowDto Window() => new()
     {
@@ -48,7 +53,7 @@ public class DeleteWindowControllerTests
 
     private DeleteWindowController Build()
     {
-        var controller = new DeleteWindowController(_deleteService, _windowService)
+        var controller = new DeleteWindowController(_deleteService, _windowService, _currentUser)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
@@ -61,7 +66,8 @@ public class DeleteWindowControllerTests
     {
         _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>()).Returns(Window());
         _deleteService.PreviewAsync(WindowId, Arg.Any<CancellationToken>()).Returns(Preview(submitted));
-        _deleteService.DeleteAsync(WindowId, Arg.Any<CancellationToken>()).Returns(true);
+        _deleteService.DeleteAsync(WindowId, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        _currentUser.Email.Returns("admin@example.com");
     }
 
     [Fact]
@@ -83,7 +89,7 @@ public class DeleteWindowControllerTests
         Assert.Equal("KS4 June 2026", model.WindowTitle);
         Assert.Equal(1, model.ExerciseCount);
         Assert.Equal(3, model.Preview.SubmittedNotSent);
-        await _deleteService.DidNotReceiveWithAnyArgs().DeleteAsync(default, default);
+        await _deleteService.DidNotReceiveWithAnyArgs().DeleteAsync(default, default!, default);
     }
 
     [Fact]
@@ -91,8 +97,8 @@ public class DeleteWindowControllerTests
     {
         _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>()).Returns((CheckingWindowDto?)null);
 
-        Assert.IsType<NotFoundResult>(await Build().Delete(WindowId, true, CancellationToken.None));
-        await _deleteService.DidNotReceiveWithAnyArgs().DeleteAsync(default, default);
+        Assert.IsType<NotFoundResult>(await Build().Delete(WindowId, Title, true, CancellationToken.None));
+        await _deleteService.DidNotReceiveWithAnyArgs().DeleteAsync(default, default!, default);
     }
 
     [Fact]
@@ -101,11 +107,12 @@ public class DeleteWindowControllerTests
         GivenTheWindow();
         var controller = Build();
 
-        var result = await controller.Delete(WindowId, confirmRequestsDeleted: false, CancellationToken.None);
+        var result = await controller.Delete(WindowId, Title, confirmRequestsDeleted: false, cancellationToken: CancellationToken.None);
 
         Assert.Equal("/admin/windows", Assert.IsType<RedirectResult>(result).Url);
-        Assert.Equal("KS4 June 2026 deleted.", controller.TempData[DeleteWindowController.TempDataKey]);
-        await _deleteService.Received(1).DeleteAsync(WindowId, Arg.Any<CancellationToken>());
+        Assert.Equal("KS4 June 2026 deleted. You can restore it from Deleted windows.",
+            controller.TempData[DeleteWindowController.TempDataKey]);
+        await _deleteService.Received(1).DeleteAsync(WindowId, "admin@example.com", Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -114,12 +121,12 @@ public class DeleteWindowControllerTests
         GivenTheWindow(submitted: 2);
         var controller = Build();
 
-        var result = await controller.Delete(WindowId, confirmRequestsDeleted: false, CancellationToken.None);
+        var result = await controller.Delete(WindowId, Title, confirmRequestsDeleted: false, cancellationToken: CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.IsType<DeleteWindowViewModel>(view.Model);
         Assert.True(controller.ModelState.ContainsKey(nameof(DeleteWindowViewModel.ConfirmRequestsDeleted)));
-        await _deleteService.DidNotReceiveWithAnyArgs().DeleteAsync(default, default);
+        await _deleteService.DidNotReceiveWithAnyArgs().DeleteAsync(default, default!, default);
     }
 
     [Fact]
@@ -127,9 +134,53 @@ public class DeleteWindowControllerTests
     {
         GivenTheWindow(submitted: 2);
 
-        var result = await Build().Delete(WindowId, confirmRequestsDeleted: true, CancellationToken.None);
+        var result = await Build().Delete(WindowId, Title, confirmRequestsDeleted: true, cancellationToken: CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
-        await _deleteService.Received(1).DeleteAsync(WindowId, Arg.Any<CancellationToken>());
+        await _deleteService.Received(1).DeleteAsync(WindowId, "admin@example.com", Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(null, CloseExerciseController.NameRequiredError)]
+    [InlineData("  ", CloseExerciseController.NameRequiredError)]
+    [InlineData("ks4 june 2026", CloseExerciseController.NameMismatchError)]
+    [InlineData("KS4 June", CloseExerciseController.NameMismatchError)]
+    public async Task Delete_without_the_exact_window_name_shows_an_error_and_deletes_nothing(
+        string? typed, string expectedError)
+    {
+        GivenTheWindow();
+        var controller = Build();
+
+        var result = await controller.Delete(WindowId, typed, confirmRequestsDeleted: false, CancellationToken.None);
+
+        var model = Assert.IsType<DeleteWindowViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(typed, model.ConfirmWindowName);
+        var errors = controller.ModelState[DeleteWindowViewModel.ConfirmWindowNameField]!.Errors;
+        Assert.Equal(expectedError, Assert.Single(errors).ErrorMessage);
+        await _deleteService.DidNotReceiveWithAnyArgs().DeleteAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task Delete_with_the_name_padded_with_white_space_deletes()
+    {
+        GivenTheWindow();
+
+        var result = await Build().Delete(WindowId, "  KS4 June 2026 ", false, CancellationToken.None);
+
+        Assert.IsType<RedirectResult>(result);
+        await _deleteService.Received(1).DeleteAsync(WindowId, "admin@example.com", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delete_with_requests_no_tick_and_no_name_shows_both_errors()
+    {
+        GivenTheWindow(submitted: 2);
+        var controller = Build();
+
+        await controller.Delete(WindowId, null, confirmRequestsDeleted: false, CancellationToken.None);
+
+        Assert.Single(controller.ModelState[nameof(DeleteWindowViewModel.ConfirmRequestsDeleted)]!.Errors);
+        Assert.Single(controller.ModelState[DeleteWindowViewModel.ConfirmWindowNameField]!.Errors);
+        await _deleteService.DidNotReceiveWithAnyArgs().DeleteAsync(default, default!, default);
     }
 }

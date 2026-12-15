@@ -16,7 +16,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 /// membership queues one; nothing else does.
 /// </summary>
 [Collection(nameof(PostgresCollection))]
-public sealed class ListWelcomeTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private readonly Guid _listId = Guid.NewGuid();
     private readonly string _listKey = $"lw-{Guid.NewGuid():N}"[..16];

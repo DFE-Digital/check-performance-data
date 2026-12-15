@@ -228,4 +228,83 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
         Assert.Equal([new DateOnly(2033, 6, 1), new DateOnly(2033, 6, 8)], await RunDatesAsync(DigestCadence.Weekly));
         Assert.NotNull(await GatheredIntoAsync(waiting));
     }
+
+    private async Task<DigestGatherResult> GatherErasingAsync(DateTimeOffset now, params Guid[] erase)
+    {
+        await using var ctx = fixture.CreateContext();
+        var gatherer = new NotificationDigestGatherer(ctx, Settings(), new FakeClock(now))
+        {
+            // An erasure that commits after the gather read the items, before it wrote the summary.
+            BeforeSubscriberLock = async () =>
+            {
+                await using var other = fixture.CreateContext();
+                await other.Subscribers.Where(s => erase.Contains(s.Id)).ExecuteDeleteAsync();
+            }
+        };
+        return await gatherer.RunCadenceAsync(DigestCadence.Daily);
+    }
+
+    [Fact]
+    public async Task SubscriberErasedDuringTheGather_IsLeftOut_AndTheOthersGetTheirSummary()
+    {
+        var erased = await SubscriberAsync(DigestCadence.Daily);
+        var stays = await SubscriberAsync(DigestCadence.Daily);
+        var page = await PageAsync();
+        await FollowAsync(erased, page); await FollowAsync(stays, page);
+        await ChangeAsync(page);
+
+        var result = await GatherErasingAsync(Utc(3, 15, 8), erased);
+
+        Assert.Equal(DigestGatherStatus.Queued, result.Status);
+        Assert.Equal(1, result.Recipients);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == result.SendId);
+        Assert.Equal(stays, row.SubscriberId);
+    }
+
+    [Fact]
+    public async Task SharedMailbox_KeptRowErasedDuringTheGather_TheOtherRowGetsTheSummary()
+    {
+        // The signed-in row is the one that de-duplication keeps; the erasure removes it.
+        var kept = await SubscriberAsync(DigestCadence.Daily, "erase-shared@school.test");
+        var other = Guid.NewGuid();
+        _subscriberIds.Add(other);
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = other, UserSub = null, EmailNormalised = "erase-shared@school.test",
+                Origin = "Anonymous", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                DigestCadence = DigestCadence.Daily
+            });
+            await ctx.SaveChangesAsync();
+        }
+        var page1 = await PageAsync();
+        var page2 = await PageAsync();
+        await FollowAsync(kept, page1); await FollowAsync(other, page2);
+        await ChangeAsync(page1);
+        var survivorChange = await ChangeAsync(page2);
+
+        var result = await GatherErasingAsync(Utc(3, 16, 8), kept);
+
+        Assert.Equal(DigestGatherStatus.Queued, result.Status);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == result.SendId);
+        Assert.Equal(other, row.SubscriberId);
+        Assert.Equal(row.Id, await GatheredIntoAsync(survivorChange));
+    }
+
+    [Fact]
+    public async Task EveryHeldSubscriberErasedDuringTheGather_RecordsTheRun_WithNoSend()
+    {
+        var erased = await SubscriberAsync(DigestCadence.Daily);
+        var page = await PageAsync();
+        await FollowAsync(erased, page);
+        await ChangeAsync(page);
+
+        var result = await GatherErasingAsync(Utc(3, 17, 8), erased);
+
+        Assert.Equal(DigestGatherStatus.NoItems, result.Status);
+        Assert.Equal([new DateOnly(2033, 3, 17)], await RunDatesAsync(DigestCadence.Daily));
+    }
 }

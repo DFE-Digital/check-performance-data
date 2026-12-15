@@ -118,7 +118,7 @@ public sealed class NotificationDigestGatherer(
                 return new DigestGatherResult(cadence, DigestGatherStatus.AlreadyDone);
             }
 
-            var held = await LoadHeldItemsAsync(cadence, cancellationToken);
+            var held = await LockHeldSubscribersAsync(await LoadHeldItemsAsync(cadence, cancellationToken), cancellationToken);
             var run = new NotificationDigestRun
             {
                 Id = Guid.NewGuid(), Cadence = cadence, PeriodDate = period, CreatedAtUtc = nowUtc
@@ -184,15 +184,6 @@ public sealed class NotificationDigestGatherer(
                 Timestamp = nowUtc
             });
 
-            var subscriberIds = keep.Select(m => m.SubscriberId).ToArray();
-            await dbContext.Database
-                .SqlQuery<Guid>($"""
-                    SELECT id AS "Value" FROM subscribers
-                    WHERE id = ANY({subscriberIds})
-                    ORDER BY id
-                    FOR KEY SHARE
-                    """)
-                .ToListAsync(cancellationToken);
             await dbContext.SaveChangesAsync(cancellationToken);
 
             // Point every item at its address's row, in one statement. An item deleted since it was
@@ -208,6 +199,34 @@ public sealed class NotificationDigestGatherer(
 
             return new DigestGatherResult(cadence, DigestGatherStatus.Queued, sendId, keep.Count, pointed);
         }, cancellationToken);
+    }
+
+    /// <summary>Runs after the held items are read and before their subscribers are locked. Tests
+    /// use it to erase a subscriber at that moment.</summary>
+    internal Func<Task>? BeforeSubscriberLock { get; init; }
+
+    // Locks the subscriber rows of the held items, in subscriber id order (the order every other
+    // path locks them in), so no erasure can remove one before the recipient rows are written. A
+    // subscriber erased after the items were read is not returned, and its items are dropped here:
+    // the erasure deleted them too. The de-duplication runs after this, so a shared mailbox whose
+    // kept row was erased still gets its summary through the row that remains.
+    private async Task<List<HeldItem>> LockHeldSubscribersAsync(
+        List<HeldItem> held, CancellationToken cancellationToken)
+    {
+        if (held.Count == 0) return held;
+        if (BeforeSubscriberLock is not null) await BeforeSubscriberLock();
+
+        var subscriberIds = held.Select(h => h.SubscriberId).Distinct().ToArray();
+        var locked = (await dbContext.Database
+                .SqlQuery<Guid>($"""
+                    SELECT id AS "Value" FROM subscribers
+                    WHERE id = ANY({subscriberIds})
+                    ORDER BY id
+                    FOR KEY SHARE
+                    """)
+                .ToListAsync(cancellationToken))
+            .ToHashSet();
+        return held.Where(h => locked.Contains(h.SubscriberId)).ToList();
     }
 
     private sealed record HeldItem(

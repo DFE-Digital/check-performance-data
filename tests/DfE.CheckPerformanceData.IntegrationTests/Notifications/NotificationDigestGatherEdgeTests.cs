@@ -504,4 +504,45 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
         await using var verify = fixture.CreateContext();
         Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == held)).CompletedAtUtc);
     }
+
+    [Fact]
+    public async Task TemplateLiveAgain_TheHeldChangesGoOutOnce()
+    {
+        var waiting = await HeldChangeAsync(DigestCadence.Daily);
+        // 2025 is before any version is live; by 2033 the seeded version is live.
+        var notLive = await GatherAsync(DigestCadence.Daily, new DateTimeOffset(2025, 3, 11, 8, 5, 0, TimeSpan.Zero));
+
+        var live = await GatherAsync(DigestCadence.Daily, Utc(4, 25, 8));
+        var nextPass = await GatherAsync(DigestCadence.Daily, Utc(4, 25, 8, 10));
+
+        Assert.Equal(DigestGatherStatus.TemplateNotLive, notLive.Status);
+        Assert.Equal(DigestGatherStatus.Queued, live.Status);
+        Assert.Equal(1, live.Items);
+        Assert.Equal(DigestGatherStatus.AlreadyDone, nextPass.Status);
+        Assert.Equal([new DateOnly(2033, 4, 25)], await RunDatesAsync(DigestCadence.Daily));
+        Assert.NotNull(await GatheredIntoAsync(waiting));
+    }
+
+    [Fact]
+    public async Task RunAsync_ADailyDatabaseFailure_RollsBack_AndWeeklyStillRunsOnTheSameContext()
+    {
+        await HeldChangeAsync(DigestCadence.Daily);
+        var weeklyChange = await HeldChangeAsync(DigestCadence.Weekly);
+        await using var ctx = fixture.CreateContext();
+        var calls = 0;
+        var gatherer = new NotificationDigestGatherer(ctx, Settings(), new FakeClock(Utc(5, 2, 8)))
+        {
+            // Throws inside the daily transaction, after the advisory lock was taken.
+            BeforeSubscriberLock = () => ++calls == 1
+                ? throw new InvalidOperationException("lost the connection")
+                : Task.CompletedTask
+        };
+
+        var results = await gatherer.RunAsync();
+
+        Assert.Equal(DigestGatherStatus.Failed, results[0].Status);
+        Assert.Equal(DigestGatherStatus.Queued, results[1].Status);
+        Assert.Empty(await RunDatesAsync(DigestCadence.Daily));
+        Assert.NotNull(await GatheredIntoAsync(weeklyChange));
+    }
 }

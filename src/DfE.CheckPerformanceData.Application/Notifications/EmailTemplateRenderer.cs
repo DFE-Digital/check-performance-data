@@ -202,9 +202,10 @@ public static partial class EmailTemplateRenderer
         });
     }
 
-    // True when every link in a Markdown value passes the link check and the value holds no
-    // unescaped "<", which could start an HTML tag or an autolink. An escaped character ("\]") is
-    // text, so the scan steps over it. A "](" with no closing bracket fails.
+    // True when every inline link in a Markdown value passes the link check, and the value holds no
+    // unescaped "<" (an HTML tag or an autolink) and no unescaped "]:" (a link reference
+    // definition). An escaped character ("\]") is text, so the scan steps over it. A "](" with no
+    // closing bracket fails.
     private static bool MarkdownIsSafe(string value, string? linkBaseUrl)
     {
         for (var i = 0; i < value.Length; i++)
@@ -215,6 +216,7 @@ public static partial class EmailTemplateRenderer
                     i++;
                     break;
                 case '<':
+                case ']' when i + 1 < value.Length && value[i + 1] == ':':
                     return false;
                 case ']' when i + 1 < value.Length && value[i + 1] == '(':
                     var close = value.IndexOf(')', i + 2);

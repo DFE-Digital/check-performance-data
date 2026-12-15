@@ -4,8 +4,8 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
 /// <summary>
 /// A Markdown placeholder value is built by the service, which escapes each title and checks each
-/// link. The renderer checks the value again: every link must pass the link check, and the value
-/// must not hold an angle bracket that could start an HTML tag or an autolink. A value that fails
+/// link. The renderer checks the value again: every inline link must pass the link check, and the
+/// value must not hold an angle bracket or a link reference definition. A value that fails
 /// is left out and the email is not sendable.
 /// </summary>
 public class EmailTemplateRendererMarkdownCheckTests
@@ -25,6 +25,7 @@ public class EmailTemplateRendererMarkdownCheckTests
     [InlineData("* [Exclusions](javascript:alert(1)) (changed 4 March 2026)")]
     [InlineData("* [A](https://cpd.example.gov.uk/a)\n* [B](https://evil.example/b)")]
     [InlineData("* <https://evil.example/a>")]
+    [InlineData("* [Exclusions][1]\n\n[1]: https://evil.example/a")]
     [InlineData("* <a href=\"https://evil.example/\">Exclusions</a>")]
     public void AValueWithAnUnsafeLink_IsLeftOut_AndRejected(string value)
     {

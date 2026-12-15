@@ -32,7 +32,7 @@ public sealed class SendHistoryPageFilterTests(PlaywrightFixture fixture) : Page
         return (Guid)(await cmd.ExecuteScalarAsync())!;
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ChoosingAPage_NarrowsTheTable_ToThatPagesSends()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -69,7 +69,7 @@ public sealed class SendHistoryPageFilterTests(PlaywrightFixture fixture) : Page
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SendHistory_ShowsADigestSend()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -96,7 +96,7 @@ public sealed class SendHistoryPageFilterTests(PlaywrightFixture fixture) : Page
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AGarbledPageId_ShowsTheWholeHistory()
     {
         await SignInAsAdminAsync();
@@ -108,7 +108,7 @@ public sealed class SendHistoryPageFilterTests(PlaywrightFixture fixture) : Page
         await Expect(Page.Locator("main.admin-main")).Not.ToContainTextAsync("for this page");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ThePageFollowersDetail_ListsThePagesSends_AndLinksToTheFilteredHistory()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();

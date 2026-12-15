@@ -57,7 +57,7 @@ public sealed class NotificationAdminMessagesTests(PlaywrightFixture fixture) : 
         return href!.TrimEnd('/').Split('/').Last();
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheNotifyTestEmail_ToABlockedAddress_SaysItIsBlocked_AndIsSentNoStore()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -89,7 +89,7 @@ public sealed class NotificationAdminMessagesTests(PlaywrightFixture fixture) : 
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ATemplateTest_ToABlockedTypedAddress_ShowsABlockedResultRow()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -116,7 +116,7 @@ public sealed class NotificationAdminMessagesTests(PlaywrightFixture fixture) : 
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ATemplateTest_SentToMyselfWhenMyAddressIsBlocked_ShowsTheBlockedError()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -146,7 +146,7 @@ public sealed class NotificationAdminMessagesTests(PlaywrightFixture fixture) : 
 
     // The guard refuses the resend, so nothing is sent and the resend claim is given back. A second
     // try at once gets the same answer, not "resent a moment ago".
-    [Fact]
+    [SkippableFact]
     public async Task AResendToABlockedAddress_IsRefused_AndCanBeTriedAgainAtOnce()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -182,7 +182,7 @@ public sealed class NotificationAdminMessagesTests(PlaywrightFixture fixture) : 
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheSendDetail_SaysWhenThePersonStoppedFollowingBeforeTheEmailWasSent()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -215,7 +215,7 @@ public sealed class NotificationAdminMessagesTests(PlaywrightFixture fixture) : 
     }
 
     // Admin pages that list addresses tell the browser and any proxy not to keep a copy.
-    [Theory]
+    [SkippableTheory]
     [InlineData(EmailLogPath)]
     [InlineData("/admin/notifications/settings")]
     [InlineData("/admin/notifications/pages")]

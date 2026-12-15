@@ -27,7 +27,7 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task StoppingASendThatIsStillGoing_AsksFirst_ThenStopsTheWaitingEmails()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -75,7 +75,7 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RetryingFailedEmails_PutsThemBackInTheQueue_AndSaysSo()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -107,7 +107,7 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
     // A post without the form's antiforgery token is refused and changes nothing. The refusal is a
     // 400, or a 404 once the status-code page re-executes it. The test above signs in the same way
     // and retries through the same route, so a 404 here is not a missing permission.
-    [Fact]
+    [SkippableFact]
     public async Task RetryingFailedEmails_WithoutTheFormToken_IsRefused()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -132,7 +132,7 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task LiftingASuppression_AsksFirst_ThenEmailsTheAddressAgain()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();

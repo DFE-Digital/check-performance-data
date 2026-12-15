@@ -78,7 +78,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheNameChangeLink_RenamesTheList_AndTheDescriptionChangeLinkStillEditsTheDescription()
     {
         string? key = null;
@@ -113,7 +113,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheMemberTable_ShowsNameAndJoinDate_FiltersByDateAndSearch_AndExplainsABadDate()
     {
         string? key = null;
@@ -165,7 +165,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AClosedList_CanBeReopened_AndItsTagGoesBackToOpen()
     {
         string? key = null;
@@ -191,7 +191,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
             await AuthHelpers.ImpersonateAsEditorAsync(_fixture);
         }
     }
-    [Fact]
+    [SkippableFact]
     public async Task Admin_CreatesAList_AndSeesItOnTheIndexWithZeroMembers()
     {
         try
@@ -219,7 +219,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
     }
 
     // A page's follower list is a list too, so a new mailing list cannot take its default name.
-    [Fact]
+    [SkippableFact]
     public async Task Admin_CannotCreateAList_WithThePageListNameOfAPage()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -248,7 +248,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SignedInJoin_ShowsUpInTheMemberTable_AndInTheExport()
     {
         Guid? pageId = null;
@@ -292,7 +292,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task JoiningFromAPublishedPage_ShowsThatPageInTheExport()
     {
         Guid? pageId = null;
@@ -327,7 +327,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ClosingAList_ChangesItsTagToClosed()
     {
         try
@@ -354,7 +354,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task DeletingAList_AsksFirst_ThenHidesItFromTheIndexAndDetail()
     {
         try

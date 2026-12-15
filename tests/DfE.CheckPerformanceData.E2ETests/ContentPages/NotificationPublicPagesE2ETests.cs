@@ -38,7 +38,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
     // Unknown, revoked and expired links all open the same page, so the page cannot be used to
     // test whether a guessed token is real.
-    [Theory]
+    [SkippableTheory]
     [InlineData("/notifications/unsubscribe/not-a-real-token")]
     [InlineData("/notifications/preferences/not-a-real-token")]
     public async Task AnUnknownEmailLink_SaysTheLinkHasExpired_AndHowToManageEmails(string path)
@@ -62,7 +62,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
         await AxeChecks.ExpectNoViolationsAsync(visitor, $"{path} (expired)");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AnExpiredUnsubscribeLink_OpensTheExpiredPage_AndUnsubscribesNobody()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -89,7 +89,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
     // ---- a list that asks for names ---------------------------------------------------------------
 
-    [Fact]
+    [SkippableFact]
     public async Task SignedOut_AListThatRequiresNames_AsksForThemWithoutOptional_AndTheConfirmPageLetsThemBeChanged()
     {
         var address = $"e2e-names-{Guid.NewGuid():N}@example.test";
@@ -144,7 +144,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
     // The seeded list requires names. For the duration of this test it asks for them as optional,
     // and the finally block puts it back.
-    [Fact]
+    [SkippableFact]
     public async Task SignedOut_AListWithOptionalNames_LabelsBothFieldsOptional()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -174,7 +174,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
     // The suite's signed-in user has no first or last name on the sign-in. A list that requires
     // names cannot join them silently: both ways in show the name form, store nothing and show no
     // "added" banner.
-    [Fact]
+    [SkippableFact]
     public async Task SignedIn_JoiningAListThatRequiresNames_WithNoNamesOnTheSignIn_ShowsTheNameForm_AndNoBanner()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -225,7 +225,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
     // A direct visit to the join page shows a page that asks. Only its button, a POST with an
     // antiforgery token, joins.
-    [Fact]
+    [SkippableFact]
     public async Task ChoosingDailySummary_IsSavedAndShownAfterReload()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -256,7 +256,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SignedIn_ADirectVisitToTheJoinPage_AsksFirst_AndOnlyTheButtonJoins()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -295,7 +295,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
     // A page on another site links to the join page and to the sign-in route, with and without a
     // made-up one-time value. None of these joins the signed-in visitor.
-    [Fact]
+    [SkippableFact]
     public async Task SignedIn_AGetFromAnotherSite_JoinsNothing()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -332,7 +332,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
     }
 
     // A list that no published page offers cannot be joined by a signed-in visitor.
-    [Fact]
+    [SkippableFact]
     public async Task SignedIn_TheJoinPage_WithoutAPageThatOffersTheList_SaysItIsNotAvailable()
     {
         await Page.GotoAsync($"{Fixture.BaseUrl}/notifications/lists/development-testing/join");
@@ -366,7 +366,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
     // ---- a page that is not there -------------------------------------------------------------
 
-    [Fact]
+    [SkippableFact]
     public async Task FollowingAPageThatIsNotPublished_Is404_FromTheFollowButton_AndFromTheSignInLink()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -407,7 +407,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
     // ---- the preferences page acts on the whole address -------------------------------------------
 
-    [Fact]
+    [SkippableFact]
     public async Task ThePreferencesPage_StopAndLeave_AlsoStopTheSignedInAccountOnTheSameAddress()
     {
         var address = $"e2e-prefs-{Guid.NewGuid():N}@example.test";
@@ -470,7 +470,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
     // ---- what every visitor is told, and what the browser keeps -----------------------------------
 
-    [Fact]
+    [SkippableFact]
     public async Task ThePrivacyNotice_SaysEmailLinksStopWorking12MonthsAfterTheEmailIsSent()
     {
         await using var anonymous = await Browser.NewContextAsync();
@@ -484,7 +484,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
             "You can still stop emails from your preferences page or by using the link in a newer email.");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ThePrivacyNotice_SaysTheRecordOfEachEmailIsDeleted400DaysAfterTheSendFinishes()
     {
         await using var anonymous = await Browser.NewContextAsync();
@@ -497,7 +497,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
     }
 
     // Pages that can show an address or a token tell the browser and any proxy not to keep a copy.
-    [Theory]
+    [SkippableTheory]
     [InlineData("/contact")]
     [InlineData("/Search/Feedback")]
     [InlineData("/notifications/preview-link")]
@@ -517,7 +517,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
     // A visitor who accepted analytics cookies gets the tag manager and session recording scripts
     // on an ordinary page, and on no notifications page.
-    [Fact]
+    [SkippableFact]
     public async Task AVisitorWhoAcceptedAnalytics_GetsNoAnalyticsScriptsOnTheNotificationsPages()
     {
         await using var consenting = await Browser.NewContextAsync();

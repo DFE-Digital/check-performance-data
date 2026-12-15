@@ -41,7 +41,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
     private ILocator ResultRows => Page.Locator("table.govuk-table tbody tr");
 
     // Checklist step 64.
-    [Fact]
+    [SkippableFact]
     public async Task SearchingFindsAPersonByAddressNameOrOrganisation_AndTheirPageShowsEverythingAboutThem()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -96,7 +96,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RemovingAPersonFromAListAndStoppingAPageFollow_TakeEffectAndShowABanner()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -127,7 +127,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheEmailLogAndTheMailingListLinkAPersonThroughToTheirPage()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -157,7 +157,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
     }
 
     // Checklist step 65.
-    [Fact]
+    [SkippableFact]
     public async Task TurningEmailsOffThenOn_AsksFirst_AndShowsTheStatusEachTime()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -205,7 +205,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
     }
 
     // Checklist step 66, the "keep it so it is never emailed again" choice.
-    [Fact]
+    [SkippableFact]
     public async Task ErasingAPersonAndKeepingTheAddress_RemovesTheirDetails_AndTheAddressCannotBeTurnedBackOn()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -268,7 +268,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
     }
 
     // Checklist step 66, the "forget it completely" choice.
-    [Fact]
+    [SkippableFact]
     public async Task ErasingAPersonAndForgettingTheAddress_RemovesThemFromEverySearch()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -302,7 +302,7 @@ public sealed class SubscribersAdminTests(PlaywrightFixture fixture) : PageTest
     }
 
     // Checklist step 80.
-    [Fact]
+    [SkippableFact]
     public async Task WithNoSearch_ListsEveryone_PagedByThePageLengthSetting_AndAPartOfAnAddressFilters()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();

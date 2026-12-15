@@ -109,7 +109,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
 
     private static string PathOf(PageFollowerSeedHelper.Seeded seeded) => $"e2e-followers-{seeded.PageId:N}";
 
-    [Fact]
+    [SkippableFact]
     public async Task TheEditorOffersPublishAndNotify_OnlyOnceAnEnabledRuleCoversTheFollowedPage()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -171,7 +171,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
 
     // The editor's own address is blocked (the developer email override points the sign-in at a
     // suppressed address). The preview copy is not sent, the banner says why, and nothing is published.
-    [Fact]
+    [SkippableFact]
     public async Task SendMeACopy_WhenMyAddressIsBlocked_SaysItWasNotSentAndWhy()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -214,7 +214,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task PublishAndNotify_ShowsTheAudienceAndPreview_ThenQueuesASendThatAppearsInTheSendsList()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();

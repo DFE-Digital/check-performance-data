@@ -45,7 +45,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
     }
 
     // Checklist step 1.
-    [Fact]
+    [SkippableFact]
     public async Task FollowingAPage_ShowsTheStopButton_AndStoppingPutsTheFollowButtonBack()
     {
         try
@@ -85,7 +85,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
     }
 
     // Checklist step 4.
-    [Fact]
+    [SkippableFact]
     public async Task AListWidgetWithItsOwnWording_OffersToJoin_ThenToLeave()
     {
         const string join = "Join the development testing list";
@@ -125,7 +125,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
     }
 
     // Checklist steps 7 and 8.
-    [Fact]
+    [SkippableFact]
     public async Task EmailSettings_ListsWhatIsFollowedAndJoined_LetsOneBeLeft_AndStopAllEmailsClearsTheRest()
     {
         try
@@ -205,7 +205,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
     private static readonly Regex SignInHref =
         new(@"^/notifications/lists/development-testing/sign-in\?(from=[0-9a-f-]{36}&)?intent=[0-9A-F]{64}$");
 
-    [Fact]
+    [SkippableFact]
     public async Task SignedOut_AListWidgetThatNeedsASignIn_LeadsToSignInOnly()
     {
         await using var anonymous = await Browser.NewContextAsync();
@@ -219,7 +219,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
         await ExpectSignInOnlyAsync(visitor);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SignedOut_AListWidgetOpenToEveryone_LeadsToTheAddressForm()
     {
         await using var anonymous = await Browser.NewContextAsync();
@@ -239,7 +239,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
     // The join page is a URL anyone can type. Without a published page that opens the list to
     // everyone, it asks for a sign-in: no source, an unknown page, or a value that is not a page id.
-    [Theory]
+    [SkippableTheory]
     [InlineData("")]
     [InlineData("?from=00000000-0000-0000-0000-000000000000")]
     [InlineData("?from=7d1c2a0e-5b7f-4c8e-9d3a-1f2e3d4c5b6a")]
@@ -256,7 +256,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
     // Checklist step 9: the link in an email is opened by someone who is not signed in. The token
     // is minted the way the app does (random, stored only as a SHA-256 hash) for a seeded follower.
-    [Fact]
+    [SkippableFact]
     public async Task TheUnsubscribeLink_WorksWithoutSigningIn_AfterAConfirmStep()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -295,7 +295,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
     // The button that a mail client shows from the List-Unsubscribe header. The client sends a POST
     // with no cookies and no antiforgery token. The body is empty or "List-Unsubscribe=One-Click".
-    [Fact]
+    [SkippableFact]
     public async Task TheOneClickUnsubscribePost_FromAMailClient_UnsubscribesWithNoConfirmStep()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();

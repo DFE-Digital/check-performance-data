@@ -18,7 +18,7 @@ public sealed class ImpersonationClaimBannerTests(PlaywrightFixture fixture) : P
 
     private readonly PlaywrightFixture _fixture = fixture;
 
-    [Fact]
+    [SkippableFact]
     public async Task TakingAnAddressThatAnAnonymousFollowerConfirmed_ShowsTheLinkedBannerOnce()
     {
         var address = $"e2e-claim-{Guid.NewGuid():N}@example.test";

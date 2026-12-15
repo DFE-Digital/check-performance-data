@@ -41,7 +41,7 @@ public sealed class EmailLogReadOnlyAccessTests(PlaywrightFixture fixture) : Pag
         await Expect(Grant("email-log")).ToBeCheckedAsync(new() { Checked = granted });
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AReaderWithoutTheManageSection_SeesTheLog_ButNoResendOrDelete_AndBothRoutesAre404()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();

@@ -21,7 +21,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
 
     private readonly PlaywrightFixture _fixture = fixture;
 
-    [Fact]
+    [SkippableFact]
     public async Task AnEmailThatWasNotSent_IsLogged_CanBeResent_AndTheNewEntryDeleted()
     {
         Guid? originalId = null;
@@ -98,7 +98,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SearchingTheLog_ShowsOnlyMatchingRows()
     {
         Guid? id = null;
@@ -138,7 +138,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SearchingTheLog_BySubject_AndByTextOnlyInTheBody_ShowsOnlyTheMatchingEmail()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -173,7 +173,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ASearch_StaysApplied_WhenTheStatusFilterChanges_AndOnPageTwo()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -234,7 +234,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task EmailLog_AsEditor_Is404()
     {
         // Admin only by default: the log shows full addresses and the journey emails to schools.
@@ -319,7 +319,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
         return beforeTitle[start..end].TrimEnd('/').Split('/').Last();
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheSubjectOpensTheEntry_AndATestEmailNamesWhoSentIt()
     {
         Guid? id = null;
@@ -356,7 +356,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ATestEmailShowsADeliveryValueOnTheListAndTheEntry()
     {
         Guid? id = null;

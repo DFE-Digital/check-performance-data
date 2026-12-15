@@ -23,20 +23,17 @@ public static class NotificationSendSeedHelper
             ? cs
             : LocalFallbackConnectionString;
 
-    /// <summary>Opens the test database, or throws with the reason. For tests that must not skip silently.</summary>
+    /// <summary>
+    /// Opens the test database, or skips the test with the reason when it cannot be reached (the
+    /// CI job runs against a review app with no reachable Postgres). The caller must be a
+    /// <c>[SkippableFact]</c> or <c>[SkippableTheory]</c>, so the test is reported Skipped with
+    /// the reason rather than failing.
+    /// </summary>
     public static async Task<NpgsqlConnection> ConnectAsync()
     {
-        var conn = new NpgsqlConnection(ConnectionString);
-        try
-        {
-            await conn.OpenAsync();
-            return conn;
-        }
-        catch (NpgsqlException ex)
-        {
-            await conn.DisposeAsync();
-            throw new InvalidOperationException(UnavailableReason, ex);
-        }
+        var conn = await TryConnectAsync();
+        Skip.If(conn is null, UnavailableReason);
+        return conn!;
     }
 
     public static async Task<NpgsqlConnection?> TryConnectAsync()

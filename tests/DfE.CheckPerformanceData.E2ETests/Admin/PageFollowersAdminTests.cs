@@ -15,7 +15,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
 
     private readonly PlaywrightFixture _fixture = fixture;
 
-    [Fact]
+    [SkippableFact]
     public async Task ThePagesList_ShowsAPageWithItsFollowerCount_AndTheFilterNarrowsIt()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -44,7 +44,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task APagesFollowers_AreListed_FilterableAndOneCanBeUnsubscribed()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -90,7 +90,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheEditorsSubscribersTab_ShowsTheCountInItsLabel_AndUnsubscribingReturnsToTheTab()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -137,7 +137,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task EditorShowsHowManyPeopleWatchThePage()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -157,7 +157,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheEditorsSubscribersTab_HasNoBrackets_WhenThePageHasNoFollowers()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -176,7 +176,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheEditorsSubscribersTab_RenamesTheList_AndRefusesANameAnotherListHas()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -231,7 +231,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
     }
 
     // The Email sign-up test page from the development data has sign-up buttons in both modes.
-    [Fact]
+    [SkippableFact]
     public async Task TheSubscribeWidgetEditor_ShowsTheListName_AndFollowsTheModeSelect()
     {
         const string emailSignUpTestPageId = "00000000-cd94-4a01-8f01-0000000e010a";
@@ -269,7 +269,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
     }
 
     // Checklist step 81.
-    [Fact]
+    [SkippableFact]
     public async Task ThePagesFollowers_PageThroughMoreThanOnePage_AndUnsubscribingOneLowersTheCountOnTheList()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -312,7 +312,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
     }
 
     // Checklist step 82.
-    [Fact]
+    [SkippableFact]
     public async Task TheEditorsSubscribersTab_PagesThroughFollowers_AndStaysOnTheTab()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -350,7 +350,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
     }
 
     // Checklist step 83: a name another page has is refused even when it is typed in different case.
-    [Fact]
+    [SkippableFact]
     public async Task TheEditorsSubscribersTab_RefusesAListNameAnotherPageHasInADifferentCase()
     {
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
@@ -385,7 +385,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task PageGrid_ShowsTheFollowerCountOfTheEmailSignUpTestPage()
     {
         const string pageId = "00000000-cd94-4a01-8f01-0000000e010a";
@@ -406,7 +406,7 @@ public sealed class PageFollowersAdminTests(PlaywrightFixture fixture) : PageTes
     }
 
     // Checklist step 86. The Email sign-up test page from the development data has follow buttons.
-    [Fact]
+    [SkippableFact]
     public async Task FollowingAPageAsAdminAndThenAsEditor_CountsTwoFollowers()
     {
         const string pageId = "00000000-cd94-4a01-8f01-0000000e010a";

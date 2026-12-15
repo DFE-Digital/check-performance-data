@@ -42,7 +42,7 @@ public sealed class NotifySettingsTests(PlaywrightFixture fixture) : PageTest
         await Page.WaitForURLAsync("**/admin/notifications/settings");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task UnconfirmedSignups_ShowsOnTheSettingsPage_AndRefusesBadDaysWithoutSaving()
     {
         await SignInAsAdminAsync();
@@ -64,7 +64,7 @@ public sealed class NotifySettingsTests(PlaywrightFixture fixture) : PageTest
 
     // A wait saved before the minimum went up to the life of the confirm link is shown, and used,
     // as the minimum. The form hint says why fewer days are not allowed.
-    [Fact]
+    [SkippableFact]
     public async Task UnconfirmedSignups_AWaitSavedBelowTheMinimum_IsShownAsTheMinimum_AndTheHintSaysWhy()
     {
         const string key = "Notifications:UnconfirmedSignupPurgeDays";
@@ -112,7 +112,7 @@ public sealed class NotifySettingsTests(PlaywrightFixture fixture) : PageTest
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AMalformedApiKey_IsRefusedWithAnErrorSummary_AndNothingIsSaved()
     {
         await SignInAsAdminAsync();
@@ -133,7 +133,7 @@ public sealed class NotifySettingsTests(PlaywrightFixture fixture) : PageTest
         await Expect(Page.Locator(".govuk-notification-banner--success")).ToHaveCountAsync(0);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TurningSendingOff_ShowsTheNotBeingSentBanner_AndTurningItOnShowsTheSuccessBanner()
     {
         await SignInAsAdminAsync();

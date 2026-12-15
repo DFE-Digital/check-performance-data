@@ -27,7 +27,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
         return visitor;
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AnUntickedWidget_LeadsToTheAddressForm_AndSubmittingSaysCheckYourEmail()
     {
         var address = $"e2e-follow-{Guid.NewGuid():N}@example.test";
@@ -60,7 +60,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ChoosingDailySummary_OnThePreferencesLinkPage_IsSaved()
     {
         var address = $"e2e-follow-{Guid.NewGuid():N}@example.test";
@@ -94,7 +94,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ThePreviewLinkPage_OpensSignedOut_AndExplainsTheLinkOnlyWorksInARealEmail()
     {
         await using var anonymous = await Browser.NewContextAsync();
@@ -109,7 +109,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
             .ToContainTextAsync("nobody can be unsubscribed by mistake");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AWidgetThatAsksForAName_ShowsOptionalNameFields()
     {
         await using var anonymous = await Browser.NewContextAsync();
@@ -121,7 +121,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
         await Assertions.Expect(visitor.Locator("label[for=lastName]")).ToHaveTextAsync("Last name (optional)");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ATickedWidget_OnTheSamePage_StillLeadsToTheSignInRoute()
     {
         await using var anonymous = await Browser.NewContextAsync();
@@ -132,7 +132,7 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
         await Assertions.Expect(link).ToHaveAttributeAsync("href", $"/notifications/sign-in?page={TestPageId}");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheLinkInTheConfirmationEmail_FollowsThePage_AndThePreferencesLinkCanStopIt()
     {
         var address = $"e2e-follow-{Guid.NewGuid():N}@example.test";

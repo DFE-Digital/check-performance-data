@@ -12,6 +12,7 @@ the options considered and the consequences. An ADR is a record of its date. The
 | [0004](0004-sample-data-for-chosen-schools-at-ingress.md) | Sample data for chosen schools is made at ingress | Accepted |
 | [0005](0005-checking-exercises-inside-a-window.md) | A checking window holds checking exercises, each on its own dates | Accepted |
 | [0006](0006-admin-users-sign-in-with-entra-id.md) | Admin users sign in with Entra ID, school users with DfE Sign-in | Proposed |
+| [0007](0007-alerts-from-named-log-events.md) | Application alerts come from named log events and Logit rules | Accepted |
 
 ## Add an ADR
 

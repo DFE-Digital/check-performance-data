@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.RulesEngineWorker.Health;
 
@@ -26,6 +27,24 @@ public static class WorkerHealthExtensions
         services.AddHealthChecks()
             .AddCheck<QueueHealthCheck>("queue", tags: new[] { ReadyTag })
             .AddCheck<RulesProviderHealthCheck>("rules-readiness", tags: new[] { ReadyTag });
+
+        return services.ApplyReadinessCheckTimeout();
+    }
+
+    /// <summary>
+    /// Sets <see cref="WorkerHealthOptions.CheckTimeout"/> on every check tagged <see cref="ReadyTag"/>.
+    /// </summary>
+    public static IServiceCollection ApplyReadinessCheckTimeout(this IServiceCollection services)
+    {
+        services.AddOptions<WorkerHealthOptions>();
+        services.AddOptions<HealthCheckServiceOptions>()
+            .Configure<IOptions<WorkerHealthOptions>>((options, healthOptions) =>
+            {
+                foreach (var registration in options.Registrations.Where(r => r.Tags.Contains(ReadyTag)))
+                {
+                    registration.Timeout = healthOptions.Value.CheckTimeout;
+                }
+            });
 
         return services;
     }

@@ -137,40 +137,53 @@ RETURNING id, queue_name, payload, attempts, enqueued_at_utc, visible_after_utc,
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task DeadLetterAsync(Guid messageId, string reason, CancellationToken cancellationToken = default)
+    /// <inheritdoc cref="IQueueService.DeadLetterAsync(Guid, string, CancellationToken)" />
+    public async Task<bool> DeadLetterAsync(Guid messageId, string reason, CancellationToken cancellationToken = default)
     {
-        // Read the row's current state straight from the database — a prior DequeueAsync claims
-        // the row with raw SQL, so a tracked copy in this context could be stale on Attempts.
-        var entity = await _dbContext.QueueMessages
-            .AsNoTracking()
-            .FirstOrDefaultAsync(m => m.Id == messageId, cancellationToken);
-
-        if (entity is null)
-        {
-            return;
-        }
-
         var truncatedReason = TruncateOnRuneBoundary(reason, MaxReasonLength);
+        var ownsRetry = _dbContext is DbContext { Database.CurrentTransaction: null };
+        var reachedCommit = false;
 
-        _dbContext.DeadLetters.Add(new DeadLetterEntity
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
         {
-            Id = entity.Id,
-            QueueName = entity.QueueName,
-            Payload = entity.Payload,
-            Reason = truncatedReason,
-            PayloadHash = ComputeHash(entity.Payload),
-            Attempts = entity.Attempts,
-            EnqueuedAtUtc = entity.EnqueuedAtUtc,
-            DeadLetteredAtUtc = DateTime.UtcNow
-        });
+            if (ownsRetry)
+            {
+                _dbContext.ChangeTracker.Clear();
+            }
 
-        // Persist the dead-letter copy before removing the source row so a failure can never
-        // drop the message without retaining it.
-        await _dbContext.SaveChangesAsync(cancellationToken);
+            // Read the row's current state straight from the database — a prior DequeueAsync claims
+            // the row with raw SQL, so a tracked copy in this context could be stale on Attempts.
+            var entity = await _dbContext.QueueMessages
+                .AsNoTracking()
+                .FirstOrDefaultAsync(m => m.Id == messageId, cancellationToken);
 
-        await _dbContext.QueueMessages
-            .Where(m => m.Id == messageId)
-            .ExecuteDeleteAsync(cancellationToken);
+            if (entity is null)
+            {
+                return reachedCommit
+                    && await _dbContext.DeadLetters.AsNoTracking().AnyAsync(d => d.Id == messageId, cancellationToken);
+            }
+
+            _dbContext.DeadLetters.Add(new DeadLetterEntity
+            {
+                Id = entity.Id,
+                QueueName = entity.QueueName,
+                Payload = entity.Payload,
+                Reason = truncatedReason,
+                PayloadHash = ComputeHash(entity.Payload),
+                Attempts = entity.Attempts,
+                EnqueuedAtUtc = entity.EnqueuedAtUtc,
+                DeadLetteredAtUtc = DateTime.UtcNow
+            });
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            await _dbContext.QueueMessages
+                .Where(m => m.Id == messageId)
+                .ExecuteDeleteAsync(cancellationToken);
+
+            reachedCommit = true;
+            return true;
+        }, cancellationToken);
     }
 
     public async Task<IReadOnlyList<QueueDepth>> GetQueueDepthsAsync(CancellationToken cancellationToken = default)

@@ -13,6 +13,11 @@ Prerequisites
 - IDE/Editor of choice (e.g., Visual Studio, Visual Studio Code, JetBrains Rider, etc.)
 - [Docker Desktop](https://docs.docker.com/desktop/) (for development time hosting of dependencies)
 
+## Production alerts and incidents
+
+[`docs/runbook.md`](docs/runbook.md) says what each production alert means, how to find the cause, and how
+to put up the maintenance page, restore the database and replay dead-lettered messages.
+
 ## Infrastructure validation workflow
 
 The scheduled workflow defined in `.github/workflows/validate-infra.yml` runs Terraform plan validations for the AKS cluster plus domains infrastructure/environment each day at **07:00 UTC** against **production** only. Failures and drift notifications are sent to the SD Infra alerts Teams channel via the `TEAMS_WEBHOOK_URL_INFRA` secret.

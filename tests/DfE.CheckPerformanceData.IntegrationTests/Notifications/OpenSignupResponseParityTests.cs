@@ -26,12 +26,17 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 /// see: the status, the view, the data the view reads and the response headers.
 /// </summary>
 [Collection(nameof(PostgresCollection))]
-public sealed class OpenSignupResponseParityTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class OpenSignupResponseParityTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private readonly Guid _listId = Guid.NewGuid();
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly List<string> _addresses = [];
     private string _listKey = string.Empty;
+
+    // Each test posts from its own documentation-range network, so the tests of this class do not
+    // share one per-client sign-up limit. The limit does not change the response under test.
+    private readonly System.Net.IPAddress _client = System.Net.IPAddress.Parse(
+        $"2001:db8:{Random.Shared.Next(0x10000):x4}:{Random.Shared.Next(0x10000):x4}::1");
 
     public async Task InitializeAsync()
     {
@@ -79,7 +84,7 @@ public sealed class OpenSignupResponseParityTests(PostgresFixture fixture) : IAs
 
     private sealed record Seen(int? Status, string? View, string Model, string? CacheControl);
 
-    private async Task<Seen> PostAsync(string address)
+    private async Task<Seen> PostAsync(string address, bool fromAPage = true)
     {
         await using var ctx = fixture.CreateContext();
         var mailer = Substitute.For<INotificationMailer>();
@@ -105,11 +110,12 @@ public sealed class OpenSignupResponseParityTests(PostgresFixture fixture) : IAs
             new EphemeralDataProtectionProvider(), NullLogger<NotificationsController>.Instance,
             Substitute.For<IDigestSendTimeTextProvider>());
         var http = new DefaultHttpContext();
+        http.Connection.RemoteIpAddress = _client;
         controller.ControllerContext = new ControllerContext { HttpContext = http };
         controller.TempData = new TempDataDictionary(http, Substitute.For<ITempDataProvider>());
 
         var result = await controller.RequestJoinList(
-            _listKey, address, cancellationToken: CancellationToken.None, from: _pageId);
+            _listKey, address, cancellationToken: CancellationToken.None, from: fromAPage ? _pageId : null);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<JoinListViewModel>(view.Model);

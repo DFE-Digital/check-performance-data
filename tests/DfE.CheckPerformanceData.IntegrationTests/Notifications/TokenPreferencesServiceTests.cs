@@ -158,10 +158,10 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         Assert.Null(await Sut(ctx).GetAsync(token));
     }
 
-    // A new preferences link replaces the earlier ones at once. Other scopes, and other
-    // subscribers' links, stay live.
+    // A new preferences link does not end the earlier ones: the email that carries it may not go
+    // out. The earlier links end only when GOV.UK Notify accepts the email.
     [Fact]
-    public async Task MintingAPreferencesToken_RevokesTheEarlierOnes_AndNothingElse()
+    public async Task MintingAPreferencesToken_LeavesTheEarlierOnesLive_AndNothingElse()
     {
         var first = await ManageTokenAsync();
         var otherSubscriber = await ManageTokenAsync(_otherSubscriberId);
@@ -174,7 +174,7 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         var second = await ManageTokenAsync();
 
         await using var read = fixture.CreateContext();
-        Assert.Null(await Sut(read).GetAsync(first));
+        Assert.NotNull(await Sut(read).GetAsync(first));
         Assert.NotNull(await Sut(read).GetAsync(second));
         Assert.NotNull(await Sut(read).GetAsync(otherSubscriber));
         Assert.Equal(1, await read.SubscriberTokens.CountAsync(t =>
@@ -182,7 +182,7 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         Assert.NotNull(unsubscribe);
         Assert.Equal(2, await read.SubscriberTokens.CountAsync(t =>
             t.SubscriberId == _subscriberId && t.Scope == nameof(SubscriberTokenScope.ManagePreferences)));
-        Assert.Equal(1, await read.SubscriberTokens.CountAsync(t =>
+        Assert.Equal(2, await read.SubscriberTokens.CountAsync(t =>
             t.SubscriberId == _subscriberId && t.Scope == nameof(SubscriberTokenScope.ManagePreferences) && t.RevokedAtUtc == null));
     }
 

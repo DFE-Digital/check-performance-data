@@ -23,7 +23,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 /// pass, so it is also where the properties that only emerge in combination are pinned.
 /// </summary>
 [Collection(nameof(PostgresCollection))]
-public sealed class NotificationOutboxJobTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly Guid _templateId = Guid.NewGuid();

@@ -38,4 +38,15 @@ public interface ISubscriberTokenService
     /// skipped does not leave a live link behind. A token that is unknown is ignored.
     /// </summary>
     Task RevokeAsync(string token, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Ends the earlier preferences links of a person after GOV.UK Notify accepts an email with a
+    /// new one. Call it only after the email is accepted. It ends the preferences links that were
+    /// made before the send was queued, and never a link in <paramref name="sentTokens"/>. A link
+    /// made after the send was queued, such as the one on a confirmed sign-up page, stays live.
+    /// When the send is gone, the sent link's own time is the limit. Sent tokens of other scopes
+    /// end nothing.
+    /// </summary>
+    Task RevokeEarlierPreferencesLinksAsync(
+        IReadOnlyCollection<string> sentTokens, Guid sendId, CancellationToken cancellationToken = default);
 }

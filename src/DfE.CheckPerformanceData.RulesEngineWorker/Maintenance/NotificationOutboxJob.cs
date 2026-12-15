@@ -603,6 +603,7 @@ public sealed class NotificationOutboxJob : BackgroundService
         if (outcome.Succeeded)
         {
             await RecordSentAsync(recipient, outbox, outcome, logger);
+            await RevokeEarlierPreferencesLinksAsync(recipient, tokens, minted, logger);
             return RowResult.Delivered;
         }
 
@@ -629,6 +630,22 @@ public sealed class NotificationOutboxJob : BackgroundService
         await outbox.MarkFailedAsync(
             recipient, outcome.Error ?? "Unknown error", retryable: false, cancellationToken: cancellationToken);
         return RowResult.Done;
+    }
+
+    // Notify has accepted an email with a new preferences link, so the earlier links end now.
+    // The email has gone, so a failure here is logged and changes nothing else.
+    private static async Task RevokeEarlierPreferencesLinksAsync(
+        ClaimedRecipient recipient, ISubscriberTokenService tokens, MintedLinks minted, ILogger logger)
+    {
+        try
+        {
+            await tokens.RevokeEarlierPreferencesLinksAsync(minted.Tokens, recipient.SendId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Could not end the earlier preferences links for recipient {RecipientId}", recipient.RecipientId);
+        }
     }
 
     // Notify has accepted the email, so the row must never go back to Pending: the next attempt

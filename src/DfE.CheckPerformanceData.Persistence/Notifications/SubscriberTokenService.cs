@@ -52,19 +52,9 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         var subscriber = await _dbContext.Subscribers.FindAsync([subscriberId], cancellationToken)
             ?? throw new InvalidOperationException("A token can only be minted for an existing subscriber.");
 
-        // A new preferences link replaces the earlier ones. The revocation and the new row go in one
-        // SaveChanges, so one transaction. Two emails minted for one subscriber in one batch leave
-        // only the later link live. Other scopes are not touched.
-        if (scope == SubscriberTokenScope.ManagePreferences)
-        {
-            var scopeName = scope.ToString();
-            var now = DateTime.UtcNow;
-            var earlier = await _dbContext.SubscriberTokens
-                .Where(t => t.SubscriberId == subscriberId && t.Scope == scopeName && t.RevokedAtUtc == null)
-                .ToListAsync(cancellationToken);
-            foreach (var old in earlier) old.RevokedAtUtc = now;
-        }
-
+        // Minting ends no other link. The email that carries a new preferences link may not go out,
+        // so the earlier links end only when GOV.UK Notify accepts it. See
+        // RevokeEarlierPreferencesLinksAsync.
         _dbContext.SubscriberTokens.Add(new SubscriberToken
         {
             Id = Guid.NewGuid(),
@@ -103,6 +93,39 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         await _dbContext.SubscriberTokens
             .Where(t => t.TokenHash == hash && t.RevokedAtUtc == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, now), cancellationToken);
+    }
+
+    public async Task RevokeEarlierPreferencesLinksAsync(
+        IReadOnlyCollection<string> sentTokens, Guid sendId, CancellationToken cancellationToken = default)
+    {
+        if (sentTokens.Count == 0) return;
+
+        var scopeName = nameof(SubscriberTokenScope.ManagePreferences);
+        var hashes = sentTokens.Select(Hash).ToList();
+        var sent = await _dbContext.SubscriberTokens
+            .Where(t => hashes.Contains(t.TokenHash) && t.Scope == scopeName)
+            .Select(t => new { t.Id, t.SubscriberId, t.CreatedAtUtc })
+            .ToListAsync(cancellationToken);
+        if (sent.Count == 0) return;
+
+        // The limit is the time the send was queued. A link made after that, such as the one on
+        // a confirmed sign-up page, is newer than this email and stays live.
+        var queuedAtUtc = await _dbContext.NotificationSends
+            .Where(s => s.Id == sendId)
+            .Select(s => (DateTime?)s.CreatedAtUtc)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        var now = DateTime.UtcNow;
+        var sentIds = sent.Select(t => t.Id).ToList();
+        foreach (var group in sent.GroupBy(t => t.SubscriberId))
+        {
+            var subscriberId = group.Key;
+            var before = queuedAtUtc ?? group.Min(t => t.CreatedAtUtc);
+            await _dbContext.SubscriberTokens
+                .Where(t => t.SubscriberId == subscriberId && t.Scope == scopeName && t.RevokedAtUtc == null
+                            && t.CreatedAtUtc < before && !sentIds.Contains(t.Id))
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAtUtc, now), cancellationToken);
+        }
     }
 
     public async Task<UnsubscribeTarget?> DescribeAsync(

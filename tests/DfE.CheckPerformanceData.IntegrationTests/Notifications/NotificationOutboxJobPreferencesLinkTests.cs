@@ -1,0 +1,123 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using DfE.CheckPerformanceData.Persistence.Notifications;
+using DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
+using Microsoft.EntityFrameworkCore;
+using NSubstitute;
+
+namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
+
+/// <summary>
+/// The preferences link in an email to a person with no DfE Sign-in account. The link from an
+/// earlier email keeps working until GOV.UK Notify accepts an email with a new link. An email that
+/// does not go out ends no link that the person already has.
+/// </summary>
+public sealed partial class NotificationOutboxJobTests
+{
+    private const string ManageBody = "Manage: {{ManageUrl}} Stop: {{UnsubscribeUrl}}";
+
+    private async Task<string> MintPreferencesLinkAsync(Guid subscriberId, TimeSpan age)
+    {
+        await using var ctx = fixture.CreateContext();
+        var token = await new SubscriberTokenService(ctx).MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+        var hash = SubscriberTokenService.HashForLookup(token);
+        await ctx.SubscriberTokens.Where(t => t.TokenHash == hash)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.CreatedAtUtc, DateTime.UtcNow - age));
+        return token;
+    }
+
+    private async Task<bool> PreferencesLinkWorksAsync(string token)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await new TokenPreferencesService(ctx).GetAsync(token) is not null;
+    }
+
+    private string PreferencesTokenInTheEmail()
+    {
+        var call = _mailer.ReceivedCalls()
+            .Last(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync));
+        var body = (string)call.GetArguments()[2]!;
+        var match = System.Text.RegularExpressions.Regex.Match(body, @"/notifications/preferences/([A-Za-z0-9_-]+)");
+        Assert.True(match.Success, body);
+        return match.Groups[1].Value;
+    }
+
+    private async Task BackdateSendAsync(Guid sendId, TimeSpan age)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSends.Where(s => s.Id == sendId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.CreatedAtUtc, DateTime.UtcNow - age));
+    }
+
+    [Fact]
+    public async Task AnAcceptedEmail_EndsTheEarlierPreferencesLink_AndItsOwnLinkWorks()
+    {
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: ManageBody);
+        await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
+        var yesterday = await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromDays(1));
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.False(await PreferencesLinkWorksAsync(yesterday));
+        Assert.True(await PreferencesLinkWorksAsync(PreferencesTokenInTheEmail()));
+    }
+
+    // Notify refuses the email with a 4xx, so nothing reached the inbox. The link from yesterday's
+    // email is the only one the person has, so it keeps working.
+    [Fact]
+    public async Task ARefusedEmail_LeavesTheEarlierPreferencesLinkWorking()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifySendOutcome { Succeeded = false, Error = "Status code 400", Retryable = false, NotSent = true });
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: ManageBody);
+        await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
+        var yesterday = await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromDays(1));
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.True(await PreferencesLinkWorksAsync(yesterday));
+        Assert.False(await PreferencesLinkWorksAsync(PreferencesTokenInTheEmail()));
+    }
+
+    // A 5xx does not say whether the email went out, so both links keep working.
+    [Fact]
+    public async Task AnUnclearAnswer_LeavesBothPreferencesLinksWorking()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(Unclear());
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: ManageBody);
+        await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
+        var yesterday = await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromDays(1));
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.True(await PreferencesLinkWorksAsync(yesterday));
+        Assert.True(await PreferencesLinkWorksAsync(PreferencesTokenInTheEmail()));
+    }
+
+    // An open sign-up shows a preferences link on the confirmed page and queues the list welcome
+    // in the same request. The welcome goes out seconds later. The link on the screen was made
+    // after the welcome was queued, so it keeps working.
+    [Fact]
+    public async Task TheListWelcome_LeavesThePreferencesLinkOnTheConfirmedPageWorking()
+    {
+        var (sendId, subscriberId) = await SeedListWelcomeAsync(signedIn: false);
+        await BackdateSendAsync(sendId, TimeSpan.FromSeconds(5));
+        var onScreen = await MintPreferencesLinkAsync(subscriberId, TimeSpan.FromSeconds(4));
+        var older = await MintPreferencesLinkAsync(subscriberId, TimeSpan.FromDays(1));
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.True(await PreferencesLinkWorksAsync(onScreen));
+        Assert.True(await PreferencesLinkWorksAsync(PreferencesTokenInTheEmail()));
+        Assert.False(await PreferencesLinkWorksAsync(older));
+    }
+}

@@ -26,6 +26,10 @@ public sealed class WindowDeletionRepository(PortalDbContext dbContext) : IWindo
     public Task<int> CountEgressRunsAsync(Guid windowId, CancellationToken cancellationToken) =>
         dbContext.EgressRuns.CountAsync(r => r.WindowId == windowId, cancellationToken);
 
+    public Task<int> CountEgressRunsInProgressAsync(Guid windowId, CancellationToken cancellationToken) =>
+        dbContext.EgressRuns.CountAsync(r => r.WindowId == windowId
+            && (r.Status == EgressRunStatus.Preprocessing || r.Status == EgressRunStatus.Transferring), cancellationToken);
+
     public async Task<bool> SoftDeleteAsync(
         Guid windowId, DateTime deletedAtUtc, string deletedBy, CancellationToken cancellationToken)
     {

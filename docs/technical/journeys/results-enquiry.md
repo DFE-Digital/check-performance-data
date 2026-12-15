@@ -435,9 +435,12 @@ count, and the summary silently presented a cohort-wide enquiry as a single-stud
 go through the Rules Engine and it does not wait for the close sweep.
 
 `SubmitResultsEnquiryAsync` writes the `ChangeRequests` row with `ProcessingStatus = TicketQueued`
-and a Scrutiny decision. It saves the journey JSON. It builds the `RequestDocument` and puts it on
-the Zendesk queue once. The `ZendeskConsumer` claims only `TicketQueued` rows, so it picks the
-enquiry up. This method is the only place that queues an enquiry.
+and a Scrutiny decision. It saves the journey JSON. It builds the `RequestDocument`, puts it on the
+Zendesk queue once, and then saves it with `IRequestBlobClient`. The message goes first, because
+the row is already `TicketQueued` and a failed save must not stop the message. The `ZendeskConsumer` claims only
+`TicketQueued` rows, so it picks the enquiry up. This method is the only place that queues an
+enquiry at submit. A window restore sends the saved document again when the worker dropped the
+message while the window was deleted (see `docs/technical/domain/domain-model.md`).
 
 The `RequestDocument` of an enquiry has an `Enquiry` part (`EnquiryDetails`). It holds each
 value that the ticket fields need in its own property. The ticket builder must not parse the

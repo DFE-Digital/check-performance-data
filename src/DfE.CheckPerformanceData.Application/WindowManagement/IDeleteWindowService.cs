@@ -14,10 +14,12 @@ public interface IDeleteWindowService
     Task<DeleteWindowPreview> PreviewAsync(Guid windowId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Marks the window as deleted by <paramref name="deletedBy"/> (the email address of the admin). False
-    /// when no window has that id, or the window is already deleted.
+    /// Marks the window as deleted by the signed-in admin: their email address, or their DfE
+    /// Sign-in user id when the sign-in gave no email address. Refuses while a data egress run of
+    /// the window is preprocessing or transferring: the run's next status change would find no
+    /// row, and the run would stay part-way after a restore.
     /// </summary>
-    Task<bool> DeleteAsync(Guid windowId, string deletedBy, CancellationToken cancellationToken);
+    Task<DeleteWindowResult> DeleteAsync(Guid windowId, CancellationToken cancellationToken);
 }
 
 /// <summary>The change requests and egress runs made through a window, by what a delete hides.</summary>
@@ -37,7 +39,27 @@ public sealed record DeleteWindowPreview
 
     public required int EgressRuns { get; init; }
 
+    /// <summary>
+    /// Data egress runs that are preprocessing or transferring. The window cannot be deleted
+    /// until they finish.
+    /// </summary>
+    public int EgressRunsInProgress { get; init; }
+
+    public bool CanDelete => EgressRunsInProgress == 0;
+
     public int TotalRequests => SubmittedNotSent + SentForProcessing + Drafts + WithdrawnOrCancelled;
 
     public bool HasRequests => TotalRequests > 0;
+}
+
+/// <summary>The outcome of <see cref="IDeleteWindowService.DeleteAsync"/>.</summary>
+public enum DeleteWindowResult
+{
+    Deleted,
+
+    /// <summary>No window has that id, or the window is already deleted.</summary>
+    NotFound,
+
+    /// <summary>A data egress run of the window is preprocessing or transferring. Nothing changed.</summary>
+    EgressRunInProgress
 }

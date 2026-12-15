@@ -33,6 +33,7 @@ public sealed class RequestServiceResultsEnquiryTests
 
     private readonly IQuestionFlowService _flowService = Substitute.For<IQuestionFlowService>();
     private readonly IRequestStateBlobClient _stateBlob = Substitute.For<IRequestStateBlobClient>();
+    private readonly IRequestBlobClient _requestBlob = Substitute.For<IRequestBlobClient>();
     private readonly IRequestRepository _repository = Substitute.For<IRequestRepository>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly IEstablishmentViewContext _establishmentViewContext = Substitute.For<IEstablishmentViewContext>();
@@ -57,7 +58,7 @@ public sealed class RequestServiceResultsEnquiryTests
             .Returns(new QuestionFlowConfig { FirstPageId = "cohort-scope", Pages = [] });
 
         _sut = new RequestService(
-            _flowService, _stateBlob, Substitute.For<IRequestBlobClient>(), _repository, _currentUser,
+            _flowService, _stateBlob, _requestBlob, _repository, _currentUser,
             _logger, _queue, _notifications, _pupilData,
             new CheckingExerciseService(TimeProvider.System), null, null, _establishmentViewContext);
     }
@@ -170,6 +171,33 @@ public sealed class RequestServiceResultsEnquiryTests
                 d.Outcome == DecisionStatus.Scrutiny));
             _queue.EnqueueAsync(QueueOptions.ZendeskQueue, Arg.Any<RequestDocument>(), Arg.Any<CancellationToken>());
         });
+    }
+
+    // A window restore sends this saved copy again when the worker dropped the message while the
+    // window was deleted. The message goes first: the row is already TicketQueued, and a failed
+    // save must not stop the only message that sends it.
+    [Fact]
+    public async Task Submitting_enqueues_the_document_then_saves_it()
+    {
+        await _sut.SubmitResultsEnquiryAsync(WindowId, Journey());
+
+        Received.InOrder(() =>
+        {
+            _queue.EnqueueAsync(QueueOptions.ZendeskQueue,
+                Arg.Is<RequestDocument>(d => d.ReferenceNumber == "CYPMD_16to19_RE_4F9C2A1"), Arg.Any<CancellationToken>());
+            _requestBlob.SaveRequestAsync(WindowId, Arg.Is<RequestDocument>(d => d.ReferenceNumber == "CYPMD_16to19_RE_4F9C2A1"));
+        });
+    }
+
+    [Fact]
+    public async Task A_failed_document_save_still_leaves_the_message_on_the_queue()
+    {
+        _requestBlob.SaveRequestAsync(Arg.Any<Guid>(), Arg.Any<RequestDocument>())
+            .Returns(Task.FromException(new InvalidOperationException("blob outage")));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.SubmitResultsEnquiryAsync(WindowId, Journey()));
+
+        await _queue.Received(1).EnqueueAsync(QueueOptions.ZendeskQueue, Arg.Any<RequestDocument>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

@@ -1186,6 +1186,8 @@ Every data file uploaded to the exercise, and all the data made from them, is de
 4. Type the window name in the box *To confirm, type the window name*. Type it exactly as the hint shows it. Capital letters must match.
 5. Select **Delete window**, or select **Cancel**.
 
+You cannot delete a window while one of its data egress runs is preprocessing or transferring. The page then says so and shows no **Delete window** button. Wait for the run to finish, then try again.
+
 ![The Delete page for a window, with the counts of change requests by status, a tick box and a Delete window button](admin/images/window-delete.png)
 *The page for deleting a window.*
 
@@ -1199,12 +1201,28 @@ Both pages count the change requests by status: *Submitted, not yet sent for pro
 **Restore a deleted window**
 
 1. Select **Deleted windows** on the windows list.
-2. Find the window. The table shows when it was deleted (UTC) and the email address of the admin who deleted it.
+2. Find the window. The table shows when it was deleted (UTC) and who deleted it. This is the admin's email address, or their DfE Sign-in user id if the sign-in gave no email address.
 3. Select **Restore** in its row.
 
 The window, its checking exercises and its change requests show again, as they were before the delete. The page shows a *Success* banner, for example *KS4 June 2026 restored.*
 
+Requests that were waiting to be processed when you deleted the window are sent for processing again.
+
+If a checking exercise in the window has ended, the banner also says so. Requests are not sent by themselves while a window is deleted. Open the window summary, and select **Send requests for processing** if requests are waiting.
+
 If you open a link to a deleted window, the page says *This window has been deleted* and links to Deleted windows.
+
+**Delete a window permanently**
+
+You can only delete a window permanently after you delete it. You cannot undo a permanent delete.
+
+1. Select **Deleted windows** on the windows list.
+2. Select **Delete permanently** in the window's row.
+3. Read the page headed *Permanently delete* and the window title.
+4. Type the window name in the box *To confirm, type the window name*. Type it exactly as the hint shows it. Capital letters must match.
+5. Select **Delete permanently**, or select **Cancel**.
+
+This removes the window, its checking exercises, every change request made through it, its data egress runs, and every data file and evidence file it holds. Requests already sent for processing stay in Zendesk. The page shows a *Success* banner, for example *KS4 June 2026 permanently deleted.*
 
 If you select the delete button without ticking the box, nothing is deleted. The page says *Confirm that you want to delete the change requests made through this window*, or *through this exercise*. The service counts the requests again when you select the button, so it asks if a school made a request while you had the page open.
 
@@ -1496,6 +1514,7 @@ This table lists the actions in the admin area that change or delete data. It sa
 | Window summary | Send an extension's requests for processing | For an extension that has ended: sends its schools' submitted requests for processing and cancels their drafts. Cannot be undone. | Yes. A confirmation page shows the counts. |
 | Window summary | Delete (a checking exercise) | Deletes the exercise, its data files, releases, extensions and uploaded data files, and every change request made through it. Evidence schools uploaded stays in the window's storage. Cannot be undone. | Yes. A confirmation page lists what goes. If there are change requests, you must tick a box. |
 | Window summary | Delete window | Hides the window, its checking exercises, every change request made through it and its data egress runs from schools and admins. Keeps all the data. Files already transferred to LDS are not changed. You can restore the window from *Deleted windows*. | Yes. You must type the window's name. If there are change requests, you must also tick a box. |
+| Deleted windows | Delete permanently | Removes a deleted window, its checking exercises, every change request made through it, its data egress runs, and all its data files and evidence. Requests in Zendesk stay. You cannot undo it. | Yes. You must type the window's name. |
 | Data egress | Confirm and transfer | Sends the files to LDS. The same output type cannot be sent again for that window. | No. The screen warns you that this cannot be undone. |
 | Data egress | Abandon run | Ends the run for good. Removes any files a transfer had already written. | No. |
 | Dead-letter queue | Purge | Deletes a message for good. The audit log keeps a record of the purge. | Yes. A dialog asks *Purge this message?* |

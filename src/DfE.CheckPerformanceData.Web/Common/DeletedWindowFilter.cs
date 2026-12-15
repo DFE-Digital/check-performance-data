@@ -11,13 +11,14 @@ namespace DfE.CheckPerformanceData.Web.Common;
 /// </summary>
 /// <remarks>
 /// The query filters hide a deleted window and its rows, but its blobs stay. A page that reads a
-/// blob by window id, such as a download or an evidence file, would still find it. This filter runs
-/// before each action that has a window id in its route, so no action runs for a deleted window:
+/// blob by window id, such as a download, an evidence file or a suggestions endpoint, would still
+/// find it. This filter runs before each action that has a window id, so no action runs for a
+/// deleted window. A window id is a <c>windowId</c> value from the route, a bound action argument or
+/// the query string. Under <c>/admin/windows/</c>, the route value <c>id</c> is a window id too.
 /// <list type="bullet">
-/// <item>An admin page under <c>/admin/windows/</c> (route value <c>id</c> or <c>windowId</c>) shows
-/// a page that says the window was deleted, with a link to Deleted windows.</item>
-/// <item>A school page (route value <c>windowId</c>) redirects to the landing page with a message.
-/// It never returns 404.</item>
+/// <item>An admin page shows a page that says the window was deleted, with a link to Deleted
+/// windows.</item>
+/// <item>A school page redirects to the landing page with a message. It never returns 404.</item>
 /// </list>
 /// A window id that no window has is not a deleted window. That request goes on as before.
 /// </remarks>
@@ -34,9 +35,8 @@ public sealed class DeletedWindowFilter(IDeletedWindowService deletedWindows, IT
         var isAdmin = context.HttpContext.Request.Path.StartsWithSegments("/admin");
         var isAdminWindow = context.HttpContext.Request.Path.StartsWithSegments("/admin/windows");
 
-        Guid? windowId = isAdminWindow
-            ? RouteGuid(context, "id") ?? RouteGuid(context, "windowId")
-            : isAdmin ? null : RouteGuid(context, "windowId");
+        // An "id" on another admin page, such as an egress run, is not a window id.
+        var windowId = (isAdminWindow ? RouteGuid(context, "id") : null) ?? WindowIdValue(context);
 
         if (windowId is { } id
             && await deletedWindows.IsDeletedAsync(id, context.HttpContext.RequestAborted))
@@ -47,6 +47,15 @@ public sealed class DeletedWindowFilter(IDeletedWindowService deletedWindows, IT
 
         await next();
     }
+
+    // The route first, then the bound argument (route, query or form), then the query string for an
+    // action that reads it without a parameter. A value that is not a Guid is not a window id.
+    private static Guid? WindowIdValue(ActionExecutingContext context) =>
+        RouteGuid(context, WindowIdKey)
+        ?? (context.ActionArguments.TryGetValue(WindowIdKey, out var argument) && argument is Guid bound ? bound : (Guid?)null)
+        ?? (Guid.TryParse(context.HttpContext.Request.Query[WindowIdKey].ToString(), out var queried) ? queried : (Guid?)null);
+
+    private const string WindowIdKey = "windowId";
 
     private static Guid? RouteGuid(ActionExecutingContext context, string key) =>
         context.RouteData.Values.TryGetValue(key, out var value)

@@ -1,4 +1,3 @@
-using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
@@ -19,8 +18,7 @@ namespace DfE.CheckPerformanceData.Web.Controllers.WindowAdmin;
 [RequireAdminSection(AdminNavKeys.ManageWindow)]
 public sealed class DeleteWindowController(
     IDeleteWindowService deleteService,
-    IWindowService windowService,
-    ICurrentUserService currentUser) : Controller
+    IWindowService windowService) : Controller
 {
     /// <summary>Carries the outcome sentence to the notification banner on the windows list.</summary>
     public const string TempDataKey = "DeleteWindowOutcome";
@@ -64,11 +62,19 @@ public sealed class DeleteWindowController(
                 break;
         }
 
-        if (!ModelState.IsValid)
+        // The page shows no form while a data egress run is in progress. A run that started after
+        // the page was drawn is refused by the service below.
+        if (!ModelState.IsValid || !preview.CanDelete)
             return ConfirmView(window, preview, confirmWindowName, confirmRequestsDeleted);
 
-        if (!await deleteService.DeleteAsync(id, currentUser.Email, cancellationToken))
-            return NotFound();
+        switch (await deleteService.DeleteAsync(id, cancellationToken))
+        {
+            case DeleteWindowResult.NotFound:
+                return NotFound();
+            case DeleteWindowResult.EgressRunInProgress:
+                return ConfirmView(window, await deleteService.PreviewAsync(id, cancellationToken),
+                    confirmWindowName, confirmRequestsDeleted);
+        }
 
         TempData[TempDataKey] = $"{window.Title} deleted. You can restore it from Deleted windows.";
         return Redirect("/admin/windows");

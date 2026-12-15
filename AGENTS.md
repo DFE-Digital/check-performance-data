@@ -183,8 +183,9 @@ Results enquiries and 16-19 windows: `docs/technical/journeys/results-enquiry.md
   exercise type with no prefix throws.
 - **A deleted window is hidden by query filters.** Delete window is a soft delete. Give a new child
   table of a window, an exercise or an egress run a query filter through its parent. Call
-  `IgnoreQueryFilters()` only in `DeletedWindowRepository` and in a purge. See
-  `docs/technical/domain/domain-model.md`.
+  `IgnoreQueryFilters()` only in `DeletedWindowRepository`, in a purge, and in the two
+  `ZendeskConsumer` writes that finish a ticket already started (the ticket id and the claim
+  release). See `docs/technical/domain/domain-model.md`.
 - **Supplier field names stay at the edge.** Map them with `[JsonPropertyName]` or a schema's
   `x-ingress.source`. Never put a supplier column name in a C# property name.
 - **Inclusion is the `INCLUDED` stamp.** Ingress decides it once. Code that reads pupils must

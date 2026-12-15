@@ -1258,7 +1258,26 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Contains("Restore<span class=\"govuk-visually-hidden\"> @window.Title</span>", view);
 	}
 
+	[Fact]
+	public void DeletedWindowsPage_DeletePermanentlyLinkNamesItsWindow()
+	{
+		var view = ReadView("Views", "WindowAdmin", "DeletedWindows.cshtml");
+
+		Assert.Contains("Delete permanently<span class=\"govuk-visually-hidden\"> @window.Title</span></a>", view);
+	}
+
+	[Fact]
+	public void PurgeWindowPage_NameFieldHasARealLabel_AndDescribesOnlyIdsItRenders()
+	{
+		var view = ReadView("Views", "WindowAdmin", "PurgeWindow.cshtml");
+
+		Assert.Contains("<label class=\"govuk-label govuk-label--m\" for=\"@nameField\">To confirm, type the window name</label>", view);
+		Assert.Contains("id=\"@nameField\"", view);
+		Assert.Contains("aria-describedby=\"@nameField-hint@(nameError is not null ? $\" {nameField}-error\" : \"\")\"", view);
+	}
+
 	[Theory]
+	[InlineData("PurgeWindow.cshtml", "ViewBag.Title = $\"Permanently delete {Model.WindowTitle}\";", "<h1 class=\"govuk-heading-l\">Permanently delete @Model.WindowTitle</h1>")]
 	[InlineData("DeletedWindows.cshtml", "ViewData[\"Title\"] = \"Deleted windows\";", "<h1 class=\"govuk-heading-xl\">@ViewData[\"Title\"]</h1>")]
 	[InlineData("WindowDeleted.cshtml", "ViewBag.Title = \"This window has been deleted\";", "<h1 class=\"govuk-heading-l\">This window has been deleted</h1>")]
 	public void DeletedWindowPages_TitleMatchesItsHeading(string file, string title, string heading)

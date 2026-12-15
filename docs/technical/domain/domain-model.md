@@ -7,10 +7,13 @@ The detailed reference for the entities, features and Application services. `AGE
 **CheckingWindow** — a time-bounded data checking period with a `KeyStage`, `Title`, `StartDate`, and `EndDate`. Entities live in `Persistence/Entities/`. Its `StartDate`/`EndDate` is **derived** as the union of its `CheckingExercises` — `CheckingWindowDto.DeriveDatesFromExercises`, called by `WindowService` on every create and update. There is no window-level date step in the admin wizard, so the two can never disagree; to move a window's dates, move an exercise's.
 
 **A deleted window is a soft delete.** `DeleteWindowController` (`admin/windows/{id}/delete`) calls
-`IDeleteWindowService.DeleteAsync`, which sets `DeletedAt` (UTC instant) and `DeletedBy` (the admin's
-email address) on the window. It deletes no row and no blob, and it changes no child row. The confirm page
+`IDeleteWindowService.DeleteAsync`, which sets `DeletedAt` (UTC instant) and `DeletedBy` on the window.
+`DeletedBy` is the admin's email address, or their DfE Sign-in user id when the sign-in gives no
+email address. It deletes no row and no blob, and it changes no child row. The confirm page
 asks the admin to type the window name (`WindowNameConfirmation`, the same rule as Close exercise),
-and to tick a box when the window has change requests. The audit log records the delete and the
+and to tick a box when the window has change requests. Delete window refuses while a data egress
+run of the window is preprocessing or transferring: the run's next status change would find no row,
+and the run would stay part-way after a restore. The confirm page then shows no form. The audit log records the delete and the
 restore as `Update` rows on `CheckingWindow`.
 
 - `CheckingWindow` has the query filter `DeletedAt == null`. Each child table has a query filter
@@ -23,22 +26,46 @@ restore as `Update` rows on `CheckingWindow`.
 - EF Core applies query filters to LINQ only, including `ExecuteUpdate` and `ExecuteDelete`. Do not
   read these tables with raw SQL. `IgnoreQueryFilters()` turns off every filter of the whole query,
   also when it is in a subquery.
-- Only `DeletedWindowRepository` (the Deleted windows page, restore and the deleted-window check)
-  and the dev seed wipe (`SeedCheckingWindows`, a purge) call `IgnoreQueryFilters()` on these tables.
-- `IDeletedWindowService` lists deleted windows, tells a deleted window from a missing one, and
-  restores a window. Restore clears the two columns. `DeletedWindowsController`
-  (`admin/deleted-windows`, gated on `ManageWindow`) shows the list and the Restore button. Its
-  routes are outside `admin/windows` so that `DeletedWindowFilter` does not block them.
+- Only `DeletedWindowRepository` (the Deleted windows page, restore, the permanent delete and the
+  deleted-window check), the two `ZendeskConsumer` writes that finish a ticket already started (the
+  ticket id and the claim release), and the dev seed wipe (`SeedCheckingWindows`, a purge) call `IgnoreQueryFilters()` on these tables.
+- `IDeletedWindowService` lists deleted windows, tells a deleted window from a missing one,
+  restores a window, and deletes one permanently. `DeletedWindowsController`
+  (`admin/deleted-windows`, gated on `ManageWindow`) shows the list, the Restore button and the
+  Delete permanently link. Its routes are outside `admin/windows` so that `DeletedWindowFilter`
+  does not block them.
+- **Restore** clears the two columns. In the same transaction, it puts each submitted request with
+  no ticket on its queue again, from the document that submit saved (`IRequestBlobClient`). An
+  amendment with no `ProcessingStatus` goes to the Rules Engine queue. A `TicketQueued` request goes
+  to the Zendesk queue. A `Decided` amendment waits for the close sweep. A `TicketCreating` request
+  is left alone, because a ticket may exist. A request that is still on its queue gets a second
+  message. That does no harm, because each consumer changes a row only once. A missing document
+  stops the restore before any change.
+- The automatic hand-over skips a deleted window, and it does not run after its catch-up period.
+  So when an exercise of a restored window has ended, the restore banner tells the admin to check
+  the window summary and to select *Send requests for processing* if requests are waiting.
+- Restore and the permanent delete each lock the window row first, with an `UPDATE` that changes
+  no value. So a permanent delete never removes a window that a restore has just shown again.
+- **Delete permanently** works only on a deleted window. The admin types the window name to confirm
+  (`admin/deleted-windows/{id}/delete`). `DeletedWindowRepository.PurgeAsync` deletes the change
+  requests and egress runs, clears the replaced-exercise pointers, and deletes the window, in one
+  transaction. Exercises, datasets, releases, extensions and sample schools cascade. Then
+  `IWindowBlobStorage.DeleteWindowContainerAsync` deletes the window's blob container. The audit log
+  records a `Delete` row on `CheckingWindow`. Tickets already in Zendesk stay.
 - `DeletedWindowFilter` (Web, a global action filter) fails closed for a deleted window. The blobs
   of a deleted window stay, so a page that reads a blob by window id would still find it. The
-  filter runs before each action. On an `admin/windows` route with an `id` or `windowId`, it shows
-  *This window has been deleted* with a link to Deleted windows. On a school route with a
-  `windowId`, it redirects to the landing page with the message *This checking window is no longer
-  available.* It never returns a 404 to a school.
+  filter runs before each action. It reads `windowId` from the route, a bound action argument or the
+  query string, so the suggestions endpoints are covered too. On an `admin/windows` route it also
+  reads `id`. On an admin route, it shows *This window has been deleted* with a link to Deleted
+  windows. On a school route, it redirects to the landing page with the message *This checking
+  window is no longer available.* It never returns a 404 to a school.
 - `ZendeskConsumer` finds no row for a request in a deleted window. When the message's window does
   not exist through the filter either, it sends nothing and completes the message. `RulesConsumer`
-  updates no row for such a request.
-- There is no purge. A deleted window keeps its change requests, which hold personal data.
+  updates no row for such a request. A restore puts these requests on their queues again. When the
+  window is deleted while a ticket is made, `ZendeskConsumer` still saves the ticket id, or hands the
+  claim back after a failure. These two writes ignore the query filters.
+- Nothing removes a deleted window by itself. A deleted window keeps its change requests, which
+  hold personal data, until an admin deletes it permanently.
 
 **CheckingExercise** — one activity inside a window, on its own dates, owning the datasets it ingests. It carries the validation stamp (`ExerciseValidated`). There is no window-level stamp, because one window-level flag can describe only one exercise. The stamp holds the dataset checksums the clean run was taken over, so `CheckingExerciseDto.IsValidated` goes false once a file behind it is replaced — the summary page shows that as "Not since the files changed" rather than as "No".
 

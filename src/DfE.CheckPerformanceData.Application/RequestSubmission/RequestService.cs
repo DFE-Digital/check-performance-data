@@ -224,6 +224,12 @@ public sealed class RequestService(
         var document = BuildEnquiryDocument(windowId, journey, config, changeRequestId, requestTypeDescription);
         await queueService.EnqueueAsync(QueueOptions.ZendeskQueue, document, ct);
 
+        // Saved after the enqueue: the row is already TicketQueued, and only this message sends it,
+        // so a failed save must not stop the message. A window restore sends this saved copy again
+        // when the worker dropped the message while the window was deleted
+        // (IDeletedWindowService.RestoreAsync).
+        await requestBlobClient.SaveRequestAsync(windowId, document);
+
         return journey.ReferenceNumber;
     }
 

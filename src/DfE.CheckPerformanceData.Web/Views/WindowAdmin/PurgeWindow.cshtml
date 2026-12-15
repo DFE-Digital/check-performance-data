@@ -1,0 +1,65 @@
+@model DfE.CheckPerformanceData.Web.Controllers.ViewModels.WindowAdmin.PurgeWindowViewModel
+
+@{
+    ViewBag.Title = $"Permanently delete {Model.WindowTitle}";
+    var nameField = DfE.CheckPerformanceData.Web.Controllers.ViewModels.WindowAdmin.PurgeWindowViewModel.ConfirmWindowNameField;
+    var nameError = ViewData.ModelState.TryGetValue(nameField, out var nameEntry)
+        ? nameEntry.Errors.FirstOrDefault()?.ErrorMessage
+        : null;
+}
+
+<govuk-back-link href="@Model.CancelLink" />
+
+@if (nameError is not null)
+{
+    <govuk-error-summary>
+        <govuk-error-summary-title>There is a problem</govuk-error-summary-title>
+        <govuk-error-summary-item href="#@nameField">@nameError</govuk-error-summary-item>
+    </govuk-error-summary>
+}
+
+<h1 class="govuk-heading-l">Permanently delete @Model.WindowTitle</h1>
+
+<govuk-warning-text icon-fallback-text="Warning">
+    You cannot undo this.
+</govuk-warning-text>
+
+<p class="govuk-body">
+    This permanently deletes the window, its checking exercises, every change request made through
+    it and its data egress runs. It also deletes every data file, schema, release and evidence file
+    that the window holds.
+</p>
+
+<p class="govuk-body">
+    Requests already sent for processing stay in Zendesk. Files already transferred by data egress
+    are not changed.
+</p>
+
+<form method="post" action="@Model.FormAction" novalidate>
+    @Html.AntiForgeryToken()
+
+    @* Plain GOV.UK markup, as on Delete window. The input id is the ModelState key, so the summary
+       link goes to it. *@
+    <div class="govuk-form-group @(nameError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--m" for="@nameField">To confirm, type the window name</label>
+        <div id="@nameField-hint" class="govuk-hint">Enter exactly: @Model.WindowTitle</div>
+        @if (nameError is not null)
+        {
+            <p id="@nameField-error" class="govuk-error-message">
+                <span class="govuk-visually-hidden">Error:</span> @nameError
+            </p>
+        }
+        <input class="govuk-input govuk-!-width-two-thirds @(nameError is not null ? "govuk-input--error" : "")"
+               id="@nameField" name="confirmWindowName" type="text"
+               value="@Model.ConfirmWindowName"
+               autocomplete="off" spellcheck="false"
+               aria-describedby="@nameField-hint@(nameError is not null ? $" {nameField}-error" : "")">
+    </div>
+
+    <div class="govuk-button-group">
+        <govuk-button type="submit" class="govuk-button--warning">
+            Delete permanently
+        </govuk-button>
+        <a class="govuk-link" href="@Model.CancelLink">Cancel</a>
+    </div>
+</form>

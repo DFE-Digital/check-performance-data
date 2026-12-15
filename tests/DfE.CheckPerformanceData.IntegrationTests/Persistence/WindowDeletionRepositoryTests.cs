@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.RequestSubmission;
+using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -52,7 +53,7 @@ public sealed class WindowDeletionRepositoryTests(PostgresFixture fixture)
             await Repository().SoftDeleteAsync(doomed.WindowId, DeletedAt, "admin@example.com", CancellationToken.None);
 
             Assert.Equal("Doomed", await new DeletedWindowRepository(fixture.CreateContext())
-                .RestoreAsync(doomed.WindowId, CancellationToken.None));
+                .RestoreAsync(doomed.WindowId, NoWork, CancellationToken.None));
 
             await using var after = fixture.CreateContext();
             Assert.Equal(expected, await CountThroughFiltersAsync(after, doomed));
@@ -95,8 +96,8 @@ public sealed class WindowDeletionRepositoryTests(PostgresFixture fixture)
     {
         var live = await SeedFullWindowAsync("Live");
 
-        Assert.Null(await new DeletedWindowRepository(fixture.CreateContext()).RestoreAsync(live.WindowId, CancellationToken.None));
-        Assert.Null(await new DeletedWindowRepository(fixture.CreateContext()).RestoreAsync(Guid.NewGuid(), CancellationToken.None));
+        Assert.Null(await new DeletedWindowRepository(fixture.CreateContext()).RestoreAsync(live.WindowId, NoWork, CancellationToken.None));
+        Assert.Null(await new DeletedWindowRepository(fixture.CreateContext()).RestoreAsync(Guid.NewGuid(), NoWork, CancellationToken.None));
     }
 
     [Fact]
@@ -122,7 +123,7 @@ public sealed class WindowDeletionRepositoryTests(PostgresFixture fixture)
         var doomed = await SeedFullWindowAsync("Doomed");
 
         await Repository().SoftDeleteAsync(doomed.WindowId, DeletedAt, "admin@example.com", CancellationToken.None);
-        await new DeletedWindowRepository(fixture.CreateContext()).RestoreAsync(doomed.WindowId, CancellationToken.None);
+        await new DeletedWindowRepository(fixture.CreateContext()).RestoreAsync(doomed.WindowId, NoWork, CancellationToken.None);
 
         await using var ctx = fixture.CreateContext();
         var audits = await ctx.AuditEntries
@@ -168,6 +169,118 @@ public sealed class WindowDeletionRepositoryTests(PostgresFixture fixture)
 
         Assert.Equal(3, await Repository().CountSentForProcessingAsync(a.WindowId, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Restore_rolls_back_when_the_work_in_its_transaction_fails()
+    {
+        var doomed = await SeedFullWindowAsync("Doomed");
+        await Repository().SoftDeleteAsync(doomed.WindowId, DeletedAt, "admin@example.com", CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new DeletedWindowRepository(fixture.CreateContext())
+            .RestoreAsync(doomed.WindowId, () => throw new InvalidOperationException("enqueue failed"), CancellationToken.None));
+
+        Assert.True(await new DeletedWindowRepository(fixture.CreateContext()).IsDeletedAsync(doomed.WindowId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Requests_to_resend_are_the_submitted_requests_with_no_ticket_that_a_consumer_dropped()
+    {
+        var doomed = await SeedWindowAsync("Doomed");
+        var undecided = await SeedRequestAsync(doomed.WindowId, doomed.PupilDataId, RequestStatus.Submitted);
+        var queued = await SeedRequestAsync(doomed.WindowId, doomed.PupilDataId, RequestStatus.Submitted, ProcessingStatus.TicketQueued);
+        await SeedRequestAsync(doomed.WindowId, doomed.PupilDataId, RequestStatus.Submitted, ProcessingStatus.Decided);
+        await SeedRequestAsync(doomed.WindowId, doomed.PupilDataId, RequestStatus.Submitted, ProcessingStatus.TicketCreating);
+        await SeedRequestAsync(doomed.WindowId, doomed.PupilDataId, RequestStatus.Submitted, ProcessingStatus.TicketCreated);
+        await SeedRequestAsync(doomed.WindowId, doomed.PupilDataId, RequestStatus.InProgress);
+        await Repository().SoftDeleteAsync(doomed.WindowId, DeletedAt, "admin@example.com", CancellationToken.None);
+
+        var toResend = await new DeletedWindowRepository(fixture.CreateContext())
+            .GetRequestsToResendAsync(doomed.WindowId, CancellationToken.None);
+
+        Assert.Equal(2, toResend.Count);
+        Assert.Contains(new RequestToResend(undecided, ResendQueue.RulesEngine), toResend);
+        Assert.Contains(new RequestToResend(queued, ResendQueue.Zendesk), toResend);
+    }
+
+    [Fact]
+    public async Task Requests_to_resend_of_a_window_that_is_not_deleted_are_none()
+    {
+        var live = await SeedWindowAsync("Live");
+        await SeedRequestAsync(live.WindowId, live.PupilDataId, RequestStatus.Submitted, ProcessingStatus.TicketQueued);
+
+        Assert.Empty(await new DeletedWindowRepository(fixture.CreateContext())
+            .GetRequestsToResendAsync(live.WindowId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Purge_removes_a_deleted_window_and_every_row_that_belongs_to_it()
+    {
+        var doomed = await SeedFullWindowAsync("Doomed");
+        await Repository().SoftDeleteAsync(doomed.WindowId, DeletedAt, "admin@example.com", CancellationToken.None);
+
+        Assert.True(await new DeletedWindowRepository(fixture.CreateContext()).PurgeAsync(doomed.WindowId, CancellationToken.None));
+
+        await using var ctx = fixture.CreateContext();
+        var counts = await CountIgnoringFiltersAsync(ctx, doomed);
+        Assert.All(counts, c => Assert.True(c.Value == 0, $"{c.Key} still holds {c.Value} rows"));
+        Assert.True(await ctx.AuditEntries.AnyAsync(a =>
+            a.EntityType == nameof(CheckingWindow) && a.Action == "Delete" && a.EntityId == doomed.WindowId.ToString()));
+    }
+
+    [Fact]
+    public async Task Purge_leaves_every_other_window_alone()
+    {
+        var doomed = await SeedFullWindowAsync("Doomed");
+        var kept = await SeedFullWindowAsync("Kept");
+        await Repository().SoftDeleteAsync(doomed.WindowId, DeletedAt, "admin@example.com", CancellationToken.None);
+
+        await new DeletedWindowRepository(fixture.CreateContext()).PurgeAsync(doomed.WindowId, CancellationToken.None);
+
+        await using var ctx = fixture.CreateContext();
+        var counts = await CountThroughFiltersAsync(ctx, kept);
+        Assert.All(counts, c => Assert.True(c.Value > 0, $"{c.Key} of the kept window shows no rows"));
+    }
+
+    [Fact]
+    public async Task Purge_of_a_window_that_is_not_deleted_returns_false_and_keeps_it()
+    {
+        var live = await SeedFullWindowAsync("Live");
+
+        Assert.False(await new DeletedWindowRepository(fixture.CreateContext()).PurgeAsync(live.WindowId, CancellationToken.None));
+        Assert.False(await new DeletedWindowRepository(fixture.CreateContext()).PurgeAsync(Guid.NewGuid(), CancellationToken.None));
+
+        await using var ctx = fixture.CreateContext();
+        Assert.True(await ctx.CheckingWindows.AnyAsync(w => w.Id == live.WindowId));
+    }
+
+    [Fact]
+    public async Task Egress_runs_in_progress_counts_preprocessing_and_transferring_runs_only()
+    {
+        var a = await SeedWindowAsync("A");
+        await SeedEgressRunAsync(a.WindowId, EgressRunStatus.Preprocessing);
+        await SeedEgressRunAsync(a.WindowId, EgressRunStatus.Transferring);
+        await SeedEgressRunAsync(a.WindowId, EgressRunStatus.Preprocessed);
+        await SeedEgressRunAsync(a.WindowId, EgressRunStatus.Transferred);
+
+        Assert.Equal(2, await Repository().CountEgressRunsInProgressAsync(a.WindowId, CancellationToken.None));
+    }
+
+    // A restore that ran first wins: the purge then finds the window not deleted and keeps it.
+    [Fact]
+    public async Task Purge_after_a_restore_keeps_the_window()
+    {
+        var doomed = await SeedFullWindowAsync("Doomed");
+        await Repository().SoftDeleteAsync(doomed.WindowId, DeletedAt, "admin@example.com", CancellationToken.None);
+        await new DeletedWindowRepository(fixture.CreateContext()).RestoreAsync(doomed.WindowId, NoWork, CancellationToken.None);
+
+        Assert.False(await new DeletedWindowRepository(fixture.CreateContext()).PurgeAsync(doomed.WindowId, CancellationToken.None));
+
+        await using var ctx = fixture.CreateContext();
+        var counts = await CountThroughFiltersAsync(ctx, doomed);
+        Assert.All(counts, c => Assert.True(c.Value > 0, $"{c.Key} lost its rows"));
+    }
+
+    private static readonly Func<Task> NoWork = () => Task.CompletedTask;
 
     private WindowDeletionRepository Repository() => new(fixture.CreateContext());
 
@@ -302,13 +415,16 @@ public sealed class WindowDeletionRepositoryTests(PostgresFixture fixture)
         };
     }
 
-    private Task SeedRequestAsync(Guid windowId, Guid exerciseId, RequestStatus status,
-        ProcessingStatus? processingStatus = null) =>
-        new RequestRepository(fixture.CreateContext()).UpsertAsync(new ChangeRequestData
+    // Returns the reference number.
+    private async Task<string> SeedRequestAsync(Guid windowId, Guid exerciseId, RequestStatus status,
+        ProcessingStatus? processingStatus = null)
+    {
+        var reference = $"REF-{Guid.NewGuid():N}"[..20];
+        await new RequestRepository(fixture.CreateContext()).UpsertAsync(new ChangeRequestData
         {
             WindowId = windowId,
             CheckingExerciseId = exerciseId,
-            ReferenceNumber = $"REF-{Guid.NewGuid():N}"[..20],
+            ReferenceNumber = reference,
             OrganisationUrn = 100000,
             PupilId = Guid.NewGuid(),
             PupilFirstname = "Jane",
@@ -321,14 +437,16 @@ public sealed class WindowDeletionRepositoryTests(PostgresFixture fixture)
             RequestTypeDescription = "Remove",
             ProcessingStatus = processingStatus
         });
+        return reference;
+    }
 
-    private async Task SeedEgressRunAsync(Guid windowId)
+    private async Task SeedEgressRunAsync(Guid windowId, EgressRunStatus status = EgressRunStatus.TransferFailed)
     {
         await using var ctx = fixture.CreateContext();
         var runId = Guid.NewGuid();
         ctx.EgressRuns.Add(new EgressRun
         {
-            Id = runId, WindowId = windowId, Status = EgressRunStatus.TransferFailed,
+            Id = runId, WindowId = windowId, Status = status,
             StartedById = Guid.NewGuid(), StartedByName = "Ops One", StartedAtUtc = DateTime.UtcNow
         });
         ctx.EgressRunOutputs.Add(new EgressRunOutput

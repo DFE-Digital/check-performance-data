@@ -27,17 +27,23 @@ public class DeletedWindowFilterTests
         _tempDataFactory.GetTempData(Arg.Any<HttpContext>()).Returns(_tempData);
     }
 
-    private async Task<(ActionExecutingContext Context, bool NextRan)> RunAsync(string path, params (string Key, object Value)[] route)
+    private Task<(ActionExecutingContext Context, bool NextRan)> RunAsync(string path, params (string Key, object Value)[] route) =>
+        RunAsync(path, query: null, arguments: null, route);
+
+    private async Task<(ActionExecutingContext Context, bool NextRan)> RunAsync(
+        string path, string? query, Dictionary<string, object?>? arguments, params (string Key, object Value)[] route)
     {
         var httpContext = new DefaultHttpContext();
         httpContext.Request.Path = path;
+        if (query is not null)
+            httpContext.Request.QueryString = new QueryString(query);
         var routeData = new RouteData();
         foreach (var (key, value) in route)
             routeData.Values[key] = value;
 
         var context = new ActionExecutingContext(
             new ActionContext(httpContext, routeData, new ActionDescriptor()),
-            [], new Dictionary<string, object?>(), controller: new object());
+            [], arguments ?? new Dictionary<string, object?>(), controller: new object());
 
         var nextRan = false;
         await new DeletedWindowFilter(_deletedWindows, _tempDataFactory).OnActionExecutionAsync(context, () =>
@@ -111,5 +117,44 @@ public class DeletedWindowFilterTests
 
         Assert.True(nextRan);
         await _deletedWindows.DidNotReceiveWithAnyArgs().IsDeletedAsync(default, default);
+    }
+
+    // The suggestions endpoints take the window id from the query string. They read blobs, which a
+    // soft delete keeps.
+    [Theory]
+    [InlineData("/pupils/suggestions")]
+    [InlineData("/results/suggestions")]
+    public async Task A_school_endpoint_with_a_deleted_window_id_in_the_query_string_does_not_run(string path)
+    {
+        var (context, nextRan) = await RunAsync(path, $"?windowId={Deleted}&query=al", arguments: null);
+
+        Assert.False(nextRan);
+        Assert.Equal("/LandingPage", Assert.IsType<RedirectResult>(context.Result).Url);
+    }
+
+    [Fact]
+    public async Task A_school_endpoint_with_a_deleted_window_id_as_a_bound_argument_does_not_run()
+    {
+        var (_, nextRan) = await RunAsync("/pupils/suggestions", query: null,
+            arguments: new Dictionary<string, object?> { ["windowId"] = Deleted });
+
+        Assert.False(nextRan);
+    }
+
+    [Fact]
+    public async Task An_admin_page_with_a_deleted_window_id_in_the_query_string_says_it_was_deleted()
+    {
+        var (context, nextRan) = await RunAsync("/admin/egress", $"?windowId={Deleted}", arguments: null);
+
+        Assert.False(nextRan);
+        Assert.Equal(DeletedWindowFilter.AdminView, Assert.IsType<ViewResult>(context.Result).ViewName);
+    }
+
+    [Fact]
+    public async Task A_query_string_window_id_that_is_not_deleted_runs()
+    {
+        var (_, nextRan) = await RunAsync("/pupils/suggestions", $"?windowId={Live}", arguments: null);
+
+        Assert.True(nextRan);
     }
 }

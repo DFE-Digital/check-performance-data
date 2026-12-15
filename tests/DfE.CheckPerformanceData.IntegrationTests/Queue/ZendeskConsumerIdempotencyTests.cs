@@ -243,6 +243,64 @@ public sealed class ZendeskConsumerIdempotencyTests
         Assert.Null(row.CrmId);
     }
 
+    // An admin deletes the window while the ticket is made. The ticket exists, so its id is saved,
+    // or a restore would find the row stuck in TicketCreating.
+    [Fact]
+    public async Task WindowDeletedWhileTheTicketIsMade_TheTicketIdIsStillSaved()
+    {
+        await ResetChangeRequestsAsync();
+        var windowId = await SeedChangeRequestAsync();
+        var zendesk = Substitute.For<IZendeskService>();
+        zendesk.CreateTicketAsync(Arg.Any<CreateTicketRequestDto>()).Returns(async _ =>
+        {
+            await MarkWindowDeletedAsync(windowId);
+            return new CreateTicketResponseDto { Ticket = new TicketDto { Id = 7300 } };
+        });
+        await using var ctx = _fixture.CreateContext();
+        var consumer = new ZendeskConsumer(Substitute.For<DfE.CheckPerformanceData.Application.Queue.IQueueService>(), zendesk, ctx);
+
+        await consumer.ProcessMessageBodyAsync(
+            Message.Replace("11111111-1111-1111-1111-111111111111", windowId.ToString()), CancellationToken.None);
+
+        await using var verify = _fixture.CreateContext();
+        var row = await verify.ChangeRequests.IgnoreQueryFilters().SingleAsync(r => r.ReferenceNumber == Reference);
+        Assert.Equal("7300", row.CrmId);
+        Assert.Equal(ProcessingStatus.TicketCreated, row.ProcessingStatus);
+    }
+
+    // The create fails after the window is deleted. The claim goes back, so a restore sends it again.
+    [Fact]
+    public async Task WindowDeletedWhileTheTicketFails_TheClaimGoesBack()
+    {
+        await ResetChangeRequestsAsync();
+        var windowId = await SeedChangeRequestAsync();
+        var zendesk = Substitute.For<IZendeskService>();
+        zendesk.CreateTicketAsync(Arg.Any<CreateTicketRequestDto>()).Returns<Task<CreateTicketResponseDto>>(async _ =>
+        {
+            await MarkWindowDeletedAsync(windowId);
+            throw new HttpRequestException("Zendesk is down");
+        });
+        await using var ctx = _fixture.CreateContext();
+        var consumer = new ZendeskConsumer(Substitute.For<DfE.CheckPerformanceData.Application.Queue.IQueueService>(), zendesk, ctx);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => consumer.ProcessMessageBodyAsync(
+            Message.Replace("11111111-1111-1111-1111-111111111111", windowId.ToString()), CancellationToken.None));
+
+        await using var verify = _fixture.CreateContext();
+        var row = await verify.ChangeRequests.IgnoreQueryFilters().SingleAsync(r => r.ReferenceNumber == Reference);
+        Assert.Equal(ProcessingStatus.TicketQueued, row.ProcessingStatus);
+        Assert.Null(row.CrmId);
+    }
+
+    private async Task MarkWindowDeletedAsync(Guid windowId)
+    {
+        await using var del = _fixture.CreateContext();
+        var window = await del.CheckingWindows.SingleAsync(w => w.Id == windowId);
+        window.DeletedAt = DateTime.UtcNow;
+        window.DeletedBy = "admin@example.com";
+        await del.SaveChangesAsync();
+    }
+
     private async Task<Guid> SeedChangeRequestAsync(
         ProcessingStatus? processingStatus = ProcessingStatus.TicketQueued,
         RequestType requestType = RequestType.Amendment)

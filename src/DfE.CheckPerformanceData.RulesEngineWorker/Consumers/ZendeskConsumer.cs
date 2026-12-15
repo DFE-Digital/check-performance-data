@@ -130,7 +130,8 @@ public sealed class ZendeskConsumer : ConsumerBase
         var changeRequest = await LoadChangeRequestAsync(message.ReferenceNumber, cancellationToken);
 
         // The query filters hide a request in a deleted window, so the load finds no row. Do not
-        // send it, and complete the message: a retry finds the same nothing. A row that is missing
+        // send it, and complete the message: a retry finds the same nothing. A restore of the
+        // window puts the request on the queue again (IDeletedWindowService). A row that is missing
         // for another reason, while its window exists, goes on to the claim below and reaches the
         // DLQ as before.
         if (changeRequest is null && !await WindowExistsAsync(message.CheckingWindowId, cancellationToken))
@@ -214,7 +215,11 @@ public sealed class ZendeskConsumer : ConsumerBase
         // is the final durable backstop against ever recording two ticket ids for one request.
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
+            // Ignores the query filters: an admin can delete the window while the ticket is made.
+            // The ticket exists, so its id must be saved, or a restore finds the row stuck in
+            // TicketCreating. The reference number is unique, so no other row matches.
             await _dbContext.ChangeRequests
+                .IgnoreQueryFilters()
                 .Where(r => r.ReferenceNumber == message.ReferenceNumber && r.CrmId == null)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(r => r.CrmId, crmId)
@@ -265,7 +270,10 @@ public sealed class ZendeskConsumer : ConsumerBase
         {
             await _dbContext.ExecuteInTransactionAsync(async () =>
             {
+                // Ignores the query filters, as the ticket id write does: a claim taken before the
+                // window was deleted must go back to TicketQueued, so that a restore sends it again.
                 await _dbContext.ChangeRequests
+                    .IgnoreQueryFilters()
                     .Where(r => r.ReferenceNumber == referenceNumber
                         && r.CrmId == null
                         && r.ProcessingStatus == ProcessingStatus.TicketCreating)

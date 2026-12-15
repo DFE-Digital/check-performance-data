@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Domain.Enums;
 
 namespace DfE.CheckPerformanceData.Application.WindowManagement;
@@ -9,6 +10,7 @@ namespace DfE.CheckPerformanceData.Application.WindowManagement;
 /// </remarks>
 public sealed class DeleteWindowService(
     IWindowDeletionRepository repository,
+    ICurrentUserService currentUser,
     TimeProvider timeProvider) : IDeleteWindowService
 {
     public async Task<DeleteWindowPreview> PreviewAsync(Guid windowId, CancellationToken cancellationToken)
@@ -25,14 +27,24 @@ public sealed class DeleteWindowService(
             SentForProcessing = sent,
             Drafts = Count(RequestStatus.InProgress, RequestStatus.ReadyToSubmit),
             WithdrawnOrCancelled = Count(RequestStatus.Withdrawn, RequestStatus.NotSubmitted),
-            EgressRuns = await repository.CountEgressRunsAsync(windowId, cancellationToken)
+            EgressRuns = await repository.CountEgressRunsAsync(windowId, cancellationToken),
+            EgressRunsInProgress = await repository.CountEgressRunsInProgressAsync(windowId, cancellationToken)
         };
     }
 
-    public Task<bool> DeleteAsync(Guid windowId, string deletedBy, CancellationToken cancellationToken)
+    public async Task<DeleteWindowResult> DeleteAsync(Guid windowId, CancellationToken cancellationToken)
     {
-        // Fail closed: a delete must say who did it, or the Deleted windows page cannot.
+        // The email address is easier to read on the Deleted windows page. Some sign-ins give no
+        // email address, so the user id stands in. Fail closed: a delete must say who did it.
+        var deletedBy = string.IsNullOrWhiteSpace(currentUser.Email) ? currentUser.UserId : currentUser.Email;
         ArgumentException.ThrowIfNullOrWhiteSpace(deletedBy);
-        return repository.SoftDeleteAsync(windowId, timeProvider.GetUtcNow().UtcDateTime, deletedBy, cancellationToken);
+
+        // Checked here as well as on the confirm page: a run can start after the page is drawn.
+        if (await repository.CountEgressRunsInProgressAsync(windowId, cancellationToken) > 0)
+            return DeleteWindowResult.EgressRunInProgress;
+
+        return await repository.SoftDeleteAsync(windowId, timeProvider.GetUtcNow().UtcDateTime, deletedBy, cancellationToken)
+            ? DeleteWindowResult.Deleted
+            : DeleteWindowResult.NotFound;
     }
 }

@@ -47,7 +47,10 @@ public sealed class CheckingWindow
     /// </summary>
     public DateTime? DeletedAt { get; set; }
 
-    /// <summary>The email address of the admin who deleted the window. Null when not deleted.</summary>
+    /// <summary>
+    /// The email address of the admin who deleted the window, or their DfE Sign-in user id when
+    /// the sign-in gave no email address. Null when not deleted.
+    /// </summary>
     public string? DeletedBy { get; set; }
 }
 

@@ -102,6 +102,18 @@ else
     </p>
 }
 
+@if (!preview.CanDelete)
+{
+    @* Fail closed: a run's next status change would find no row in a deleted window. *@
+    <govuk-warning-text icon-fallback-text="Warning">
+        You cannot delete this window while @Plural(preview.EgressRunsInProgress, "data egress run")
+        @(preview.EgressRunsInProgress == 1 ? "is" : "are") preprocessing or transferring. Wait for
+        @(preview.EgressRunsInProgress == 1 ? "it" : "them") to finish, then try again.
+    </govuk-warning-text>
+    <p class="govuk-body"><a class="govuk-link" href="@Model.CancelLink">Back to the window</a></p>
+}
+else
+{
 <form method="post" action="@Model.FormAction" novalidate>
     @Html.AntiForgeryToken()
 
@@ -139,3 +151,4 @@ else
         <a class="govuk-link" href="@Model.CancelLink">Cancel</a>
     </div>
 </form>
+}

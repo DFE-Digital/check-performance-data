@@ -192,7 +192,9 @@ public sealed class RulesConsumer : ConsumerBase
         {
             // Only an undecided row takes the decision (#536). A redelivery that arrives after the
             // close sweep has queued the request, or after its ticket exists, changes nothing: the
-            // decision on the row is the one the ticket was, or will be, built from.
+            // decision on the row is the one the ticket was, or will be, built from. The query
+            // filters hide a request in a deleted window, so it changes nothing there either. A
+            // restore of the window puts the request on this queue again (IDeletedWindowService).
             await dbContext.ChangeRequests
                 .Where(r => r.ReferenceNumber == parsed.ReferenceNumber && r.ProcessingStatus == null)
                 .ExecuteUpdateAsync(s => s

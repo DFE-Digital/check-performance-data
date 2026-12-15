@@ -51,7 +51,11 @@ cumulative filters, 20 rows a page, and a CSV export of the filtered set.
   `MediaAsset` `Update` row for each image, with `FolderId` in `ChangedColumns`.
 - **Delete window and restore.** The generic capture records each as one `CheckingWindow`
   `Update` row, with `DeletedAt` and `DeletedBy` in `ChangedColumns`. A delete sets the two
-  columns. A restore clears them. No child row changes, so there are no other rows.
+  columns. A restore clears them. No child row changes, so there are no other rows. A restore also
+  puts messages on the queue, which the queue tables record, not the audit log.
+- **Delete window permanently.** The generic capture records one `CheckingWindow` `Delete` row. The
+  change requests and egress runs go by bulk delete, and the exercises and their rows cascade in
+  the database, so they have no rows of their own.
 - **Egress pulls.** The run row itself is not excluded from the generic capture, so every pull is
   also an `EgressRun`/`Insert` row (PascalCase payload with the window id and the starter's name).
   The log shows it as **Data egress · Run started**, naming the person who pulled, with no status;

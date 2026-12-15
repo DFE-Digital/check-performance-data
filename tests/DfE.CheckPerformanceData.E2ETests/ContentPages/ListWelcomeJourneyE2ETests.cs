@@ -10,7 +10,9 @@ namespace DfE.CheckPerformanceData.E2ETests.ContentPages;
 // A visitor joins the development testing list from the Email sign-up test page with the List
 // welcome rule on, confirms the address, and the worker's outbox sends the welcome email. The
 // email comes from /dev/notify/emails, so the test fails if the join does not queue the welcome,
-// if the worker does not send it or if its links are wrong. The test turns the seeded rule and
+// if the worker does not send it or if its links are wrong. The visitor then follows the leave link
+// and a mail client posts the one-click unsubscribe link, so the list membership ends. A worker that
+// answers its health check with an error fails the test. The test turns the seeded rule and
 // sending on and puts both back at the end. Both are global, so the class is in the Isolated
 // collection. It skips, with the reason, where the development capture or the worker is missing.
 [Trait("Category", "FullRegression")]
@@ -42,8 +44,11 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
         {
             await SignInAsAdminAsync();
             var captureStatus = (await GetEmailsAsync(address)).Status;
-            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, await WorkerAnswersAsync());
+            var worker = await WorkerHealthAsync();
+            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, worker.Answered);
             Skip.If(skip is not null, skip);
+            Assert.True(worker.Status is null or (>= 200 and < 300),
+                $"The worker health check answered {worker.Status}. The worker runs but is not healthy.");
 
             originalSending = await ReadSendingEnabledAsync();
             if (!originalSending.Value) await SetSendingAsync(true);
@@ -63,16 +68,39 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
             await visitor.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Check your email");
 
-            var confirm = await WaitForEmailAsync(address, e => e.Contains("/notifications/confirm/", StringComparison.Ordinal));
-            await visitor.GotoAsync($"{Fixture.BaseUrl}{new Uri(LinkIn(confirm, "/notifications/confirm/")).PathAndQuery}");
+            var confirm = await WaitForEmailAsync(address, e => e.Body.Contains("/notifications/confirm/", StringComparison.Ordinal));
+            await visitor.GotoAsync($"{Fixture.BaseUrl}{new Uri(LinkIn(confirm.Body, "/notifications/confirm/")).PathAndQuery}");
             await visitor.GetByRole(AriaRole.Button, new() { Name = "Confirm" }).ClickAsync();
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("You are signed up");
 
             // The welcome is the email that names the list and carries a leave link.
             var welcome = await WaitForEmailAsync(address,
-                e => e.Contains(ListName, StringComparison.OrdinalIgnoreCase)
-                     && e.Contains("/notifications/unsubscribe/", StringComparison.Ordinal));
-            LinkIn(welcome, "/notifications/unsubscribe/");
+                e => e.Body.Contains(ListName, StringComparison.OrdinalIgnoreCase)
+                     && e.Body.Contains("/notifications/unsubscribe/", StringComparison.Ordinal));
+            Assert.Equal(1, await ListMembershipCountAsync(conn, address));
+
+            // The leave link opens a page that names the list. Opening it changes nothing.
+            var leavePath = new Uri(LinkIn(welcome.Body, "/notifications/unsubscribe/")).PathAndQuery;
+            await visitor.GotoAsync($"{Fixture.BaseUrl}{leavePath}");
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Stop these emails");
+            await Assertions.Expect(visitor.Locator("main")).ToContainTextAsync(ListName, new() { IgnoreCase = true });
+            await Assertions.Expect(visitor.GetByRole(AriaRole.Button, new() { Name = "Unsubscribe" })).ToBeVisibleAsync();
+            Assert.Equal(1, await ListMembershipCountAsync(conn, address));
+
+            // The one-click link from the email header, posted the way a mail client posts it.
+            Assert.False(string.IsNullOrEmpty(welcome.OneClickUnsubscribeUrl), "The welcome has no one-click unsubscribe link");
+            var oneClick = LinkIn(welcome.OneClickUnsubscribeUrl!, "/notifications/unsubscribe/");
+            var response = await anonymous.APIRequest.PostAsync($"{Fixture.BaseUrl}{new Uri(oneClick).PathAndQuery}", new()
+            {
+                Headers = new Dictionary<string, string> { ["Content-Type"] = "application/x-www-form-urlencoded" },
+                Data = "List-Unsubscribe=One-Click"
+            });
+            Assert.Equal(200, response.Status);
+            Assert.Equal(0, await ListMembershipCountAsync(conn, address));
+
+            // The leave link carries the same token, so it is now used.
+            await visitor.GotoAsync($"{Fixture.BaseUrl}{leavePath}");
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has expired");
         }
         finally
         {
@@ -101,22 +129,29 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
     private Task<IAPIResponse> GetEmailsAsync(string address) =>
         Page.Context.APIRequest.GetAsync($"{Fixture.BaseUrl}/dev/notify/emails?address={Uri.EscapeDataString(address)}");
 
-    // The text of each captured email: its personalisation values joined together.
-    private async Task<IReadOnlyList<string>> ReadEmailsAsync(string address)
+    private sealed record CapturedEmail(string Body, string? OneClickUnsubscribeUrl);
+
+    // Each captured email: its personalisation values joined together, and its one-click link.
+    private async Task<IReadOnlyList<CapturedEmail>> ReadEmailsAsync(string address)
     {
         var response = await GetEmailsAsync(address);
         Assert.True(response.Status == 200, $"/dev/notify/emails answered {response.Status}");
         using var json = JsonDocument.Parse(await response.TextAsync());
         return json.RootElement.EnumerateArray()
-            .Select(e => string.Join("\n", e.EnumerateObject()
-                .First(p => string.Equals(p.Name, "personalisation", StringComparison.OrdinalIgnoreCase)).Value
-                .EnumerateObject()
-                .Select(p => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : null)
-                .Where(v => v is not null)))
+            .Select(e => new CapturedEmail(
+                string.Join("\n", Property(e, "personalisation")
+                    .EnumerateObject()
+                    .Select(p => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : null)
+                    .Where(v => v is not null)),
+                Property(e, "oneClickUnsubscribeUrl") is { ValueKind: JsonValueKind.String } link ? link.GetString() : null))
             .ToList();
     }
 
-    private async Task<string> WaitForEmailAsync(string address, Func<string, bool> match)
+    // The endpoint's JSON naming is the host's choice, so names are matched whatever their case.
+    private static JsonElement Property(JsonElement element, string name) =>
+        element.EnumerateObject().First(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Value;
+
+    private async Task<CapturedEmail> WaitForEmailAsync(string address, Func<CapturedEmail, bool> match)
     {
         var deadline = DateTime.UtcNow + OutboxWait;
         while (true)
@@ -140,20 +175,34 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
         return match.Value;
     }
 
-    private static async Task<bool?> WorkerAnswersAsync()
+    // Answered is null when no worker address is set, and false when the connection fails. Status
+    // is the HTTP status of the health check when it answered.
+    private static async Task<(bool? Answered, int? Status)> WorkerHealthAsync()
     {
         var url = Environment.GetEnvironmentVariable(EmailJourneyPreconditions.WorkerHealthUrlVariable);
-        if (string.IsNullOrWhiteSpace(url)) return null;
+        if (string.IsNullOrWhiteSpace(url)) return (null, null);
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         try
         {
-            using var _ = await http.GetAsync(url);
-            return true;
+            using var response = await http.GetAsync(url);
+            return (true, (int)response.StatusCode);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            return false;
+            return (false, null);
         }
+    }
+
+    private static async Task<long> ListMembershipCountAsync(NpgsqlConnection conn, string address)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT count(*) FROM list_subscriptions ls
+            JOIN subscribers s ON s.id = ls.subscriber_id
+            WHERE s.email_normalised = @address
+            """;
+        cmd.Parameters.AddWithValue("address", address);
+        return (long)(await cmd.ExecuteScalarAsync())!;
     }
 
     private async Task SignInAsAdminAsync()

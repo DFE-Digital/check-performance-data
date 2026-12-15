@@ -327,6 +327,17 @@ from the database:
 5. The test posts the one-click unsubscribe link from the email header, as a mail client does.
 6. The test checks that the follow is gone.
 
+Two more journeys send through the worker in the same way and follow each link in their email:
+
+- `ContentPages/DailySummaryJourneyE2ETests`: a visitor chooses a daily summary on the preferences
+  page. An administrator publishes and notifies, and the change is held. The test then runs the
+  daily gather now with `POST /dev/notify/digest?cadence=Daily`. It follows the page link, the
+  preferences link and the unsubscribe link in the summary, and posts the one-click link.
+- `ContentPages/ListWelcomeJourneyE2ETests`: a visitor joins a mailing list and gets the welcome. The
+  test opens the leave link, posts the one-click link, and checks that the visitor left the list.
+
+A worker that answers its health check with a status other than 2xx fails these two tests.
+
 The test reads each link from `GET /dev/notify/emails?address=`. That endpoint returns the emails
 that the console fake received for a `.test` address, newest first. See "The development capture"
 in [notify-configuration.md](../local-development/notify-configuration.md).

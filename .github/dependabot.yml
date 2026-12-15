@@ -57,7 +57,7 @@ updates:
       - dependency-name: "CsvHelper"
         versions: [">= 34.0.0"]
       # 4.4.0 depends on Npgsql 11.0.0, which would put a major Npgsql version into the web app
-      # and the worker under the EF Core 10 provider. Held on 4.3.x until the .NET 11 upgrade.
+      # under the EF Core 10 provider. Held on 4.3.x until the .NET 11 upgrade.
       - dependency-name: "Serilog.Sinks.PostgreSQL.Alternative"
         versions: [">= 4.4.0"]
 

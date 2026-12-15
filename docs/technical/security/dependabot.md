@@ -54,7 +54,7 @@ Each run shows in **Actions** as **Dependabot Updates**, with its log.
 | `dotnet-sdk` (`global.json`) | Major versions | Moving to .NET 11 is an upgrade of its own. Each new 10.0 SDK is still proposed. |
 | `Deque.AxeCore.Playwright` | 4.14.0 and later | It bundles axe-core 4.14, which turns on the `label-content-name-mismatch` rule (WCAG 2.5.3). The rule fails the admin accessibility sweep on the GOV.UK Frontend File upload button. Held on 4.13 until that is dealt with. |
 | `CsvHelper` | 34.0.0 and later | 34.0.0 is a rewrite with a new API, so the build fails. Its defaults also recover malformed data and guess the separator, where 33 threw. Ingress would then accept broken pupil files. Held on 33.x until the port is done, with tests for the ingress CSV rules. |
-| `Serilog.Sinks.PostgreSQL.Alternative` | 4.4.0 and later | 4.4.0 depends on Npgsql 11.0.0. That would put a major Npgsql version into the web app and the worker under the EF Core 10 provider. Held on 4.3.x until the .NET 11 upgrade. |
+| `Serilog.Sinks.PostgreSQL.Alternative` | 4.4.0 and later | 4.4.0 depends on Npgsql 11.0.0. That would put a major Npgsql version into the web app under the EF Core 10 provider. Held on 4.3.x until the .NET 11 upgrade. |
 | `mcr.microsoft.com/playwright/dotnet` | Any version | Its tag follows the NuGet package. See [Playwright](#playwright). |
 
 To stop a dependency being proposed, add an `ignore` entry to `.github/dependabot.yml` with the

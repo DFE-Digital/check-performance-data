@@ -34,7 +34,7 @@ Pinned in `tests/DfE.CheckPerformanceData.E2ETests/DfE.CheckPerformanceData.E2ET
 | `Microsoft.Playwright.Xunit` | 1.65.2 | xUnit `PageTest` base class + browser/page lifecycle. |
 | `xunit` | 2.9.3 | Test framework. |
 | `Xunit.SkippableFact` | 1.5.85 | `Skip.If(...)` / `Skip.IfNot(...)` for tests that need a precondition. |
-| `xunit.runner.visualstudio` | 4.0.0 | VS / `dotnet test` runner. |
+| `xunit.runner.visualstudio` | 4.0.2 | VS / `dotnet test` runner. |
 | `Microsoft.NET.Test.Sdk` | 18.10.1 | Test SDK. |
 | `xRetry` | 1.9.0 | `[RetryFact]` for the rare flaky-by-design test. |
 | `coverlet.collector` | 10.1.0 | Coverage. |

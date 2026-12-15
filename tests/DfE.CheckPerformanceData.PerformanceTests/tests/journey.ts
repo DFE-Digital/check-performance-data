@@ -68,6 +68,10 @@ import {
 } from "../lib/workload.ts";
 
 import {
+    setupTimeout,
+} from "../lib/workload-config.ts";
+
+import {
     summaryOutputs,
 } from "../lib/report.ts";
 
@@ -109,25 +113,13 @@ const evidenceFile = {
  */
 const workload = resolveWorkload();
 
-const DEFAULT_SETUP_TIMEOUT = "5m";
-const SETUP_TIMEOUT_PATTERN = /^\d+[sm]$/;
-
-const setupTimeout = env("SETUP_TIMEOUT") ?? DEFAULT_SETUP_TIMEOUT;
-
-const setupTimeoutMatch = SETUP_TIMEOUT_PATTERN.exec(setupTimeout);
-
-if (setupTimeoutMatch === null || Number(setupTimeout.slice(0, -1)) < 1) {
-    throw new Error(
-        `SETUP_TIMEOUT must be a whole number greater than zero followed by s or m, got "${setupTimeout}"`
-    );
-}
 
 /*
  * "count" is needed for the business-metric sample counts in
  * the HTML report. k6 omits it from trend summaries by default.
  */
 export const options = {
-    setupTimeout,
+    setupTimeout: setupTimeout(),
     ...workload.options,
     summaryTrendStats: [
         "avg",
@@ -145,7 +137,13 @@ interface TestData {
     runId: string;
 }
 
+function secondsSince(start: number): string {
+    return ((Date.now() - start) / 1000).toFixed(1);
+}
+
 export function setup(): TestData {
+    const setupStarted = Date.now();
+
     /*
      * Fails before any request when the command line has
      * changed the execution model (for example --vus).
@@ -224,6 +222,11 @@ export function setup(): TestData {
 
     validateStorageBrowserGrant(BASE_URL);
 
+    console.log(
+        `Loading test data for ${workload.windows.join(", ")}. ` +
+        "This can take several minutes."
+    );
+
     const pupilsByWindow: Partial<Record<WindowKey, Pupil[]>> = {};
 
     /*
@@ -231,18 +234,27 @@ export function setup(): TestData {
      * that avoids KS2 does not need KS2 pupil data.
      */
     for (const key of workload.windows) {
+        const windowStarted = Date.now();
+
+        console.log(`${key}: finding the newest release in admin storage...`);
+
+        const blobs =
+            resolveWindowBlobs(
+                BASE_URL,
+                WINDOW_PROFILES[key]
+            );
+
+        console.log(`${key}: downloading pupil data...`);
+
         const pupils =
             loadPupils(
                 BASE_URL,
                 key,
-                resolveWindowBlobs(
-                    BASE_URL,
-                    WINDOW_PROFILES[key]
-                )
+                blobs
             );
 
         console.log(
-            `Loaded ${pupils.length} pupils for ${key}`
+            `Loaded ${pupils.length} pupils for ${key} in ${secondsSince(windowStarted)} s`
         );
 
         if (pupils.length === 0) {
@@ -253,6 +265,10 @@ export function setup(): TestData {
 
         pupilsByWindow[key] = pupils;
     }
+
+    console.log(
+        `Setup complete in ${secondsSince(setupStarted)} s. Starting journeys.`
+    );
 
     return {
         pupilsByWindow,

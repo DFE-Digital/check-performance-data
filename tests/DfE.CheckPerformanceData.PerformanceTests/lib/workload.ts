@@ -32,6 +32,7 @@ import {
 } from "./config.ts";
 
 import {
+    DOWNLOAD_BASELINE_VARIABLES,
     DOWNLOAD_TARGET_VARIABLES,
     describeTargets,
     downloadThresholds,
@@ -118,6 +119,7 @@ const DOWNLOAD_ONLY_VARIABLES = [
     "DOWNLOAD_PEAK_RATE_PER_MINUTE",
     "DOWNLOAD_RAMP_DURATION",
     "DOWNLOAD_HOLD_DURATION",
+    ...DOWNLOAD_BASELINE_VARIABLES,
 ];
 
 /* Variables that only PROFILE=load reads. */

@@ -8,6 +8,7 @@
 
     <ItemGroup>
       <InternalsVisibleTo Include="DfE.CheckPerformanceData.Application.UnitTests" />
+      <InternalsVisibleTo Include="DfE.CheckPerformanceData.IntegrationTests" />
     </ItemGroup>
 
     <ItemGroup>

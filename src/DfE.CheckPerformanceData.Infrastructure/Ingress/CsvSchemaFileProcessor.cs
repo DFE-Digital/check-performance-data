@@ -21,8 +21,7 @@ using Newtonsoft.Json.Schema;
 namespace DfE.CheckPerformanceData.Infrastructure.Ingress;
 
 public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IReadOnlyDictionary<string, BlobServiceClient> blobClients,
-    ISampleDataGenerators sampleGenerators,
-    string? workspaceRoot = null) : ICsvSchemaFileProcessor
+    ISampleDataGenerators sampleGenerators) : ICsvSchemaFileProcessor
 {
     public async IAsyncEnumerable<ValidationProgress> ProcessAsync(
         Guid checkingWindowId,
@@ -97,11 +96,11 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                 ? CheckingExerciseBlobPaths.LogPrefix(summaryId) + "summary_"
                 : CheckingExerciseBlobPaths.SummaryPrefix(exercise!.Value, checkingWindowId))}{DateTime.UtcNow:yyyyMMdd_HHmmss_fffffff}.csv";
 
-        // The input files go to private temporary files, not to memory. The workspace deletes them
-        // when the run ends, on success, failure or cancellation.
-        // A crash can leave a workspace behind. A run takes far less than a day, so older ones are stale.
-        IngressWorkspace.DeleteStale(TimeSpan.FromDays(1), workspaceRoot);
-        using IngressWorkspace workspace = new(workspaceRoot);
+        // The input files go to a private temporary blob container, not to memory or to the host disk.
+        // The workspace deletes it when the run ends, on success, failure or cancellation.
+        // A crash can leave a container behind. A run takes far less than a day, so older ones are stale.
+        IngressWorkspace.DeleteStale(sourceBlobClient, TimeSpan.FromDays(1));
+        using IngressWorkspace workspace = new(sourceBlobClient);
 
         int datasetSlot = 0;
         foreach (IngressDataset dataset in datasets)
@@ -260,7 +259,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
             string? parseFailureMessage = null;
             try
             {
-                using FileStream csvStream = new(csvFile!.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using Stream csvStream = workspace.OpenRead(csvFile!.Name);
                 using StreamReader reader = new(csvStream);
                 using CsvReader csv = new(reader, CultureInfo.InvariantCulture);
                 summaryCapture?.MarkFileStarted(currentDatasetSlot);
@@ -281,7 +280,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                 parseFailureMessage = $"Ingress file '{dataset.InputCsvFile}' contains malformed CSV data.";
             }
 
-            File.Delete(csvFile!.Path);
+            workspace.Delete(csvFile!.Name);
 
             if (parseFailureCode is not null)
             {
@@ -365,7 +364,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
             Dictionary<string, IReadOnlyList<string>> errorsBySchool = new(StringComparer.Ordinal);
             Dictionary<string, int> recordsBySchool = new(StringComparer.Ordinal);
             bool wantsMerged = releaseId is null || dataset.FeedsJourney;
-            foreach (KeyValuePair<string, List<IDictionary<string, object>>> group in SchoolGroups(partition, sampleGroups))
+            foreach (KeyValuePair<string, List<IDictionary<string, object>>> group in SchoolGroups(workspace, partition, sampleGroups))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -539,7 +538,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            JArray jsonArray = ReadSpool(spoolPaths);
+            JArray jsonArray = ReadSpool(workspace, spoolPaths);
             try
             {
                 await WriteAsync(container, outputBlobName, jsonArray.ToString(Formatting.Indented), cancellationToken);
@@ -555,7 +554,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
             {
                 foreach (string spoolPath in spoolPaths)
                 {
-                    File.Delete(spoolPath);
+                    workspace.Delete(spoolPath);
                 }
             }
 
@@ -868,18 +867,18 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
     // The schools of the file, one bucket at a time, then the sample schools. A bucket is deleted as
     // soon as it is in memory.
     private static IEnumerable<KeyValuePair<string, List<IDictionary<string, object>>>> SchoolGroups(
-        CsvPartition partition, List<KeyValuePair<string, List<IDictionary<string, object>>>> sampleGroups)
+        IngressWorkspace workspace, CsvPartition partition, List<KeyValuePair<string, List<IDictionary<string, object>>>> sampleGroups)
     {
-        for (int bucket = 0; bucket < partition.BucketPaths.Count; bucket++)
+        for (int bucket = 0; bucket < partition.BucketNames.Count; bucket++)
         {
-            foreach (KeyValuePair<string, List<IDictionary<string, object>>> school in CsvSchoolPartitioner.ReadBucket(partition, bucket))
+            foreach (KeyValuePair<string, List<IDictionary<string, object>>> school in CsvSchoolPartitioner.ReadBucket(workspace, partition, bucket))
             {
                 yield return school;
             }
 
-            if (partition.BucketPaths[bucket] is { } path)
+            if (partition.BucketNames[bucket] is { } name)
             {
-                File.Delete(path);
+                workspace.Delete(name);
             }
         }
 
@@ -891,19 +890,20 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
 
     private static async Task<string> WriteSpoolAsync(IngressWorkspace workspace, JArray records, CancellationToken cancellationToken)
     {
-        await using FileStream file = workspace.CreateFile();
-        await using StreamWriter writer = new(file);
+        await using IngressWorkspace.TempBlobWriter blob = workspace.CreateWriter();
+        await using StreamWriter writer = new(blob);
         await writer.WriteAsync(records.ToString(Formatting.None).AsMemory(), cancellationToken);
-        return file.Name;
+        return blob.Name;
     }
 
     // Dates stay text and numbers stay decimal, so the records come back exactly as they went in.
-    private static JArray ReadSpool(IEnumerable<string> paths)
+    private static JArray ReadSpool(IngressWorkspace workspace, IEnumerable<string> names)
     {
         JArray merged = new();
-        foreach (string path in paths)
+        foreach (string name in names)
         {
-            using StreamReader reader = new(path);
+            using Stream blob = workspace.OpenRead(name);
+            using StreamReader reader = new(blob);
             using JsonTextReader json = new(reader)
             {
                 DateParseHandling = DateParseHandling.None,
@@ -1083,12 +1083,12 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
         return buffer.ToArray();
     }
 
-    // Copies a blob to a new workspace file and hashes it on the way, so memory holds one buffer.
+    // Copies a blob to a new workspace blob and hashes it on the way, so memory holds one buffer.
     internal async Task<DownloadedFile> DownloadToFileAsync(BlobContainerClient container, IngressWorkspace workspace,
         string blobName, CancellationToken cancellationToken)
     {
         await using Stream source = await OpenReadAsync(container, blobName, cancellationToken);
-        await using FileStream target = workspace.CreateFile();
+        await using IngressWorkspace.TempBlobWriter target = workspace.CreateWriter();
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
         byte[] buffer = new byte[81920];
@@ -1103,7 +1103,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
         return new DownloadedFile(target.Name, hash.GetHashAndReset());
     }
 
-    internal sealed record DownloadedFile(string Path, byte[] Checksum);
+    internal sealed record DownloadedFile(string Name, byte[] Checksum);
 
     private async Task<Stream> OpenReadAsync(BlobContainerClient container, string blobName, CancellationToken cancellationToken)
     {

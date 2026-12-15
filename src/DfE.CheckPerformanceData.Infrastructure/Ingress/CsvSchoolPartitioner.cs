@@ -10,19 +10,19 @@ internal sealed class MalformedIngressCsvException(string code, string message) 
 }
 
 /// <summary>
-/// The result of splitting one CSV into bucket files. A bucket holds every row of the schools that
+/// The result of splitting one CSV into bucket blobs. A bucket holds every row of the schools that
 /// hash to it, in file order, so one bucket is small enough to hold in memory.
 /// </summary>
 /// <param name="Headers">The header names, with the byte order mark removed.</param>
 /// <param name="InstitutionColumn">The header that holds the school key, or null when the file has none.</param>
-/// <param name="BucketPaths">One path for each bucket. The entry is null when no row hashes to the bucket.</param>
+/// <param name="BucketNames">One blob name in the workspace for each bucket. The entry is null when no row hashes to the bucket.</param>
 /// <param name="SchoolRowCounts">The row count of each school, in the order the schools first appear in the file.</param>
 /// <param name="RowCount">The number of rows that went to a bucket.</param>
 /// <param name="SkippedRows">The number of rows that the caller asked to leave out.</param>
 internal sealed record CsvPartition(
     string[] Headers,
     string? InstitutionColumn,
-    IReadOnlyList<string?> BucketPaths,
+    IReadOnlyList<string?> BucketNames,
     IReadOnlyDictionary<string, int> SchoolRowCounts,
     int RowCount,
     int SkippedRows);
@@ -66,7 +66,7 @@ internal static class CsvSchoolPartitioner
         int urnIndex = urnColumn is null ? -1 : Array.IndexOf(normalizedHeaders, urnColumn);
         summaryCapture?.SetUrnColumn(slotIndex, urnColumn is not null);
 
-        string?[] bucketPaths = new string?[bucketCount];
+        string?[] bucketNames = new string?[bucketCount];
         StreamWriter?[] writers = new StreamWriter?[bucketCount];
         Dictionary<string, int> schoolRowCounts = new(StringComparer.Ordinal);
         int rowCount = 0;
@@ -102,7 +102,7 @@ internal static class CsvSchoolPartitioner
                 }
 
                 int bucket = BucketFor(school, bucketCount);
-                StreamWriter writer = writers[bucket] ??= OpenBucket(workspace, bucketPaths, bucket);
+                StreamWriter writer = writers[bucket] ??= OpenBucket(workspace, bucketNames, bucket);
 
                 // One JSON array on one line. JSON escapes line breaks, so a quoted field that
                 // contains line breaks stays on its line.
@@ -120,7 +120,7 @@ internal static class CsvSchoolPartitioner
             }
         }
 
-        return new CsvPartition(normalizedHeaders, institutionColumn, bucketPaths, schoolRowCounts, rowCount, skippedRows);
+        return new CsvPartition(normalizedHeaders, institutionColumn, bucketNames, schoolRowCounts, rowCount, skippedRows);
     }
 
     /// <summary>
@@ -128,11 +128,11 @@ internal static class CsvSchoolPartitioner
     /// A record has the same shape as a record from the whole-file reader.
     /// </summary>
     public static List<KeyValuePair<string, List<IDictionary<string, object>>>> ReadBucket(
-        CsvPartition partition, int bucket)
+        IngressWorkspace workspace, CsvPartition partition, int bucket)
     {
         List<KeyValuePair<string, List<IDictionary<string, object>>>> schools = [];
-        string? path = partition.BucketPaths[bucket];
-        if (path is null)
+        string? name = partition.BucketNames[bucket];
+        if (name is null)
         {
             return schools;
         }
@@ -142,7 +142,8 @@ internal static class CsvSchoolPartitioner
             ? -1
             : Array.IndexOf(partition.Headers, partition.InstitutionColumn);
 
-        using StreamReader reader = new(path);
+        using Stream blob = workspace.OpenRead(name);
+        using StreamReader reader = new(blob);
         while (reader.ReadLine() is { } line)
         {
             string[] values = JsonSerializer.Deserialize<string[]>(line)!;
@@ -178,11 +179,11 @@ internal static class CsvSchoolPartitioner
         return (int)(hash % (uint)bucketCount);
     }
 
-    private static StreamWriter OpenBucket(IngressWorkspace workspace, string?[] bucketPaths, int bucket)
+    private static StreamWriter OpenBucket(IngressWorkspace workspace, string?[] bucketNames, int bucket)
     {
-        FileStream file = workspace.CreateFile();
-        bucketPaths[bucket] = file.Name;
-        return new StreamWriter(file);
+        IngressWorkspace.TempBlobWriter blob = workspace.CreateWriter();
+        bucketNames[bucket] = blob.Name;
+        return new StreamWriter(blob);
     }
 
     private static string? Identifier(string[] values, int index)

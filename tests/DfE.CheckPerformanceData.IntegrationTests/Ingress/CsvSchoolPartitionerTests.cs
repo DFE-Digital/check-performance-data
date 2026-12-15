@@ -1,27 +1,22 @@
 using System.Globalization;
 using CsvHelper;
+using Azure.Storage.Blobs;
 using DfE.CheckPerformanceData.Infrastructure.Ingress;
+using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 
-namespace DfE.CheckPerformanceData.UnitTests.Ingress;
+namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
 
+[Collection(nameof(AzuriteCollection))]
 public sealed class CsvSchoolPartitionerTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "cpd-partitioner-tests-" + Guid.NewGuid().ToString("N"));
     private readonly IngressWorkspace _workspace;
 
-    public CsvSchoolPartitionerTests()
+    public CsvSchoolPartitionerTests(AzuriteFixture fixture)
     {
-        _workspace = new IngressWorkspace(_root);
+        _workspace = new IngressWorkspace(new BlobServiceClient(fixture.ConnectionString));
     }
 
-    public void Dispose()
-    {
-        _workspace.Dispose();
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-    }
+    public void Dispose() => _workspace.Dispose();
 
     private CsvPartition Partition(string csvText, int bucketCount = CsvSchoolPartitioner.DefaultBucketCount)
     {
@@ -30,12 +25,12 @@ public sealed class CsvSchoolPartitionerTests : IDisposable
         return CsvSchoolPartitioner.Partition(csv, _workspace, "LAESTAB", "URN", null, 0, bucketCount);
     }
 
-    private static Dictionary<string, List<string>> ReadAll(CsvPartition partition, string valueColumn)
+    private Dictionary<string, List<string>> ReadAll(CsvPartition partition, string valueColumn)
     {
         Dictionary<string, List<string>> result = new();
-        for (int bucket = 0; bucket < partition.BucketPaths.Count; bucket++)
+        for (int bucket = 0; bucket < partition.BucketNames.Count; bucket++)
         {
-            foreach (KeyValuePair<string, List<IDictionary<string, object>>> school in CsvSchoolPartitioner.ReadBucket(partition, bucket))
+            foreach (KeyValuePair<string, List<IDictionary<string, object>>> school in CsvSchoolPartitioner.ReadBucket(_workspace, partition, bucket))
             {
                 result[school.Key] = school.Value.Select(r => (string)r[valueColumn]).ToList();
             }
@@ -64,8 +59,8 @@ public sealed class CsvSchoolPartitionerTests : IDisposable
     {
         CsvPartition partition = Partition("LAESTAB,Name\n100,a\n200,b\n100,c\n");
 
-        int bucketsHolding100 = Enumerable.Range(0, partition.BucketPaths.Count)
-            .Count(b => CsvSchoolPartitioner.ReadBucket(partition, b).Any(s => s.Key == "100"));
+        int bucketsHolding100 = Enumerable.Range(0, partition.BucketNames.Count)
+            .Count(b => CsvSchoolPartitioner.ReadBucket(_workspace, partition, b).Any(s => s.Key == "100"));
 
         Assert.Equal(1, bucketsHolding100);
     }
@@ -81,7 +76,7 @@ public sealed class CsvSchoolPartitionerTests : IDisposable
 
         Assert.Equal(10, rows.Count);
         Assert.All(rows, pair => Assert.Equal(5, pair.Value.Count));
-        Assert.Equal(2, partition.BucketPaths.Count);
+        Assert.Equal(2, partition.BucketNames.Count);
     }
 
     [Fact]
@@ -162,7 +157,7 @@ public sealed class CsvSchoolPartitionerTests : IDisposable
         CsvPartition partition = Partition("LAESTAB,Name\n");
 
         Assert.Equal(0, partition.RowCount);
-        Assert.All(partition.BucketPaths, Assert.Null);
+        Assert.All(partition.BucketNames, Assert.Null);
     }
 
     [Fact]

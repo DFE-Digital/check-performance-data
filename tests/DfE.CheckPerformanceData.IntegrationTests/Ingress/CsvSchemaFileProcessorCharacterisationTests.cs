@@ -281,76 +281,114 @@ public sealed class CsvSchemaFileProcessorCharacterisationTests(AzuriteFixture f
     }
     """;
 
-    private CsvSchemaFileProcessor ProcessorWithWorkspace(string workspaceRoot)
+    private CsvSchemaFileProcessor Processor()
         => new(NullLogger<CsvSchemaFileProcessor>.Instance,
-            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new SampleDataGenerators([]), workspaceRoot);
+            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new SampleDataGenerators([]));
 
-    private static string NewWorkspaceRoot() => Path.Combine(Path.GetTempPath(), "cpd-ingress-test-" + Guid.NewGuid().ToString("N"));
+    private async Task<List<string>> WorkspaceContainersAsync()
+    {
+        List<string> names = [];
+        await foreach (BlobContainerItem item in _blobs.GetBlobContainersAsync(prefix: IngressWorkspace.ContainerPrefix))
+        {
+            names.Add(item.Name);
+        }
 
-    private static string[] WorkspaceEntries(string root)
-        => Directory.Exists(root) ? Directory.GetFileSystemEntries(root) : [];
+        return names;
+    }
 
     [Fact]
-    public async Task The_temporary_files_are_deleted_after_a_successful_run()
+    public async Task A_run_writes_nothing_to_the_host_temporary_directory()
     {
-        string root = NewWorkspaceRoot();
+        // Path.GetTempPath reads TMPDIR on Unix, so an empty folder shows any file the run writes.
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string hostTemp = Path.Combine(Path.GetTempPath(), "cpd-host-temp-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(hostTemp);
+        string? previous = Environment.GetEnvironmentVariable("TMPDIR");
         string csv = Csv(("A1", SchoolA), ("B1", SchoolB), ("A2", SchoolA));
         Guid windowId = Guid.NewGuid();
         await SeedAsync(windowId, ("ingress/pupils.csv", csv), ("schema/pupils.json", Schema));
 
-        List<ValidationProgress> progress = await DrainAsync(ProcessorWithWorkspace(root)
-            .ProcessAsync(windowId, CheckingExerciseType.PupilData, [Dataset("pupils", csv)]));
+        try
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", hostTemp);
+            Assert.StartsWith(hostTemp, Path.GetTempPath().TrimEnd('/'), StringComparison.Ordinal);
 
-        Assert.False(progress[^1].IsError, progress[^1].Message);
-        Assert.Empty(WorkspaceEntries(root));
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            List<ValidationProgress> progress = await DrainAsync(Processor()
+                .ProcessAsync(windowId, CheckingExerciseType.PupilData, [Dataset("pupils", csv)]));
+
+            Assert.False(progress[^1].IsError, progress[^1].Message);
+            Assert.Empty(Directory.GetFileSystemEntries(hostTemp, "*", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", previous);
+            Directory.Delete(hostTemp, recursive: true);
+        }
     }
 
     [Fact]
-    public async Task The_temporary_files_are_deleted_after_a_failed_run()
+    public async Task The_temporary_container_is_deleted_after_a_successful_run()
     {
-        string root = NewWorkspaceRoot();
+        string csv = Csv(("A1", SchoolA), ("B1", SchoolB), ("A2", SchoolA));
+        Guid windowId = Guid.NewGuid();
+        await SeedAsync(windowId, ("ingress/pupils.csv", csv), ("schema/pupils.json", Schema));
+
+        List<ValidationProgress> progress = await DrainAsync(Processor()
+            .ProcessAsync(windowId, CheckingExerciseType.PupilData, [Dataset("pupils", csv)]));
+
+        Assert.False(progress[^1].IsError, progress[^1].Message);
+        Assert.Empty(await WorkspaceContainersAsync());
+    }
+
+    [Fact]
+    public async Task The_temporary_container_is_deleted_after_a_failed_run()
+    {
         string csv = Csv(("A1", SchoolA), ("B1", SchoolB));
         Guid windowId = Guid.NewGuid();
         await SeedAsync(windowId, ("ingress/pupils.csv", csv), ("schema/pupils.json", StrictSchema));
 
-        List<ValidationProgress> progress = await DrainAsync(ProcessorWithWorkspace(root)
+        List<ValidationProgress> progress = await DrainAsync(Processor()
             .ProcessAsync(windowId, CheckingExerciseType.PupilData, [Dataset("pupils", csv, StrictSchema)]));
 
         Assert.True(progress[^1].IsError);
-        Assert.Empty(WorkspaceEntries(root));
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        Assert.Empty(await WorkspaceContainersAsync());
     }
 
     [Fact]
-    public async Task The_temporary_files_are_deleted_when_a_run_is_cancelled_part_way()
+    public async Task The_temporary_container_is_deleted_when_a_run_is_cancelled_part_way()
     {
-        string root = NewWorkspaceRoot();
         string csv = Csv(("A1", SchoolA), ("B1", SchoolB), ("C1", SchoolC));
         Guid windowId = Guid.NewGuid();
         BlobContainerClient container = await SeedAsync(windowId, ("ingress/pupils.csv", csv), ("schema/pupils.json", Schema));
         using CancellationTokenSource cts = new();
-        bool sawBucketFiles = false;
+        bool sawBucketBlobs = false;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
         {
-            await foreach (ValidationProgress p in ProcessorWithWorkspace(root)
+            await foreach (ValidationProgress p in Processor()
                                .ProcessAsync(windowId, CheckingExerciseType.PupilData, [Dataset("pupils", csv)],
                                    cancellationToken: cts.Token)
                                .WithCancellation(cts.Token))
             {
                 if (p.Phase == "Counting")
                 {
-                    sawBucketFiles = Directory.GetFiles(root, "*.tmp", SearchOption.AllDirectories).Length > 0;
+                    foreach (string name in await WorkspaceContainersAsync())
+                    {
+                        sawBucketBlobs |= await _blobs.GetBlobContainerClient(name).GetBlobsAsync().AnyAsync();
+                    }
+
                     await cts.CancelAsync();
                 }
             }
         });
 
-        Assert.True(sawBucketFiles);
-        Assert.Empty(WorkspaceEntries(root));
+        Assert.True(sawBucketBlobs);
+        Assert.Empty(await WorkspaceContainersAsync());
         Assert.DoesNotContain(await BlobNamesAsync(container), IsDataBlob);
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
     }
 
     [Fact]

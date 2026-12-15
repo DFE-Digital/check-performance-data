@@ -133,8 +133,22 @@ public static class SubscriberNameRules
     // Applies Unicode compatibility composition (NFKC), then trims and collapses any run of
     // internal whitespace to a single space. NFKC turns a full-width full stop into "." and an
     // accent typed as a separate character into one letter, so the rules see what a reader sees.
-    private static string Normalise(string? value) =>
-        string.IsNullOrWhiteSpace(value)
-            ? string.Empty
-            : Regex.Replace(value.Normalize(NormalizationForm.FormKC).Trim(), @"\s+", " ");
+    // Text that is not valid Unicode cannot be normalised. It is kept as typed, and the allow-list
+    // then refuses it.
+    private static string Normalise(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+
+        string composed;
+        try
+        {
+            composed = value.Normalize(NormalizationForm.FormKC);
+        }
+        catch (ArgumentException)
+        {
+            composed = value;
+        }
+
+        return Regex.Replace(composed.Trim(), @"\s+", " ");
+    }
 }

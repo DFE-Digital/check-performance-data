@@ -30,7 +30,8 @@ public sealed record NameValidationResult(SubscriberNames? Names, IReadOnlyList<
 /// Normalises and validates the names typed on a mailing-list sign-up form. A name goes into an
 /// email sent to a stranger's inbox before anyone has proved anything, so the allow-list is
 /// deliberately strict: Unicode letters, spaces, hyphens, apostrophes and full stops only — no
-/// digits, no markup, nothing that reads as a URL.
+/// digits, no markup, nothing that reads as a URL. A full stop followed directly by two or more
+/// letters is refused, because the name then reads as a domain.
 /// </summary>
 public static class SubscriberNameRules
 {
@@ -38,6 +39,10 @@ public static class SubscriberNameRules
 
     private static readonly Regex Allowed = new(
         @"^[\p{L}\p{M}' ’.\-]+$", RegexOptions.Compiled);
+
+    // A full stop followed directly by two or more letters reads as a domain, such as
+    // "www.evil.example", and a mail client can turn it into a link. "St. John" and "J.R." pass.
+    private static readonly Regex DomainLike = new(@"\.\p{L}{2,}", RegexOptions.Compiled);
 
     public static NameValidationResult Validate(NameCollection collection, string? first, string? last)
     {
@@ -89,6 +94,13 @@ public static class SubscriberNameRules
                 field,
                 $"{(field == "FirstName" ? "First" : "Last")} name must only include letters, spaces, " +
                 "hyphens, apostrophes and full stops"));
+            return;
+        }
+
+        if (DomainLike.IsMatch(normalised))
+        {
+            errors.Add(new NameFieldError(
+                field, $"{(field == "FirstName" ? "First" : "Last")} name must not look like a web address"));
         }
     }
 

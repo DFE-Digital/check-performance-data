@@ -108,12 +108,16 @@ function listFolder(
  */
 function releaseDataBlobs(
     baseUrl: string,
-    windowId: string
+    windowId: string,
+    windowKey: string
 ): DataBlob[] {
 
     const blobs: DataBlob[] = [];
+    const exercises = listFolder(baseUrl, windowId, "exercises/").folders;
 
-    for (const exercise of listFolder(baseUrl, windowId, "exercises/").folders) {
+    console.log(`${windowKey}: searching ${exercises.length} exercises...`);
+
+    for (const exercise of exercises) {
         for (const release of listFolder(baseUrl, windowId, `${exercise}releases/`).folders) {
             blobs.push(
                 ...listFolder(baseUrl, windowId, `${release}data/`).blobs
@@ -165,7 +169,7 @@ export function resolveWindowBlobs(
 ): WindowBlobs {
 
     const dataBlobs =
-        releaseDataBlobs(baseUrl, profile.windowId);
+        releaseDataBlobs(baseUrl, profile.windowId, profile.key);
 
     const pupilBlob =
         newestBlob(dataBlobs, profile.pupilFile);

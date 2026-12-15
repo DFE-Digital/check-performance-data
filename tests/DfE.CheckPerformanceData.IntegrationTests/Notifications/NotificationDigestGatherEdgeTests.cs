@@ -390,4 +390,36 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
         var version = await verify.EmailTemplateVersions.SingleAsync(v => v.Id == send.EmailTemplateVersionId);
         Assert.Equal(version.Subject, send.Subject);
     }
+
+    private async Task SwitchCadenceAsync(Guid subscriberId, string cadence)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.Subscribers.Where(s => s.Id == subscriberId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.DigestCadence, cadence));
+    }
+
+    [Theory]
+    [InlineData(DigestCadence.Daily, DigestCadence.Weekly)]
+    [InlineData(DigestCadence.Weekly, DigestCadence.Daily)]
+    public async Task CadenceSwitchedWhileAChangeIsHeld_TheChangeGoesInTheNewCadencesSummary(string from, string to)
+    {
+        var person = await SubscriberAsync(from);
+        var page = await PageAsync();
+        await FollowAsync(person, page);
+        var change = await ChangeAsync(page);
+        await SwitchCadenceAsync(person, to);
+
+        // Monday 4 April 2033, after 08:00 London: both cadences are due. The old cadence goes first.
+        var old = await GatherAsync(from, Utc(4, 4, 8));
+        var stillHeld = await GatheredIntoAsync(change);
+        var current = await GatherAsync(to, Utc(4, 4, 8));
+
+        Assert.Equal(DigestGatherStatus.NoItems, old.Status);
+        Assert.Null(stillHeld);
+        Assert.Equal(DigestGatherStatus.Queued, current.Status);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == current.SendId);
+        Assert.Equal(person, row.SubscriberId);
+        Assert.Equal(row.Id, await GatheredIntoAsync(change));
+    }
 }

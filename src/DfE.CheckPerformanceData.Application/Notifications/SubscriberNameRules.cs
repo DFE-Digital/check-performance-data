@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace DfE.CheckPerformanceData.Application.Notifications;
@@ -37,12 +38,18 @@ public static class SubscriberNameRules
 {
     public const int MaxLength = 50;
 
+    // A combining mark is allowed only straight after a letter or another mark, so an accent
+    // typed as a separate character passes, but a mark cannot hide between other characters.
+    // Characters that show nothing (the combining grapheme joiner, zero-width spaces and joiners,
+    // the word joiner and the byte order mark) are refused, even after a letter.
     private static readonly Regex Allowed = new(
-        @"^[\p{L}\p{M}' ’.\-]+$", RegexOptions.Compiled);
+        @"^(?!.*[\u034F\u180B-\u180F\u200B-\u200F\u2060-\u2064\uFEFF])(?:\p{L}\p{M}*|[' ’.\-])+$",
+        RegexOptions.Compiled);
 
     // A full stop followed directly by two or more letters reads as a domain, such as
-    // "www.evil.example", and a mail client can turn it into a link. "St. John" and "J.R." pass.
-    private static readonly Regex DomainLike = new(@"\.\p{L}{2,}", RegexOptions.Compiled);
+    // "www.evil.example", and a mail client can turn it into a link. Marks between them are
+    // skipped. "St. John" and "J.R." pass.
+    private static readonly Regex DomainLike = new(@"\.\p{M}*\p{L}\p{M}*\p{L}", RegexOptions.Compiled);
 
     public static NameValidationResult Validate(NameCollection collection, string? first, string? last)
     {
@@ -123,7 +130,11 @@ public static class SubscriberNameRules
             lastOnly.IsValid ? lastOnly.Names!.Last : null);
     }
 
-    // Trims, then collapses any run of internal whitespace to a single space.
+    // Applies Unicode compatibility composition (NFKC), then trims and collapses any run of
+    // internal whitespace to a single space. NFKC turns a full-width full stop into "." and an
+    // accent typed as a separate character into one letter, so the rules see what a reader sees.
     private static string Normalise(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? string.Empty : Regex.Replace(value.Trim(), @"\s+", " ");
+        string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : Regex.Replace(value.Normalize(NormalizationForm.FormKC).Trim(), @"\s+", " ");
 }

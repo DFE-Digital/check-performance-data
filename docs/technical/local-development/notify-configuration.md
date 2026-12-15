@@ -124,6 +124,27 @@ The web app sends the confirmation emails and the worker sends the page-change e
 write to the PostgreSQL cache table that the web app uses for sessions (`session_cache`). So turn
 on `Dev:ToolsEnabled` for the worker too. A host with the capture off does not use that cache.
 
+### Send a summary now
+
+A daily or weekly summary goes at its due time. To test a summary without a wait, use
+`POST /dev/notify/digest?cadence=Daily` or `POST /dev/notify/digest?cadence=Weekly`. The endpoint
+runs the summary gather for that cadence now:
+
+1. It removes the recorded summary runs of that cadence. The other cadence keeps its runs.
+2. It runs the same gather as the worker, for the period that is due now.
+3. It returns the result as JSON: the cadence, the status, the summary send id, and the number of
+   recipients and items.
+
+The status is `Queued` when a summary send was queued. It is `NoItems` when no change was held, and
+`TemplateNotLive` when no version of the summary template is live. The worker's outbox then sends
+the summary, as it sends a scheduled summary.
+
+The endpoint has these limits:
+
+- It is on only when `Dev:ToolsEnabled` is on and the host is not Production. Otherwise it returns 404.
+- It is for administrators with the email settings section.
+- A cadence other than `Daily` or `Weekly` gets 400.
+
 ## The email log
 
 **Email log** (`/admin/notifications/email-log`, in the Notifications area) records every email

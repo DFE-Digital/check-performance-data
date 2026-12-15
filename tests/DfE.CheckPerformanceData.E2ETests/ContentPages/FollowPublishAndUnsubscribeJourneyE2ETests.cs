@@ -91,7 +91,8 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
             await Page.GotoAsync($"{Fixture.BaseUrl}/admin/pages/{TestPageId}/edit");
             await Page.GetByRole(AriaRole.Button, new() { Name = "Publish and notify" }).ClickAsync();
             await Page.WaitForURLAsync($"**/admin/pages/{TestPageId}/publish-and-notify");
-            await Page.GetByRole(AriaRole.Button, new() { NameRegex = new Regex(@"^Publish and notify \d+ subscribers?$") }).ClickAsync();
+            // The visitor follows the page, so the count is at least 1. A count of 0 fails here.
+            await Page.GetByRole(AriaRole.Button, new() { NameRegex = new Regex(@"^Publish and notify [1-9][0-9]* subscribers?$") }).ClickAsync();
             await Page.WaitForURLAsync($"**/admin/pages/{TestPageId}/edit");
             await Expect(BannerWith("Page published.")).ToBeVisibleAsync();
 

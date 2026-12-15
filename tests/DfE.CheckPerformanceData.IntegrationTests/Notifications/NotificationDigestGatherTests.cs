@@ -186,7 +186,9 @@ public sealed class NotificationDigestGatherTests(PostgresFixture fixture) : IAs
         // The change keeps its page and its change time: the summary shows both.
         var originals = await verify.NotificationSends.Where(s => s.Id == send1 || s.Id == send2).ToListAsync();
         Assert.Equivalent(new[] { page1, page2 }, originals.Select(o => o.PageNodeId!.Value).ToArray());
-        Assert.All(items, i => Assert.True(i.CreatedAtUtc > DateTime.UtcNow.AddHours(-1), "the item keeps its change time"));
+        // The gather runs at a 2031 time, so an item stamped by the gather would not match its send.
+        var changedAt = originals.ToDictionary(o => o.Id, o => o.CreatedAtUtc);
+        Assert.All(items, i => Assert.Equal(changedAt[i.NotificationSendId], i.CreatedAtUtc));
         var run = await verify.NotificationDigestRuns.SingleAsync(r => r.Cadence == "Daily" && r.PeriodDate == new DateOnly(2031, 3, 11));
         Assert.Equal(send.Id, run.NotificationSendId);
     }

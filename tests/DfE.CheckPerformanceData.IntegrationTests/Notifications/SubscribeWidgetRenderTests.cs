@@ -197,7 +197,11 @@ public sealed class SubscribeWidgetRenderTests
         Assert.DoesNotContain("<form", signedIn);
         Assert.DoesNotContain("__RequestVerificationToken", signedIn);
         Assert.DoesNotContain("/notifications/list/join", signedIn);
-        Assert.Contains("<a class=\"gem-c-single-page-notification-button__submit\" href=\"/notifications/lists/ks4-updates/join?from=", signedIn);
+        // The whole href, so a widget that drops or adds "signIn" fails here.
+        var expectedHref = requireSignIn == "true"
+            ? $"/notifications/lists/ks4-updates/join?from={PageId}&amp;signIn=true"
+            : $"/notifications/lists/ks4-updates/join?from={PageId}";
+        Assert.Contains($"<a class=\"gem-c-single-page-notification-button__submit\" href=\"{expectedHref}\"", signedIn);
     }
 
     [Fact]

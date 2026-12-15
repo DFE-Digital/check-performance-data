@@ -1335,7 +1335,7 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
     }
 
     [Fact]
-    public async Task GetAll_ListJoinedRule_ShowsTheListAndAnEnglishSentence()
+    public async Task GetAllAndGet_ListJoinedRule_ShowTheListAndAnEnglishSentence()
     {
         var listKey = await AddListAsync();
         var template = await PublishListTemplateAsync();
@@ -1343,11 +1343,16 @@ public sealed class NotificationRuleServiceTests(PostgresFixture fixture) : IAsy
         var sut = Sut(ctx);
         var id = await CreateListRuleAsync(sut, template, listKey, enabled: false);
 
-        var view = await sut.GetAsync(id);
+        // The list screen reads GetAllAsync and the edit screen reads GetAsync. Both show the list.
+        var fromAll = (await sut.GetAllAsync()).Single(r => r.Id == id);
+        var fromOne = await sut.GetAsync(id);
 
-        Assert.Equal(listKey, view!.ScopeListKey);
-        Assert.Equal($"List {listKey}", view.ScopeListName);
-        Assert.StartsWith($"When someone joins the List {listKey} mailing list", view.Sentence);
-        Assert.Equal(NotificationRuleProblem.None, view.Problem);
+        foreach (var view in new[] { fromAll, fromOne! })
+        {
+            Assert.Equal(listKey, view.ScopeListKey);
+            Assert.Equal($"List {listKey}", view.ScopeListName);
+            Assert.StartsWith($"When someone joins the List {listKey} mailing list", view.Sentence);
+            Assert.Equal(NotificationRuleProblem.None, view.Problem);
+        }
     }
 }

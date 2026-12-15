@@ -407,13 +407,14 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         Assert.False(await realPages.IsPublishedAsync(_pageId));
 
         var realOutbox = new NotificationOutbox(ctx);
+        Guid? writtenSendId = null;
         var outbox = Substitute.For<INotificationOutbox>();
         outbox.EnqueuePageChangeAsync(
                 Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Any<string?>(), Arg.Any<string?>(),
                 Arg.Any<bool>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
             .Returns<Task<Guid?>>(async call =>
             {
-                await realOutbox.EnqueuePageChangeAsync(
+                writtenSendId = await realOutbox.EnqueuePageChangeAsync(
                     call.ArgAt<Guid>(0), call.ArgAt<string>(1), call.ArgAt<Guid?>(2), call.ArgAt<string?>(3),
                     call.ArgAt<string?>(4), call.ArgAt<bool>(5), call.ArgAt<Guid?>(6), call.ArgAt<CancellationToken>(7));
                 throw new InvalidOperationException("forced failure after the send was written");
@@ -426,12 +427,14 @@ public sealed class PagePublishNotifierTests(PostgresFixture fixture) : IAsyncLi
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             sut.PublishAndNotifyAsync(_pageId, 2, preview!.RuleKey, preview.TemplateVersionId, "editor"));
 
+        // The outbox wrote a send and its rows inside the transaction. Look for that send by its id.
+        Assert.NotNull(writtenSendId);
         await using var check = fixture.CreateContext();
         Assert.False(await new PageNodeService(new PageNodeRepository(check)).IsPublishedAsync(_pageId));
         Assert.Empty(await check.NotificationSends.Where(s => s.PageNodeId == _pageId).ToListAsync());
-        var sendIds = check.NotificationSends.Where(s => s.PageNodeId == _pageId).Select(s => s.Id);
+        Assert.False(await check.NotificationSends.AnyAsync(s => s.Id == writtenSendId));
         Assert.Empty(await check.NotificationSendRecipients
-            .Where(r => sendIds.Contains(r.NotificationSendId)).ToListAsync());
+            .Where(r => r.NotificationSendId == writtenSendId).ToListAsync());
     }
 
     [Fact]

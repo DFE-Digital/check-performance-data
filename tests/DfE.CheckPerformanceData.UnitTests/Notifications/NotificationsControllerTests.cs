@@ -619,12 +619,17 @@ public class NotificationsControllerTests
         Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
     }
 
+    // The POST only redirects. The page it lands on carries the token and the person's choices,
+    // so that page is the one that must not stay in a cache.
     [Fact]
-    public void TokenSetCadence_IsAnonymousAndNoStore()
+    public void TokenSetCadence_IsAnonymous_ChecksTheAntiforgeryToken_AndLandsOnANoStorePage()
     {
         var method = typeof(NotificationsController).GetMethod(nameof(NotificationsController.SetCadenceFromPreferences))!;
+        var landing = typeof(NotificationsController).GetMethod(nameof(NotificationsController.TokenPreferences))!;
 
         Assert.NotNull(method.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>());
+        Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+        Assert.NotNull(landing.GetCustomAttribute<DfE.CheckPerformanceData.Web.Extensions.RequiresNoStoreAttribute>());
     }
 
     [Fact]

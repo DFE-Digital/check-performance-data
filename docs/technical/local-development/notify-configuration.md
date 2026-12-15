@@ -367,3 +367,59 @@ it:
 
 Confirmed, signed-in and suppressed subscribers are never deleted. A new request for the same
 address starts the wait again. The job logs how many rows it deleted, never an address.
+
+## Summary emails: repairs by hand
+
+These steps change the database directly. Do them in one transaction, on a copy first if you can.
+The tables and the gather are described in `docs/technical/domain/domain-model.md`.
+
+### Gather a summary period again
+
+A stopped summary send keeps its changes, but they do not go out again by themselves. To send them
+in a new summary:
+
+1. Find the id of the stopped summary send (kind `DailyDigest` or `WeeklyDigest`) in send history.
+2. Release its changes, so that the gather sees them as waiting:
+
+   ```sql
+   UPDATE notification_digest_items
+   SET digest_recipient_id = NULL
+   WHERE digest_recipient_id IN (
+       SELECT id FROM notification_send_recipients WHERE notification_send_id = '<summary send id>');
+   ```
+
+3. Delete the run of that period, **and every later run of the same cadence**. A period counts as
+   done when a run exists for it or for a later period. A later run therefore stops the gather too.
+
+   ```sql
+   DELETE FROM notification_digest_runs
+   WHERE cadence = '<Daily or Weekly>' AND period_date >= '<period date of the stopped summary>';
+   ```
+
+4. Wait for the next pass of `NotificationDigestJob`, at most 5 minutes. It gathers the most recent
+   due period again. The new summary holds the released changes and every change that waits.
+
+A change that came from a stopped page-change send does not go out. The gather ignores it.
+
+### Roll back the summary tables
+
+The `Down` step of the `AddPageDigests` migration drops `notification_digest_items` and
+`notification_digest_runs`. It does not finish the page-change sends that wait only for held
+changes. Those sends show "in progress" and never finish. The held changes are lost: the people
+who chose a summary do not get them.
+
+After the rollback, finish those sends:
+
+```sql
+UPDATE notification_sends s
+SET completed_at_utc = now()
+WHERE s.completed_at_utc IS NULL
+  AND s.cancelled_at_utc IS NULL
+  AND EXISTS (SELECT 1 FROM notification_send_recipients r
+              WHERE r.notification_send_id = s.id AND r.skip_reason = 'HeldForDigest')
+  AND NOT EXISTS (SELECT 1 FROM notification_send_recipients r
+                  WHERE r.notification_send_id = s.id AND r.status IN ('Pending', 'Sending'));
+```
+
+A send that still has a `Pending` or `Sending` row finishes in the usual way, when the outbox
+drains it.

@@ -21,6 +21,7 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
     private readonly List<Guid> _pageIds = [];
     private readonly List<Guid> _subscriberIds = [];
     private readonly List<Guid> _createdTemplateIds = [];
+    private readonly List<Guid> _summarySendIds = [];
 
     private sealed class FakeClock(DateTimeOffset now) : TimeProvider
     {
@@ -50,7 +51,7 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
         var digestSendIds = runs.Where(r => r.NotificationSendId != null).Select(r => r.NotificationSendId!.Value).ToList();
         var pageSendIds = await ctx.NotificationSends
             .Where(s => s.PageNodeId != null && _pageIds.Contains(s.PageNodeId.Value)).Select(s => s.Id).ToListAsync();
-        var sendIds = digestSendIds.Concat(pageSendIds).ToList();
+        var sendIds = digestSendIds.Concat(pageSendIds).Concat(_summarySendIds).ToList();
         await ctx.NotificationDigestRuns.Where(r => r.PeriodDate.Year == 2033 || r.PeriodDate.Year == 2025).ExecuteDeleteAsync();
         await ctx.NotificationSendRecipients.Where(r => sendIds.Contains(r.NotificationSendId)).ExecuteDeleteAsync();
         await ctx.NotificationSends.Where(s => sendIds.Contains(s.Id)).ExecuteDeleteAsync();
@@ -421,5 +422,62 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == current.SendId);
         Assert.Equal(person, row.SubscriberId);
         Assert.Equal(row.Id, await GatheredIntoAsync(change));
+    }
+
+    // The repair steps in docs/technical/local-development/notify-configuration.md, run as written.
+    [Fact]
+    public async Task GatherAgainByHand_ReleasesTheChanges_AndTheNextPassSendsThemInANewSummary()
+    {
+        var change = await HeldChangeAsync(DigestCadence.Daily);
+        var stopped = await GatherAsync(DigestCadence.Daily, Utc(4, 18, 8));
+        var later = await GatherAsync(DigestCadence.Daily, Utc(4, 19, 8));
+        Assert.Equal(DigestGatherStatus.NoItems, later.Status);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSends.Where(s => s.Id == stopped.SendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.CancelledAtUtc, DateTime.UtcNow));
+            var summaryId = stopped.SendId!.Value;
+            _summarySendIds.Add(summaryId);
+            await ctx.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE notification_digest_items
+                SET digest_recipient_id = NULL
+                WHERE digest_recipient_id IN (
+                    SELECT id FROM notification_send_recipients WHERE notification_send_id = {summaryId});
+                """);
+            await ctx.Database.ExecuteSqlInterpolatedAsync($"""
+                DELETE FROM notification_digest_runs
+                WHERE cadence = {DigestCadence.Daily} AND period_date >= {new DateOnly(2033, 4, 18)};
+                """);
+        }
+
+        var again = await GatherAsync(DigestCadence.Daily, Utc(4, 19, 8, 10));
+
+        Assert.Equal(DigestGatherStatus.Queued, again.Status);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == again.SendId);
+        Assert.Equal(row.Id, await GatheredIntoAsync(change));
+    }
+
+    [Fact]
+    public async Task FinishSendsAfterRollback_FinishesASendThatWaitedOnlyForHeldChanges()
+    {
+        var held = await HeldChangeAsync(DigestCadence.Daily);
+        await using var ctx = fixture.CreateContext();
+        // The rollback drops the items table; deleting the items has the same effect on the send.
+        await ctx.NotificationDigestItems.Where(i => i.NotificationSendId == held).ExecuteDeleteAsync();
+
+        await ctx.Database.ExecuteSqlRawAsync("""
+            UPDATE notification_sends s
+            SET completed_at_utc = now()
+            WHERE s.completed_at_utc IS NULL
+              AND s.cancelled_at_utc IS NULL
+              AND EXISTS (SELECT 1 FROM notification_send_recipients r
+                          WHERE r.notification_send_id = s.id AND r.skip_reason = 'HeldForDigest')
+              AND NOT EXISTS (SELECT 1 FROM notification_send_recipients r
+                              WHERE r.notification_send_id = s.id AND r.status IN ('Pending', 'Sending'));
+            """);
+
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == held)).CompletedAtUtc);
     }
 }

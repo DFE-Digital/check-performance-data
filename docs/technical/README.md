@@ -114,7 +114,7 @@ The Lucidchart sources of the diagrams are `architecture/HLD.json` and `architec
 | [dsi.json](local-development/dsi.json) | The Mockoon environment file for `dotnet run` |
 | [dsi-docker.json](local-development/dsi-docker.json) | The Mockoon environment file for Docker |
 | [zendesk.md](local-development/zendesk.md) | The fake and the real Zendesk client on your machine |
-| [notify-configuration.md](local-development/notify-configuration.md) | The GOV.UK Notify settings for each environment, and the fake Notify client on your machine |
+| [notify-configuration.md](local-development/notify-configuration.md) | The GOV.UK Notify settings for each environment, the fake Notify client on your machine, and summary email repairs by hand |
 
 ## samples/
 

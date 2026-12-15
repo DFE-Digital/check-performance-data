@@ -29,7 +29,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Web.Controllers;
 // resulting tree is passed as view model, and the security contract (editor-role gate) holds.
 // Also covers GET /admin/pages/new, POST /admin/pages/create, version history, publish,
 // wiki edit/save, and content widget-editor (GET + mutation POSTs).
-public sealed class PageTreeAdminControllerTests
+public sealed partial class PageTreeAdminControllerTests
 {
     private readonly IPageNodeService _service = Substitute.For<IPageNodeService>();
     private readonly IHtmlRenderingService _renderer = Substitute.For<IHtmlRenderingService>();
@@ -1172,7 +1172,7 @@ public sealed class PageTreeAdminControllerTests
         var result = await controller.SendMeACopy(id, CancellationToken.None);
 
         Assert.Equal(nameof(PageTreeAdminController.ConfirmPublishAndNotify), Assert.IsType<RedirectToActionResult>(result).ActionName);
-        Assert.Equal(banner, controller.TempData["NotificationBanner"]);
+        Assert.Equal(banner, controller.TempData[PageTreeAdminController.PreviewCopyBannerKey]);
     }
 
     [Fact]

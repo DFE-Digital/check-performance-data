@@ -1,9 +1,10 @@
 @using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Controllers
 @model DfE.CheckPerformanceData.Web.Models.PageTree.PublishAndNotifyViewModel
 @{
     ViewData["Title"] = "Publish and notify subscribers";
     var preview = Model.Preview;
-    var banner = TempData["NotificationBanner"] as string;
+    var banner = TempData[PageTreeAdminController.PreviewCopyBannerKey] as string;
     var blocked = Model.Failure is PublishAndNotifyResult.NoTemplate or PublishAndNotifyResult.NoRule;
     var drifted = Model.Failure is PublishAndNotifyResult.CountDrifted;
     var ruleChanged = Model.Failure is PublishAndNotifyResult.RuleChanged;

@@ -40,6 +40,10 @@ public sealed class PageTreeAdminController(
     IPageFollowerAdminService pageFollowers,
     ISubscriptionReader subscriptions) : Controller
 {
+    /// <summary>The TempData key for the "send me a copy" result. Only the confirm page reads it.
+    /// Public pages read the subscriber banner key, so the editor's address must not go there.</summary>
+    public const string PreviewCopyBannerKey = "PublishNotifyPreviewResult";
+
     private const int DefaultPageLength = 20;
     private const int MaxFollowerFilterLength = 200;
 
@@ -351,7 +355,7 @@ public sealed class PageTreeAdminController(
         var result = await publishNotifier.SendMeACopyAsync(
             id, currentUser.Email, User.Identity?.Name, currentUser.UserId, cancellationToken);
 
-        TempData["NotificationBanner"] = result switch
+        TempData[PreviewCopyBannerKey] = result switch
         {
             PreviewCopyResult.Sent => $"A preview has been sent to {currentUser.Email}. Nothing has been published.",
             PreviewCopyResult.Suppressed =>

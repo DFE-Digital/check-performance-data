@@ -124,7 +124,11 @@ public static class QueryRedaction
 
     private static bool IsAdminPageEditPath(string trimmedPath)
     {
-        if (!trimmedPath.StartsWith(AdminPagesPrefix, StringComparison.OrdinalIgnoreCase)
+        // "/admin/pages/edit" matches both the prefix and the suffix with no room for an id
+        // between them, so check the length first: a negative slice would throw on every
+        // anonymous request for that path.
+        if (trimmedPath.Length <= AdminPagesPrefix.Length + AdminPageEditSuffix.Length
+            || !trimmedPath.StartsWith(AdminPagesPrefix, StringComparison.OrdinalIgnoreCase)
             || !trimmedPath.EndsWith(AdminPageEditSuffix, StringComparison.OrdinalIgnoreCase))
         {
             return false;

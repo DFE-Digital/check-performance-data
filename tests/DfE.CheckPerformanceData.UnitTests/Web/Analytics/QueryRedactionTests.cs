@@ -67,6 +67,9 @@ public sealed class QueryRedactionTests
     [InlineData("/admin/pages/not-a-guid/edit", false)]
     [InlineData("/admin/pages/3f2b8c1e-5a4d-4e7b-9c10-2d6e8f0a1b3c/history", false)]
     [InlineData("/admin/pages", false)]
+    [InlineData("/admin/pages/edit", false)]
+    [InlineData("/admin/pages/edit/", false)]
+    [InlineData("/admin/pages//edit", false)]
     [InlineData(null, false)]
     public void SuppressesThirdPartyAnalytics_CoversAdminNotificationsAndTheConfirmPage(string? path, bool expected)
         => Assert.Equal(expected, QueryRedaction.SuppressesThirdPartyAnalytics(path));

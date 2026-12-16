@@ -23,6 +23,10 @@ public sealed class NotificationSendsController(
     private const string ResultBannerKindKey = "SendHistoryResultKind";
     private const int DefaultPageSize = 20;
 
+    // The audit actor is the sign-in subject (NameIdentifier), the same identifier
+    // ICurrentUserService.UserId gives every other notification admin action.
+    private string? AuditActor => User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
     [HttpGet("/admin/notifications/sends")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Index(string? page, string? pageId, CancellationToken ct)
@@ -118,7 +122,7 @@ public sealed class NotificationSendsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Stop(Guid id, CancellationToken ct)
     {
-        var outcome = await outbox.CancelAsync(id, User?.Identity?.Name, ct);
+        var outcome = await outbox.CancelAsync(id, AuditActor, ct);
 
         switch (outcome.Result)
         {
@@ -161,7 +165,7 @@ public sealed class NotificationSendsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RetryFailed(Guid id, CancellationToken ct)
     {
-        var outcome = await outbox.RetryFailedAsync(id, User?.Identity?.Name, ct);
+        var outcome = await outbox.RetryFailedAsync(id, AuditActor, ct);
 
         switch (outcome.Result)
         {

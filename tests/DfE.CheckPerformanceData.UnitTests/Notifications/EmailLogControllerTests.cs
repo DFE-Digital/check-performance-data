@@ -383,10 +383,14 @@ public sealed class EmailLogControllerTests
         _resender.ResendAsync(id, Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new EmailLogResendResult(EmailLogResendStatus.Sent, null, "notify-1"));
 
+        // The audit actor is the sign-in subject (NameIdentifier), as in every other admin
+        // action, never the display name.
         var controller = Build("lead@education.gov.uk");
+        controller.ControllerContext.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, "lead@education.gov.uk"), new Claim(ClaimTypes.NameIdentifier, "subject-lead")], "test"));
         var result = await controller.Resend(id, "not-sent", null, "2", CancellationToken.None);
 
-        await _resender.Received(1).ResendAsync(id, "lead@education.gov.uk", Arg.Any<CancellationToken>());
+        await _resender.Received(1).ResendAsync(id, "subject-lead", Arg.Any<CancellationToken>());
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal("/admin/notifications/email-log?status=not-sent&page=2", redirect.Url);
         Assert.Equal("success", controller.TempData["EmailLogResultKind"]);

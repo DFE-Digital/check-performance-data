@@ -37,7 +37,10 @@ public sealed class NotificationSendsControllerTests
         var controller = new NotificationSendsController(_history, _outbox, _settings, _access);
         var httpContext = new DefaultHttpContext
         {
-            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, identityName)], "test"))
+            // The display name differs from the subject so a test can tell which one the
+            // controller records: the audit actor is the sign-in subject (NameIdentifier).
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.Name, "Display " + identityName), new Claim(ClaimTypes.NameIdentifier, identityName)], "test"))
         };
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
         controller.TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>());

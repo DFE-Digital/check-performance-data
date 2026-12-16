@@ -102,7 +102,7 @@ public sealed class EmailLogController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Resend(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
-        var result = await resender.ResendAsync(id, User?.Identity?.Name, ct);
+        var result = await resender.ResendAsync(id, User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, ct);
 
         switch (result.Status)
         {

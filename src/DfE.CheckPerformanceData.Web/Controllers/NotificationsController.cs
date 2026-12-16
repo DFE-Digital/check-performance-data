@@ -139,14 +139,41 @@ public sealed class NotificationsController : Controller
     }
 
     /// <summary>
-    /// Where the subscribe widget sends a signed-out visitor. A form POST cannot survive the
-    /// OpenID Connect round trip, so the intent is carried in a GET the authentication middleware
-    /// can bounce, and acted on once they come back.
+    /// The click on "sign in to get emails about this page". A POST, so a link on another site
+    /// cannot start it. It puts a one-time value in this browser's session, then goes to the
+    /// sign-in with a return URL that carries the value (see <see cref="ListJoinIntents"/>).
+    /// </summary>
+    [HttpPost("sign-in")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    [RequiresNoStore]
+    public async Task<IActionResult> StartSignInToFollow(Guid page, CancellationToken cancellationToken)
+    {
+        Response.NoStore();
+
+        // Checked before anything is stored or any sign-in starts, so a page that is not there never
+        // reaches the identity provider.
+        if (!await _sourceCheck.IsPublishedPageAsync(page, cancellationToken)) return NotFound();
+
+        var intent = _joinIntents.Issue(HttpContext.Session, ListJoinIntents.PageSubject(page));
+        var returnUrl = $"/notifications/sign-in?page={page}&intent={Uri.EscapeDataString(intent)}";
+        if (UserSub() is not null) return new SeeOtherRedirectResult(returnUrl);
+
+        return Challenge(new Microsoft.AspNetCore.Authentication.AuthenticationProperties { RedirectUri = returnUrl });
+    }
+
+    /// <summary>
+    /// Where a visitor lands after the sign-in that <see cref="StartSignInToFollow"/> started. It
+    /// follows the page only when the one-time value in the URL matches the one in this browser's
+    /// session. Any other GET, such as a link from another site, shows a page that asks first.
     /// </summary>
     [HttpGet("sign-in")]
     [AllowAnonymous]
-    public async Task<IActionResult> SignInToFollow(Guid page, CancellationToken cancellationToken)
+    [RequiresNoStore]
+    public async Task<IActionResult> SignInToFollow(Guid page, CancellationToken cancellationToken, string? intent = null)
     {
+        Response.NoStore();
+
         // Checked before the sign-in bounce, so a link to a page that is not there never reaches the
         // identity provider.
         if (!await _sourceCheck.IsPublishedPageAsync(page, cancellationToken)) return NotFound();
@@ -154,19 +181,19 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null)
         {
-            // Not signed in yet: bounce through the identity provider and come straight back here,
-            // at which point the branch below runs.
-            return Challenge(new Microsoft.AspNetCore.Authentication.AuthenticationProperties
-            {
-                RedirectUri = Url.Action(nameof(SignInToFollow), "Notifications", new { page })
-            });
+            // Not signed in yet: bounce through the identity provider and come straight back here.
+            // This writes nothing, so a crawler that follows the link makes no session.
+            var back = $"/notifications/sign-in?page={page}"
+                       + (string.IsNullOrEmpty(intent) ? string.Empty : "&intent=" + Uri.EscapeDataString(intent));
+            return Challenge(new Microsoft.AspNetCore.Authentication.AuthenticationProperties { RedirectUri = back });
         }
 
-        // Deliberately a GET that mutates, which is normally wrong. The alternative is showing an
-        // interstitial with a "yes, subscribe me" button after the person has already clicked
-        // exactly that, and the action is trivially reversible from the same control. Scoped to the
-        // caller's own subject, so the worst a forged link achieves is subscribing its own clicker
-        // to a page, which they can undo in one click.
+        // Used up first, so a value never works twice, even when it is wrong.
+        if (!_joinIntents.TryConsume(HttpContext.Session, ListJoinIntents.PageSubject(page), intent))
+        {
+            return View("~/Views/Notifications/ConfirmFollowPage.cshtml", new FollowPageViewModel { PageId = page });
+        }
+
         await FollowAndWelcomeAsync(userSub, page, cancellationToken);
 
         TempData["NotificationBanner"] = "You will get an email when this page changes.";
@@ -566,8 +593,8 @@ public sealed class NotificationsController : Controller
 
         // A list nobody created gets the generic "not available" page; a closed one gets a page
         // that says so — either way, ListName stays null so the view never renders the form for a
-        // list that would refuse the submission anyway. An open list gets a new one-time value for
-        // its sign-in link.
+        // list that would refuse the submission anyway. Nothing is written to the session here: the
+        // one-time value is issued by the POST of the "sign in to join" button.
         return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
         {
             ListKey = listKey,
@@ -575,33 +602,51 @@ public sealed class NotificationsController : Controller
             IsClosed = list is { IsActive: false },
             NameCollection = list?.NameCollection ?? NameCollection.None,
             From = from,
-            SignInOnly = list is { IsActive: true } && (signIn || await SignInOnlyAsync(list, from, cancellationToken)),
-            SignInIntent = list is { IsActive: true } ? _joinIntents.Issue(HttpContext.Session, list.Key) : null
+            SignInOnly = list is { IsActive: true } && (signIn || await SignInOnlyAsync(list, from, cancellationToken))
         });
     }
 
     /// <summary>
-    /// The "Sign in to join this list" link. The join page itself is anonymous and never asks the
-    /// identity provider, so this action does. After sign-in the visitor comes back to the join
-    /// page with the same source page and one-time value. The join page joins only when the value
-    /// matches the one it issued to this browser. Without it, the join page asks first.
+    /// The click on "Sign in to join this list". A POST, so a link on another site cannot start it.
+    /// The join page itself is anonymous and never asks the identity provider, so this action does.
+    /// It puts a one-time value in this browser's session and returns to the join page with the
+    /// source page and the value. The join page joins only when the value matches.
+    /// </summary>
+    [HttpPost("lists/{listKey}/sign-in")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    [RequiresNoStore]
+    public async Task<IActionResult> StartSignInToJoinList(string listKey, Guid? from, CancellationToken cancellationToken)
+    {
+        Response.NoStore();
+
+        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+        // A closed or missing list gets the page that says so, and nothing is stored.
+        if (list is not { IsActive: true }) return new SeeOtherRedirectResult(JoinPageUrl(listKey, from, null));
+
+        var joinPage = JoinPageUrl(list.Key, from, _joinIntents.Issue(HttpContext.Session, list.Key));
+        if (UserSub() is not null) return new SeeOtherRedirectResult(joinPage);
+
+        return Challenge(new Microsoft.AspNetCore.Authentication.AuthenticationProperties { RedirectUri = joinPage });
+    }
+
+    /// <summary>
+    /// The old "sign in to join" link. It issues nothing and does not start a sign-in: it shows the
+    /// join page, which has the button.
     /// </summary>
     [HttpGet("lists/{listKey}/sign-in")]
     [AllowAnonymous]
-    public IActionResult SignInToJoinList(string listKey, Guid? from = null, string? intent = null)
+    public IActionResult SignInToJoinList(string listKey, Guid? from = null) =>
+        LocalRedirect(JoinPageUrl(listKey, from, null));
+
+    private static string JoinPageUrl(string listKey, Guid? from, string? intent)
     {
         var query = new List<string>();
         if (from is { } page) query.Add($"from={page}");
         if (!string.IsNullOrEmpty(intent)) query.Add($"intent={Uri.EscapeDataString(intent)}");
 
-        var joinPage = $"/notifications/lists/{Uri.EscapeDataString(listKey)}/join"
-                       + (query.Count > 0 ? "?" + string.Join('&', query) : string.Empty);
-        if (UserSub() is not null) return LocalRedirect(joinPage);
-
-        return Challenge(new Microsoft.AspNetCore.Authentication.AuthenticationProperties
-        {
-            RedirectUri = joinPage
-        });
+        return $"/notifications/lists/{Uri.EscapeDataString(listKey)}/join"
+               + (query.Count > 0 ? "?" + string.Join('&', query) : string.Empty);
     }
 
     [HttpPost("lists/{listKey}/join")]

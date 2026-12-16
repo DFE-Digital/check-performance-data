@@ -331,6 +331,40 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
         }
     }
 
+    // A link on another site to the page-follow sign-in route follows nothing. The route asks
+    // first, and the button on that page is the click that follows the page.
+    [SkippableFact]
+    public async Task SignedIn_AGetOfThePageFollowSignIn_AsksFirst_AndFollowsOnlyOnTheClick()
+    {
+        await using var conn = await NotificationSendSeedHelper.ConnectAsync();
+        await StopEverythingAsync();
+        const string followSql = """
+            SELECT count(*) FROM page_subscriptions ps
+            JOIN subscribers s ON s.id = ps.subscriber_id
+            WHERE s.user_sub = @id AND ps.page_node_id = '00000000-cd94-4a01-8f01-0000000e010a'
+            """;
+        try
+        {
+            foreach (var query in new[] { "", "&intent=0123456789ABCDEF" })
+            {
+                await Page.GotoAsync($"{Fixture.BaseUrl}/notifications/sign-in?page={SignUpPageId}{query}");
+
+                await Expect(Page.Locator("h1")).ToHaveTextAsync("Get emails about this page");
+                await Expect(Page.Locator(".govuk-notification-banner")).ToHaveCountAsync(0);
+                Assert.Equal(0L, await CountAsync(conn, followSql, SuiteUserSub));
+            }
+
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Get emails about this page" }).ClickAsync();
+
+            await Expect(Page.Locator(".govuk-notification-banner")).ToContainTextAsync("You will get an email when this page changes.");
+            Assert.Equal(1L, await CountAsync(conn, followSql, SuiteUserSub));
+        }
+        finally
+        {
+            await StopEverythingAsync();
+        }
+    }
+
     // A list that no published page offers cannot be joined by a signed-in visitor.
     [SkippableFact]
     public async Task SignedIn_TheJoinPage_WithoutAPageThatOffersTheList_SaysItIsNotAvailable()

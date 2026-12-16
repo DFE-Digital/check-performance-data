@@ -1,0 +1,23 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.FollowPageViewModel
+@{
+    // The same words as the page's one h1.
+    ViewData["Title"] = "Get emails about this page";
+}
+@*
+    The page a signed-in visitor sees when they reach the sign-in route without having clicked
+    "sign in to get emails" in this browser. A link from another site can open it, so it follows
+    nothing. The button is a POST with an antiforgery token.
+*@
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        <h1 class="govuk-heading-xl">Get emails about this page</h1>
+        <p class="govuk-body">
+            We will send an email to the address on your DfE Sign-in account when this page changes.
+        </p>
+        <form method="post" action="/notifications/page/follow">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="pageNodeId" value="@Model.PageId" />
+            <button type="submit" class="govuk-button" data-module="govuk-button">Get emails about this page</button>
+        </form>
+    </div>
+</div>

@@ -24,10 +24,11 @@
                 You need to sign in with DfE Sign-in to get emails about this page. We will send the
                 emails to the address on your DfE Sign-in account.
             </p>
-            <a href="@Model.SignInHref" role="button" draggable="false"
-               class="govuk-button" data-module="govuk-button">
-                Sign in
-            </a>
+            @* A POST, so a link on another site cannot start it. *@
+            <form method="post" action="@Model.SignInHref">
+                @Html.AntiForgeryToken()
+                <button type="submit" class="govuk-button" data-module="govuk-button">Sign in</button>
+            </form>
         }
         else
         {
@@ -123,7 +124,9 @@
                     <button type="submit" class="govuk-button" data-module="govuk-button">
                         Submit
                     </button>
-                    <a class="govuk-link" href="@Model.SignInHref">Sign in instead</a>
+                    @* The same form, sent to the sign-in route. The address is not used there. *@
+                    <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button"
+                            formaction="@Model.SignInHref" formnovalidate>Sign in instead</button>
                 </div>
             </form>
         }

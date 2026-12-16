@@ -11,13 +11,9 @@
     ViewData["HasError"] = invalid || limited || invalidName;
     var firstNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "FirstName")?.Message;
     var lastNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "LastName")?.Message;
-    // The sign-in link carries the page that offers the list and the one-time value, so the
-    // return from sign-in can join without asking again.
-    var signInQuery = new List<string>();
-    if (Model.From is { } fromPage) { signInQuery.Add($"from={fromPage}"); }
-    if (!string.IsNullOrEmpty(Model.SignInIntent)) { signInQuery.Add($"intent={Uri.EscapeDataString(Model.SignInIntent)}"); }
-    var signInHref = $"/notifications/lists/{Uri.EscapeDataString(Model.ListKey)}/sign-in"
-                     + (signInQuery.Count > 0 ? "?" + string.Join("&", signInQuery) : "");
+    // The sign-in button is a POST that carries the page that offers the list. The POST issues the
+    // one-time value, so the return from sign-in can join without asking again.
+    var signInAction = $"/notifications/lists/{Uri.EscapeDataString(Model.ListKey)}/sign-in";
 }
 <div class="govuk-grid-row">
     <div class="govuk-grid-column-two-thirds">
@@ -79,10 +75,16 @@
                     You need to sign in with DfE Sign-in to join this mailing list. We will send the
                     emails to the address on your DfE Sign-in account.
                 </p>
-                <a href="@signInHref" role="button" draggable="false"
-                   class="govuk-button" data-module="govuk-button">
-                    Sign in to join this list
-                </a>
+                <form method="post" action="@signInAction">
+                    @Html.AntiForgeryToken()
+                    @if (Model.From is { } signInFrom)
+                    {
+                        <input type="hidden" name="from" value="@signInFrom" />
+                    }
+                    <button type="submit" class="govuk-button" data-module="govuk-button">
+                        Sign in to join this list
+                    </button>
+                </form>
             }
             else if (Model.ConfirmJoin)
             {
@@ -216,7 +218,9 @@
                         <button type="submit" class="govuk-button" data-module="govuk-button">
                             Continue
                         </button>
-                        <a class="govuk-link" href="@signInHref">Sign in instead</a>
+                        @* The same form, sent to the sign-in route. The address is not used there. *@
+                        <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button"
+                                formaction="@signInAction" formnovalidate>Sign in instead</button>
                     </div>
                 </form>
             }

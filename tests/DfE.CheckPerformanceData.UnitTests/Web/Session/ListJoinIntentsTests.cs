@@ -26,6 +26,27 @@ public sealed class ListJoinIntentsTests
         Assert.False(sut.TryConsume(_session, "ks4", value));
     }
 
+    // A page value and a list value live apart, so a value for one never works for the other.
+    [Fact]
+    public void APageValue_IsBoundToItsPage_AndNotToAList()
+    {
+        var sut = Sut();
+        var page = Guid.NewGuid();
+        var value = sut.Issue(_session, ListJoinIntents.PageSubject(page));
+
+        Assert.False(sut.TryConsume(_session, ListJoinIntents.PageSubject(Guid.NewGuid()), value));
+        Assert.True(sut.TryConsume(_session, ListJoinIntents.PageSubject(page), value));
+    }
+
+    [Fact]
+    public void APageValue_DoesNotWorkAsAListValue()
+    {
+        var sut = Sut();
+        var value = sut.Issue(_session, ListJoinIntents.PageSubject(Guid.NewGuid()));
+
+        Assert.False(sut.TryConsume(_session, "ks4", value));
+    }
+
     [Fact]
     public void TheValue_IsRandom_AndLongEnoughNotToGuess()
     {

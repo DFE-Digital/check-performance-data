@@ -43,17 +43,26 @@
         {
             if (!isSignedIn)
             {
-                chrome = new NotificationButtonChrome
-                {
-                    Label = Label(Model, "text", "Get emails about this page"),
-                    IsForm = false,
-                    Href = SubscribeWidgetSettings.RequiresSignIn(Model)
-                        ? $"/notifications/sign-in?page={pageNodeId}"
-                        : SubscribeWidgetSettings.AsksName(Model)
+                // Sign-in only: the button is a POST, which starts the sign-in and carries the
+                // one-time value back. Otherwise it is a link to the address form.
+                chrome = SubscribeWidgetSettings.RequiresSignIn(Model)
+                    ? new NotificationButtonChrome
+                    {
+                        Label = Label(Model, "text", "Get emails about this page"),
+                        IsForm = true,
+                        Action = "/notifications/sign-in",
+                        HiddenFields = [("page", pageNodeId.ToString())],
+                        ShowBell = showBell
+                    }
+                    : new NotificationButtonChrome
+                    {
+                        Label = Label(Model, "text", "Get emails about this page"),
+                        IsForm = false,
+                        Href = SubscribeWidgetSettings.AsksName(Model)
                             ? $"/notifications/pages/{pageNodeId}/follow?name=true"
                             : $"/notifications/pages/{pageNodeId}/follow",
-                    ShowBell = showBell
-                };
+                        ShowBell = showBell
+                    };
             }
             else
             {

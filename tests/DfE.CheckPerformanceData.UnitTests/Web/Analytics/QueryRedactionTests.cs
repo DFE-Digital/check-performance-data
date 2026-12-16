@@ -6,6 +6,7 @@ public sealed class QueryRedactionTests
 {
     [Theory]
     [InlineData("includedSearch=John+Smith", "includedSearch=%5Bredacted%5D")]
+    [InlineData("page=abc&intent=0A1B2C", "page=abc&intent=%5Bredacted%5D")]
     [InlineData("nonIncludedSearch=Jane&activeTab=included", "nonIncludedSearch=%5Bredacted%5D&activeTab=included")]
     [InlineData("query=smi", "query=%5Bredacted%5D")]
     [InlineData("INCLUDEDSEARCH=x", "INCLUDEDSEARCH=%5Bredacted%5D")]

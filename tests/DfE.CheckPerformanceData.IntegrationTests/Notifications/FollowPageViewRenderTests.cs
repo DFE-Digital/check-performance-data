@@ -35,7 +35,8 @@ public sealed class FollowPageViewRenderTests
         Assert.Contains("__RequestVerificationToken", html);
         Assert.Contains("<label class=\"govuk-label\" for=\"email\">Email address</label>", html);
         Assert.Contains("Submit", html);
-        Assert.Contains($"href=\"/notifications/sign-in?page={PageId}\"", html);
+        Assert.Contains($"formaction=\"/notifications/sign-in?page={PageId}\"", html);
+        Assert.DoesNotContain("href=\"/notifications/sign-in", html);
         Assert.Contains("Sign in instead", html);
         Assert.DoesNotContain("id=\"firstName\"", html);
     }
@@ -75,8 +76,10 @@ public sealed class FollowPageViewRenderTests
         });
 
         Assert.Contains("<h1 class=\"govuk-heading-xl\">Sign in to get emails about this page</h1>", html);
-        Assert.Contains($"href=\"/notifications/sign-in?page={PageId}\" role=\"button\"", html);
-        Assert.DoesNotContain("<form", html);
+        Assert.Contains($"action=\"/notifications/sign-in?page={PageId}\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
+        Assert.DoesNotContain("id=\"email\"", html);
+        Assert.DoesNotContain("href=\"/notifications/sign-in", html);
     }
 
     [Fact]

@@ -14,7 +14,11 @@ namespace DfE.CheckPerformanceData.Web.Analytics;
 public static class QueryRedaction
 {
     private static readonly HashSet<string> RedactedParams =
-        new(StringComparer.OrdinalIgnoreCase) { "includedSearch", "nonIncludedSearch", "query", SubscriberFilterParam };
+        new(StringComparer.OrdinalIgnoreCase) { "includedSearch", "nonIncludedSearch", "query", SubscriberFilterParam, SignInIntentParam };
+
+    // The one-time value on the return from a sign-in that follows a page or joins a list. It is
+    // live for 30 minutes and works once, so third parties never see it.
+    private const string SignInIntentParam = "intent";
 
     // The subscriber filter on the page edit screen (PageTreeAdminController). It can hold an
     // email address a signed-in admin typed, so it is masked like the pupil-name parameters.

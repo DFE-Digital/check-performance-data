@@ -6,17 +6,17 @@ using Microsoft.AspNetCore.Http;
 namespace DfE.CheckPerformanceData.Web.Session;
 
 /// <summary>
-/// The one-time value that lets the return from a sign-in join a mailing list without a second
-/// click. The join page issues it when it shows a visitor who is not signed in the sign-in link,
-/// and keeps it in that browser's session, bound to the list. The sign-in link carries it, and the
-/// join page accepts it once on the way back.
+/// The one-time value that lets the return from a sign-in follow a page or join a mailing list
+/// without a second click. The visitor's click on "sign in" is a POST. That POST issues the value
+/// and keeps it in the browser's session, bound to the list or the page. The return URL carries
+/// it, and the page it returns to accepts it once.
 /// </summary>
 /// <remarks>
 /// A link from another site cannot know the value, because only this browser's session holds it.
-/// A forged link to the join page or to the sign-in route therefore only ever shows the page that
-/// asks before it joins. The value cannot be bound to a user when it is issued, because nobody is
-/// signed in yet: it is bound to the session and the list. A wrong value uses up the stored one, so
-/// each issue allows one guess.
+/// A forged link therefore only ever shows the page that asks before it acts. The value cannot be
+/// bound to a user when it is issued, because nobody is signed in yet: it is bound to the session
+/// and to the subject (a list key, or a page from <see cref="PageSubject"/>). A wrong value uses up
+/// the stored one, so each issue allows one guess.
 /// </remarks>
 public sealed class ListJoinIntents(TimeProvider clock)
 {
@@ -25,25 +25,28 @@ public sealed class ListJoinIntents(TimeProvider clock)
 
     private const char Separator = '|';
 
-    public static string SessionKey(string listKey) =>
-        "ListJoinIntent:" + listKey.Trim().ToLowerInvariant();
+    /// <summary>The subject for a page. A list key cannot contain a colon, so it never clashes with one.</summary>
+    public static string PageSubject(Guid page) => "page:" + page.ToString("D");
 
-    /// <summary>Issues a new value for the list, and replaces any value issued before.</summary>
-    public string Issue(ISession session, string listKey)
+    public static string SessionKey(string subject) =>
+        "ListJoinIntent:" + subject.Trim().ToLowerInvariant();
+
+    /// <summary>Issues a new value for the subject, and replaces any value issued before.</summary>
+    public string Issue(ISession session, string subject)
     {
         var value = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var expires = clock.GetUtcNow().Add(Lifetime).UtcTicks;
-        session.SetString(SessionKey(listKey), value + Separator + expires.ToString(CultureInfo.InvariantCulture));
+        session.SetString(SessionKey(subject), value + Separator + expires.ToString(CultureInfo.InvariantCulture));
         return value;
     }
 
     /// <summary>
-    /// True when <paramref name="value"/> is the live value issued for the list in this session.
-    /// The stored value is removed on every call for the list, so it works once at most.
+    /// True when <paramref name="value"/> is the live value issued for the subject in this session.
+    /// The stored value is removed on every call for the subject, so it works once at most.
     /// </summary>
-    public bool TryConsume(ISession session, string listKey, string? value)
+    public bool TryConsume(ISession session, string subject, string? value)
     {
-        var key = SessionKey(listKey);
+        var key = SessionKey(subject);
         var stored = session.GetString(key);
         if (stored is null) return false;
         session.Remove(key);

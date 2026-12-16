@@ -179,9 +179,128 @@ public class NotificationsControllerTests
         _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
             .Returns(true);
 
-        await Sut().SignInToFollow(pageId, CancellationToken.None);
+        var intent = _joinIntents.Issue(_session, ListJoinIntents.PageSubject(pageId));
+
+        await Sut().SignInToFollow(pageId, CancellationToken.None, intent);
 
         await _welcome.Received(1).SendAsync(UserSub, pageId, Arg.Any<CancellationToken>());
+    }
+
+    // A GET alone never follows. A link on another site can open this route in a signed-in
+    // browser, and that browser holds no one-time value.
+    [Fact]
+    public async Task SignInToFollow_SignedIn_WithNoValue_FollowsNothing_SendsNothing_AndAsksFirst()
+    {
+        var pageId = Guid.NewGuid();
+
+        var result = await Sut().SignInToFollow(pageId, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("~/Views/Notifications/ConfirmFollowPage.cshtml", view.ViewName);
+        Assert.Equal(pageId, Assert.IsType<FollowPageViewModel>(view.Model).PageId);
+        await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
+        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task SignInToFollow_SignedIn_WithAForgedValue_FollowsNothing_AndAsksFirst()
+    {
+        var pageId = Guid.NewGuid();
+        _joinIntents.Issue(_session, ListJoinIntents.PageSubject(pageId));
+
+        var result = await Sut().SignInToFollow(pageId, CancellationToken.None, "forged");
+
+        Assert.Equal("~/Views/Notifications/ConfirmFollowPage.cshtml", Assert.IsType<ViewResult>(result).ViewName);
+        await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
+        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task SignInToFollow_SignedIn_WithAValidValue_FollowsOnce_AndAReplayDoesNothing()
+    {
+        var pageId = Guid.NewGuid();
+        _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>()).Returns(true);
+        var value = _joinIntents.Issue(_session, ListJoinIntents.PageSubject(pageId));
+        var sut = Sut();
+
+        var first = await sut.SignInToFollow(pageId, CancellationToken.None, value);
+        var second = await sut.SignInToFollow(pageId, CancellationToken.None, value);
+
+        Assert.IsType<SeeOtherRedirectResult>(first);
+        Assert.Equal("~/Views/Notifications/ConfirmFollowPage.cshtml", Assert.IsType<ViewResult>(second).ViewName);
+        await _subscriptions.Received(1).FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>());
+        await _welcome.Received(1).SendAsync(UserSub, pageId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SignInToFollow_SignedIn_AValueIssuedForAnotherPage_FollowsNothing()
+    {
+        var pageId = Guid.NewGuid();
+        var value = _joinIntents.Issue(_session, ListJoinIntents.PageSubject(Guid.NewGuid()));
+
+        var result = await Sut().SignInToFollow(pageId, CancellationToken.None, value);
+
+        Assert.IsType<ViewResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task SignInToFollow_SignedOut_Challenges_AndComesBackToTheSameRoute_WithoutWritingTheSession()
+    {
+        var pageId = Guid.NewGuid();
+
+        var result = await Sut(signedIn: false).SignInToFollow(pageId, CancellationToken.None, "abc+/=");
+
+        var challenge = Assert.IsType<ChallengeResult>(result);
+        Assert.Equal($"/notifications/sign-in?page={pageId}&intent=abc%2B%2F%3D", challenge.Properties!.RedirectUri);
+        Assert.Empty(_session.Keys);
+    }
+
+    // The click: a POST issues the value into this browser's session, then goes to sign in.
+    [Fact]
+    public async Task StartSignInToFollow_SignedOut_IssuesTheValue_AndChallengesWithItInTheReturnUrl()
+    {
+        var pageId = Guid.NewGuid();
+
+        var result = await Sut(signedIn: false).StartSignInToFollow(pageId, CancellationToken.None);
+
+        var redirect = Assert.IsType<ChallengeResult>(result).Properties!.RedirectUri!;
+        var value = Uri.UnescapeDataString(redirect[(redirect.IndexOf("intent=", StringComparison.Ordinal) + 7)..]);
+        Assert.StartsWith($"/notifications/sign-in?page={pageId}&intent=", redirect);
+        Assert.True(_joinIntents.TryConsume(_session, ListJoinIntents.PageSubject(pageId), value));
+    }
+
+    [Fact]
+    public async Task StartSignInToFollow_SignedIn_RedirectsWith303_ToTheReturnUrl()
+    {
+        var pageId = Guid.NewGuid();
+
+        var result = await Sut().StartSignInToFollow(pageId, CancellationToken.None);
+
+        Assert.StartsWith($"/notifications/sign-in?page={pageId}&intent=", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+        await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task StartSignInToFollow_ForAPageThatIsNotPublished_Returns404_AndIssuesNothing()
+    {
+        var pageId = Guid.NewGuid();
+        var sut = Sut(signedIn: false);
+        _sourceCheck.IsPublishedPageAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await sut.StartSignInToFollow(pageId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        Assert.Empty(_session.Keys);
+    }
+
+    [Fact]
+    public void StartSignInToFollow_IsAnAntiforgeryPost()
+    {
+        var method = typeof(NotificationsController).GetMethod(nameof(NotificationsController.StartSignInToFollow))!;
+
+        Assert.NotNull(method.GetCustomAttribute<HttpPostAttribute>());
+        Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
     }
 
     [Fact]
@@ -1271,34 +1390,30 @@ public class NotificationsControllerTests
         await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
     }
 
-    // The sign-in link carries the one-time value. A visitor who is not signed in gets a fresh one
-    // each time the page shows the link; nobody else can read it from the page.
+    // The join page issues nothing on a GET: a crawler would otherwise make a session row per hit.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task JoinListPage_SignedOut_IssuesTheValueForTheSignInLink(bool openForm)
+    public async Task JoinListPage_SignedOut_WritesNothingToTheSession(bool openForm)
     {
         ActiveList();
         if (openForm) AllowOpenSignupFromTheSourcePage();
 
-        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
+        await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
 
-        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.False(string.IsNullOrEmpty(model.SignInIntent));
-        Assert.True(_joinIntents.TryConsume(_session, "ks4", model.SignInIntent));
+        Assert.Empty(_session.Keys);
     }
 
     [Fact]
-    public async Task JoinListPage_SignedOut_ForAClosedList_IssuesNoValue()
+    public async Task JoinListPage_SignedOut_ForAClosedList_WritesNothingToTheSession()
     {
         _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
         });
 
-        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
+        await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
 
-        Assert.Null(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model).SignInIntent);
         Assert.Empty(_session.Keys);
     }
 
@@ -1317,46 +1432,70 @@ public class NotificationsControllerTests
         Assert.Equal(SourcePage, model.From);
     }
 
+    // The click: a POST issues the value into this browser's session, then goes to sign in.
     [Fact]
-    public void SignInToJoinList_WhenSignedOut_Challenges_AndComesBackToTheJoinPage_WithTheSourceAndTheValue()
+    public async Task StartSignInToJoinList_SignedOut_IssuesTheValue_AndChallengesWithItInTheReturnUrl()
     {
-        var result = Sut(signedIn: false).SignInToJoinList("ks4 list", SourcePage, "abc+/=");
+        ActiveList();
 
-        var challenge = Assert.IsType<ChallengeResult>(result);
-        Assert.Equal(
-            $"/notifications/lists/ks4%20list/join?from={SourcePage}&intent=abc%2B%2F%3D",
-            challenge.Properties!.RedirectUri);
+        var result = await Sut(signedIn: false).StartSignInToJoinList("ks4", SourcePage, CancellationToken.None);
+
+        var redirect = Assert.IsType<ChallengeResult>(result).Properties!.RedirectUri!;
+        Assert.StartsWith($"/notifications/lists/ks4/join?from={SourcePage}&intent=", redirect);
+        var value = Uri.UnescapeDataString(redirect[(redirect.IndexOf("intent=", StringComparison.Ordinal) + 7)..]);
+        Assert.True(_joinIntents.TryConsume(_session, "ks4", value));
     }
 
     [Fact]
-    public void SignInToJoinList_WithNothingToCarry_ComesBackToTheBareJoinPage()
+    public async Task StartSignInToJoinList_SignedIn_RedirectsWith303_ToTheJoinPage()
     {
-        var result = Sut(signedIn: false).SignInToJoinList("ks4", null, null);
+        ActiveList();
 
-        Assert.Equal("/notifications/lists/ks4/join", Assert.IsType<ChallengeResult>(result).Properties!.RedirectUri);
+        var result = await Sut().StartSignInToJoinList("ks4", null, CancellationToken.None);
+
+        Assert.StartsWith("/notifications/lists/ks4/join?intent=", Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 
     [Fact]
-    public void SignInToJoinList_WhenSignedIn_GoesToTheJoinPage()
+    public async Task StartSignInToJoinList_ForAClosedOrMissingList_IssuesNothing_AndShowsTheJoinPage()
     {
-        var result = Sut().SignInToJoinList("ks4", SourcePage, "abc");
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns((MailingListDto?)null);
 
-        var redirect = Assert.IsType<LocalRedirectResult>(result);
-        Assert.Equal($"/notifications/lists/ks4/join?from={SourcePage}&intent=abc", redirect.Url);
+        var result = await Sut(signedIn: false).StartSignInToJoinList("ks4", null, CancellationToken.None);
+
+        Assert.Equal("/notifications/lists/ks4/join", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+        Assert.Empty(_session.Keys);
     }
 
-    // A link from another site to the sign-in route carries no value this browser was given, so
-    // the return from sign-in shows the page that asks.
     [Fact]
-    public async Task AForgedSignInLink_ComesBackToTheJoinThisListPage_AndJoinsNothing()
+    public void StartSignInToJoinList_IsAnAntiforgeryPost()
+    {
+        var method = typeof(NotificationsController).GetMethod(nameof(NotificationsController.StartSignInToJoinList))!;
+
+        Assert.NotNull(method.GetCustomAttribute<HttpPostAttribute>());
+        Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
+    }
+
+    // The GET route is kept for old links. It never issues a value and never asks the identity
+    // provider: it shows the join page.
+    [Fact]
+    public void SignInToJoinList_Get_OnlyShowsTheJoinPage()
+    {
+        var result = Sut(signedIn: false).SignInToJoinList("ks4 list", SourcePage);
+
+        Assert.Equal($"/notifications/lists/ks4%20list/join?from={SourcePage}", Assert.IsType<LocalRedirectResult>(result).Url);
+        Assert.Empty(_session.Keys);
+    }
+
+    // A link from another site carries no value this browser was given, so the return from sign-in
+    // shows the page that asks.
+    [Fact]
+    public async Task AForgedJoinLink_ShowsTheJoinThisListPage_AndJoinsNothing()
     {
         ActiveList();
         OfferTheListOnTheSourcePage();
-        var redirect = Assert.IsType<ChallengeResult>(
-            Sut(signedIn: false).SignInToJoinList("ks4", SourcePage, null)).Properties!.RedirectUri;
-        Assert.DoesNotContain("intent=", redirect);
 
-        var result = await Sut().JoinListPage("ks4", CancellationToken.None, SourcePage);
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None, SourcePage, intent: "forged");
 
         await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default);
         Assert.True(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model).ConfirmJoin);

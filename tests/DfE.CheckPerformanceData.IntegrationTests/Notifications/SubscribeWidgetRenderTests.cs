@@ -72,17 +72,16 @@ public sealed class SubscribeWidgetRenderTests
     }
 
     [Fact]
-    public async Task SignedOut_RendersALinkToSignIn_WithNoAntiforgeryToken()
+    public async Task SignedOut_SignInOnly_RendersAPostForm_ThatStartsTheSignIn()
     {
-        // A form POST cannot survive an OIDC redirect, so a signed-out visitor is sent to an
-        // interstitial that signs them in and brings them back rather than being given a control
-        // that would lose their click.
+        // The click is a POST, so a link on another site cannot start a sign-in that follows the
+        // page. The POST puts a one-time value in the session and carries it back.
         var html = await RenderAsync(Widget(("mode", "page")), signedIn: false, Reader(following: false));
 
-        Assert.Contains("<a", html);
-        Assert.Contains("/notifications/sign-in?page=", html);
-        Assert.DoesNotContain("method=\"post\"", html);
-        Assert.DoesNotContain("__RequestVerificationToken", html);
+        Assert.Contains("action=\"/notifications/sign-in\"", html);
+        Assert.Contains($"name=\"page\" value=\"{PageId}\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
+        Assert.DoesNotContain("href=\"/notifications/sign-in", html);
     }
 
     [Fact]
@@ -289,7 +288,7 @@ public sealed class SubscribeWidgetRenderTests
             Widget(("mode", "page"), ("requireSignIn", "false")), signedIn: false, Reader(following: false));
 
         Assert.Contains($"href=\"/notifications/pages/{PageId}/follow\"", html);
-        Assert.DoesNotContain("/notifications/sign-in?page=", html);
+        Assert.DoesNotContain("/notifications/sign-in", html);
         Assert.DoesNotContain("method=\"post\"", html);
     }
 

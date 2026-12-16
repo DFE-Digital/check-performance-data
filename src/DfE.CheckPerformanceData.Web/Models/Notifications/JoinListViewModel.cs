@@ -51,10 +51,6 @@ public sealed class JoinListViewModel
     /// The page then says the list is not available and shows no form.</summary>
     public bool NotOffered { get; init; }
 
-    /// <summary>The one-time value for the sign-in link (see <c>ListJoinIntents</c>). Null when the
-    /// page shows no sign-in link.</summary>
-    public string? SignInIntent { get; init; }
-
     /// <summary>True when the Check your email or confirmed page is about following a page.
     /// <see cref="ListName"/> then holds the page title.</summary>
     public bool ForPage { get; init; }

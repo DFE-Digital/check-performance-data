@@ -42,8 +42,8 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
 
             await Assertions.Expect(visitor).ToHaveURLAsync(new Regex($"/notifications/pages/{TestPageId}/follow$"));
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync($"Get emails about {TestPageTitle}");
-            await Assertions.Expect(visitor.GetByRole(AriaRole.Link, new() { Name = "Sign in instead" }))
-                .ToHaveAttributeAsync("href", $"/notifications/sign-in?page={TestPageId}");
+            await Assertions.Expect(visitor.GetByRole(AriaRole.Button, new() { Name = "Sign in instead" }))
+                .ToHaveAttributeAsync("formaction", $"/notifications/sign-in?page={TestPageId}");
             await Assertions.Expect(visitor.Locator("#firstName")).ToHaveCountAsync(0);
             await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/pages/{id}/follow");
 
@@ -127,9 +127,13 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
         await using var anonymous = await Browser.NewContextAsync();
         var visitor = await SignedOutVisitorAsync(anonymous);
 
-        var link = visitor.Locator(".cpb-content a", new() { HasTextString = "Sign in to get emails about this page" });
+        // A POST form, so a link on another site cannot start the sign-in.
+        var form = visitor.Locator(".cpb-content form[action='/notifications/sign-in']",
+            new() { HasText = "Sign in to get emails about this page" });
 
-        await Assertions.Expect(link).ToHaveAttributeAsync("href", $"/notifications/sign-in?page={TestPageId}");
+        await Assertions.Expect(form).ToHaveCountAsync(1);
+        await Assertions.Expect(form.Locator("input[name=page]")).ToHaveValueAsync(TestPageId);
+        await Assertions.Expect(visitor.Locator(".cpb-content a[href*='/notifications/sign-in']")).ToHaveCountAsync(0);
     }
 
     [SkippableFact]

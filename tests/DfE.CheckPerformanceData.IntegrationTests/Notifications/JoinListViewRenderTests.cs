@@ -16,13 +16,15 @@ public sealed class JoinListViewRenderTests
     {
         var html = await MessagesInboxTests.RenderViewAsync(ViewPath, new JoinListViewModel
         {
-            ListKey = "ks4", ListName = "KS4 updates", From = From, SignInIntent = "abc-123"
+            ListKey = "ks4", ListName = "KS4 updates", From = From
         });
 
         Assert.Contains("action=\"/notifications/lists/ks4/join\"", html);
         Assert.Contains($"name=\"from\" value=\"{From}\"", html);
         Assert.Contains("id=\"email\"", html);
-        Assert.Contains($"href=\"/notifications/lists/ks4/sign-in?from={From}&amp;intent=abc-123\"", html);
+        // The sign-in is a POST from the same form, never a link, so a GET cannot start it.
+        Assert.Contains("formaction=\"/notifications/lists/ks4/sign-in\"", html);
+        Assert.DoesNotContain("href=\"/notifications/lists/ks4/sign-in", html);
         Assert.Contains("Sign in instead", html);
     }
 
@@ -31,13 +33,14 @@ public sealed class JoinListViewRenderTests
     {
         var html = await MessagesInboxTests.RenderViewAsync(ViewPath, new JoinListViewModel
         {
-            ListKey = "ks4", ListName = "KS4 updates", SignInOnly = true, SignInIntent = "abc-123"
+            ListKey = "ks4", ListName = "KS4 updates", SignInOnly = true
         });
 
         Assert.Contains("<h1 class=\"govuk-heading-xl\">Get emails about KS4 updates</h1>", html);
-        Assert.Contains("href=\"/notifications/lists/ks4/sign-in?intent=abc-123\" role=\"button\"", html);
+        Assert.Contains("action=\"/notifications/lists/ks4/sign-in\"", html);
+        Assert.Contains("__RequestVerificationToken", html);
         Assert.Contains("Sign in to join this list", html);
-        Assert.DoesNotContain("<form", html);
+        Assert.DoesNotContain("href=\"/notifications/lists/ks4/sign-in", html);
         Assert.DoesNotContain("id=\"email\"", html);
     }
 

@@ -31,6 +31,6 @@ public sealed class FollowPageViewModel
     /// <summary>Field-level messages when <see cref="Outcome"/> is InvalidName.</summary>
     public IReadOnlyList<NameFieldError> NameErrors { get; init; } = [];
 
-    /// <summary>The route that signs the visitor in and then follows the page.</summary>
+    /// <summary>The route the "sign in" button posts to. The post starts the sign-in, and the return follows the page.</summary>
     public string SignInHref => $"/notifications/sign-in?page={PageId}";
 }

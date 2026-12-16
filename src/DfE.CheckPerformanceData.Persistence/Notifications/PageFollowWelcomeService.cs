@@ -12,35 +12,19 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 //
 // This must never make the follow fail. The follow is already saved when this runs, so every
 // failure here is logged and swallowed.
-public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
+public sealed class PageFollowWelcomeService(
+    IPortalDbContext dbContext,
+    ISubscriberTokenService tokens,
+    INotificationMailer mailer,
+    IPageNodeService pages,
+    INotifyRuntime notify,
+    ILogger<PageFollowWelcomeService> logger,
+    TimeProvider? clock = null)
+    : IPageFollowWelcomeService
 {
     private static readonly TimeSpan Cooldown = TimeSpan.FromHours(24);
 
-    private readonly IPortalDbContext _dbContext;
-    private readonly ISubscriberTokenService _tokens;
-    private readonly INotificationMailer _mailer;
-    private readonly IPageNodeService _pages;
-    private readonly INotifyRuntime _notify;
-    private readonly ILogger<PageFollowWelcomeService> _logger;
-    private readonly TimeProvider _clock;
-
-    public PageFollowWelcomeService(
-        IPortalDbContext dbContext,
-        ISubscriberTokenService tokens,
-        INotificationMailer mailer,
-        IPageNodeService pages,
-        INotifyRuntime notify,
-        ILogger<PageFollowWelcomeService> logger,
-        TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _tokens = tokens;
-        _mailer = mailer;
-        _pages = pages;
-        _notify = notify;
-        _logger = logger;
-        _clock = clock ?? TimeProvider.System;
-    }
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task SendAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken = default)
     {
@@ -48,7 +32,7 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
 
         try
         {
-            var subscriber = await _dbContext.Subscribers
+            var subscriber = await dbContext.Subscribers
                 .Where(s => s.UserSub == userSub)
                 .Select(s => new { s.Id, s.EmailNormalised })
                 .SingleOrDefaultAsync(cancellationToken);
@@ -56,15 +40,15 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
 
             // The sending switch is read again on each call. When it is off, no email goes and no
             // link is minted, so no live link points at an email that was never sent.
-            if (!await _notify.IsSendingEnabledAsync(cancellationToken)) return;
+            if (!await notify.IsSendingEnabledAsync(cancellationToken)) return;
 
             // Address-level, like every other send: a bounce on any row for this address stops mail.
-            if (await AddressSuppression.IsSuppressedAsync(_dbContext, subscriber.EmailNormalised, cancellationToken))
+            if (await AddressSuppression.IsSuppressedAsync(dbContext, subscriber.EmailNormalised, cancellationToken))
             {
                 return;
             }
 
-            var page = await _pages.GetNodeByIdAsync(pageNodeId);
+            var page = await pages.GetNodeByIdAsync(pageNodeId);
             if (page is null) return;
 
             // One welcome for each person and page in 24 hours, so a follow, unfollow, follow loop
@@ -73,18 +57,18 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
             // failed send does not start the wait. A page-change email's link has no mark either.
             var since = _clock.GetUtcNow().UtcDateTime - Cooldown;
             var unsubscribeScope = nameof(SubscriberTokenScope.UnsubscribePage);
-            var recent = await _dbContext.SubscriberTokens.AnyAsync(
+            var recent = await dbContext.SubscriberTokens.AnyAsync(
                 t => t.SubscriberId == subscriber.Id && t.PageNodeId == pageNodeId
                      && t.Scope == unsubscribeScope && t.EmailedAtUtc >= since,
                 cancellationToken);
             if (recent) return;
 
-            var token = await _tokens.MintAsync(
+            var token = await tokens.MintAsync(
                 subscriber.Id, SubscriberTokenScope.UnsubscribePage,
                 pageNodeId: pageNodeId, cancellationToken: cancellationToken);
 
             // A throw leaves the link live: the outcome is unknown, as for every other send.
-            var sent = await _mailer.SendPageFollowWelcomeAsync(
+            var sent = await mailer.SendPageFollowWelcomeAsync(
                 subscriber.EmailNormalised, page.Title, page.Path, EmailLinkRedaction.UnsubscribePath(token),
                 cancellationToken);
 
@@ -92,20 +76,20 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
             {
                 var hash = SubscriberTokenService.HashForLookup(token);
                 var now = _clock.GetUtcNow().UtcDateTime;
-                await _dbContext.SubscriberTokens
+                await dbContext.SubscriberTokens
                     .Where(t => t.TokenHash == hash)
                     .ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailedAtUtc, now), cancellationToken);
             }
             else
             {
                 // The email certainly did not go, so no live link may point at it.
-                await _tokens.RevokeAsync(token, cancellationToken);
+                await tokens.RevokeAsync(token, cancellationToken);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Ids only: the exception message could carry the address.
-            _logger.LogWarning(
+            logger.LogWarning(
                 "The welcome email for page {PageNodeId} was not sent: {ExceptionType}.",
                 pageNodeId, ex.GetType().Name);
         }

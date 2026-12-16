@@ -23,28 +23,18 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // report success. The page a person sees for a used link says it "has already been used or is no longer
 // valid", so it does not read as a failure after they used it. Telling somebody their link is invalid
 // immediately after they used it is the failure mode GOV.UK Notify's terms exist to prevent.
-public sealed class SubscriberTokenService : ISubscriberTokenService
+public sealed class SubscriberTokenService(
+    IPortalDbContext dbContext, ISettingService? settings = null, TimeProvider? clock = null)
+    : ISubscriberTokenService
 {
     private const int TokenByteLength = 32;
-
-    private readonly IPortalDbContext _dbContext;
 
     // The months an emailed link keeps working when nothing sets it.
     internal const int DefaultLifetimeMonths = 12;
 
-    private readonly ISettingService? _settings;
-
-    private readonly TimeProvider _clock;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
-
-    public SubscriberTokenService(
-        IPortalDbContext dbContext, ISettingService? settings = null, TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _settings = settings;
-        _clock = clock ?? TimeProvider.System;
-    }
 
     public async Task<string> MintAsync(
         Guid subscriberId,
@@ -56,13 +46,13 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         var token = Base64UrlEncode(RandomNumberGenerator.GetBytes(TokenByteLength));
 
         // FindAsync also sees a subscriber row added in this context and not saved yet.
-        var subscriber = await _dbContext.Subscribers.FindAsync([subscriberId], cancellationToken)
+        var subscriber = await dbContext.Subscribers.FindAsync([subscriberId], cancellationToken)
             ?? throw new InvalidOperationException("A token can only be minted for an existing subscriber.");
 
         // Minting ends no other link. The email that carries a new preferences link may not go out,
         // so the earlier links end only when GOV.UK Notify accepts it. See
         // RevokeEarlierPreferencesLinksAsync.
-        _dbContext.SubscriberTokens.Add(new SubscriberToken
+        dbContext.SubscriberTokens.Add(new SubscriberToken
         {
             Id = Guid.NewGuid(),
             SubscriberId = subscriberId,
@@ -79,7 +69,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
                 : Now.AddMonths(await LifetimeMonthsAsync())
         });
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
 
         // The plaintext is returned once here and never persisted.
         return token;
@@ -88,7 +78,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
     private async Task<int> LifetimeMonthsAsync()
     {
         // A cleared or nonsense value must not give a link that never expires or is dead on arrival.
-        var months = _settings is null ? DefaultLifetimeMonths : await _settings.GetIntAsync(SettingKeys.NotificationsLinkLifetimeMonths);
+        var months = settings is null ? DefaultLifetimeMonths : await settings.GetIntAsync(SettingKeys.NotificationsLinkLifetimeMonths);
         return months > 0 ? months : DefaultLifetimeMonths;
     }
 
@@ -97,7 +87,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         var hash = Hash(token);
         var now = Now;
 
-        await _dbContext.SubscriberTokens
+        await dbContext.SubscriberTokens
             .Where(t => t.TokenHash == hash && t.RevokedAtUtc == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, now), cancellationToken);
     }
@@ -109,7 +99,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
         var scopeName = nameof(SubscriberTokenScope.ManagePreferences);
         var hashes = sentTokens.Select(Hash).ToList();
-        var sent = await _dbContext.SubscriberTokens
+        var sent = await dbContext.SubscriberTokens
             .Where(t => hashes.Contains(t.TokenHash) && t.Scope == scopeName)
             .Select(t => new { t.Id, t.SubscriberId, t.CreatedAtUtc })
             .ToListAsync(cancellationToken);
@@ -117,7 +107,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
         // The limit is the time the send was queued. A link made after that, such as the one on
         // a confirmed sign-up page, is newer than this email and stays live.
-        var queuedAtUtc = await _dbContext.NotificationSends
+        var queuedAtUtc = await dbContext.NotificationSends
             .Where(s => s.Id == sendId)
             .Select(s => (DateTime?)s.CreatedAtUtc)
             .SingleOrDefaultAsync(cancellationToken);
@@ -128,7 +118,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         {
             var subscriberId = group.Key;
             var before = queuedAtUtc ?? group.Min(t => t.CreatedAtUtc);
-            await _dbContext.SubscriberTokens
+            await dbContext.SubscriberTokens
                 .Where(t => t.SubscriberId == subscriberId && t.Scope == scopeName && t.RevokedAtUtc == null
                             && t.CreatedAtUtc < before && !sentIds.Contains(t.Id))
                 .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAtUtc, now), cancellationToken);
@@ -181,14 +171,14 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         if (target.Valid)
         {
             await SubscriptionRemoval.RemoveAsync(
-                _dbContext, s => s.EmailNormalised == address, target.Page, target.List, cancellationToken,
+                dbContext, s => s.EmailNormalised == address, target.Page, target.List, cancellationToken,
                 pagesOnly: row.Scope == nameof(SubscriberTokenScope.UnsubscribeAllPages));
         }
 
         // Stamped, not deleted. The row is what lets a second firing of the same List-Unsubscribe
         // request answer "already done" instead of "no longer valid".
         row.UsedAtUtc ??= Now;
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
         return true;
     }
 
@@ -220,7 +210,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
         // The hash column is unique, so this is a single index seek. The constant-time comparison
         // below is belt and braces over that: the lookup already cannot be probed byte by byte, but
         // the comparison costs nothing and keeps the pattern identical to the share-token path.
-        var candidate = await _dbContext.SubscriberTokens
+        var candidate = await dbContext.SubscriberTokens
             .SingleOrDefaultAsync(t => t.TokenHash == hash, cancellationToken);
 
         if (candidate is null || candidate.RevokedAtUtc is not null) return null;
@@ -242,7 +232,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
             {
                 // IgnoreQueryFilters: an editor may have deleted the page since the email went out,
                 // and "a page that no longer exists" is still a truthful thing to name.
-                var title = await _dbContext.PageNodes
+                var title = await dbContext.PageNodes
                     .IgnoreQueryFilters()
                     .Where(p => p.Id == pageId)
                     .Select(p => p.Title)
@@ -252,7 +242,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
             case SubscriberTokenScope.UnsubscribeList when row.MailingListId is { } listId:
             {
-                var name = await _dbContext.MailingLists
+                var name = await dbContext.MailingLists
                     .Where(l => l.Id == listId)
                     .Select(l => l.Name)
                     .SingleOrDefaultAsync(cancellationToken);

@@ -14,17 +14,9 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // This is the only part of the module that can silently corrupt data, and the only part whose
 // failure is invisible until somebody receives two of everything or finds their unsubscribe link
 // dead. Four cases, all in one transaction with both candidate rows locked in a fixed order.
-public sealed class SubscriberReconciler : ISubscriberReconciler
+public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<SubscriberReconciler> logger)
+    : ISubscriberReconciler
 {
-    private readonly IPortalDbContext _dbContext;
-    private readonly ILogger<SubscriberReconciler> _logger;
-
-    public SubscriberReconciler(IPortalDbContext dbContext, ILogger<SubscriberReconciler> logger)
-    {
-        _dbContext = dbContext;
-        _logger = logger;
-    }
-
     public async Task<ReconcileOutcome> ReconcileAsync(
         SubscriberIdentity identity, CancellationToken cancellationToken = default)
     {
@@ -35,13 +27,13 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
 
         var outcome = ReconcileOutcome.NothingToDo;
 
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // EnableRetryOnFailure re-runs this whole delegate on a transient fault (a deadlock
             // among them). Without clearing first, a prior attempt's Modified and Deleted entities
             // would still be tracked, and this attempt's own changes would be applied on top of
             // them rather than against a clean read.
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
 
             // Recipient rows are locked first, before the subscriber rows below — the module's
             // fixed lock order (see NotificationOutbox's class comment), and the delivery
@@ -57,7 +49,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             // exactly that — the survivor's rows, but only on a send an absorbable row could
             // collide with. With no anonymous row on the address, both halves match nothing and no
             // recipient row is locked at all.
-            await _dbContext.Database
+            await dbContext.Database
                 .SqlQuery<Guid>($"""
                     SELECT r.id AS "Value"
                     FROM notification_send_recipients r
@@ -77,7 +69,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             // person — two tabs, or a retry — would otherwise be able to take the two rows in
             // opposite orders and deadlock with each other, or with something else locking the same
             // rows in id order (the suppressions admin lift does).
-            var candidates = await _dbContext.Subscribers
+            var candidates = await dbContext.Subscribers
                 .FromSql($"""
                     SELECT * FROM subscribers
                     WHERE user_sub = {identity.UserSub} OR email_normalised = {email}
@@ -128,7 +120,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
                 // A distinct action, so the trail shows a claim and not only the blanket update.
                 // It holds ids only: the address and the subject stay out of the payload. The
                 // person's own subject is the actor.
-                _dbContext.AuditEntries.Add(new AuditEntry
+                dbContext.AuditEntries.Add(new AuditEntry
                 {
                     EntityType = "Subscriber",
                     EntityId = claimed.Id.ToString(),
@@ -148,7 +140,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
                 foreach (var extra in byAddress.Skip(1))
                     await MergeIntoAsync(extra, claimed, identity.UserSub, cancellationToken);
 
-                await _dbContext.SaveChangesAsync(cancellationToken);
+                await dbContext.SaveChangesAsync(cancellationToken);
                 return;
             }
 
@@ -168,14 +160,14 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             {
                 // Logged without the address: an operator needs to know the pair exists, and does
                 // not need it written into the log.
-                _logger.LogWarning(
+                logger.LogWarning(
                     "Two subscriber rows with different DfE Sign-in subjects share one address; " +
                     "they have been left as they are. Subscriber {SubscriberId} was refreshed.",
                     mine.Id);
                 outcome = ReconcileOutcome.AmbiguousLeftAlone;
             }
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
         }, cancellationToken);
 
         return outcome;
@@ -186,7 +178,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
     private async Task RevokePreferencesLinksAsync(Guid subscriberId, CancellationToken cancellationToken)
     {
         var scope = nameof(SubscriberTokenScope.ManagePreferences);
-        var links = await _dbContext.SubscriberTokens
+        var links = await dbContext.SubscriberTokens
             .Where(t => t.SubscriberId == subscriberId && t.Scope == scope && t.RevokedAtUtc == null)
             .ToListAsync(cancellationToken);
         foreach (var link in links) link.RevokedAtUtc = DateTime.UtcNow;
@@ -209,7 +201,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         if (subscriber.SuppressedAtUtc is not null && subscriber.EmailNormalised != email && isBounceReason)
         {
             var now = DateTime.UtcNow;
-            _dbContext.AuditEntries.Add(new AuditEntry
+            dbContext.AuditEntries.Add(new AuditEntry
             {
                 EntityType = "Subscriber",
                 EntityId = subscriber.Id.ToString(),
@@ -246,14 +238,14 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         // cannot leak onto a pooled connection reused for someone else's request. Always reached
         // from inside ExecuteInTransactionAsync's lambda in ReconcileAsync, so the connection is
         // already pinned to an open transaction here.
-        await _dbContext.Database.ExecuteSqlRawAsync(
+        await dbContext.Database.ExecuteSqlRawAsync(
             "SELECT set_config('cpd.subscription_change_source', 'merge', true)", cancellationToken);
 
-        var existingPages = await _dbContext.PageSubscriptions
+        var existingPages = await dbContext.PageSubscriptions
             .Where(s => s.SubscriberId == survivor.Id)
             .ToDictionaryAsync(s => s.PageNodeId, s => s.Id, cancellationToken);
 
-        var movingPages = await _dbContext.PageSubscriptions
+        var movingPages = await dbContext.PageSubscriptions
             .Where(s => s.SubscriberId == absorbed.Id)
             .ToListAsync(cancellationToken);
 
@@ -267,12 +259,12 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
                 // the survivor already waits on the same send, the unique index would refuse the
                 // move, and one item is all that is needed, so the absorbed copy goes with its
                 // follow.
-                await _dbContext.NotificationDigestItems
+                await dbContext.NotificationDigestItems
                     .Where(i => i.PageSubscriptionId == page.Id
-                        && !_dbContext.NotificationDigestItems.Any(o =>
+                        && !dbContext.NotificationDigestItems.Any(o =>
                             o.PageSubscriptionId == survivorFollowId && o.NotificationSendId == i.NotificationSendId))
                     .ExecuteUpdateAsync(set => set.SetProperty(i => i.PageSubscriptionId, survivorFollowId), cancellationToken);
-                _dbContext.PageSubscriptions.Remove(page);
+                dbContext.PageSubscriptions.Remove(page);
             }
             else
                 page.SubscriberId = survivor.Id;
@@ -280,19 +272,19 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
 
         // IgnoreQueryFilters on both: a membership of a deleted list is hidden but still a row, and
         // moving a second one onto the survivor would break the one-row-per-list rule.
-        var existingLists = await _dbContext.ListSubscriptions.IgnoreQueryFilters()
+        var existingLists = await dbContext.ListSubscriptions.IgnoreQueryFilters()
             .Where(s => s.SubscriberId == survivor.Id)
             .Select(s => s.MailingListId)
             .ToListAsync(cancellationToken);
 
-        var movingLists = await _dbContext.ListSubscriptions.IgnoreQueryFilters()
+        var movingLists = await dbContext.ListSubscriptions.IgnoreQueryFilters()
             .Where(s => s.SubscriberId == absorbed.Id)
             .ToListAsync(cancellationToken);
 
         foreach (var list in movingLists)
         {
             if (existingLists.Contains(list.MailingListId))
-                _dbContext.ListSubscriptions.Remove(list);
+                dbContext.ListSubscriptions.Remove(list);
             else
                 list.SubscriberId = survivor.Id;
         }
@@ -300,7 +292,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         // Tokens are re-pointed, never revoked. The unsubscribe links from the absorbed row are
         // already sitting in somebody's inbox, and a dead List-Unsubscribe is precisely what GOV.UK
         // Notify's terms permit them to stop a service over.
-        var tokens = await _dbContext.SubscriberTokens
+        var tokens = await dbContext.SubscriberTokens
             .Where(t => t.SubscriberId == absorbed.Id)
             .ToListAsync(cancellationToken);
 
@@ -324,11 +316,11 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         // Failed attempt) is kept over one still Pending, and Sending or Sent over any other
         // outcome — the row that best answers "did this person get the email" survives, re-pointed
         // onto the survivor if it was the absorbed row's copy.
-        var existingSendRecipients = await _dbContext.NotificationSendRecipients
+        var existingSendRecipients = await dbContext.NotificationSendRecipients
             .Where(r => r.SubscriberId == survivor.Id)
             .ToDictionaryAsync(r => r.NotificationSendId, cancellationToken);
 
-        var movingRecipients = await _dbContext.NotificationSendRecipients
+        var movingRecipients = await dbContext.NotificationSendRecipients
             .Where(r => r.SubscriberId == absorbed.Id)
             .ToListAsync(cancellationToken);
 
@@ -338,12 +330,12 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             {
                 if (KeepsRecipientOverSurvivorsCopy(recipient, survivorsCopy))
                 {
-                    _dbContext.NotificationSendRecipients.Remove(survivorsCopy);
+                    dbContext.NotificationSendRecipients.Remove(survivorsCopy);
                     recipient.SubscriberId = survivor.Id;
                 }
                 else
                 {
-                    _dbContext.NotificationSendRecipients.Remove(recipient);
+                    dbContext.NotificationSendRecipients.Remove(recipient);
                 }
             }
             else
@@ -356,7 +348,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         // delete below would leave it silently orphaned, and the unsubscribe-rate statistics join
         // events to send recipients on subscriber id: an unsubscribe made anonymously would stop
         // counting against the sends that person received once they signed in.
-        await _dbContext.SubscriptionEvents
+        await dbContext.SubscriptionEvents
             .Where(e => e.SubscriberId == absorbed.Id)
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(e => e.SubscriberId, survivor.Id), cancellationToken);
@@ -371,7 +363,7 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
             survivor.SuppressedAtUtc = absorbed.SuppressedAtUtc;
             survivor.SuppressionReason = absorbed.SuppressionReason;
 
-            _dbContext.AuditEntries.Add(new AuditEntry
+            dbContext.AuditEntries.Add(new AuditEntry
             {
                 EntityType = "Subscriber",
                 EntityId = survivor.Id.ToString(),
@@ -395,14 +387,14 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
         // One person may have chosen a summary on either row. Keep the choice with fewer emails.
         survivor.DigestCadence = DigestCadence.LessFrequent(survivor.DigestCadence, absorbed.DigestCadence);
 
-        _dbContext.Subscribers.Remove(absorbed);
+        dbContext.Subscribers.Remove(absorbed);
 
-        _logger.LogInformation(
+        logger.LogInformation(
             "Merged subscriber {AbsorbedId} into {SurvivorId}: {Pages} page and {Lists} list " +
             "subscriptions considered, {Tokens} token(s) re-pointed.",
             absorbed.Id, survivor.Id, movingPages.Count, movingLists.Count, tokens.Count);
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
 

@@ -25,7 +25,10 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// Mirrors the retention jobs' two-overload shape (an IServiceProvider entry point forwarding to a
 /// directly-injected overload) so the drain can be tested without spinning a DI container.
 /// </summary>
-public sealed class NotificationOutboxJob : BackgroundService
+public sealed class NotificationOutboxJob(
+    IServiceScopeFactory scopeFactory,
+    ILogger<NotificationOutboxJob> logger,
+    TimeSpan? interval = null) : BackgroundService
 {
     // Idle cadence. A send enqueued just after a tick waits at most this long, which is well inside
     // what anybody expects of "you will get an email when this page changes".
@@ -70,20 +73,6 @@ public sealed class NotificationOutboxJob : BackgroundService
         KeyRejected
     }
 
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<NotificationOutboxJob> _logger;
-    private readonly TimeSpan? _intervalOverride;
-
-    public NotificationOutboxJob(
-        IServiceScopeFactory scopeFactory,
-        ILogger<NotificationOutboxJob> logger,
-        TimeSpan? interval = null)
-    {
-        _scopeFactory = scopeFactory;
-        _logger = logger;
-        _intervalOverride = interval;
-    }
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
@@ -92,7 +81,7 @@ public sealed class NotificationOutboxJob : BackgroundService
 
             try
             {
-                await using var scope = _scopeFactory.CreateAsyncScope();
+                await using var scope = scopeFactory.CreateAsyncScope();
                 claim = await RunOnceCoreAsync(scope.ServiceProvider, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -104,12 +93,12 @@ public sealed class NotificationOutboxJob : BackgroundService
                 // Never let a bad pass kill the loop: the rows are still in the table and the next
                 // tick will try again. A crash here would stop every notification in the service
                 // until somebody noticed the pod had gone quiet.
-                _logger.LogError(ex, "Notification outbox drain failed; will retry on the next tick.");
+                logger.LogError(ex, "Notification outbox drain failed; will retry on the next tick.");
             }
 
             try
             {
-                await Task.Delay(NextInterval(claim, _intervalOverride), stoppingToken);
+                await Task.Delay(NextInterval(claim, interval), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

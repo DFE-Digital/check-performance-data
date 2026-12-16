@@ -24,7 +24,7 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // multi-row scans elsewhere (CancelAsync's Pending sweep, a settle, the reconciler's expiry sweep)
 // still lock in scan order rather than id order against the merge's collision pair; Postgres
 // detects that (40P01) and both sides retry, so it is a rare retry rather than a hang.
-public sealed class NotificationOutbox : INotificationOutbox
+public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider? clock = null) : INotificationOutbox
 {
     // How long a claim holds a row before another worker may take it back. Far longer than any
     // single Notify call, so a live worker's row is never taken from under it — this is what lets
@@ -63,14 +63,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             .OrderBy(x => x.Member.SubscriberId)
             .ToList();
 
-    private readonly IPortalDbContext _dbContext;
-    private readonly TimeProvider _clock;
-
-    public NotificationOutbox(IPortalDbContext dbContext, TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _clock = clock ?? TimeProvider.System;
-    }
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<Guid?> EnqueuePageChangeAsync(
         Guid pageNodeId, string subject, Guid? templateVersionId, string? userId, string? ruleKey,
@@ -84,7 +77,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         // excluded for the same reason as suppression — nothing may email an address nobody has
         // proven. What comes back is one row per PageSubscription; two rows can still share an
         // address, which Dedupe resolves next.
-        var audience = await PageChangeAudience.LoadAsync(_dbContext, pageNodeId, cancellationToken);
+        var audience = await PageChangeAudience.LoadAsync(dbContext, pageNodeId, cancellationToken);
         var (keep, duplicates) = AudienceDedupe.Dedupe(audience);
 
         // Nobody to tell. Writing an empty send would put a row in the history that says an email
@@ -136,11 +129,11 @@ public sealed class NotificationOutbox : INotificationOutbox
 
         var heldFollowIds = keep.Where(m => m.IsHeldForDigest).Select(m => m.PageSubscriptionId).ToArray();
         var subscriberIds = keep.Concat(duplicates).Select(m => m.SubscriberId).Distinct().ToArray();
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        await dbContext.ExecuteInTransactionAsync(async () =>
         {
             StageSendRows(rows);
             await LockSubscribersAsync(subscriberIds, cancellationToken);
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
             if (heldFollowIds.Length > 0) await AddDigestItemsAsync(sendId, heldFollowIds, now, cancellationToken);
         }, cancellationToken);
         return sendId;
@@ -155,14 +148,14 @@ public sealed class NotificationOutbox : INotificationOutbox
     {
         var entities = new HashSet<object>(ReferenceEqualityComparer.Instance) { rows.Send, rows.Audit };
         entities.UnionWith(rows.Recipients);
-        foreach (var entry in _dbContext.ChangeTracker.Entries().Where(e => entities.Contains(e.Entity)).ToList())
+        foreach (var entry in dbContext.ChangeTracker.Entries().Where(e => entities.Contains(e.Entity)).ToList())
         {
             entry.State = EntityState.Detached;
         }
 
         // The audit id comes from the database, so an id from a rolled-back attempt is not reused.
         rows.Audit.Id = 0;
-        rows.AddTo(_dbContext);
+        rows.AddTo(dbContext);
     }
 
     // One item per held person, in the same transaction as the send. Each item hangs off the
@@ -174,7 +167,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         Guid sendId, Guid[] followIds, DateTime now, CancellationToken cancellationToken)
     {
         var itemIds = followIds.Select(_ => Guid.NewGuid()).ToArray();
-        await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+        await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
             WITH follows AS (
                 SELECT id FROM page_subscriptions
                 WHERE id = ANY({followIds})
@@ -195,7 +188,7 @@ public sealed class NotificationOutbox : INotificationOutbox
     // concurrent erasure or merge on a shared address meets this path in the same order rather
     // than the opposite one.
     private async Task LockSubscribersAsync(Guid[] subscriberIds, CancellationToken cancellationToken) =>
-        await _dbContext.Database
+        await dbContext.Database
             .SqlQuery<Guid>($"""
                 SELECT id AS "Value" FROM subscribers
                 WHERE id = ANY({subscriberIds})
@@ -217,9 +210,9 @@ public sealed class NotificationOutbox : INotificationOutbox
         var now = _clock.GetUtcNow().UtcDateTime;
         var budgetStart = now.Subtract(TimeBudget);
 
-        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        return await dbContext.ExecuteInTransactionAsync(async () =>
         {
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
 
             // The lease and the rate window use the database clock, not this pod's: two replicas
             // whose clocks differ must still agree when a claim has expired and how many sends
@@ -233,13 +226,13 @@ public sealed class NotificationOutbox : INotificationOutbox
             // caller next inherits this pooled, retried connection once it returns to the pool
             // between statements. The lock covers only this short transaction, not the sending that
             // follows, so both replicas still send in parallel.
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock({OutboxClaimLockKey})", cancellationToken);
 
             // Every claim stamps claimed_at_utc, including a reclaim, so "claims in the last sixty
             // seconds" is exactly "Notify attempts in the last sixty seconds" across both replicas,
             // over any trailing window rather than a fixed clock-minute bucket.
-            var used = await _dbContext.NotificationSendRecipients
+            var used = await dbContext.NotificationSendRecipients
                 .CountAsync(r => r.ClaimedAtUtc != null && r.ClaimedAtUtc > windowStart, cancellationToken);
 
             var budget = Math.Max(0, sendsPerMinute - used);
@@ -280,7 +273,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             // PostgreSQL combines them in one bitmap scan, so the claim never reads finished rows.
             // One statement, not a UNION ALL: FOR UPDATE cannot lock the rows of a UNION, and two
             // locking sub-selects would each need their own LIMIT and lose the shared ORDER BY.
-            var claimed = await _dbContext.Database
+            var claimed = await dbContext.Database
                 .SqlQuery<ClaimedRow>($"""
                     WITH claimed AS (
                         SELECT r.id, r.status = 'Sending' AS reclaimed
@@ -461,14 +454,14 @@ public sealed class NotificationOutbox : INotificationOutbox
     public Task<bool> IsPausedAsync(CancellationToken cancellationToken = default)
     {
         var now = _clock.GetUtcNow().UtcDateTime;
-        return _dbContext.NotifyServiceSettings
+        return dbContext.NotifyServiceSettings
             .AnyAsync(x => x.OutboxPausedUntilUtc != null && x.OutboxPausedUntilUtc > now, cancellationToken);
     }
 
     public async Task PauseAsync(OutboxPauseReason reason, CancellationToken cancellationToken = default)
     {
         var until = _clock.GetUtcNow().UtcDateTime.Add(PauseFor(reason));
-        await _dbContext.NotifyServiceSettings
+        await dbContext.NotifyServiceSettings
             .Where(x => x.OutboxPausedUntilUtc == null || x.OutboxPausedUntilUtc < until)
             .ExecuteUpdateAsync(set => set.SetProperty(x => x.OutboxPausedUntilUtc, until), cancellationToken);
     }
@@ -477,12 +470,12 @@ public sealed class NotificationOutbox : INotificationOutbox
     // as CancelAsync, so a stop and a retry cannot cross. A stopped send stays stopped.
     public async Task<SendRetryOutcome> RetryFailedAsync(
         Guid sendId, string? userId, CancellationToken cancellationToken = default) =>
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        await dbContext.ExecuteInTransactionAsync(async () =>
         {
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
             var now = _clock.GetUtcNow().UtcDateTime;
 
-            var header = await _dbContext.Database
+            var header = await dbContext.Database
                 .SqlQuery<DateTime?>($"""
                     SELECT s.cancelled_at_utc AS "Value"
                     FROM notification_sends s
@@ -497,7 +490,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             // A fresh attempt count and time budget. The stored reference stays, so the drain asks
             // Notify for an earlier email before it sends again. An erased subscriber's row has no
             // address, so it stays as it is.
-            var retried = await _dbContext.NotificationSendRecipients
+            var retried = await dbContext.NotificationSendRecipients
                 .Where(r => r.NotificationSendId == sendId && r.Status == "Failed" && r.SubscriberId != null)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.Status, "Pending")
@@ -508,11 +501,11 @@ public sealed class NotificationOutbox : INotificationOutbox
 
             if (retried == 0) return new SendRetryOutcome(SendRetryResult.NothingToRetry, 0);
 
-            await _dbContext.NotificationSends
+            await dbContext.NotificationSends
                 .Where(s => s.Id == sendId)
                 .ExecuteUpdateAsync(set => set.SetProperty(s => s.CompletedAtUtc, (DateTime?)null), cancellationToken);
 
-            _dbContext.AuditEntries.Add(new AuditEntry
+            dbContext.AuditEntries.Add(new AuditEntry
             {
                 EntityType = "NotificationSend",
                 EntityId = sendId.ToString(),
@@ -521,7 +514,7 @@ public sealed class NotificationOutbox : INotificationOutbox
                 Timestamp = now,
                 UserId = userId
             });
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
 
             return new SendRetryOutcome(SendRetryResult.Retried, retried);
         }, cancellationToken);
@@ -581,11 +574,11 @@ public sealed class NotificationOutbox : INotificationOutbox
         // The send row is locked first, then the recipient row — the same order CancelAsync and the
         // reconciler's technical-failure re-queue take it, so none of the three can ever interleave
         // with one holding the send lock while another writes the recipient row.
-        var changed = await _dbContext.ExecuteInTransactionAsync(async () =>
+        var changed = await dbContext.ExecuteInTransactionAsync(async () =>
         {
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
 
-            var cancelledAtUtc = await _dbContext.Database
+            var cancelledAtUtc = await dbContext.Database
                 .SqlQuery<DateTime?>($"""
                     SELECT s.cancelled_at_utc AS "Value"
                     FROM notification_sends s
@@ -640,14 +633,14 @@ public sealed class NotificationOutbox : INotificationOutbox
     // can use the recipient index.
     private async Task ForgetErasedAddressAsync(ClaimedRecipient recipient, CancellationToken cancellationToken)
     {
-        var erased = await _dbContext.NotificationSendRecipients
+        var erased = await dbContext.NotificationSendRecipients
             .AnyAsync(r => r.Id == recipient.RecipientId && r.SubscriberId == null, cancellationToken);
         if (!erased) return;
 
         var email = EmailAddressNormaliser.Normalise(recipient.Email);
-        if (await _dbContext.Subscribers.AnyAsync(s => s.EmailNormalised == email, cancellationToken)) return;
+        if (await dbContext.Subscribers.AnyAsync(s => s.EmailNormalised == email, cancellationToken)) return;
 
-        await _dbContext.EmailLogEntries
+        await dbContext.EmailLogEntries
             .Where(e => e.Recipient == email)
             .ExecuteDeleteAsync(cancellationToken);
     }
@@ -671,7 +664,7 @@ public sealed class NotificationOutbox : INotificationOutbox
     // or a retry that sets it to zero), so a later claim can have the same count as a lost one.
     // See the comment on the Mark methods in INotificationOutbox.
     private IQueryable<NotificationSendRecipient> StillClaimed(ClaimedRecipient recipient) =>
-        _dbContext.NotificationSendRecipients.Where(r =>
+        dbContext.NotificationSendRecipients.Where(r =>
             r.Id == recipient.RecipientId && r.Status == "Sending" && r.ClaimToken == recipient.ClaimToken);
 
     // Stopping cannot recall what has already gone. The header is stamped first, and only when the
@@ -681,12 +674,12 @@ public sealed class NotificationOutbox : INotificationOutbox
     // check (see NotificationOutboxJob) is what stops the rest of that worker's batch.
     public async Task<SendStopOutcome> CancelAsync(
         Guid sendId, string? userId, CancellationToken cancellationToken = default) =>
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault,
             // and this method tracks nothing of its own, but the same discipline every other
             // retried delegate in this module follows.
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
             var now = _clock.GetUtcNow().UtcDateTime;
 
             // Stamped before the sweep, in the same transaction and on the same row order
@@ -694,7 +687,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             // row first, recipient rows second. That order means none of the three can ever
             // interleave with one holding the send lock while another writes a recipient row —
             // whichever commits first is the one the others see.
-            var stamped = await _dbContext.NotificationSends
+            var stamped = await dbContext.NotificationSends
                 .Where(s => s.Id == sendId && s.CancelledAtUtc == null && s.CompletedAtUtc == null)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(s => s.CancelledAtUtc, now)
@@ -703,7 +696,7 @@ public sealed class NotificationOutbox : INotificationOutbox
 
             if (stamped == 0)
             {
-                var header = await _dbContext.NotificationSends
+                var header = await dbContext.NotificationSends
                     .Where(s => s.Id == sendId)
                     .Select(s => new { s.CancelledAtUtc, s.CompletedAtUtc })
                     .SingleOrDefaultAsync(cancellationToken);
@@ -721,7 +714,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             // Sent cannot be recalled — the point of cancelling is to stop the remainder. A row
             // re-queued to Pending after this statement has already run is caught by the same lock
             // the re-queue takes on the send row above, not by this sweep running twice.
-            var stopped = await _dbContext.NotificationSendRecipients
+            var stopped = await dbContext.NotificationSendRecipients
                 .Where(r => r.NotificationSendId == sendId && r.Status == "Pending")
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.Status, "Skipped")
@@ -734,7 +727,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             // items it actually removed. A gather that takes an item at the same moment holds the
             // item's row lock: the delete waits, sees the item is now gathered, and leaves it, so
             // its row keeps its reason.
-            var heldRows = (await _dbContext.Database
+            var heldRows = (await dbContext.Database
                 .SqlQuery<int>($"""
                     WITH gone AS (
                         DELETE FROM notification_digest_items
@@ -754,19 +747,19 @@ public sealed class NotificationOutbox : INotificationOutbox
                 .ToListAsync(cancellationToken)).Single();
             stopped += heldRows;
 
-            var inFlight = await _dbContext.NotificationSendRecipients
+            var inFlight = await dbContext.NotificationSendRecipients
                 .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sending", cancellationToken);
-            var alreadySent = await _dbContext.NotificationSendRecipients
+            var alreadySent = await dbContext.NotificationSendRecipients
                 .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent", cancellationToken);
 
             if (inFlight == 0)
             {
-                await _dbContext.NotificationSends
+                await dbContext.NotificationSends
                     .Where(s => s.Id == sendId && s.CompletedAtUtc == null)
                     .ExecuteUpdateAsync(set => set.SetProperty(s => s.CompletedAtUtc, now), cancellationToken);
             }
 
-            _dbContext.AuditEntries.Add(new AuditEntry
+            dbContext.AuditEntries.Add(new AuditEntry
             {
                 EntityType = "NotificationSend",
                 EntityId = sendId.ToString(),
@@ -775,13 +768,13 @@ public sealed class NotificationOutbox : INotificationOutbox
                 Timestamp = now,
                 UserId = userId
             });
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
 
             return new SendStopOutcome(SendStopResult.Stopped, stopped, inFlight, alreadySent);
         }, cancellationToken);
 
     public Task<bool> IsSendCancelledAsync(Guid sendId, CancellationToken cancellationToken = default) =>
-        _dbContext.NotificationSends
+        dbContext.NotificationSends
             .Where(s => s.Id == sendId)
             .Select(s => s.CancelledAtUtc != null)
             .SingleOrDefaultAsync(cancellationToken);
@@ -797,7 +790,7 @@ public sealed class NotificationOutbox : INotificationOutbox
             DateTimeKind.Utc);
 
     private Task<DateTime> DatabaseNowAsync(CancellationToken cancellationToken) =>
-        DatabaseNowAsync(_dbContext, cancellationToken);
+        DatabaseNowAsync(dbContext, cancellationToken);
 
     // Recovers rows the claim will never offer again on its own, past the same lease the claim
     // uses to tell a dead worker from a slow one. Each shape is idempotent and safe to run from
@@ -818,7 +811,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         // claimed_at_utc existed, or (belt and braces) any other way a Sending row ends up with no
         // timestamp. Stamped here rather than treated as already expired, so it starts its own
         // lease from now and the two checks below never have to special-case NULL.
-        await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
             $"""
             UPDATE notification_send_recipients
             SET claimed_at_utc = {now}
@@ -828,7 +821,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         // A dead worker's row at the attempt ceiling is not failed here. It may have gone, and only
         // the drain can ask Notify, so the claim takes it back and reports the ceiling.
 
-        var stoppedSendIds = await _dbContext.Database
+        var stoppedSendIds = await dbContext.Database
             .SqlQuery<Guid>($"""
                 UPDATE notification_send_recipients r
                 SET status = 'Skipped', skip_reason = 'SendCancelled'
@@ -846,7 +839,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         // window before the stop's own lock, or any future re-queue path that does the same — this
         // catches it. No new claim can ever pick the row up (the claim excludes cancelled sends
         // outright), so without this it would say "waiting" for ever.
-        var strandedSendIds = await _dbContext.Database
+        var strandedSendIds = await dbContext.Database
             .SqlQuery<Guid>($"""
                 UPDATE notification_send_recipients r
                 SET status = 'Skipped', skip_reason = 'SendCancelled'
@@ -862,7 +855,7 @@ public sealed class NotificationOutbox : INotificationOutbox
         // its lease to the worker that holds it. If that worker dies, the row stays Sending; if the
         // attempt fails and is retried, it goes back to Pending. Either way it is ended here, a
         // Sending row only once its lease has passed, so the send can complete.
-        var erasedSendIds = await _dbContext.Database
+        var erasedSendIds = await dbContext.Database
             .SqlQuery<Guid>($"""
                 UPDATE notification_send_recipients r
                 SET status = 'Skipped', skip_reason = 'Erased'
@@ -887,7 +880,7 @@ public sealed class NotificationOutbox : INotificationOutbox
     // job completes it once it has gathered the last item.
     private Task CompleteSendIfDrainedAsync(Guid sendId, CancellationToken cancellationToken) =>
         SendCompletion.CompleteDrainedAsync(
-            _dbContext, _dbContext.NotificationSends.Where(s => s.Id == sendId),
+            dbContext, dbContext.NotificationSends.Where(s => s.Id == sendId),
             _clock.GetUtcNow().UtcDateTime, cancellationToken);
 
     // Shape returned by the claim statement. A record rather than the DTO because EF materialises

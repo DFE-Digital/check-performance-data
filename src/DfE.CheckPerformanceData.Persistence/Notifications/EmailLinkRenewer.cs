@@ -25,13 +25,15 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// </summary>
 public sealed class EmailLinkRenewer(
     IPortalDbContext dbContext, ISubscriberTokenService tokens, IOptions<NotificationAbuseSettings> abuse,
-    IOpenSignupSourceCheck sourceCheck)
+    IOpenSignupSourceCheck sourceCheck, TimeProvider? clock = null)
     : IEmailLinkRenewer
 {
     // How long before its log row the first send can have minted its token or started its follow.
     // A send does that, calls GOV.UK Notify, then writes the row. The allowance covers a slow call
     // with a wide margin. Anything older belongs to an earlier request.
     private static readonly TimeSpan MintToLogAllowance = TimeSpan.FromHours(1);
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     private const int MaxResendChain = 20;
 
@@ -331,7 +333,7 @@ public sealed class EmailLinkRenewer(
         }
 
         return await ConfirmAddressToken.MintAsync(
-            dbContext, tokens, DateTime.UtcNow, abuse.Value.ConfirmationLifetime, signup.SubscriberId,
+            dbContext, tokens, _clock.GetUtcNow().UtcDateTime, abuse.Value.ConfirmationLifetime, signup.SubscriberId,
             signup.MailingListId, signup.PageNodeId, names, ct);
     }
 

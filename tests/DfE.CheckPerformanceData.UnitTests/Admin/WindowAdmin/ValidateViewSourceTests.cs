@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using DfE.CheckPerformanceData.Infrastructure.Ingress;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Admin.WindowAdmin;
 
@@ -18,6 +20,8 @@ public sealed class ValidateViewSourceTests
         "Problem",
         "Sample data",
         "Row 1 is the header row of the CSV file.",
+        "Showing the first",
+        "then validate again to see the rest.",
         "moj-scrollable-pane"
     ];
 
@@ -40,6 +44,45 @@ public sealed class ValidateViewSourceTests
         Assert.Contains(DetailHook, script);
         var element = Assert.Single(view.Split('\n'), line => line.Contains(DetailHook));
         Assert.DoesNotContain("aria-live", element);
+    }
+
+    [Fact]
+    public void The_script_reads_each_member_that_the_stream_sends()
+    {
+        var script = ReadWebFile("wwwroot", "js", "validate-progress.js");
+        var progress = StreamedProgress();
+
+        var rowErrorsMember = Assert.Single(progress.EnumerateObject(), m => m.Value.ValueKind == JsonValueKind.Array);
+        Assert.Contains($"data.{rowErrorsMember.Name}", script);
+
+        var members = rowErrorsMember.Value[0].EnumerateObject().Select(m => m.Name).ToList();
+        Assert.Equal(5, members.Count);
+        Assert.All(members, member => Assert.Contains($"error.{member}", script));
+    }
+
+    [Fact]
+    public void The_script_puts_the_sample_data_note_in_the_detail_and_not_in_the_live_region()
+    {
+        var script = ReadWebFile("wwwroot", "js", "validate-progress.js");
+
+        Assert.DoesNotContain("buildSampleNote", FunctionBody(script, "showSummary"));
+        Assert.Contains("buildSampleNote", FunctionBody(script, "showDetail"));
+    }
+
+    private static JsonElement StreamedProgress()
+    {
+        var progress = new ValidationProgress("Failed", "failed", 1, 1, 0, 1, true, true, null,
+            [new IngressRowError("8604071", "pupils", 4, "URN", "The cell is empty.")]);
+        var json = JsonSerializer.Serialize(progress, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        return JsonDocument.Parse(json).RootElement;
+    }
+
+    private static string FunctionBody(string script, string name)
+    {
+        var start = script.IndexOf($"function {name}(", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"function {name} not found");
+        var next = script.IndexOf("\n        function ", start + 1, StringComparison.Ordinal);
+        return script[start..(next < 0 ? script.Length : next)];
     }
 
     private static string ReadWebFile(params string[] relativeSegments) =>

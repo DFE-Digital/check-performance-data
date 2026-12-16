@@ -97,11 +97,6 @@
             summary.innerHTML = '';
             summary.appendChild(panel);
 
-            if (data.schoolSummary && data.schoolSummary.length) {
-                var note = buildSampleNote(data.schoolSummary);
-                if (note) { summary.appendChild(note); }
-            }
-
             summary.classList.remove('govuk-!-display-none');
             showDetail(data);
             showDone();
@@ -121,6 +116,8 @@
                 detail.appendChild(buildRowErrorsTable(data.rowErrors));
             }
             if (data.schoolSummary && data.schoolSummary.length) {
+                var note = buildSampleNote(data.schoolSummary);
+                if (note) { detail.appendChild(note); }
                 detail.appendChild(buildSummaryTable(data.schoolSummary));
             }
             detail.classList.remove('govuk-!-display-none');

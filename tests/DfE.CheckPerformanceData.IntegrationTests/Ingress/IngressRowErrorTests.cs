@@ -194,4 +194,37 @@ public sealed class IngressRowErrorTests(AzuriteFixture fixture)
         Assert.Null(error.Row);
         Assert.Contains("Generated sample data row", await ErrorLogAsync(container, windowId));
     }
+
+    [Fact]
+    public async Task One_school_that_fails_in_two_data_files_counts_once()
+    {
+        var windowId = Guid.NewGuid();
+        var container = _blobs.GetBlobContainerClient(windowId.ToString());
+        await container.CreateIfNotExistsAsync();
+        var csv = Header + "8604070,,Aaa,5\n";
+        foreach (var (path, content) in new[]
+                 { ("ingress/pupils.csv", csv), ("ingress/results.csv", csv), ("schema/schema.json", Schema) })
+        {
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));
+            await container.GetBlobClient(path).UploadAsync(stream, overwrite: true);
+        }
+
+        var processor = new CsvSchemaFileProcessor(NullLogger<CsvSchemaFileProcessor>.Instance,
+            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs },
+            new SampleDataGenerators([]),
+            Options.Create(new IngressValidationOptions()));
+        IReadOnlyList<IngressDataset> datasets =
+        [
+            new("Pupils", "pupils.csv", Checksum(csv), "schema.json", Checksum(Schema), Included: null),
+            new("Results", "results.csv", Checksum(csv), "schema.json", Checksum(Schema), Included: null)
+        ];
+
+        List<ValidationProgress> progress = [];
+        await foreach (var p in processor.ProcessAsync(windowId, CheckingExerciseType.ResultsEnquiry, datasets))
+            progress.Add(p);
+
+        var last = progress[^1];
+        Assert.Contains("2 error(s) across 1 school(s)", last.Message);
+        Assert.Equal(["Pupils", "Results"], last.RowErrors!.Select(e => e.DataFile));
+    }
 }

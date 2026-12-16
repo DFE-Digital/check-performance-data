@@ -288,6 +288,61 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
         Assert.Contains(RecipientMask.Mask(email), report.SharedAddressesMasked);
     }
 
+    // The count is every shared address. The page shows ten, picked in the database in a fixed
+    // order, so the addresses are not all read into memory and the same ten show each time.
+    [Fact]
+    public async Task SharedAddresses_CountEveryAddress_ButMaskOnlyTheFirstTenInOrder()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var emails = Enumerable.Range(0, 12).Select(i => $"shared-{i:D2}@x.test").ToList();
+        foreach (var email in emails.AsEnumerable().Reverse())
+        {
+            for (var pair = 0; pair < 2; pair++)
+            {
+                ctx.Subscribers.Add(new Subscriber
+                {
+                    Id = Guid.NewGuid(), UserSub = $"dsi-{Guid.NewGuid():N}", EmailNormalised = email,
+                    Origin = "SignedIn", CreatedAtUtc = now
+                });
+            }
+        }
+        await ctx.SaveChangesAsync();
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Equal(12, report.SharedAddressCount);
+        Assert.Equal(emails.Take(10).Select(RecipientMask.Mask), report.SharedAddressesMasked);
+    }
+
+    [Fact]
+    public async Task UnconfirmedSignups_WithNoneLive_AreZeroWithNoOldest()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Equal(0, report.UnconfirmedSignups);
+        Assert.Null(report.OldestUnconfirmedSignupUtc);
+    }
+
+    [Fact]
+    public async Task StuckSends_AreListedOldestFirst()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx, now);
+
+        var middle = await SendWithRecipientAsync(ctx, page, now.AddHours(-3), "Pending", null, null);
+        var newest = await SendWithRecipientAsync(ctx, page, now.AddHours(-2), "Pending", null, null);
+        var oldest = await SendWithRecipientAsync(ctx, page, now.AddHours(-5), "Sending", null, null);
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Equal([oldest, middle, newest], report.StuckSends.Select(s => s.SendId));
+    }
+
     [Fact]
     public async Task UnconfirmedSignups_CountLiveTokensAndReportTheOldest()
     {

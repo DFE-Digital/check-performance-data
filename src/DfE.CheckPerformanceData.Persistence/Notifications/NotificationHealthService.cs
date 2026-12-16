@@ -17,6 +17,8 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // one read that surfaces all of them together.
 public sealed class NotificationHealthService : INotificationHealthService
 {
+    internal const int MaxStuckSends = 50;
+
     private readonly IPortalDbContext _dbContext;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<NotificationHealthService> _logger;
@@ -188,14 +190,16 @@ public sealed class NotificationHealthService : INotificationHealthService
     // One address held by more than one signed-in account.
     private async Task<(int Count, IReadOnlyList<string> Masked)> FindSharedAddressesAsync(CancellationToken ct)
     {
-        var shared = await _dbContext.Subscribers
+        // Counted in the database, and only the ten shown are read, in a fixed order.
+        var shared = _dbContext.Subscribers
             .Where(s => s.UserSub != null)
             .GroupBy(s => s.EmailNormalised)
             .Where(g => g.Count() > 1)
-            .Select(g => g.Key)
-            .ToListAsync(ct);
+            .Select(g => g.Key);
+        var count = await shared.CountAsync(ct);
+        var firstTen = count == 0 ? new List<string>() : await shared.OrderBy(e => e).Take(10).ToListAsync(ct);
 
-        return (shared.Count, shared.Take(10).Select(RecipientMask.Mask).ToList());
+        return (count, firstTen.Select(RecipientMask.Mask).ToList());
     }
 
     // Live confirm-address tokens nobody has clicked yet.
@@ -203,16 +207,20 @@ public sealed class NotificationHealthService : INotificationHealthService
     {
         var scope = SubscriberTokenScope.ConfirmAddress.ToString();
 
-        // Counted in the database: the dates themselves are not needed, only how many and the oldest.
-        var live = _dbContext.SubscriberTokens
-            .Where(t => t.Scope == scope && t.UsedAtUtc == null && t.RevokedAtUtc == null && t.ExpiresAtUtc > now);
-        var count = await live.CountAsync(ct);
-        var oldest = count == 0 ? (DateTime?)null : await live.MinAsync(t => t.CreatedAtUtc, ct);
+        // One aggregate in the database: the count and the oldest always agree, and no live token
+        // gives a null oldest instead of an error.
+        var summary = await _dbContext.SubscriberTokens
+            .Where(t => t.Scope == scope && t.UsedAtUtc == null && t.RevokedAtUtc == null && t.ExpiresAtUtc > now)
+            .GroupBy(_ => 1)
+            .Select(g => new { Count = g.Count(), Oldest = g.Min(t => (DateTime?)t.CreatedAtUtc) })
+            .SingleOrDefaultAsync(ct);
 
-        return (count, oldest);
+        return (summary?.Count ?? 0, summary?.Oldest);
     }
 
-    // A send older than an hour with rows still Pending or Sending.
+    // A send older than an hour with rows still Pending or Sending, oldest first. At most
+    // MaxStuckSends rows: the page lists them for a person to read, and a long outage must not
+    // make the health read unbounded.
     private async Task<IReadOnlyList<StuckSendRow>> FindStuckSendsAsync(DateTime now, CancellationToken ct)
     {
         var cutoff = now.AddHours(-1);
@@ -220,6 +228,8 @@ public sealed class NotificationHealthService : INotificationHealthService
         var stuck = await _dbContext.NotificationSends
             .Where(s => s.CompletedAtUtc == null && s.CancelledAtUtc == null && s.CreatedAtUtc < cutoff
                      && s.Recipients.Any(r => r.Status == "Pending" || r.Status == "Sending"))
+            .OrderBy(s => s.CreatedAtUtc)
+            .Take(MaxStuckSends)
             .Select(s => new StuckSendRow(
                 s.Id, s.Subject, s.CreatedAtUtc,
                 s.Recipients.Count(r => r.Status == "Pending" || r.Status == "Sending")))

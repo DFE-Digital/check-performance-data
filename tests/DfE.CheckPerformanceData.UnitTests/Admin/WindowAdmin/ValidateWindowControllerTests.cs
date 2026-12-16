@@ -253,4 +253,36 @@ public class ValidateWindowControllerTests
 
         _ingress.Received(1).ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), "admin@example.gov.uk");
     }
+
+    [Fact]
+    public async Task Run_GivesTheRowErrorsOfTheFailedRunToTheView()
+    {
+        var exerciseId = Guid.NewGuid();
+        _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>())
+            .Returns(Window(Exercise(exerciseId)));
+        IReadOnlyList<IngressRowError> rowErrors = [new("8604071", "Pupils", 4, "URN", "The cell is empty. Expected a whole number.")];
+        _ingress.ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), Arg.Any<string>())
+            .Returns(Progress(new ValidationProgress("Failed", "failed", 3, 3, 0, 1, true, true, null, rowErrors)));
+
+        var result = await Controller().Run(WindowId, exerciseId, CancellationToken.None);
+
+        var model = Assert.IsType<ValidationViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(rowErrors, model.ProcessingResult!.RowErrors);
+    }
+
+    [Fact]
+    public async Task Validate_ByKind_OnAnExerciseStorageRow_GivesTheRowErrorsOfTheFailedRunToTheView()
+    {
+        var exerciseId = Guid.NewGuid();
+        _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>())
+            .Returns(Window(Exercise(exerciseId, CheckingExerciseType.PupilData)));
+        IReadOnlyList<IngressRowError> rowErrors = [new("8604071", "Pupils", 4, "URN", "The cell is empty. Expected a whole number.")];
+        _ingress.ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), Arg.Any<string>())
+            .Returns(Progress(new ValidationProgress("Failed", "failed", 3, 3, 0, 1, true, true, null, rowErrors)));
+
+        var result = await Controller().Validate(WindowId, CheckingExerciseType.PupilData, CancellationToken.None);
+
+        var model = Assert.IsType<ValidationViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(rowErrors, model.ProcessingResult!.RowErrors);
+    }
 }

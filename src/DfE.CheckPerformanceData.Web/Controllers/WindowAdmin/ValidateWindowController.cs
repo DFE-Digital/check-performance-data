@@ -62,9 +62,7 @@ public class ValidateWindowController(
         }
 
         ValidationViewModel model = Model(id, exercise);
-        model.ProcessingResult = last is null
-            ? null
-            : new ProcessingResult(last.RecordsRead, last.FilesWritten, last.ErrorCount, new StringBuilder(last.Message), last.SchoolSummary);
+        model.ProcessingResult = ToResult(last);
 
         return View(PageView, model);
     }
@@ -125,12 +123,15 @@ public class ValidateWindowController(
         }
 
         ValidationViewModel model = ModelForExercise(id, exerciseId, target.ExerciseType);
-        model.ProcessingResult = last is null
-            ? null
-            : new ProcessingResult(last.RecordsRead, last.FilesWritten, last.ErrorCount, new StringBuilder(last.Message), last.SchoolSummary);
+        model.ProcessingResult = ToResult(last);
 
         return View(PageView, model);
     }
+
+    private static ProcessingResult? ToResult(ValidationProgress? last) => last is null
+        ? null
+        : new ProcessingResult(last.RecordsRead, last.FilesWritten, last.ErrorCount, new StringBuilder(last.Message),
+            last.SchoolSummary, last.RowErrors);
 
     private async Task<CheckingExerciseDto?> ResolveExerciseAsync(
         Guid id, Guid exerciseId, CancellationToken cancellationToken)

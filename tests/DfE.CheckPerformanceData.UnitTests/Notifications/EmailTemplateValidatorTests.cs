@@ -173,6 +173,47 @@ public sealed class EmailTemplateValidatorTests
         Assert.Contains(errors, e => e.Message.Contains("cannot have a fallback"));
     }
 
+    // The service builds a list block itself and drops it when there is nothing to list, so a
+    // fallback beside one is never shown. Accepting it would tell the editor it does something.
+    [Fact]
+    public void FallbackOnAList_IsAnError()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.PageDigest, "Changes", "{{DigestItems|Nothing changed}}", forPublish: false);
+
+        Assert.Contains(errors, e => e.Message == "{{DigestItems}} is a list, so it cannot have a fallback");
+    }
+
+    // On the list confirmation email the names are never filled in, so without a fallback a published
+    // email would read "Dear ,".
+    [Fact]
+    public void ANamePlaceholderThatIsAlwaysBlank_NeedsAFallbackToPublish()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.ListSignupConfirmation, "Confirm", "Dear {{FirstName}}, {{ConfirmUrl}}", forPublish: true);
+
+        Assert.Contains(errors, e => e.Field == "Body"
+            && e.Message == "{{FirstName}} is always blank in this email. Add a fallback such as {{FirstName|there}}");
+    }
+
+    [Fact]
+    public void ANamePlaceholderThatIsAlwaysBlank_WithAFallback_CanBePublished()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.ListSignupConfirmation, "Confirm", "Dear {{FirstName|there}}, {{ConfirmUrl}}", forPublish: true);
+
+        Assert.DoesNotContain(errors, e => e.Message.Contains("always blank"));
+    }
+
+    [Fact]
+    public void ANamePlaceholderThatIsFilledIn_NeedsNoFallbackToPublish()
+    {
+        var errors = EmailTemplateValidator.Validate(
+            EmailTemplateTriggers.ListJoined, "Welcome", "Dear {{FirstName}}, welcome to {{ListName}}. {{UnsubscribeUrl}}", forPublish: true);
+
+        Assert.DoesNotContain(errors, e => e.Message.Contains("always blank"));
+    }
+
     [Fact]
     public void FallbackOverFiftyCharacters_IsAnError()
     {

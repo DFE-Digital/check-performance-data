@@ -50,9 +50,35 @@ public static class EmailTemplateValidator
                 errors.Add(new TemplateValidationError(
                     "Body", placeholder.RequiredMessage ?? $"The email must include {{{{{placeholder.Name}}}}}"));
             }
+
+            RequireFallbackForAlwaysBlank("Subject", subject ?? string.Empty, definition, errors);
+            RequireFallbackForAlwaysBlank("Body", body ?? string.Empty, definition, errors);
         }
 
         return errors;
+    }
+
+    // A text placeholder the catalogue gives no sample value is one the service never fills in for
+    // this email (the names on the list confirmation, for example). Without a fallback it always
+    // renders blank, and a published email would read "Dear ,". A draft may still hold one.
+    private static void RequireFallbackForAlwaysBlank(
+        string field, string text, EmailTriggerDefinition? definition, List<TemplateValidationError> errors)
+    {
+        var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, fallback) in EmailTemplateRenderer.PlaceholderTokensIn(text))
+        {
+            if (!string.IsNullOrWhiteSpace(fallback)) continue;
+
+            var placeholder = definition?.Placeholders
+                .FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (placeholder is not { Kind: PlaceholderKind.Text, SampleValue: "" }) continue;
+            if (!reported.Add(placeholder.Name)) continue;
+
+            errors.Add(new TemplateValidationError(
+                field,
+                $"{{{{{placeholder.Name}}}}} is always blank in this email. " +
+                $"Add a fallback such as {{{{{placeholder.Name}|there}}}}"));
+        }
     }
 
     private static void ValidateField(
@@ -131,7 +157,7 @@ public static class EmailTemplateValidator
         ValidateFallbacks(field, text, definition, errors);
     }
 
-    // A fallback beside a known placeholder: rejected on a link (Notify's own sanitiser and the
+    // A fallback beside a known placeholder: rejected on a list (never shown), on a link (Notify's own sanitiser and the
     // link guard have nothing to check a free-text fallback against, and "the link, or else some
     // words" is not a link a person can click) or over length.
     private static void ValidateFallbacks(
@@ -149,6 +175,15 @@ public static class EmailTemplateValidator
             {
                 errors.Add(new TemplateValidationError(
                     field, $"{{{{{placeholder.Name}}}}} is a link, so it cannot have a fallback"));
+                continue;
+            }
+
+            // The service builds a list itself and leaves it out when there is nothing to list, so
+            // a fallback beside one would never be shown.
+            if (placeholder.Kind == PlaceholderKind.Markdown)
+            {
+                errors.Add(new TemplateValidationError(
+                    field, $"{{{{{placeholder.Name}}}}} is a list, so it cannot have a fallback"));
                 continue;
             }
 

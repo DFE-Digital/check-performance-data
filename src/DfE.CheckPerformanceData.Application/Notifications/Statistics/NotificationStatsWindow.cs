@@ -47,9 +47,10 @@ public sealed record NotificationStatsWindow(
 
             // The end date is inclusive: widen to the following midnight so the chosen day's own
             // events are included by a half-open [from, to) comparison, and so from == to spans
-            // exactly one day rather than zero.
-            var toUtc = toRaw.Date.AddDays(1);
-            if (toUtc > nowUtc) toUtc = nowUtc;
+            // exactly one day rather than zero. An end date of today or later is clamped to now
+            // before the widening, so a far-future date (the last day DateTime can hold) never
+            // overflows.
+            var toUtc = toRaw.Date >= nowUtc.Date ? nowUtc : toRaw.Date.AddDays(1);
 
             var earliestAllowed = nowUtc.AddDays(-MaxCustomSpanDays);
             if (fromUtc < earliestAllowed) fromUtc = earliestAllowed;

@@ -153,4 +153,27 @@ public sealed class NotificationStatsWindowTests
         Assert.Equal(from, window.FromUtc);
         Assert.Equal(pastNow.Date.AddDays(-2), window.ToUtc);
     }
+
+    [Fact]
+    public void ACustomEndOfTheLastPossibleDate_IsClampedToNow_InsteadOfOverflowing()
+    {
+        var now = DateTime.UtcNow;
+
+        var window = NotificationStatsWindow.Resolve(
+            "custom", now.Date.AddDays(-10), DateTime.MaxValue, now);
+
+        Assert.Equal(now.Date.AddDays(-10), window.FromUtc);
+        Assert.Equal(now, window.ToUtc);
+    }
+
+    [Fact]
+    public void ACustomStartOfTheFirstPossibleDate_IsClampedToTheEarliestAllowed()
+    {
+        var now = DateTime.UtcNow;
+
+        var window = NotificationStatsWindow.Resolve(
+            "custom", DateTime.MinValue, now.Date, now);
+
+        Assert.Equal(now.AddDays(-365), window.FromUtc);
+    }
 }

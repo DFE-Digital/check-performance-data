@@ -162,7 +162,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         }
 
         var state = await _runtime.GetStateAsync(cancellationToken);
-                var composed = TestEmailComposer.Compose(
+        var composed = TestEmailComposer.Compose(
             rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime,
             state.ServiceLabel, consoleFake: !state.IsLive);
 
@@ -173,27 +173,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
                 normalisedAddress, composed.Subject, composed.Body, unsubscribeUrl: null, ClientReference, cancellationToken);
         }
 
-        TemplateTestSendStatus status;
-        NotifyMockReason? mockReason = null;
-        if (outcome.Mocked && outcome.Succeeded)
-        {
-            status = TemplateTestSendStatus.Logged;
-            mockReason = outcome.MockReason;
-        }
-        else if (outcome.Succeeded)
-        {
-            status = TemplateTestSendStatus.Sent;
-        }
-        else if (outcome.Error is not null &&
-                 (outcome.Error.Contains("trial mode", StringComparison.OrdinalIgnoreCase) ||
-                  outcome.Error.Contains("team-only", StringComparison.OrdinalIgnoreCase)))
-        {
-            status = TemplateTestSendStatus.NotOnGuestList;
-        }
-        else
-        {
-            status = TemplateTestSendStatus.SendFailed;
-        }
+        var (status, mockReason) = TemplateTestSendClassifier.Classify(outcome);
 
         await AuditAsync(row, sender, isSelf: false, hash, masked, status, cancellationToken);
 
@@ -316,7 +296,8 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         }
 
         var state = await _runtime.GetStateAsync(cancellationToken);
-                var composed = TestEmailComposer.Compose(rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime,
+        var composed = TestEmailComposer.Compose(
+            rendered, sender.DisplayName ?? string.Empty, _clock.GetUtcNow().UtcDateTime,
             state.ServiceLabel, consoleFake: !state.IsLive);
 
         NotifySendOutcome outcome;
@@ -326,21 +307,7 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
                 normalised, composed.Subject, composed.Body, unsubscribeUrl: null, ClientReference, cancellationToken);
         }
 
-        TemplateTestSendStatus status;
-        NotifyMockReason? mockReason = null;
-        if (outcome.Mocked && outcome.Succeeded)
-        {
-            status = TemplateTestSendStatus.Logged;
-            mockReason = outcome.MockReason;
-        }
-        else if (outcome.Succeeded) status = TemplateTestSendStatus.Sent;
-        else if (outcome.Error is not null &&
-                 (outcome.Error.Contains("trial mode", StringComparison.OrdinalIgnoreCase) ||
-                  outcome.Error.Contains("team-only", StringComparison.OrdinalIgnoreCase)))
-        {
-            status = TemplateTestSendStatus.NotOnGuestList;
-        }
-        else status = TemplateTestSendStatus.SendFailed;
+        var (status, mockReason) = TemplateTestSendClassifier.Classify(outcome);
 
         await AuditAsync(row, sender, isSelf, hash, masked, status, cancellationToken);
 

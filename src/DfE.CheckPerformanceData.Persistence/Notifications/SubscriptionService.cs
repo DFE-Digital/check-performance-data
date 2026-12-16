@@ -78,10 +78,10 @@ public sealed class SubscriptionService : ISubscriptionService
     {
         var list = await FindListAsync(listKey, cancellationToken);
 
-        // Unknown or closed: nothing to join. Silent rather than an error, because the control that
+        // Unknown or closed: nothing to join. Not an error, because the control that
         // posted here only renders for an open list — reaching this means the list closed between
         // render and click, and telling the visitor off for that would be perverse.
-        if (list is not { IsActive: true } || !HasAddress(identity)) return JoinListResult.Done;
+        if (list is not { IsActive: true } || !HasAddress(identity)) return JoinListResult.NotJoined;
 
         // A name typed on the names form wins over the sign-in claim. Both pass the same rules as a
         // name typed on the open sign-up form (SubscriberNameRules).

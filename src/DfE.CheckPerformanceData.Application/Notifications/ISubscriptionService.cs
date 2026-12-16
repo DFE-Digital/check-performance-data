@@ -19,7 +19,7 @@ public interface ISubscriptionService
     Task UnfollowPageAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Join a list by its key. No-op when the list is unknown or closed. Returns
+    /// Join a list by its key. Returns <see cref="JoinListResult.NotJoined"/> when the list is unknown or closed, or the sign-in has no address. Returns
     /// <see cref="JoinListResult.NamesNeeded"/> when the list requires names and neither the sign-in
     /// claims nor <paramref name="typedNames"/> hold them. <paramref name="typedNames"/>
     /// is used in place of the sign-in claims when given — the caller has already asked the person

@@ -321,8 +321,21 @@ public sealed class NotificationsController : Controller
             });
         }
 
+        if (joined == JoinListResult.NotJoined) return await NotJoinedViewAsync(listKey, cancellationToken);
+
         TempData["NotificationBanner"] = "You have been added to the mailing list.";
         return RedirectToLocal(returnPath);
+    }
+
+    // Nothing was stored, so no banner and no redirect. A closed list says so. An unknown list, or a
+    // sign-in with no email address, gets the not-available page.
+    private async Task<ViewResult> NotJoinedViewAsync(string listKey, CancellationToken cancellationToken)
+    {
+        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+        return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
+        {
+            ListKey = listKey, IsClosed = list is { IsActive: false }, NotOffered = list is { IsActive: true }
+        });
     }
 
     // A signed-in visitor asked to join a list that no published page offers.
@@ -701,8 +714,9 @@ public sealed class NotificationsController : Controller
             });
         }
 
-        await _subscriptions.JoinListAsync(
+        var joined = await _subscriptions.JoinListAsync(
             await IdentityAsync(userSub), listKey, validation.Names, cancellationToken, sourcePageNodeId: from);
+        if (joined == JoinListResult.NotJoined) return await NotJoinedViewAsync(listKey, cancellationToken);
 
         TempData["NotificationBanner"] = "You have been added to the mailing list.";
         return RedirectToAction(nameof(Index));

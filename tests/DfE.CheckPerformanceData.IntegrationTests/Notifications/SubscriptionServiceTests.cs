@@ -461,8 +461,9 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         var key = await SeedListAsync(active: false);
         await using var ctx = fixture.CreateContext();
 
-        await Sut(ctx).JoinListAsync(Identity(), key);
+        var result = await Sut(ctx).JoinListAsync(Identity(), key);
 
+        Assert.Equal(JoinListResult.NotJoined, result);
         Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
     }
 
@@ -471,9 +472,22 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     {
         await using var ctx = fixture.CreateContext();
 
-        await Sut(ctx).JoinListAsync(Identity(), "no-such-list");
+        var result = await Sut(ctx).JoinListAsync(Identity(), "no-such-list");
 
+        Assert.Equal(JoinListResult.NotJoined, result);
         Assert.Equal(0, await ctx.Subscribers.CountAsync(s => s.UserSub == _userSub));
+    }
+
+    [Fact]
+    public async Task JoinList_WithAnIdentityThatHasNoAddress_ReportsNotJoined()
+    {
+        var key = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var result = await Sut(ctx).JoinListAsync(Identity() with { Email = "" }, key);
+
+        Assert.Equal(JoinListResult.NotJoined, result);
+        Assert.Equal(0, await ctx.ListSubscriptions.CountAsync(s => s.MailingList.Key == key));
     }
 
     [Fact]

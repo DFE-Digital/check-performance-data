@@ -378,6 +378,70 @@ public class NotificationsControllerTests
         Assert.True(sut.TempData.ContainsKey("NotificationBanner"));
     }
 
+    [Fact]
+    public async Task JoinList_WhenTheListIsClosed_ShowsTheClosedPage_WithNoBannerAndNoRedirect()
+    {
+        _subscriptions.JoinListAsync(
+                Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
+            .Returns(JoinListResult.NotJoined);
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
+        });
+        OfferTheListOnTheSourcePage();
+        var sut = Sut();
+
+        var result = await sut.JoinList("ks4", "/guidance/ks4", CancellationToken.None, SourcePage);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.Contains("JoinList", view.ViewName);
+        Assert.True(model.IsClosed);
+        Assert.Null(model.ListName);
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
+    [Fact]
+    public async Task JoinList_WhenTheListIsUnknown_ShowsTheNotAvailablePage_WithNoBanner()
+    {
+        _subscriptions.JoinListAsync(
+                Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
+            .Returns(JoinListResult.NotJoined);
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns((MailingListDto?)null);
+        OfferTheListOnTheSourcePage();
+        var sut = Sut();
+
+        var result = await sut.JoinList("ks4", "/guidance/ks4", CancellationToken.None, SourcePage);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.False(model.IsClosed);
+        Assert.Null(model.ListName);
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
+    [Fact]
+    public async Task JoinList_WhenTheSignInHasNoAddress_ShowsTheNotAvailablePage_WithNoBannerAndNoRedirect()
+    {
+        _subscriptions.JoinListAsync(
+                Arg.Any<SubscriberIdentity>(), "ks4", Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
+            .Returns(JoinListResult.NotJoined);
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
+        });
+        OfferTheListOnTheSourcePage();
+        var sut = Sut();
+
+        var result = await sut.JoinList("ks4", "/guidance/ks4", CancellationToken.None, SourcePage);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.False(model.IsClosed);
+        Assert.Null(model.ListName);
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+    }
+
     // A form can be posted from anywhere that has a token, so the POST checks the page again: a
     // list that no published page offers is not joined.
     [Fact]

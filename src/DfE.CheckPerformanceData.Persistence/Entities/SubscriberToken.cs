@@ -37,9 +37,11 @@ public sealed class SubscriberToken
 
     public DateTime CreatedAtUtc { get; set; }
 
-    // When the email that holds a confirm link went. Null while the email waits in the queue, and
-    // for ever if it was lost. A repeat sign-up keeps a link only once its email went, or while the
-    // email can still be in the queue (OpenSignupService.UnsentLinkGrace).
+    // When the email that holds this link went. Set for a confirm link and for the unsubscribe link of
+    // a page-follow welcome email. A confirm link: null while the email waits in the queue, and for
+    // ever if it was lost; a repeat sign-up keeps a link only once its email went, or while the email
+    // can still be in the queue (OpenSignupService.UnsentLinkGrace). A welcome link: a second welcome
+    // for the same page within 24 hours of this time is not sent (PageFollowWelcomeService).
     public DateTime? EmailedAtUtc { get; set; }
 
     // When the send of the email that holds a confirm link failed or threw. The link stays working:

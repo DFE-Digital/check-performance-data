@@ -50,9 +50,11 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
 
         // Everything a developer needs to follow a confirmation or unsubscribe link locally,
         // gated to Debug so it never ships at a deployed environment's default Information
-        // level (see docs/technical/local-development/notify-configuration.md).
+        // level (see docs/technical/local-development/notify-configuration.md). The address and
+        // the pupil names of a bulk confirmation are withheld even here.
         var personalisationText = personalisation is { Count: > 0 }
-            ? string.Join(", ", personalisation.Select(kv => $"{kv.Key}={kv.Value}"))
+            ? string.Join(", ", personalisation.Select(kv =>
+                NotifyService.KeysNoConsoleLogShows.Contains(kv.Key) ? $"{kv.Key}=(withheld)" : $"{kv.Key}={kv.Value}"))
             : "(none)";
         _logger.LogDebug(
             "[Notify:Fake] Personalisation for ***@{Domain}: {Personalisation}",

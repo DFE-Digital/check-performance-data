@@ -40,6 +40,13 @@ public class NotifyService : INotifyService
     public static bool LogCannotRebuild(string templateKey) =>
         templateKey == nameof(NotificationType.BulkSubmissionConfirmed);
 
+    /// <summary>
+    /// The personalisation keys that hold personal data no console log may print: the recipient's
+    /// address, and the bulk confirmation's list of pupil names.
+    /// </summary>
+    public static IReadOnlySet<string> KeysNoConsoleLogShows { get; } =
+        new HashSet<string>(StringComparer.Ordinal) { "email address", "references" };
+
     /// <summary>The copy of the personalisation that goes into the email log.</summary>
     public static Dictionary<string, object> ForTheLog(IReadOnlyDictionary<string, object> personalisation) =>
         personalisation.Where(kv => KeysTheLogKeeps.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
@@ -121,9 +128,10 @@ public class NotifyService : INotifyService
             catch (Exception ex)
             {
                 _logger.LogError(
-                    ex,
-                    "Failed to send {NotificationType} notification to {RecipientEmail} for ref {ReferenceNumber}",
-                    notificationType, email, referenceNumber);
+                    "Failed to send {NotificationType} notification to {MaskedRecipient} for ref {ReferenceNumber}: " +
+                    "{ExceptionType}: {Error}",
+                    notificationType, MaskForLog(email), referenceNumber,
+                    ex.GetType().Name, SendErrorText.Redact(ex.Message));
                 await RecordAsync(
                     notificationType.ToString(), email, subject, templateId, personalisation,
                     EmailLogOutcome.Failed, EmailLogRecording.FailureDetail(ex), messageId: null);
@@ -143,8 +151,8 @@ public class NotifyService : INotifyService
         try
         {
             _logger.LogInformation(
-                "Sending Dead-letter Queue Threshold email to {ToEmail}",
-                toEmail);
+                "Sending Dead-letter Queue Threshold email to {MaskedRecipient}",
+                MaskForLog(toEmail));
 
             var result = await _client.SendEmailAsync(
                 toEmail,
@@ -156,9 +164,8 @@ public class NotifyService : INotifyService
         catch (Exception ex)
         {
             _logger.LogError(
-                ex,
-                "Failed to send DLQ threshold notification to {RecipientEmail}",
-                toEmail);
+                "Failed to send DLQ threshold notification to {MaskedRecipient}: {ExceptionType}: {Error}",
+                MaskForLog(toEmail), ex.GetType().Name, SendErrorText.Redact(ex.Message));
             await RecordAsync(
                 DlqThresholdTemplateKey, toEmail, subject, _settings.DlqThresholdTemplateId, personalisation,
                 EmailLogOutcome.Failed, EmailLogRecording.FailureDetail(ex), messageId: null);
@@ -203,14 +210,19 @@ public class NotifyService : INotifyService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to resend a {TemplateKey} email to {MaskedRecipient}",
-                templateKey, RecipientMask.Mask(EmailAddressNormaliser.Normalise(recipient)));
+            // The exception is not attached: Notify error text can repeat the address.
+            _logger.LogError("Failed to resend a {TemplateKey} email to {MaskedRecipient}: {ExceptionType}: {Error}",
+                templateKey, MaskForLog(recipient), ex.GetType().Name, SendErrorText.Redact(ex.Message));
             var detail = EmailLogRecording.FailureDetail(ex);
             await RecordAsync(templateKey, recipient, subject, templateId, values,
                 EmailLogOutcome.Failed, detail, messageId: null);
             return new EmailResendResult(EmailLogOutcome.Failed, detail);
         }
     }
+
+    // The application log names a recipient only in this masked form.
+    private static string MaskForLog(string address) =>
+        RecipientMask.Mask(EmailAddressNormaliser.Normalise(address));
 
     // A key the email log uses for a journey email: a NotificationType name or the DLQ alert's.
     // Numbers are refused, though Enum.TryParse would take them, because the log never stores one.

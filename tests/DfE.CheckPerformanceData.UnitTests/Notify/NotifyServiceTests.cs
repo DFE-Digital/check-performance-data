@@ -298,8 +298,9 @@ public sealed class NotifyServiceTests
         _logger.Received(1).Log(
             Arg.Is<LogLevel>(l => l == LogLevel.Error),
             Arg.Any<EventId>(),
-            Arg.Is<object>(o => o.ToString()!.Contains("REF001") && o.ToString()!.Contains("fail@school.edu")),
-            Arg.Is<Exception>(e => e.Message.Contains("Notify API failure")),
+            Arg.Is<object>(o => o.ToString()!.Contains("REF001") && o.ToString()!.Contains("Notify API failure")
+                && !o.ToString()!.Contains("fail@school.edu")),
+            null,
             Arg.Any<Func<object, Exception?, string>>());
     }
 

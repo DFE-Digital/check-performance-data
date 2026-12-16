@@ -97,6 +97,35 @@ public sealed class DevConsoleNotifyEmailClientTests
             Arg.Any<Func<object, Exception?, string>>());
     }
 
+    // The bulk confirmation lists pupil names, and the address is personal data too. The Debug
+    // line keeps the links a developer follows, but never those two values.
+    [Fact]
+    public async Task SendEmailAsync_DebugPersonalisation_WithholdsPupilNamesAndTheAddress()
+    {
+        await _sut.SendEmailAsync(
+            "alice@example.org",
+            "template-id",
+            new Dictionary<string, object>
+            {
+                ["email address"] = "alice@example.org",
+                ["references"] = "REF1 – Jamie Pupilname – Add",
+                ["confirm url"] = "https://example.org/confirm/abc123"
+            });
+
+        _logger.DidNotReceive().Log(
+            Arg.Any<LogLevel>(),
+            Arg.Any<EventId>(),
+            Arg.Is<object>(o => o.ToString()!.Contains("Jamie Pupilname") || o.ToString()!.Contains("alice@")),
+            Arg.Any<Exception>(),
+            Arg.Any<Func<object, Exception?, string>>());
+        _logger.Received(1).Log(
+            LogLevel.Debug,
+            Arg.Any<EventId>(),
+            Arg.Is<object>(o => o.ToString()!.Contains("https://example.org/confirm/abc123")),
+            Arg.Any<Exception>(),
+            Arg.Any<Func<object, Exception?, string>>());
+    }
+
     [Fact]
     public async Task SendEmailAsync_InformationLevelSummary_NeverContainsAPersonalisationValue()
     {

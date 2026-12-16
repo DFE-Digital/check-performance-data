@@ -37,6 +37,19 @@ internal static class ListWelcomeSend
         var rule = await rules.ResolveForListJoinAsync(list.Key, cancellationToken);
         if (rule is null) return;
 
+        // The rule resolved a live version before any lock. That version is locked here, inside
+        // the caller's transaction, and the rule is resolved again under the lock, so the welcome
+        // never names a version that stopped being live before it was saved. A change the lock
+        // waited for can make another version live: that one is tried once.
+        rule = await LockResolvedVersionAsync(dbContext, rules, list.Key, rule, cancellationToken);
+        if (rule is null)
+        {
+            logger.LogWarning(
+                "The welcome template for mailing list {ListKey} stopped being live as the welcome was queued, so no welcome is queued",
+                list.Key);
+            return;
+        }
+
         var sendId = Guid.NewGuid();
         var now = clock.GetUtcNow().UtcDateTime;
         var repeat = await HadRecentWelcomeAsync(dbContext, subscriber.Id, list.Id, now, cancellationToken);
@@ -110,5 +123,27 @@ internal static class ListWelcomeSend
             version.Trigger, version.Subject, string.Empty,
             new Dictionary<string, string?> { ["ListName"] = listName }, linkBaseUrl: null);
         return string.IsNullOrWhiteSpace(rendered.Subject) ? $"You have joined {listName}" : rendered.Subject;
+    }
+
+    private static async Task<ResolvedNotificationRule?> LockResolvedVersionAsync(
+        IPortalDbContext dbContext, INotificationRuleService rules, string listKey, ResolvedNotificationRule resolved,
+        CancellationToken cancellationToken)
+    {
+        ResolvedNotificationRule? rule = resolved;
+        for (var attempt = 0; rule is not null && attempt < 2; attempt++)
+        {
+            if (await EmailTemplateLiveVersions.TryLockVersionAsync(dbContext, rule.TemplateVersionId, cancellationToken))
+            {
+                var again = await rules.ResolveForListJoinAsync(listKey, cancellationToken);
+                if (again?.TemplateVersionId == rule.TemplateVersionId) return again;
+                rule = again;
+            }
+            else
+            {
+                rule = await rules.ResolveForListJoinAsync(listKey, cancellationToken);
+            }
+        }
+
+        return null;
     }
 }

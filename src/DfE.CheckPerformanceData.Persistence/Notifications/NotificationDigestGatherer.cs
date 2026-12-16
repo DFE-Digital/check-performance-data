@@ -336,14 +336,10 @@ public sealed class NotificationDigestGatherer(
             .SingleOrDefaultAsync(cancellationToken);
         if (templateId is not { } id) return null;
 
-        var windows = await EmailTemplateLiveVersions.WindowsAsync(dbContext, [id], cancellationToken);
-        var live = EmailTemplateLiveVersions.LiveAt(windows.GetValueOrDefault(id, []), nowUtc);
-        if (live is null) return null;
-
-        return await dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == id && v.VersionId == live && v.DeletedAtUtc == null)
-            .Select(v => new LiveTemplate(v.Id, v.Subject))
-            .SingleOrDefaultAsync(cancellationToken);
+        // Locked until the gather commits, so the summary never names a version that stopped being
+        // live before the send was saved.
+        var live = await EmailTemplateLiveVersions.LockLiveAsync(dbContext, id, nowUtc, cancellationToken);
+        return live is null ? null : new LiveTemplate(live.Id, live.Subject);
     }
 
     // A page-change send that held changes for summaries is finished when no row is waiting to be

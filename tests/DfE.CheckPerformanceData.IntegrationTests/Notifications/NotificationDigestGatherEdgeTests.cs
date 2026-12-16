@@ -149,6 +149,51 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
         return (await ctx.NotificationDigestItems.SingleAsync(i => i.NotificationSendId == pageSendId)).DigestRecipientId;
     }
 
+    // A gather read the live summary version before an admin ended it. The version is locked
+    // inside the gather's transaction, so the change is waited for and seen, and no summary names a
+    // version that was no longer live when the summary was saved.
+    [Fact]
+    public async Task Gather_RacingTheEndOfTheLiveSummaryVersion_QueuesNoSummaryForIt()
+    {
+        await HeldChangeAsync(DigestCadence.Daily);
+        Guid templateId;
+        List<(Guid Id, DateTime? To)> before;
+        await using (var read = fixture.CreateContext())
+        {
+            templateId = await read.EmailTemplates
+                .Where(t => t.Key == EmailTemplateCatalogue.DigestDailyKey).Select(t => t.Id).SingleAsync();
+            before = (await read.EmailTemplateVersions.Where(v => v.EmailTemplateId == templateId)
+                .Select(v => new { v.Id, v.PublishToUtc }).ToListAsync())
+                .Select(v => (v.Id, v.PublishToUtc)).ToList();
+        }
+
+        try
+        {
+            DigestGatherResult result;
+            await using (var end = await UncommittedChange.EndTemplateVersionsAsync(
+                fixture.ConnectionString, templateId, new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc)))
+            {
+                result = await end.CommitWhileRunningAsync(() => GatherAsync(DigestCadence.Daily, Utc(3, 7, 8)));
+            }
+
+            Assert.NotEqual(DigestGatherStatus.Queued, result.Status);
+            await using var verify = fixture.CreateContext();
+            var versionIds = before.Select(v => v.Id).ToList();
+            Assert.False(await verify.NotificationSends.AnyAsync(s =>
+                s.CreatedAtUtc.Year == 2033
+                && s.EmailTemplateVersionId != null && versionIds.Contains(s.EmailTemplateVersionId.Value)));
+        }
+        finally
+        {
+            await using var restore = fixture.CreateContext();
+            foreach (var (id, to) in before)
+            {
+                await restore.EmailTemplateVersions.Where(v => v.Id == id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(v => v.PublishToUtc, to));
+            }
+        }
+    }
+
     [Fact]
     public async Task WeekdayMovedLater_DoesNotSendAnExtraSummary_AndSendsOnTheNewDay()
     {

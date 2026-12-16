@@ -130,6 +130,25 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
         await OpenSignup(ctx).ConfirmAsync(token, null, null);
     }
 
+    // The join resolved the live welcome version before an admin ended it. The version is locked
+    // inside the join's transaction, so the change is waited for and seen, and no welcome names a
+    // version that was no longer live when the welcome was saved.
+    [Fact]
+    public async Task SignedInJoin_RacingTheEndOfTheLiveWelcomeVersion_QueuesNoWelcomeForIt()
+    {
+        await TurnRuleOnAsync();
+        await using var end = await UncommittedChange.EndTemplateVersionsAsync(
+            fixture.ConnectionString, _templateId, DateTime.UtcNow.AddMinutes(-1));
+
+        await end.CommitWhileRunningAsync(async () =>
+        {
+            await JoinAsync(NewIdentity());
+            return true;
+        });
+
+        Assert.Empty(await SendsAsync());
+    }
+
     [Fact]
     public async Task SignedInJoin_WithTheRuleOn_QueuesOneWelcome()
     {

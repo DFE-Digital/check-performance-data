@@ -349,7 +349,11 @@ public sealed class NotificationMailer : INotificationMailer
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to send a mailing-list confirmation email.");
+            // The exception is not passed to the logger: its message can hold the address. The type and a
+            // masked message are enough to start an investigation.
+            _logger.LogError(
+                "Failed to send a mailing-list confirmation email. {ExceptionType}: {Error}",
+                ex.GetType().Name, SendErrorText.Redact(ex.Message));
             var detail = EmailLogRecording.FailureDetail(ex);
             await RecordListConfirmationAsync(
                 email, templateId, personalisation, EmailLogOutcome.Failed, detail, messageId: null);
@@ -437,7 +441,11 @@ public sealed class NotificationMailer : INotificationMailer
             var message = ex.Message ?? string.Empty;
             var permanent = EmailLogRecording.StatusCodeOf(message) is >= 400 and < 500 and not 429;
 
-            _logger.LogError(ex, "GOV.UK Notify rejected a notification send.");
+            // The exception is not passed to the logger: its message can hold the address. The type and a
+            // masked message are enough to start an investigation.
+            _logger.LogError(
+                "GOV.UK Notify rejected a notification send. {ExceptionType}: {Error}",
+                ex.GetType().Name, SendErrorText.Redact(ex.Message));
             await Record(EmailLogOutcome.Failed, EmailLogRecording.DescribeNotifyError(message), messageId: null);
             var code = EmailLogRecording.StatusCodeOf(message);
             return new NotifySendOutcome
@@ -450,7 +458,11 @@ public sealed class NotificationMailer : INotificationMailer
         // permanent rather than falling through to the generic, retryable case below.
         catch (Exception ex) when (NotifyAuthExceptionUnwrapper.IsNotifyAuthException(ex))
         {
-            _logger.LogError(ex, "GOV.UK Notify rejected the API key.");
+            // The exception is not passed to the logger: its message can hold the address. The type and a
+            // masked message are enough to start an investigation.
+            _logger.LogError(
+                "GOV.UK Notify rejected the API key. {ExceptionType}: {Error}",
+                ex.GetType().Name, SendErrorText.Redact(ex.Message));
             await Record(EmailLogOutcome.Failed, EmailLogRecording.RejectedKeyDetail, messageId: null);
             return new NotifySendOutcome
             {
@@ -460,7 +472,11 @@ public sealed class NotificationMailer : INotificationMailer
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to send a notification email.");
+            // The exception is not passed to the logger: its message can hold the address. The type and a
+            // masked message are enough to start an investigation.
+            _logger.LogError(
+                "Failed to send a notification email. {ExceptionType}: {Error}",
+                ex.GetType().Name, SendErrorText.Redact(ex.Message));
             await Record(EmailLogOutcome.Failed, ex.Message, messageId: null);
             return new NotifySendOutcome { Succeeded = false, Error = ex.Message, Retryable = true };
         }

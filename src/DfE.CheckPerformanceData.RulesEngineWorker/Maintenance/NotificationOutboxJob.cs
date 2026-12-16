@@ -343,7 +343,10 @@ public sealed class NotificationOutboxJob : BackgroundService
             // A row that throws unexpectedly is backed off rather than left Sending forever,
             // so one poisonous recipient cannot stall the send it belongs to. It spends the
             // attempt, so a row that always throws reaches the ceiling.
-            logger.LogError(ex, "Unexpected failure sending a notification; it will be retried.");
+            // The exception is not logged whole: its message can hold the address.
+            logger.LogError(
+                "Unexpected failure sending a notification; it will be retried. {ExceptionType}: {Error}",
+                ex.GetType().Name, SendErrorText.Redact(ex.Message));
             await outbox.MarkFailedAsync(recipient, ex.Message, retryable: true, cancellationToken: cancellationToken);
             return RowResult.Done;
         }
@@ -397,9 +400,10 @@ public sealed class NotificationOutboxJob : BackgroundService
         {
             // Sending now could email the person twice, so the row waits and asks again. The row
             // keeps the reference, so a reclaimed row also asks again on its next attempt.
-            logger.LogWarning(ex,
-                "Could not ask GOV.UK Notify whether recipient {RecipientId} already has the email; it will be asked again",
-                recipient.RecipientId);
+            // The exception is not logged whole: its message can hold the address.
+            logger.LogWarning(
+                "Could not ask GOV.UK Notify whether recipient {RecipientId} already has the email; it will be asked again. {ExceptionType}: {Error}",
+                recipient.RecipientId, ex.GetType().Name, SendErrorText.Redact(ex.Message));
             await outbox.MarkUnavailableAsync(recipient,
                 $"Could not check with GOV.UK Notify for an earlier attempt: {ex.Message}",
                 reference, cancellationToken);
@@ -592,7 +596,9 @@ public sealed class NotificationOutboxJob : BackgroundService
             {
                 // The mailer reports failures rather than throwing them. Anything it does throw
                 // came after Notify may have been called, so it is treated as unclear.
-                logger.LogError(ex, "Unexpected failure sending notification recipient {RecipientId}", recipient.RecipientId);
+                logger.LogError(
+                    "Unexpected failure sending notification recipient {RecipientId}. {ExceptionType}: {Error}",
+                    recipient.RecipientId, ex.GetType().Name, SendErrorText.Redact(ex.Message));
                 outcome = new NotifySendOutcome { Succeeded = false, Error = ex.Message, Retryable = true };
             }
         }

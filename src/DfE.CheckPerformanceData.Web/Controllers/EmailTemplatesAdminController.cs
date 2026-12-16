@@ -104,13 +104,19 @@ public sealed class EmailTemplatesAdminController(
             return View("Edit", await BuildEditViewModelAsync(detail, cancellationToken, form, errors));
         }
 
-        if (detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body))
+        // No draft and the words of the live version: there is nothing to publish. Publishing the
+        // current draft here instead could publish one that another editor started since.
+        if (detail.Draft is null && TextUnchanged(detail.Published, form.Subject, form.Body))
         {
-            await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
+            TempData[ResultBannerKey] = "There are no unpublished changes to publish.";
+            return Redirect($"/admin/notifications/templates/{id}");
         }
 
+        // The posted words are saved and that exact revision is published. If another editor
+        // saves in between, the service refuses and the edit page shows why.
         var replaced = detail.Summary.PublishedVersion;
-        var outcome = await templates.PublishDraftAsync(id, currentUser.UserId, cancellationToken);
+        var outcome = await templates.SaveAndPublishAsync(
+            id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
 
         switch (outcome.Status)
         {

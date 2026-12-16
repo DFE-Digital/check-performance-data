@@ -463,16 +463,15 @@ public sealed class EmailTemplatesAdminControllerTests
                 Summary = Summary(id, published: 1), Draft = null,
                 Published = Published(subject: "S", body: "B {{UnsubscribeUrl}}")
             });
-        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
-            .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish });
-
         var form = new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" };
         var sut = Sut();
         var result = await sut.Publish(id, form, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
         await _templates.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default!, default!, default, default);
-        await _templates.Received(1).PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>());
+        await _templates.DidNotReceiveWithAnyArgs().SaveAndPublishAsync(default, default!, default!, default, default);
+        // A draft another editor started since the page loaded is not theirs to publish.
+        await _templates.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default, default);
         Assert.Equal("There are no unpublished changes to publish.", sut.TempData["EmailTemplateResult"]);
     }
 
@@ -486,9 +485,6 @@ public sealed class EmailTemplatesAdminControllerTests
                 Summary = Summary(id, published: 1), Draft = null,
                 Published = Published(subject: "S", body: "Line 1\nLine 2 {{UnsubscribeUrl}}")
             });
-        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
-            .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish });
-
         var form = new EmailTemplateEditForm { Subject = "S", Body = "Line 1\r\nLine 2 {{UnsubscribeUrl}}" };
         await Sut().Publish(id, form, CancellationToken.None);
 
@@ -510,26 +506,25 @@ public sealed class EmailTemplatesAdminControllerTests
         Assert.Contains(model.Errors, e => e.Message.Contains("{{Nope}}"));
         await _templates.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default!, default!, default, default);
         await _templates.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default, default);
+        await _templates.DidNotReceiveWithAnyArgs().SaveAndPublishAsync(default, default!, default!, default, default);
     }
 
     [Fact]
-    public async Task Publish_Valid_SavesThenPublishes_InThatOrder()
+    public async Task Publish_Valid_SavesAndPublishesThePostedWordsInOneCall()
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
             .Returns(new EmailTemplateDetail { Summary = Summary(id), Draft = Draft() });
-        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
+        _templates.SaveAndPublishAsync(id, "S", "B {{UnsubscribeUrl}}", "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = 1 });
         var form = new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" };
 
         var result = await Sut().Publish(id, form, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
-        Received.InOrder(() =>
-        {
-            _templates.SaveDraftAsync(id, "S", "B {{UnsubscribeUrl}}", "admin-1", Arg.Any<CancellationToken>());
-            _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>());
-        });
+        await _templates.Received(1).SaveAndPublishAsync(id, "S", "B {{UnsubscribeUrl}}", "admin-1", Arg.Any<CancellationToken>());
+        await _templates.DidNotReceiveWithAnyArgs().SaveDraftAsync(default, default!, default!, default, default);
+        await _templates.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default, default);
     }
 
     [Fact]
@@ -538,7 +533,7 @@ public sealed class EmailTemplatesAdminControllerTests
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
             .Returns(new EmailTemplateDetail { Summary = Summary(id), Draft = Draft() });
-        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
+        _templates.SaveAndPublishAsync(id, Arg.Any<string>(), Arg.Any<string>(), "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplatePublishOutcome
             {
                 Status = TemplatePublishStatus.Invalid,
@@ -668,7 +663,7 @@ public sealed class EmailTemplatesAdminControllerTests
             {
                 Summary = Summary(id, published: 1), Draft = Draft(versionId: 2, body: "B {{UnsubscribeUrl}}")
             });
-        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
+        _templates.SaveAndPublishAsync(id, Arg.Any<string>(), Arg.Any<string>(), "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = 2 });
 
         var sut = Sut();
@@ -686,7 +681,7 @@ public sealed class EmailTemplatesAdminControllerTests
             {
                 Summary = Summary(id, published: null), Draft = Draft(versionId: 1, body: "B {{UnsubscribeUrl}}")
             });
-        _templates.PublishDraftAsync(id, "admin-1", Arg.Any<CancellationToken>())
+        _templates.SaveAndPublishAsync(id, Arg.Any<string>(), Arg.Any<string>(), "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = 1 });
 
         var sut = Sut();

@@ -175,55 +175,74 @@ public sealed class EmailTemplateService : IEmailTemplateService
         var draft = await CurrentDraftAsync(templateId, cancellationToken);
         if (draft is not null) return Map(draft, isLive: false);
 
-        // Nothing unpublished: start a new version from the newest non-deleted version's words
-        // (whatever its state), or from blank if there is no such version. Copying rather than
-        // editing in place is the whole point — a keystroke must not change what is being sent now.
-        var newest = await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null)
-            .OrderByDescending(v => v.VersionId)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        // MAX over every row, deleted included: version numbers are never reused, so a deleted
-        // version's number stays retired.
-        var nextVersion = (await _dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId)
-            .MaxAsync(v => (int?)v.VersionId, cancellationToken)) + 1 ?? 1;
-
-        var created = new EmailTemplateVersion
-        {
-            Id = Guid.NewGuid(),
-            EmailTemplateId = templateId,
-            VersionId = nextVersion,
-            Subject = newest?.Subject ?? string.Empty,
-            Body = newest?.Body ?? string.Empty,
-            MinorVersion = 0,
-            CreatedAtUtc = Now,
-            CreatedBy = userId
-        };
-
-        _dbContext.EmailTemplateVersions.Add(created);
-
         if (beforeSave is not null) await beforeSave();
 
-        try
+        // Two attempts at most. Every draft creator takes the template row lock, so a unique
+        // violation on (template, version) needs a writer that does not, and one retry is enough.
+        for (var attempt = 1; ; attempt++)
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            try
+            {
+                return await CreateDraftUnderLockAsync(templateId, userId, cancellationToken);
+            }
+            catch (DbUpdateException ex) when (attempt == 1 && ex.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UniqueViolation
+            })
+            {
+                _dbContext.ChangeTracker.Clear();
+            }
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-        {
-            SqlState: PostgresErrorCodes.UniqueViolation
-        })
-        {
-            // Another save reached the same "no draft yet" moment first and has already committed
-            // the same next version number. Start again from the top: that row is normally the
-            // draft to hand back and edit (not a 500), but if its owner has already published it
-            // there is no draft left, and a new one is started from the words now live instead of
-            // handing the caller nothing to write into.
-            _dbContext.ChangeTracker.Clear();
-            return await GetOrCreateDraftAsync(templateId, userId, cancellationToken, beforeSave: null);
-        }
+    }
 
-        return Map(created, isLive: false);
+    // Under the template row lock, two editors starting a draft at once take turns. The second
+    // finds the first one's draft and is handed it, instead of reading the new highest version
+    // number and starting a second draft beside it.
+    private async Task<EmailTemplateVersionDto?> CreateDraftUnderLockAsync(
+        Guid templateId, string? userId, CancellationToken cancellationToken)
+    {
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+            await LockTemplateAsync(templateId, cancellationToken);
+
+            if (!await _dbContext.EmailTemplates.AnyAsync(t => t.Id == templateId && t.ArchivedAtUtc == null, cancellationToken))
+                return null;
+
+            var current = await CurrentDraftAsync(templateId, cancellationToken);
+            if (current is not null) return Map(current, isLive: false);
+
+            // Nothing unpublished: start a new version from the newest non-deleted version's words
+            // (whatever its state), or from blank if there is no such version. Copying rather than
+            // editing in place is the whole point — a keystroke must not change what is being sent now.
+            var newest = await _dbContext.EmailTemplateVersions
+                .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null)
+                .OrderByDescending(v => v.VersionId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            // MAX over every row, deleted included: version numbers are never reused, so a deleted
+            // version's number stays retired.
+            var nextVersion = (await _dbContext.EmailTemplateVersions
+                .Where(v => v.EmailTemplateId == templateId)
+                .MaxAsync(v => (int?)v.VersionId, cancellationToken)) + 1 ?? 1;
+
+            var created = new EmailTemplateVersion
+            {
+                Id = Guid.NewGuid(),
+                EmailTemplateId = templateId,
+                VersionId = nextVersion,
+                Subject = newest?.Subject ?? string.Empty,
+                Body = newest?.Body ?? string.Empty,
+                MinorVersion = 0,
+                CreatedAtUtc = Now,
+                CreatedBy = userId
+            };
+
+            _dbContext.EmailTemplateVersions.Add(created);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return Map(created, isLive: false);
+        }, cancellationToken);
     }
 
     public Task SaveDraftAsync(
@@ -231,16 +250,57 @@ public sealed class EmailTemplateService : IEmailTemplateService
         CancellationToken cancellationToken = default) =>
         SaveDraftAsync(templateId, subject, body, userId, cancellationToken, beforeLock: null);
 
+    // The draft revision a save wrote: its version number and its minor version, which every save
+    // moves on by one and a publish sets back to zero.
+    private sealed record DraftRevision(int VersionId, int MinorVersion);
+
+    public Task<TemplatePublishOutcome> SaveAndPublishAsync(
+        Guid templateId, string subject, string body, string? userId,
+        CancellationToken cancellationToken = default) =>
+        SaveAndPublishAsync(templateId, subject, body, userId, cancellationToken, beforePublish: null);
+
+    // Internal overload so a test can let another editor save between this save and this publish.
+    internal async Task<TemplatePublishOutcome> SaveAndPublishAsync(
+        Guid templateId, string subject, string body, string? userId,
+        CancellationToken cancellationToken, Func<Task>? beforePublish)
+    {
+        var saved = await SaveDraftRevisionAsync(templateId, subject, body, userId, cancellationToken, beforeLock: null);
+        if (saved is null) return new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish };
+
+        if (beforePublish is not null) await beforePublish();
+
+        // Publishes the revision this call saved and nothing else. If another editor saved or
+        // published the draft in between, the words are no longer the ones this editor checked,
+        // so the publish is refused and the editor sees the error on the edit page.
+        var outcome = await ScheduleVersionAsync(
+            templateId, saved.VersionId, fromUtc: null, toUtc: null, userId, cancellationToken,
+            expectedMinorVersion: saved.MinorVersion);
+
+        return outcome.Status switch
+        {
+            TemplateScheduleStatus.Scheduled =>
+                new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = saved.VersionId },
+            TemplateScheduleStatus.Invalid =>
+                new TemplatePublishOutcome { Status = TemplatePublishStatus.Invalid, Errors = outcome.Errors },
+            _ => new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish }
+        };
+    }
+
     // Internal overload so a test can hold this call between finding the draft and locking it,
     // forcing the interleaving where another administrator publishes that draft in the gap.
     internal async Task SaveDraftAsync(
+        Guid templateId, string subject, string body, string? userId,
+        CancellationToken cancellationToken, Func<Task>? beforeLock) =>
+        await SaveDraftRevisionAsync(templateId, subject, body, userId, cancellationToken, beforeLock);
+
+    private async Task<DraftRevision?> SaveDraftRevisionAsync(
         Guid templateId, string subject, string body, string? userId,
         CancellationToken cancellationToken, Func<Task>? beforeLock)
     {
         while (true)
         {
             var draft = await GetOrCreateDraftAsync(templateId, userId, cancellationToken, beforeSave: null);
-            if (draft is null) return;
+            if (draft is null) return null;
 
             if (beforeLock is not null)
             {
@@ -253,10 +313,14 @@ public sealed class EmailTemplateService : IEmailTemplateService
             // validated as a draft), so the write happens under the version's row lock and only
             // while the row is still a draft. If it is not, go round again: the next draft is
             // started from the newly live words and these edits land there instead.
+            var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
             var saved = await _dbContext.ExecuteInTransactionAsync(async () =>
             {
+                // A retry starts from nothing tracked, so the template row is read again and the
+                // rolled-back update is made again.
+                if (ownsTransaction) _dbContext.ChangeTracker.Clear();
                 var locked = await LockVersionAsync(templateId, draft.VersionId, cancellationToken);
-                if (locked is not { PublishFromUtc: null, DeletedAtUtc: null }) return false;
+                if (locked is not { PublishFromUtc: null, DeletedAtUtc: null }) return (DraftRevision?)null;
 
                 locked.Subject = subject ?? string.Empty;
                 locked.Body = body ?? string.Empty;
@@ -270,10 +334,10 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 template.UpdatedBy = userId;
 
                 await _dbContext.SaveChangesAsync(cancellationToken);
-                return true;
+                return new DraftRevision(locked.VersionId, locked.MinorVersion);
             }, cancellationToken);
 
-            if (saved) return;
+            if (saved is not null) return saved;
         }
     }
 
@@ -306,15 +370,36 @@ public sealed class EmailTemplateService : IEmailTemplateService
         };
     }
 
-    public async Task<TemplateScheduleOutcome> ScheduleVersionAsync(
+    public Task<TemplateScheduleOutcome> ScheduleVersionAsync(
         Guid templateId, int versionId, DateTime? fromUtc, DateTime? toUtc, string? userId,
         CancellationToken cancellationToken = default) =>
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        ScheduleVersionAsync(templateId, versionId, fromUtc, toUtc, userId, cancellationToken, expectedMinorVersion: null);
+
+    private async Task<TemplateScheduleOutcome> ScheduleVersionAsync(
+        Guid templateId, int versionId, DateTime? fromUtc, DateTime? toUtc, string? userId,
+        CancellationToken cancellationToken, int? expectedMinorVersion)
+    {
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
         {
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+
             var version = await LockVersionAsync(templateId, versionId, cancellationToken);
             if (version is null || version.DeletedAtUtc is not null)
             {
                 return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.NotFound };
+            }
+
+            if (expectedMinorVersion is { } expected
+                && (version.MinorVersion != expected || version.PublishFromUtc is not null))
+            {
+                return new TemplateScheduleOutcome
+                {
+                    Status = TemplateScheduleStatus.Invalid,
+                    Errors = [new TemplateValidationError(
+                        "Body",
+                        "Someone else changed this email while you were publishing it. Check the words and publish again")]
+                };
             }
 
             var trigger = await _dbContext.EmailTemplates
@@ -339,6 +424,15 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.NoChange };
             }
 
+            if (!startIsNow
+                && version.PublishFromUtc == TruncateToMicroseconds(from)
+                && version.PublishToUtc == (toUtc is { } end ? TruncateToMicroseconds(end) : null))
+            {
+                // The same future window again (a double click, or two administrators): nothing
+                // changes, so no second "scheduled" row goes into the history.
+                return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.NoChange };
+            }
+
             var windowErrors = EmailTemplateWindowRules.Validate(
                 from, toUtc, now, isLive, version.PublishFromUtc, startIsNow);
             if (windowErrors.Count > 0)
@@ -359,6 +453,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
             return new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled };
         }, cancellationToken);
+    }
 
     public async Task<TemplateScheduleOutcome> CancelScheduleAsync(
         Guid templateId, int versionId, string? userId, CancellationToken cancellationToken = default) =>
@@ -538,9 +633,19 @@ public sealed class EmailTemplateService : IEmailTemplateService
     }
 
     public async Task<TemplateArchiveOutcome> ArchiveTemplateAsync(
-        Guid templateId, string? userId, CancellationToken cancellationToken = default) =>
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        Guid templateId, string? userId, CancellationToken cancellationToken = default)
+    {
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
         {
+            // A retry runs this again on the same context: start from nothing tracked, or the
+            // history row the failed attempt added is saved twice.
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+
+            // The template row lock is the one every version change takes first, so a schedule,
+            // a save or a draft cannot land on a template while it is being archived.
+            await LockTemplateAsync(templateId, cancellationToken);
+
             // The server decides, never the page: the rules are re-run here, inside the transaction.
             var check = await CheckTemplateArchiveAsync(templateId, cancellationToken);
             if (check.Status != TemplateArchiveStatus.Allowed) return check;
@@ -553,12 +658,20 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
             return new TemplateArchiveOutcome { Status = TemplateArchiveStatus.Archived };
         }, cancellationToken);
+    }
 
 
     public async Task<TemplateRestoreOutcome> RestoreTemplateAsync(
-        Guid templateId, string? userId, CancellationToken cancellationToken = default) =>
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        Guid templateId, string? userId, CancellationToken cancellationToken = default)
+    {
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
         {
+            // Cleared on a retry: the failed attempt's tracked "restored" row would otherwise hide
+            // that the database rolled the restore back, and the retry would do nothing.
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+            await LockTemplateAsync(templateId, cancellationToken);
+
             var template = await _dbContext.EmailTemplates
                 .SingleOrDefaultAsync(t => t.Id == templateId, cancellationToken);
             if (template is null) return new TemplateRestoreOutcome { Status = TemplateRestoreStatus.NotFound };
@@ -574,6 +687,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
             return new TemplateRestoreOutcome { Status = TemplateRestoreStatus.Restored };
         }, cancellationToken);
+    }
 
     public async Task<IReadOnlyList<EmailTemplateHistoryEntry>> GetHistoryAsync(
         Guid templateId, CancellationToken cancellationToken = default) =>
@@ -846,6 +960,10 @@ public sealed class EmailTemplateService : IEmailTemplateService
     private async Task<EmailTemplateVersion?> LockVersionAsync(
         Guid templateId, int versionId, CancellationToken cancellationToken)
     {
+        // Template row first, then the version row: the same order archive, restore and draft
+        // creation use, so the archived check below cannot go stale before commit.
+        await LockTemplateAsync(templateId, cancellationToken);
+
         var found = await _dbContext.Database
             .SqlQuery<int>($"""
                 SELECT 1 AS "Value" FROM email_template_versions
@@ -878,6 +996,16 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
         return version;
     }
+
+    // Locks the email_templates row FOR NO KEY UPDATE: the first lock any change to a template
+    // or its versions takes, before a version row (see LockVersionAsync). It does not block a
+    // version insert's foreign key check, which takes only a key-share lock.
+    private Task LockTemplateAsync(Guid templateId, CancellationToken cancellationToken) =>
+        _dbContext.Database
+            .SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM email_templates WHERE id = {templateId} FOR NO KEY UPDATE
+                """)
+            .ToListAsync(cancellationToken);
 
     private async Task<string> UniqueKeyAsync(string baseSlug, CancellationToken cancellationToken)
     {

@@ -592,6 +592,85 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal(1, summary!.PublishedVersion);
     }
 
+    // Two editors on one template. A presses Publish with A's words, and B's Save lands between
+    // A's save and A's publish. Publishing then would send B's words, which nobody checked for
+    // publishing, so the publish is refused and the live version stays as it was.
+    [Fact]
+    public async Task SaveAndPublish_WhenAnotherEditorSavesInBetween_IsRefused_AndPublishesNothing()
+    {
+        await using var setup = fixture.CreateContext();
+        var sut0 = Sut(setup);
+        await sut0.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut0.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut0.PublishDraftAsync(_templateId, "admin");
+
+        await using var ctxA = fixture.CreateContext();
+        await using var ctxB = fixture.CreateContext();
+        var outcome = await Sut(ctxA).SaveAndPublishAsync(
+            _templateId, "A", "A body" + UnsubscribeSuffix, "editor-a", CancellationToken.None,
+            beforePublish: () => Sut(ctxB).SaveDraftAsync(_templateId, "B", "B body" + UnsubscribeSuffix, "editor-b"));
+
+        Assert.Equal(TemplatePublishStatus.Invalid, outcome.Status);
+        Assert.Contains(outcome.Errors, e => e.Field == "Body" && e.Message.StartsWith("Someone else changed this email"));
+        await using var verify = fixture.CreateContext();
+        var live = await Sut(verify).RenderPublishedAsync(_key, Values());
+        Assert.Equal("V1", live!.Subject);
+    }
+
+    [Fact]
+    public async Task SaveAndPublish_PublishesThePostedWords()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        var outcome = await sut.SaveAndPublishAsync(_templateId, "A", "A body" + UnsubscribeSuffix, "editor-a");
+
+        Assert.Equal(TemplatePublishStatus.Published, outcome.Status);
+        await using var verify = fixture.CreateContext();
+        var live = await Sut(verify).RenderPublishedAsync(_key, Values());
+        Assert.Equal("A", live!.Subject);
+    }
+
+    [Fact]
+    public async Task SaveAndPublish_OnAnArchivedTemplate_PublishesNothing()
+    {
+        await using (var archive = fixture.CreateContext())
+        {
+            await archive.EmailTemplates.Where(t => t.Id == _templateId)
+                .ExecuteUpdateAsync(set => set.SetProperty(t => t.ArchivedAtUtc, DateTime.UtcNow));
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx).SaveAndPublishAsync(_templateId, "A", "A body" + UnsubscribeSuffix, "editor-a");
+
+        Assert.Equal(TemplatePublishStatus.NothingToPublish, outcome.Status);
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.EmailTemplateVersions.AnyAsync(v => v.EmailTemplateId == _templateId));
+    }
+
+    // Saving the same future window twice (a double click, or two administrators) changes nothing
+    // the second time, so it must not add a second "scheduled" row to the history.
+    [Fact]
+    public async Task SchedulingTheSameFutureWindowTwice_WritesOneEvent_AndSaysNoChange()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx, new FakeTimeProvider(now));
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        var from = now.AddHours(1).AddTicks(7);
+        var to = now.AddHours(5).AddTicks(3);
+
+        var first = await sut.ScheduleVersionAsync(_templateId, 1, from, to, "admin");
+        var second = await sut.ScheduleVersionAsync(_templateId, 1, from, to, "admin");
+
+        Assert.Equal(TemplateScheduleStatus.Scheduled, first.Status);
+        Assert.Equal(TemplateScheduleStatus.NoChange, second.Status);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.EmailTemplateEvents.CountAsync(e =>
+            e.EmailTemplateId == _templateId && e.Action == EmailTemplateEventActions.VersionScheduled));
+    }
+
     [Fact]
     public async Task AScheduledVersion_IsSentOnceItsStartPasses()
     {

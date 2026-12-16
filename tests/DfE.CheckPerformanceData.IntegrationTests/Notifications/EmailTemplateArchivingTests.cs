@@ -71,6 +71,47 @@ public sealed class EmailTemplateArchivingTests(PostgresFixture fixture) : IAsyn
         await ctx.SaveChangesAsync();
     }
 
+    // EnableRetryOnFailure runs the delegate again on the same context. The retry must redo the
+    // change the database rolled back, and write one history row, not two or none.
+    [Fact]
+    public async Task Archive_WhenTheFirstCommitIsRetried_ArchivesOnce_WithOneEvent()
+    {
+        var interceptor = new FailFirstCommitInterceptor();
+        await using (var ctx = fixture.CreateRetryingContext(interceptor))
+        {
+            var outcome = await Sut(ctx).ArchiveTemplateAsync(_templateId, "admin-sub");
+            Assert.Equal(TemplateArchiveStatus.Archived, outcome.Status);
+        }
+
+        Assert.Equal(2, interceptor.Commits);
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.EmailTemplates.SingleAsync(t => t.Id == _templateId)).ArchivedAtUtc);
+        Assert.Equal(1, await verify.EmailTemplateEvents.CountAsync(e =>
+            e.EmailTemplateId == _templateId && e.Action == EmailTemplateEventActions.Archived));
+    }
+
+    [Fact]
+    public async Task Restore_WhenTheFirstCommitIsRetried_RestoresOnce_WithOneEvent()
+    {
+        await using (var archive = fixture.CreateContext())
+        {
+            await Sut(archive).ArchiveTemplateAsync(_templateId, "admin-sub");
+        }
+
+        var interceptor = new FailFirstCommitInterceptor();
+        await using (var ctx = fixture.CreateRetryingContext(interceptor))
+        {
+            var outcome = await Sut(ctx).RestoreTemplateAsync(_templateId, "admin-sub");
+            Assert.Equal(TemplateRestoreStatus.Restored, outcome.Status);
+        }
+
+        Assert.Equal(2, interceptor.Commits);
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.EmailTemplates.SingleAsync(t => t.Id == _templateId)).ArchivedAtUtc);
+        Assert.Equal(1, await verify.EmailTemplateEvents.CountAsync(e =>
+            e.EmailTemplateId == _templateId && e.Action == EmailTemplateEventActions.Restored));
+    }
+
     [Fact]
     public async Task CheckArchive_ForACustomTemplateNothingUses_IsAllowed()
     {

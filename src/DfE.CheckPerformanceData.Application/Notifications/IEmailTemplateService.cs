@@ -45,6 +45,14 @@ public interface IEmailTemplateService
     /// end — "publish now". Refuses to publish an invalid draft even if a caller skipped the
     /// form-level check. Idempotent: nothing to publish is not an error.
     /// </summary>
+    /// <summary>
+    /// Saves the posted words into the draft and publishes exactly that revision. Returns Invalid,
+    /// with an error, when another editor saved or published the draft between the save and the
+    /// publish, so words the editor did not check are never published.
+    /// </summary>
+    Task<TemplatePublishOutcome> SaveAndPublishAsync(
+        Guid templateId, string subject, string body, string? userId, CancellationToken cancellationToken = default);
+
     Task<TemplatePublishOutcome> PublishDraftAsync(
         Guid templateId, string? userId, CancellationToken cancellationToken = default);
 

@@ -326,12 +326,28 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
     // True when the locked draft is still the revision the edit page showed. A page that showed
     // the draft needs the same version at the same minor version. A page that showed an older
-    // version (the live one, when there was no draft) accepts only a newer draft nobody has saved
-    // into yet: the copy this save started, or one started from a later publish.
-    private static bool IsAtRevision(EmailTemplateVersion locked, TemplateRevision expected) =>
-        locked.VersionId == expected.VersionId
-            ? locked.MinorVersion == expected.MinorVersion
-            : locked.VersionId > expected.VersionId && locked.MinorVersion == 0;
+    // version (the live one, when there was no draft) accepts only a newer draft that nobody has
+    // saved into and that was copied from the words the page showed: the version the page showed
+    // is unchanged and not deleted, and no other version sits between it and the draft. A publish
+    // sets the minor version back to zero, so a page that showed a draft somebody then published
+    // is refused too.
+    private async Task<bool> IsAtRevisionAsync(
+        Guid templateId, EmailTemplateVersion locked, TemplateRevision expected, CancellationToken cancellationToken)
+    {
+        if (locked.VersionId == expected.VersionId) return locked.MinorVersion == expected.MinorVersion;
+        if (locked.VersionId < expected.VersionId || locked.MinorVersion != 0) return false;
+
+        var shown = await _dbContext.EmailTemplateVersions.AsNoTracking().AnyAsync(
+            v => v.EmailTemplateId == templateId && v.VersionId == expected.VersionId
+                 && v.MinorVersion == expected.MinorVersion && v.DeletedAtUtc == null,
+            cancellationToken);
+        if (!shown) return false;
+
+        return !await _dbContext.EmailTemplateVersions.AsNoTracking().AnyAsync(
+            v => v.EmailTemplateId == templateId && v.VersionId > expected.VersionId
+                 && v.VersionId < locked.VersionId && v.DeletedAtUtc == null,
+            cancellationToken);
+    }
 
     private async Task<DraftSave> SaveDraftRevisionAsync(
         Guid templateId, string subject, string body, string? userId,
@@ -364,7 +380,8 @@ public sealed class EmailTemplateService : IEmailTemplateService
 
                 // Checked under the version's row lock, so two saves from the same revision take
                 // turns and the second sees the first one's minor version.
-                if (expectedRevision is { } expected && !IsAtRevision(locked, expected))
+                if (expectedRevision is { } expected
+                    && !await IsAtRevisionAsync(templateId, locked, expected, cancellationToken))
                     return new DraftSave(null, Stale: true);
 
                 locked.Subject = subject ?? string.Empty;
@@ -441,9 +458,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 return new TemplateScheduleOutcome
                 {
                     Status = TemplateScheduleStatus.Invalid,
-                    Errors = [new TemplateValidationError(
-                        "Body",
-                        "Someone else changed this email while you were publishing it. Check the words and publish again")]
+                    Errors = [new TemplateValidationError("Body", TemplateRevisionMessages.ChangedWhilePublishing)]
                 };
             }
 

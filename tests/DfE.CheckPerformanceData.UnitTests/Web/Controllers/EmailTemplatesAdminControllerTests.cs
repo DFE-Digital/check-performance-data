@@ -436,6 +436,77 @@ public sealed class EmailTemplatesAdminControllerTests
         Assert.Null(sut.TempData["EmailTemplateResult"]);
     }
 
+    // The save went in and the publish was then refused for a reason of the editor's own. The
+    // page shows the revision that save left, so the editor's next save is not refused as stale.
+    [Fact]
+    public async Task Publish_RefusedAfterTheSave_ForTheEditorsOwnReason_ShowsTheSavedRevision()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail { Summary = Summary(id), Draft = Draft(versionId: 2, minorVersion: 6) });
+        _templates.SaveAndPublishAsync(id, Arg.Any<string>(), Arg.Any<string>(), "admin-1",
+                Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplatePublishOutcome
+            {
+                Status = TemplatePublishStatus.Invalid,
+                Errors = [new TemplateValidationError("StartAt", "Some window rule")]
+            });
+
+        var result = await Sut().Publish(id, new EmailTemplateEditForm
+        {
+            Subject = "S", Body = "B {{UnsubscribeUrl}}", RevisionVersion = 2, RevisionMinor = 5
+        }, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(2, model.RevisionVersion);
+        Assert.Equal(6, model.RevisionMinor);
+    }
+
+    [Theory]
+    [InlineData(TemplateRevisionMessages.StaleSave)]
+    [InlineData(TemplateRevisionMessages.ChangedWhilePublishing)]
+    public async Task Publish_RefusedBecauseOfAnotherEditor_KeepsThePostedRevision(string message)
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail { Summary = Summary(id), Draft = Draft(versionId: 2, minorVersion: 7) });
+        _templates.SaveAndPublishAsync(id, Arg.Any<string>(), Arg.Any<string>(), "admin-1",
+                Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>())
+            .Returns(new TemplatePublishOutcome
+            {
+                Status = TemplatePublishStatus.Invalid,
+                Errors = [new TemplateValidationError("Body", message)]
+            });
+
+        var result = await Sut().Publish(id, new EmailTemplateEditForm
+        {
+            Subject = "S", Body = "B {{UnsubscribeUrl}}", RevisionVersion = 2, RevisionMinor = 5
+        }, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(2, model.RevisionVersion);
+        Assert.Equal(5, model.RevisionMinor);
+    }
+
+    // A validation error comes before any save, so the page keeps the revision it was opened at.
+    // Otherwise a stale page would become current by failing validation once.
+    [Fact]
+    public async Task Save_WithAValidationError_KeepsThePostedRevision()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateDetail { Summary = Summary(id), Draft = Draft(versionId: 2, minorVersion: 7) });
+
+        var result = await Sut().Save(id, new EmailTemplateEditForm
+        {
+            Subject = "", Body = "B", RevisionVersion = 2, RevisionMinor = 5
+        }, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.NotEmpty(model.Errors);
+        Assert.Equal(5, model.RevisionMinor);
+    }
+
     [Fact]
     public async Task Publish_PassesThePostedRevision()
     {

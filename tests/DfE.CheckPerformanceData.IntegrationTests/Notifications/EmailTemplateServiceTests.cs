@@ -699,6 +699,38 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal("Two", (await Sut(verify).GetDetailAsync(_templateId))!.Draft!.Subject);
     }
 
+    // The page showed a draft. Another editor then saved their own words and published them, so
+    // the next draft starts from words this page never showed. The save is refused.
+    [Fact]
+    public async Task SaveAtRevision_FromADraftAnotherEditorThenPublishedOver_IsStale()
+    {
+        await PublishFirstVersionAsync();
+        await using (var start = fixture.CreateContext())
+        {
+            await Sut(start).GetOrCreateDraftAsync(_templateId, "admin");
+            await Sut(start).SaveDraftAsync(_templateId, "Draft", "Draft body" + UnsubscribeSuffix, "admin");
+        }
+        var shown = await RevisionShownAsync();
+        await using (var other = fixture.CreateContext())
+        {
+            var published = await Sut(other).SaveAndPublishAsync(
+                _templateId, "B", "B body" + UnsubscribeSuffix, "editor-b", shown);
+            Assert.Equal(TemplatePublishStatus.Published, published.Status);
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var status = await Sut(ctx).SaveDraftAtRevisionAsync(
+            _templateId, "A", "A body" + UnsubscribeSuffix, "editor-a", shown);
+
+        Assert.Equal(TemplateSaveStatus.Stale, status);
+        await using var verify = fixture.CreateContext();
+        var detail = (await Sut(verify).GetDetailAsync(_templateId))!;
+        Assert.Equal("B", detail.Published!.Subject);
+        // The save starts a draft before it can check the revision. That draft holds the live
+        // words, not this editor's.
+        Assert.Equal("B", detail.Draft?.Subject ?? "B");
+    }
+
     [Fact]
     public async Task SaveAtRevision_WithNoRevision_Saves()
     {

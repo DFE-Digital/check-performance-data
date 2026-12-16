@@ -122,8 +122,13 @@ public sealed class EmailTemplatesAdminController(
         switch (outcome.Status)
         {
             case TemplatePublishStatus.Invalid:
+                // The save may have gone in before the publish was refused. The page then shows the
+                // revision it saved, so the next save is not refused as stale. When another editor
+                // caused the refusal, the page keeps the revision it was opened at.
                 var reloaded = await templates.GetDetailAsync(id, cancellationToken);
-                return View("Edit", await BuildEditViewModelAsync(reloaded!, cancellationToken, form, outcome.Errors));
+                return View("Edit", await BuildEditViewModelAsync(
+                    reloaded!, cancellationToken, form, outcome.Errors,
+                    keepPostedRevision: outcome.Errors.Any(TemplateRevisionMessages.IsAboutAnotherEditor)));
             case TemplatePublishStatus.NothingToPublish:
                 TempData[ResultBannerKey] = "There are no unpublished changes to publish.";
                 break;
@@ -566,7 +571,8 @@ public sealed class EmailTemplatesAdminController(
 
     private async Task<EmailTemplateEditViewModel> BuildEditViewModelAsync(
         EmailTemplateDetail detail, CancellationToken cancellationToken,
-        EmailTemplateEditForm? overrideForm = null, IReadOnlyList<TemplateValidationError>? errors = null)
+        EmailTemplateEditForm? overrideForm = null, IReadOnlyList<TemplateValidationError>? errors = null,
+        bool keepPostedRevision = true)
     {
         var canPublish = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTemplatePublish);
         var draft = detail.Draft;
@@ -592,8 +598,10 @@ public sealed class EmailTemplatesAdminController(
             DraftVersion = draft?.VersionId,
             // A page shown again after an error keeps the revision it was first opened at, so a
             // stale page stays stale until it is reloaded.
-            RevisionVersion = overrideForm?.Revision is { } posted ? posted.VersionId : current?.VersionId,
-            RevisionMinor = overrideForm?.Revision is { } postedMinor ? postedMinor.MinorVersion : current?.MinorVersion,
+            RevisionVersion = keepPostedRevision && overrideForm?.Revision is { } posted
+                ? posted.VersionId : current?.VersionId,
+            RevisionMinor = keepPostedRevision && overrideForm?.Revision is { } postedMinor
+                ? postedMinor.MinorVersion : current?.MinorVersion,
             DraftSavedAtUtc = draft?.UpdatedAtUtc ?? draft?.CreatedAtUtc,
             DraftSavedBy = draft?.UpdatedBy ?? draft?.CreatedBy,
             CanPublish = canPublish,

@@ -610,6 +610,38 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
         Assert.Equal(1, row.Recipients);
     }
 
+    // The rate is about leaving a followed page, so only page announcements are measured. A newer
+    // list welcome or summary must not take the slot `limit` allows and push the announcement out.
+    [Fact]
+    public async Task UnsubscribeRate_OnlyCountsPageAnnouncements_SoOtherKindsDoNotTakeTheLimit()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var sub = await SubscriberAsync(ctx, signedIn: true);
+
+        var announcement = await SendAsync(ctx, page, now.AddHours(-3));
+        await RecipientAsync(ctx, announcement, sub, "Sent", "delivered", now.AddHours(-3));
+
+        foreach (var kind in new[] { NotificationSendKinds.ListWelcome, NotificationSendKinds.DailyDigest })
+        {
+            var other = Guid.NewGuid();
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = other, Kind = kind, PageNodeId = null, Subject = "Not a page announcement",
+                CreatedAtUtc = now.AddHours(-1), RecipientCount = 1
+            });
+            await ctx.SaveChangesAsync();
+            await RecipientAsync(ctx, other, sub, "Sent", "delivered", now.AddHours(-1));
+        }
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rates = await Sut(ctx, now).GetUnsubscribeRatesAsync(window, limit: 1);
+
+        var row = Assert.Single(rates);
+        Assert.Equal(announcement, row.SendId);
+    }
+
     [Fact]
     public async Task UnsubscribeRate_WindowOpen_FollowsWhenRecipientsWereSent_NotWhenTheSendWasCreated()
     {

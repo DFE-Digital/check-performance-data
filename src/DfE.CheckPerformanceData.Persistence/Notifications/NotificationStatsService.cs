@@ -32,6 +32,7 @@ public sealed class NotificationStatsService : INotificationStatsService
             SELECT id, created_at_utc, subject, page_node_id
             FROM notification_sends s
             WHERE created_at_utc >= @from AND created_at_utc < @to
+              AND kind = 'PageChanged'
               AND EXISTS (SELECT 1 FROM notification_send_recipients r WHERE r.notification_send_id = s.id)
             ORDER BY created_at_utc DESC
             LIMIT @limit
@@ -317,6 +318,10 @@ public sealed class NotificationStatsService : INotificationStatsService
     {
         var now = _timeProvider.GetUtcNow().UtcDateTime;
 
+        // Only page announcements (kind PageChanged) are measured: the rate is about leaving a
+        // followed page, and a list welcome or a summary has no page to leave. They are filtered
+        // before the limit, so newer sends of another kind cannot push them out.
+        //
         // The `limit` most recent sends are chosen first, in their own cheap indexed scan, before
         // ever touching notification_send_recipients — a window can hold far more sends than
         // `limit`, and running the per-recipient correlated EXISTS below against every one of them

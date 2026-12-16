@@ -1,15 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>The recipient-table filter on the send history's drill-in.</summary>
-public enum RecipientStateFilter
-{
-    All,
-    Failed,
-    NotSent,
-    Waiting,
-    Sent
-}
-
 /// <summary>
 /// The one place the send history and its drill-in turn a recipient row's raw status and skip
 /// reason into words an admin reads, so the two screens can never say something different about

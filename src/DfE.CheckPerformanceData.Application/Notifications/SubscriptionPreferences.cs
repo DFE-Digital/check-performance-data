@@ -29,7 +29,3 @@ public sealed record SubscriptionPreferences
 
     public bool IsSuppressed => SuppressedAtUtc is not null;
 }
-
-public sealed record FollowedPage(Guid PageNodeId, string Title, string Path, DateTime SinceUtc);
-
-public sealed record JoinedList(Guid MailingListId, string Key, string Name, DateTime SinceUtc);

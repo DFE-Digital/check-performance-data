@@ -1,22 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>One page that has followers, as listed on the admin Pages screen.</summary>
-public sealed record PageFollowerPageRow(
-    Guid PageId, string Title, string? Path, int FollowerCount, bool PageDeleted);
-
-/// <summary>The page a follower list belongs to. <see cref="Path"/> is null only for a page whose row has gone.</summary>
-public sealed record PageFollowerPageInfo(
-    Guid PageId, string Title, string? Path, bool PageDeleted, int FollowerCount);
-
-/// <summary>One follower of one page. The address is shown to admins who hold the subscriber-data
-/// section. <see cref="SignedIn"/> is false for a follower who confirmed their address by email and
-/// has no DfE Sign-in account; their <see cref="DisplayName"/> is the name they gave, if any.</summary>
-public sealed record PageFollowerRow(
-    Guid SubscriberId, string Email, string? DisplayName, DateTime FollowedSinceUtc, bool SignedIn = true);
-
-/// <summary>One page of results plus the count across every page.</summary>
-public sealed record AdminPagedResult<T>(IReadOnlyList<T> Items, int Total);
-
 /// <summary>
 /// Admin-side view of who follows which page, and removing followers. Reads are for the Pages screen
 /// and the editor's Subscribers tab; the follower count agrees with

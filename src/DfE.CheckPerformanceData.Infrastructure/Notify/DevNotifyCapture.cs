@@ -7,34 +7,6 @@ using Microsoft.Extensions.Hosting;
 
 namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 
-/// <summary>One email that the console fake was given, as the development capture keeps it.</summary>
-public sealed record DevCapturedEmail(
-    DateTime CapturedAtUtc,
-    string TemplateId,
-    string? ClientReference,
-    IReadOnlyDictionary<string, string?> Personalisation,
-    string? OneClickUnsubscribeUrl);
-
-/// <summary>
-/// Keeps the last emails the console fake was given for each address, with their real links, so
-/// an end-to-end test can follow them. The email log masks every token, so it cannot do this.
-/// </summary>
-public interface IDevNotifyCapture
-{
-    bool IsEnabled { get; }
-
-    Task RecordAsync(
-        string email,
-        string templateId,
-        IReadOnlyDictionary<string, object>? personalisation,
-        string? clientReference,
-        string? oneClickUnsubscribeUrl,
-        CancellationToken cancellationToken);
-
-    /// <summary>The kept emails for the address, newest first.</summary>
-    Task<IReadOnlyList<DevCapturedEmail>> ReadAsync(string email, CancellationToken cancellationToken);
-}
-
 /// <summary>
 /// The development capture. The confirmation emails go out from the web host and the page-change
 /// emails from the worker, so the capture writes to the PostgreSQL-backed distributed cache that

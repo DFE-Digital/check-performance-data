@@ -1,11 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>What one purge removed. Counts only: never an address or a name.</summary>
-public sealed record UnconfirmedSignupPurgeResult(int Subscribers, int PendingRequests, int EmailLogRows)
-{
-    public int Total => Subscribers + PendingRequests + EmailLogRows;
-}
-
 /// <summary>
 /// Deletes sign-ups that nobody confirmed. A person who is not signed in asks for a mailing list
 /// or a page follow, and nothing starts until they click the link we email. If they never do, the

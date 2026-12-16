@@ -10,8 +10,3 @@ public sealed class UnsubscribeViewModel
     /// <summary>Null when the token is unknown, revoked or expired — all rendered identically.</summary>
     public UnsubscribeTarget? Target { get; init; }
 }
-
-public sealed class UnsubscribedViewModel
-{
-    public required bool Succeeded { get; init; }
-}

@@ -22,16 +22,3 @@ public static class ListNames
     public static string DefaultWithPathFor(string pageTitle, string pagePath) =>
         $"{DefaultFor(pageTitle)} (/{pagePath})";
 }
-
-/// <summary>The name of a page's follower list. <see cref="IsCustom"/> is false for the default name.</summary>
-public sealed record PageListName(string Name, bool IsCustom);
-
-/// <summary>What happened when an admin set or cleared a page's list name.</summary>
-public enum PageListNameResult
-{
-    Saved,
-    Cleared,
-    Duplicate,
-    TooLong,
-    PageNotFound
-}

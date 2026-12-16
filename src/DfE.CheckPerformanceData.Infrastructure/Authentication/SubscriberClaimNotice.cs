@@ -104,13 +104,3 @@ public static class SubscriberClaimNotice
     private static bool Applies(ReconcileOutcome outcome, string? email) =>
         outcome == ReconcileOutcome.Claimed && !string.IsNullOrWhiteSpace(email);
 }
-
-// Puts the notice cookie where the banner can read it.
-public sealed class SubscriberClaimNoticeMiddleware(RequestDelegate next)
-{
-    public async Task InvokeAsync(HttpContext context)
-    {
-        await SubscriberClaimNotice.LoadAsync(context);
-        await next(context);
-    }
-}

@@ -1,31 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>One suppressed address, for the admin screen.</summary>
-public sealed record SuppressedSubscriber(
-    Guid SubscriberId, string Email, string Reason, DateTime SuppressedAtUtc,
-    bool SignedIn, DateTime? PreviouslyClearedAtUtc);
-
-/// <summary>What an unsuppress attempt did.</summary>
-public enum UnsuppressOutcome
-{
-    /// <summary>Every suppressed row for the address is lifted.</summary>
-    Lifted,
-
-    /// <summary>The subscriber is unknown, or the address was not suppressed — nothing to do.</summary>
-    NothingToLift,
-
-    /// <summary>
-    /// Refused: one of the address's rows is a bare "keep, never contact again" row left by an
-    /// erasure request. Lifting it would undo that request without the person asking again, so
-    /// nothing is written — the address has to be erased before it can be mailed again.
-    /// </summary>
-    RefusedBlocked
-}
-
-/// <summary><see cref="UnsuppressOutcome"/> plus the address, when known, so a caller can still
-/// name it in a banner regardless of which outcome this was.</summary>
-public sealed record UnsuppressResult(UnsuppressOutcome Outcome, string? Email);
-
 /// <summary>
 /// Lets an administrator see, and lift, the addresses <see cref="IDeliveryStatusReconciler"/> has
 /// automatically suppressed.

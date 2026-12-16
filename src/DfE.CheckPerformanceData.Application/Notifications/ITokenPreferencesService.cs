@@ -1,16 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>A page on the preferences page. <see cref="Path"/> has no leading slash.</summary>
-public sealed record TokenPreferencesPage(Guid Id, string Title, string Path);
-
-/// <summary>A mailing list on the preferences page.</summary>
-public sealed record TokenPreferencesList(Guid Id, string Name);
-
-/// <summary>What the holder of a preferences link gets emails about, each in title order.</summary>
-public sealed record TokenPreferences(
-    IReadOnlyList<TokenPreferencesPage> Pages, IReadOnlyList<TokenPreferencesList> Lists,
-    string Cadence = DigestCadence.Immediate);
-
 /// <summary>
 /// The preferences page for a subscriber with no DfE Sign-in account, reached only by the
 /// <see cref="SubscriberTokenScope.ManagePreferences"/> link in their emails. The token is the only

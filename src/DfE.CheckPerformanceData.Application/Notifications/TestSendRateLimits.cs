@@ -1,11 +1,6 @@
 
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>What CheckAsync found when a limit refused the attempt — enough for a caller to
-/// build its own "try again after {time}" message without knowing which of the four limits it
-/// was.</summary>
-public sealed record TestSendRateLimitRefusal(TemplateTestLimit Limit, int LimitValue, DateTime ResetsAtUtc);
-
 /// <summary>
 /// The limits on the two endpoints that let a request cause mail to an address the caller chose:
 /// template test sends and the admin test-email form. One method so both forms share one

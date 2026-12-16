@@ -28,15 +28,3 @@ public sealed record DigestSendTimeText(string Daily, string Weekly)
         return new DigestSendTimeText($"at {time}", $"on {Days[weekday - 1]} at {time}");
     }
 }
-
-/// <summary>Builds <see cref="DigestSendTimeText"/> from the two schedule settings.</summary>
-public interface IDigestSendTimeTextProvider
-{
-    Task<DigestSendTimeText> GetAsync();
-}
-
-public sealed class DigestSendTimeTextProvider(ISettingService settings) : IDigestSendTimeTextProvider
-{
-    public async Task<DigestSendTimeText> GetAsync() =>
-        DigestSendTimeText.From(await settings.GetIntAsync(SettingKeys.NotificationsDigestHour), await settings.GetIntAsync(SettingKeys.NotificationsDigestWeekday));
-}

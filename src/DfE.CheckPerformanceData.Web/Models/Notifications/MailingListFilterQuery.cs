@@ -4,10 +4,6 @@ using DfE.CheckPerformanceData.Application.Notifications;
 
 namespace DfE.CheckPerformanceData.Web.Models.Notifications;
 
-/// <summary>One validation problem on a bound query-string field, named for the input it belongs
-/// to so an error summary can link straight to it.</summary>
-public sealed record FilterError(string Field, string Message);
-
 /// <summary>
 /// The mailing-list membership filter as it travels in a query string. Every property is a bare
 /// string so an unparseable value becomes a visible error rather than a silent model-binder 400 —

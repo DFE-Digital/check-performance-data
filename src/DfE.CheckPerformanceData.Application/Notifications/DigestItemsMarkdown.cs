@@ -3,14 +3,6 @@ using System.Text;
 
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>One change that a digest reports: a page, and when it last changed.</summary>
-public sealed record DigestPageItem(Guid PageNodeId, string Title, string PagePath, DateTime ChangedAtUtc);
-
-/// <param name="Markdown">The list of changed pages, one bullet each. Empty when there is nothing to list.</param>
-/// <param name="Sendable">False when nothing is listed or a link failed the link check. An email with
-/// a missing or unsafe link must not go out.</param>
-public sealed record DigestItemsResult(string Markdown, bool Sendable);
-
 /// <summary>
 /// Builds the <c>{{DigestItems}}</c> block of a digest email. Pure string work, so it is unit-testable.
 /// Every title is escaped and every link is checked here. The template renderer checks the links

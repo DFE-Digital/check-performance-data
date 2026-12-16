@@ -6,9 +6,6 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace DfE.CheckPerformanceData.Web.ViewComponents;
 
-/// <summary>Which of the two renderings of the Notify status the caller wants.</summary>
-public enum NotifyStatusDisplay { Banner, ServiceLine }
-
 // Single async source of truth for "what's the state of outbound email right now". Banner mode is
 // the GDS important notification banner named in _NotificationsAdminLayout; ServiceLine mode is
 // the one-line "GOV.UK Notify service: {label}" strip shown on the pages that don't carry the

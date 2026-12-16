@@ -1,8 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>Field is "Subject" or "Body" — matches the form field the error should be linked to.</summary>
-public sealed record TemplateValidationError(string Field, string Message);
-
 /// <summary>
 /// Checks a draft's subject and body against the placeholders its trigger allows, before it is
 /// saved (loosely) or published (strictly — every required placeholder must be present). Trigger-

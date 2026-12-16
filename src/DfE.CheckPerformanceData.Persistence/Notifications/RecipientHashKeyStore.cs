@@ -9,14 +9,6 @@ using Microsoft.Extensions.Logging;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
-/// <summary>A source of the recipient-hash key, kept separate from RecipientHashKeyStore's
-/// concrete implementation only so a consumer like HmacRecipientHasher can be unit-tested against
-/// a substitute rather than a real database.</summary>
-public interface IRecipientHashKeyStore
-{
-    Task<byte[]> GetAsync(CancellationToken cancellationToken);
-}
-
 /// <summary>
 /// The key HmacRecipientHasher uses to hash a test-send recipient's address. Generated the first
 /// time anything asks for it, protected with Data Protection and stored in <c>protected_keys</c>

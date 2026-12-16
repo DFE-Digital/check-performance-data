@@ -1,67 +1,6 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
-/// The set of things an administrator-authored email can be sent for. Deciding this up front — a
-/// small, closed list rather than an open string — is what lets a placeholder be validated against
-/// "the emails this trigger can send" instead of "every placeholder anyone has ever typed".
-/// </summary>
-public static class EmailTemplateTriggers
-{
-    public const string PagePublished = "PagePublished";
-    public const string ListSignupConfirmation = "ListSignupConfirmation";
-    public const string PageFollowConfirmation = "PageFollowConfirmation";
-    public const string PageFollowWelcome = "PageFollowWelcome";
-    public const string ListJoined = "ListJoined";
-    public const string PageDigest = "PageDigest";
-
-    public static readonly IReadOnlyList<string> All =
-        [PagePublished, ListSignupConfirmation, PageFollowConfirmation, PageFollowWelcome, ListJoined, PageDigest];
-}
-
-/// <summary>
-/// What a placeholder's value is allowed to contain. <see cref="Text"/> is escaped before it is
-/// interpolated — the value came from a content editor, not from whoever wrote the template — and
-/// <see cref="Url"/> is checked against the configured link base instead, because escaping a URL
-/// would break it.
-/// </summary>
-public enum PlaceholderKind
-{
-    Text,
-    Url,
-
-    /// <summary>
-    /// A block of Markdown the service builds itself (a digest list). Inserted as it is: the service
-    /// escapes every title and checks every link while it builds the block. Not allowed in a subject.
-    /// </summary>
-    Markdown
-}
-
-/// <summary>
-/// What a body or subject may refer to, and what it becomes. Validated at save time so a missing
-/// or mistyped placeholder is caught by the person writing it, not by half an audience getting a
-/// gap where a link should be.
-/// </summary>
-public sealed record TemplatePlaceholder(
-    string Name,
-    string Description,
-    PlaceholderKind Kind,
-    string SampleValue,
-    bool RequiredToPublish = false)
-{
-    /// <summary>
-    /// Shown when <see cref="RequiredToPublish"/> is true and the placeholder is missing from a
-    /// draft an administrator is trying to publish. Null for every other placeholder.
-    /// </summary>
-    public string? RequiredMessage { get; init; }
-}
-
-public sealed record EmailTriggerDefinition(
-    string Trigger, string Label, string Hint, IReadOnlyList<TemplatePlaceholder> Placeholders);
-
-public sealed record SystemEmailTemplate(
-    string Key, string Name, string Description, string Trigger, string DefaultSubject, string DefaultBody);
-
-/// <summary>
 /// Everything the email-template admin area and the renderer need to know about what emails this
 /// service can send: the triggers, their placeholders, and the templates seeded at startup.
 /// </summary>

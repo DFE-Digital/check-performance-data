@@ -59,13 +59,3 @@ public static class NotificationSendDisplay
     public static string MailingListText(NotificationSendSummary send) =>
         send.MailingListName ?? "Mailing list no longer exists";
 }
-
-/// <summary>What a send is about. See <see cref="NotificationSendDisplay.Topic"/>.</summary>
-public enum NotificationSendTopic
-{
-    Summary,
-    MailingList,
-    DeletedPage,
-    MissingPage,
-    Page
-}

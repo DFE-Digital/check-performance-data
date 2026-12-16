@@ -1,11 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Settings;
 
-// The result of checking the number of days an admin typed.
-public sealed record UnconfirmedSignupDaysResult(int? Days, string? Error)
-{
-    public bool IsValid => Error is null;
-}
-
 // Rules for the "days to wait before deleting" setting. The settings page and any other caller
 // use the same check, so the limits live in one place.
 public static class UnconfirmedSignupPurgeRules

@@ -1,27 +1,5 @@
 namespace DfE.CheckPerformanceData.Web.Controllers.ViewModels;
 
-/// <summary>Which glyph a series draws at each point, so lines stay tellable apart by shape as well
-/// as colour.</summary>
-public enum ChartMarker
-{
-    Circle,
-    Square,
-    Diamond,
-    Triangle,
-    Cross,
-    Ring
-}
-
-/// <summary>How the aria-label summarises a series when there is data to summarise.</summary>
-public enum ChartSummaryMode
-{
-    Total,
-    Latest,
-    Average
-}
-
-public sealed record ChartSeries(string Name, string Colour, ChartMarker Marker, IReadOnlyList<double> Values);
-
 /// <summary>
 /// Envelope for the multi-series line chart partial (2–6 series). Same canvas and scale as
 /// <see cref="SingleSeriesChartModel"/>'s partial; built as a separate model because a single series

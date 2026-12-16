@@ -4,30 +4,6 @@ using System.Text.RegularExpressions;
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
-/// Whether a mailing list's sign-up form asks for a first and last name. Stored as the name so a
-/// new value does not renumber existing rows, the same convention as DigestCadence.
-/// </summary>
-public enum NameCollection
-{
-    None,
-    Optional,
-    Required
-}
-
-/// <summary>A name pair as it will be stored: trimmed, whitespace-collapsed, blank turned to null.</summary>
-public sealed record SubscriberNames(string? First, string? Last)
-{
-    public static readonly SubscriberNames None = new(null, null);
-}
-
-public sealed record NameFieldError(string Field, string Message);
-
-public sealed record NameValidationResult(SubscriberNames? Names, IReadOnlyList<NameFieldError> Errors)
-{
-    public bool IsValid => Errors.Count == 0;
-}
-
-/// <summary>
 /// Normalises and validates the names typed on a mailing-list sign-up form. A name goes into an
 /// email sent to a stranger's inbox before anyone has proved anything, so the allow-list is
 /// deliberately strict: Unicode letters, spaces, hyphens, apostrophes and full stops only — no

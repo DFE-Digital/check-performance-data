@@ -1,34 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notify;
 
-public enum NotifySettingsSaveOutcome { Saved, ConcurrencyConflict }
-
-public sealed record NotifySettingsSaveResult(NotifySettingsSaveOutcome Outcome, int NewVersion)
-{
-    public bool ConcurrencyConflict => Outcome == NotifySettingsSaveOutcome.ConcurrencyConflict;
-
-    public static NotifySettingsSaveResult Saved(int newVersion) => new(NotifySettingsSaveOutcome.Saved, newVersion);
-    public static NotifySettingsSaveResult Conflict(int currentVersion) =>
-        new(NotifySettingsSaveOutcome.ConcurrencyConflict, currentVersion);
-}
-
-/// <summary>
-/// The admin-entered Notify configuration, as read back from <c>notify_service_settings</c>.
-/// <see cref="ApiKeyProtected"/> is the encrypted payload — only NotifyRuntime (Infrastructure)
-/// ever attempts to unprotect it; everything else works from <see cref="HasApiKey"/>,
-/// <see cref="ApiKeyName"/> and <see cref="ApiKeyLast4"/>, which never require decrypting anything.
-/// </summary>
-public sealed record NotifyServiceSettingsSnapshot(
-    int Version,
-    bool HasApiKey,
-    string? ApiKeyProtected,
-    string? ApiKeyName,
-    string? ApiKeyLast4,
-    DateTime? ApiKeySetAtUtc,
-    string? ApiKeySetBy,
-    string? GenericEmailTemplateId,
-    string? ReplyToId,
-    bool SendingEnabled);
-
 /// <summary>
 /// The single row of admin-entered Notify configuration: the API key (encrypted), the two ids,
 /// and the sending switch, each saved under an optimistic concurrency check against the row's

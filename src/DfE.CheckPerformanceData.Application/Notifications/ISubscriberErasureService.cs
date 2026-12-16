@@ -1,15 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>Counts shown on the erase confirmation page, before anything is deleted.</summary>
-public sealed record ErasurePreview(
-    string Email, int AccountCount, int ListCount, int PageCount, int SentEmailCount);
-
-public enum ErasureResult
-{
-    NotFound,
-    Erased
-}
-
 /// <summary>
 /// Erases every trace of one email address on request: every subscriber row sharing it, their
 /// mailing-list and page subscriptions, and their confirmation/unsubscribe tokens. Send history is

@@ -3,20 +3,6 @@ using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>What a list welcome email says about the list and the person who joined it.</summary>
-public sealed record ListWelcomeDetails(string ListName, string? FirstName, string? LastName);
-
-/// <summary>Reads the words of a list welcome at send time.</summary>
-public interface IListWelcomeDetailsReader
-{
-    /// <summary>
-    /// The list name and the names stored on the membership of the address. Null when the list is
-    /// deleted or no membership remains.
-    /// </summary>
-    Task<ListWelcomeDetails?> GetAsync(
-        Guid mailingListId, Guid subscriberId, CancellationToken cancellationToken = default);
-}
-
 /// <summary>Builds the email that welcomes a person to a mailing list they have just joined.</summary>
 public sealed class ListWelcomeEmailComposer(
     IListWelcomeDetailsReader details, IOptions<NotifySettings> notifySettings) : INotificationEmailComposer

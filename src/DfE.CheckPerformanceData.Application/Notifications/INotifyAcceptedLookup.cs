@@ -1,8 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>An email that GOV.UK Notify accepted, as Notify reports it now.</summary>
-public sealed record NotifyAcceptedMessage(string Id, string Status);
-
 /// <summary>
 /// Asks GOV.UK Notify whether it already accepted an email, before the outbox sends it again
 /// after a failure that gave no clear answer (a timeout, a network error or a 5xx).

@@ -52,15 +52,17 @@ public sealed class DailySummaryJourneyE2ETests(PlaywrightFixture fixture) : See
         var startedAtUtc = DateTime.UtcNow.AddMinutes(-1);
         bool? originalSending = null;
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
-        await ClearRateLimitsAsync(conn);
         var mailClient = await Playwright.APIRequest.NewContextAsync(new() { BaseURL = Fixture.BaseUrl });
         try
         {
             await SignInAsAdminAsync();
             var captureStatus = (await GetEmailsAsync(address)).Status;
             var worker = await EmailJourneyPreconditions.WorkerHealthAsync();
-            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, worker.Answered);
+            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, worker.Answered, worker.DeclaredAbsent);
             Skip.If(skip is not null, skip);
+            var failure = EmailJourneyPreconditions.FailureReason(worker.Answered);
+            Assert.True(failure is null, failure);
+            await ClearRateLimitsAsync(conn);
             Assert.True(worker.Status is null or (>= 200 and < 300),
                 $"The worker health check answered {worker.Status}. The worker runs but is not healthy.");
             Assert.Empty(await ReadEmailsAsync(address));

@@ -223,7 +223,7 @@ scale-worker: get-cluster-credentials
 
 .PHONY: test-e2e
 test-e2e: ## Run the E2E suite inside the Linux Playwright container
-	docker compose --profile e2e run --rm e2e-tests
+	docker compose --profile e2e run --rm -e CPD_E2E_WORKER_HEALTH_URL=none e2e-tests
 
 .PHONY: test-e2e-fast
 test-e2e-fast: ## Run E2E suite natively on host SDK (fast TDD inner loop)

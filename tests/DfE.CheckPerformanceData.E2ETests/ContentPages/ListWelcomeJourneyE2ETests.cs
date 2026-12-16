@@ -35,18 +35,21 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
         bool? originalSending = null;
         var turnedRuleOn = false;
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
-        await using (var clear = conn.CreateCommand())
-        {
-            clear.CommandText = "DELETE FROM notification_rate_limits";
-            await clear.ExecuteNonQueryAsync();
-        }
         try
         {
             await SignInAsAdminAsync();
             var captureStatus = (await GetEmailsAsync(address)).Status;
             var worker = await EmailJourneyPreconditions.WorkerHealthAsync();
-            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, worker.Answered);
+            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, worker.Answered, worker.DeclaredAbsent);
             Skip.If(skip is not null, skip);
+            var failure = EmailJourneyPreconditions.FailureReason(worker.Answered);
+            Assert.True(failure is null, failure);
+            await using (var clear = conn.CreateCommand())
+            {
+                clear.CommandText = "DELETE FROM notification_rate_limits";
+                await clear.ExecuteNonQueryAsync();
+            }
+
             Assert.True(worker.Status is null or (>= 200 and < 300),
                 $"The worker health check answered {worker.Status}. The worker runs but is not healthy.");
 

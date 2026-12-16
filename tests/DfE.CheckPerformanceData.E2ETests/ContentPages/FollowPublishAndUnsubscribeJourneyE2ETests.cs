@@ -55,7 +55,6 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
         var ruleName = UniqueName("E2E journey rule");
         bool? originalSending = null;
         await using var conn = await NotificationSendSeedHelper.ConnectAsync();
-        await ClearRateLimitsAsync(conn);
         var mailClient = await Playwright.APIRequest.NewContextAsync(new() { BaseURL = Fixture.BaseUrl });
         try
         {
@@ -63,8 +62,11 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
             await SignInAsAdminAsync();
             var captureStatus = (await GetEmailsAsync(address)).Status;
             var worker = await EmailJourneyPreconditions.WorkerHealthAsync();
-            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, worker.Answered);
+            var skip = EmailJourneyPreconditions.SkipReason(captureStatus, worker.Answered, worker.DeclaredAbsent);
             Skip.If(skip is not null, skip);
+            var failure = EmailJourneyPreconditions.FailureReason(worker.Answered);
+            Assert.True(failure is null, failure);
+            await ClearRateLimitsAsync(conn);
             Assert.True(worker.Status is null or (>= 200 and < 300),
                 $"The worker health check answered {worker.Status}. The worker runs but is not healthy.");
             Assert.Empty(await ReadEmailsAsync(address));

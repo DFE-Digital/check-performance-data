@@ -115,6 +115,17 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
         if (key == SettingKeys.NotificationsDigestWeekday
             && !(int.TryParse(trimmed, out var weekday) && DigestSchedule.IsWeekdayValid(weekday)))
             throw new SettingValueException(key, "Enter a whole number from 1 (Monday) to 7 (Sunday) for the day");
+
+        // Below these values the purge jobs delete nothing, so the data would be kept for ever.
+        if (key == SettingKeys.NotificationsSendRecipientRetentionDays
+            && !(int.TryParse(trimmed, out var recipientDays) && recipientDays >= NotificationRetention.SendRecipientLeastDays))
+            throw new SettingValueException(key,
+                $"Enter a whole number of days, {NotificationRetention.SendRecipientLeastDays} or more");
+
+        if (key == SettingKeys.NotificationsEmailLogRetentionDays
+            && !(int.TryParse(trimmed, out var logDays) && logDays >= NotificationRetention.EmailLogLeastDays))
+            throw new SettingValueException(key,
+                $"Enter a whole number of days, {NotificationRetention.EmailLogLeastDays} or more");
     }
 
     private static SettingDefinition Require(string key) =>

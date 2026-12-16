@@ -18,7 +18,7 @@ public sealed class SendRecipientPurgeJob : BackgroundService
     /// The delivery status check needs the rows for up to eight days after a send, and "Retry
     /// failed emails" needs the failed rows. A shorter setting is refused.
     /// </summary>
-    public const int MinimumRetentionDays = 30;
+    public const int MinimumRetentionDays = NotificationRetention.SendRecipientLeastDays;
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<SendRecipientPurgeJob> _logger;

@@ -195,7 +195,7 @@ public static class SettingDefinitions
             "600",
             SettingKind.Int),
         new(SettingKeys.NotificationsEmailLogRetentionDays,
-            "Number of days a row in the email log is kept before it is deleted. The log holds recipient addresses and the full content of each email.",
+            "Number of days a row in the email log is kept before it is deleted. The log holds recipient addresses and the full content of each email. The least it can be is 1.",
             "90",
             SettingKind.Int),
         new(SettingKeys.NotificationsSendRecipientRetentionDays,

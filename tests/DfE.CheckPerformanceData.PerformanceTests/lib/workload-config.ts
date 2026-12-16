@@ -51,6 +51,18 @@ export function expectedArrivalCount(
     return Math.ceil(ratePerMinute * durationSeconds / 60);
 }
 
+export function setupTimeout(): string {
+    const text = env("SETUP_TIMEOUT") ?? "5m";
+
+    if (!/^([1-9]\d*)([sm])$/.test(text)) {
+        throw new Error(
+            `SETUP_TIMEOUT must be a whole number greater than zero followed by s or m, got "${text}"`
+        );
+    }
+
+    return text;
+}
+
 export function durationFrom(name: string, profile: string = "load"): {
     text: string;
     seconds: number;

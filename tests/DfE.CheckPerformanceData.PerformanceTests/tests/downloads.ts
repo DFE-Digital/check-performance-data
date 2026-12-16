@@ -9,8 +9,20 @@ import {
 } from "../lib/download-workload.ts";
 
 import {
+    downloadBaselineMode,
+    recordDownloadBaseline,
+    resolveDownloadTargets,
     runDownload,
+    validateBaselinePageCoverage,
 } from "../lib/downloads.ts";
+
+import type {
+    DownloadBaseline,
+} from "../lib/downloads.ts";
+
+import {
+    setupTimeout,
+} from "../lib/workload-config.ts";
 
 import {
     summaryOutputs,
@@ -41,7 +53,10 @@ import {
  */
 const workload = resolveDownloadWorkload();
 
+const baselineMode = downloadBaselineMode();
+
 export const options = {
+    setupTimeout: setupTimeout(),
     ...workload.options,
     summaryTrendStats: [
         "avg",
@@ -56,6 +71,7 @@ export const options = {
 
 interface TestData {
     runId: string;
+    recordedBaseline?: DownloadBaseline;
 }
 
 export function setup(): TestData {
@@ -90,28 +106,60 @@ export function setup(): TestData {
         }
     }
 
+    if (baselineMode.mode === "compare") {
+        console.log(`Download baseline: compare with ${baselineMode.path}`);
+
+        const windows = [...new Set(resolveDownloadTargets().map((target) => target.window))];
+        validateBaselinePageCoverage(baselineMode.baseline, windows);
+    }
+
+    if (baselineMode.mode === "record") {
+        const windows = [...new Set(resolveDownloadTargets().map((target) => target.window))];
+
+        console.log(`Download baseline: record for ${windows.join(", ")}`);
+
+        return { runId, recordedBaseline: recordDownloadBaseline(windows) };
+    }
+
     return { runId };
 }
 
-export default function (): void {
+export default function (data: TestData): void {
     const { target, fileIndex } =
         workload.targetFor(exec.scenario.iterationInTest);
 
-    runDownload(target, fileIndex);
+    runDownload(
+        target,
+        fileIndex,
+        baselineMode.mode === "compare"
+            ? baselineMode.baseline
+            : data.recordedBaseline
+    );
 }
 
 export function handleSummary(
     data: SummaryData & {
-        setup_data?: { runId?: string };
+        setup_data?: TestData;
     }
 ): Record<string, string> {
     const runId = reportRunId(data.setup_data?.runId);
 
-    return summaryOutputs(
+    const outputs = summaryOutputs(
         runId,
         workload.profile,
         workload.describe(),
         data,
         workload.downloadKinds
     );
+
+    const recorded = data.setup_data?.recordedBaseline;
+
+    if (recorded !== undefined) {
+        const path = `reports/${runId}-download-baseline.json`;
+
+        outputs[path] = JSON.stringify(recorded, null, 2);
+        outputs.stdout += `Download baseline: ${path}\n`;
+    }
+
+    return outputs;
 }

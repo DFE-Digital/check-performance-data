@@ -17,6 +17,7 @@ public sealed class DfeSigninSettings : IValidatableObject
     public const int MaxSignInAgeToleranceMinutes = 60;
     public const bool DefaultRequireAuthTime = false;
     public const bool DefaultSingleSessionPerUser = AuthenticationTicketStoreOptions.DefaultSingleSessionPerUser;
+    public const bool DefaultAllowUnvalidatedTokens = false;
 
     public string BaseUrl { get; init; } = string.Empty;
     public required string ApiClientSecret { get; init; }
@@ -25,7 +26,21 @@ public sealed class DfeSigninSettings : IValidatableObject
     public string? MetadataAddress { get; init; }
     public string? ClientSecret { get; init; }
     public string? ServiceId { get; init; }
+
+    /// <summary>
+    /// When false, the service may read the OpenID Connect metadata over plain HTTP. It does not
+    /// change the token checks. The service refuses to start with false outside the Development
+    /// environment.
+    /// </summary>
     public bool RequireHttpsMetadata { get; set; } = true;
+
+    /// <summary>
+    /// When true, the service accepts the ID token of a plain-HTTP identity provider without a
+    /// check of its signature, issuer, audience, lifetime or nonce. Use it only for a local mock
+    /// that cannot sign tokens. The service always checks the tokens of an HTTPS provider. The
+    /// service refuses to start with true outside the Development environment.
+    /// </summary>
+    public bool AllowUnvalidatedTokens { get; init; } = DefaultAllowUnvalidatedTokens;
 
     /// <summary>
     /// Minutes before the sign-in cookie expires without a renewal. DfE Sign-in gets the same

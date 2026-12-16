@@ -10,7 +10,8 @@
         "ASPNETCORE_ENVIRONMENT": "Development",
         "Dev__ToolsEnabled": "true",
         "Zendesk__UseFake": "false",
-        "Egress__UseDevOutbox": "false"
+        "Egress__UseDevOutbox": "false",
+        "DfeSignIn__AllowUnvalidatedTokens": "true"
       }
     },
     "https": {
@@ -22,7 +23,8 @@
         "ASPNETCORE_ENVIRONMENT": "Development",
         "Dev__ToolsEnabled": "true",
         "Zendesk__UseFake": "false",
-        "Egress__UseDevOutbox": "false"
+        "Egress__UseDevOutbox": "false",
+        "DfeSignIn__AllowUnvalidatedTokens": "true"
       }
     }
   }

@@ -229,19 +229,31 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             await dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock({OutboxClaimLockKey})", cancellationToken);
 
-            // Counts the rows whose claimed_at_utc falls in the last sixty seconds, across both
-            // replicas, over a trailing window rather than a fixed clock-minute bucket. Every claim
-            // stamps the time, but a row handed back by ReleaseAsync keeps its stamp, and
-            // RenewClaimAsync moves it forward. So the count can be higher than the real Notify
-            // attempts. That errs on the safe side: the outbox sends fewer, never more.
+            // The budget is the limit less the rows that can reach Notify in this minute, across
+            // both replicas, over a trailing window rather than a fixed clock-minute bucket:
+            //   - a row whose claimed_at_utc falls in the last sixty seconds. The claim stamps it,
+            //     and RecheckAsync and RenewClaimAsync stamp it again just before the hand-off, so
+            //     a row sent in the window carries a stamp from the window;
+            //   - a row still Sending inside its lease, whatever its stamp: a live worker may hand
+            //     it to Notify at any moment. A row past its lease is reclaimed, and stamped, before
+            //     anything sends it.
+            // A row handed back by ReleaseAsync keeps its stamp, so the count can be higher than
+            // the real hand-offs. It can be lower only for a row stamped just before the window
+            // and handed to Notify just after its start: the time between the last stamp and the
+            // call to Notify is the time to render one email. So the hand-offs in any 60 seconds
+            // can pass the limit only by the rows that straddle the window edge in that way.
             var used = await dbContext.NotificationSendRecipients
-                .CountAsync(r => r.ClaimedAtUtc != null && r.ClaimedAtUtc > windowStart, cancellationToken);
+                .CountAsync(r => r.ClaimedAtUtc != null
+                    && (r.ClaimedAtUtc > windowStart || (r.Status == "Sending" && r.ClaimedAtUtc > leaseExpiry)),
+                    cancellationToken);
 
             var budget = Math.Max(0, sendsPerMinute - used);
             var take = Math.Min(batchSize, budget);
-            var budgetExhausted = budget < batchSize;
 
-            if (take == 0) return new OutboxClaim([], budgetExhausted);
+            // The budget held the batch back only when nothing is left of it, or when the claim
+            // took all that it allowed and that was less than a batch. An empty outbox is not
+            // throttled, even when the limit is below the batch size.
+            if (take == 0) return new OutboxClaim([], true);
 
             // FOR UPDATE SKIP LOCKED, not a plain SELECT-then-UPDATE.
             //
@@ -370,7 +382,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                 })
                 .ToList();
 
-            return new OutboxClaim(recipients, budgetExhausted);
+            return new OutboxClaim(recipients, take < batchSize && recipients.Count == take);
         }, cancellationToken);
     }
 

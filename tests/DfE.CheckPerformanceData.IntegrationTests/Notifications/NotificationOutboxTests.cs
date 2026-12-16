@@ -1489,8 +1489,9 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             return (await Sut(ctx, clock).ClaimAsync(10, limit)).Recipients.Count;
         }
 
-        // The whole budget, taken at t.
+        // The whole budget, taken at t, and handed to Notify.
         Assert.Equal(10, await ClaimCountAsync());
+        await MarkThisClassesClaimsSentAsync();
 
         // Still inside the same 60s window as the first claim: nothing left to give.
         await AgeClaimsAsync(TimeSpan.FromSeconds(30));
@@ -1500,6 +1501,52 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         // again.
         await AgeClaimsAsync(TimeSpan.FromSeconds(31));
         Assert.Equal(10, await ClaimCountAsync());
+    }
+
+    private async Task MarkThisClassesClaimsSentAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var sendIds = await ctx.NotificationSends.Where(s => s.PageNodeId == _pageId).Select(s => s.Id).ToListAsync();
+        await ctx.NotificationSendRecipients
+            .Where(r => sendIds.Contains(r.NotificationSendId) && r.Status == "Sending")
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, "Sent"));
+    }
+
+    // A long batch: its rows were claimed more than a minute ago and are still being sent. They
+    // can still go to Notify in this minute, so they still use the budget.
+    [Fact]
+    public async Task Claim_CountsRowsStillBeingSentAfterTheirMinute()
+    {
+        const int limit = 10;
+        for (var i = 0; i < 20; i++) await FollowerAsync();
+        await ClearTheRateWindowAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        }
+
+        await using var first = fixture.CreateContext();
+        Assert.Equal(10, (await Sut(first).ClaimAsync(10, limit)).Recipients.Count);
+        await AgeClaimsAsync(TimeSpan.FromSeconds(61));
+
+        await using var second = fixture.CreateContext();
+        var claim = await Sut(second).ClaimAsync(10, limit);
+        Assert.Empty(claim.Recipients);
+        Assert.True(claim.BudgetExhausted);
+    }
+
+    // A limit below the batch size does not make an empty outbox look throttled, so the worker
+    // does not poll it at the throttled rate.
+    [Fact]
+    public async Task Claim_WithALimitBelowTheBatchSize_OnAnEmptyOutbox_IsNotThrottled()
+    {
+        await ClearTheRateWindowAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var claim = await Sut(ctx).ClaimAsync(50, 10);
+
+        Assert.Empty(claim.Recipients);
+        Assert.False(claim.BudgetExhausted);
     }
 
     [Fact]

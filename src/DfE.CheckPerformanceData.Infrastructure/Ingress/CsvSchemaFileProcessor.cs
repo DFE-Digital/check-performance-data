@@ -14,6 +14,7 @@ using DfE.CheckPerformanceData.Application.WindowManagement.SampleData;
 using DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData;
 using DfE.CheckPerformanceData.Domain.Enums;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Schema;
@@ -21,8 +22,11 @@ using Newtonsoft.Json.Schema;
 namespace DfE.CheckPerformanceData.Infrastructure.Ingress;
 
 public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IReadOnlyDictionary<string, BlobServiceClient> blobClients,
-    ISampleDataGenerators sampleGenerators) : ICsvSchemaFileProcessor
+    ISampleDataGenerators sampleGenerators, IOptions<IngressValidationOptions> options) : ICsvSchemaFileProcessor
 {
+    private const string NoLaestab = "No LAESTAB";
+    private const string GeneratedRow = "Generated sample data row";
+
     public async IAsyncEnumerable<ValidationProgress> ProcessAsync(
         Guid checkingWindowId,
         CheckingExerciseType? exercise,
@@ -83,6 +87,8 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
         Dictionary<string, int> recordCountBySchool = new();
         StringBuilder errorLogBuilder = new StringBuilder();
         int totalErrors = 0;
+        List<IngressRowError> shownErrors = [];
+        HashSet<string> failedSchools = new(StringComparer.Ordinal);
         int recordsRead = 0;
         int recordsValidated = 0;
 
@@ -176,9 +182,8 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
 
             // Newtonsoft.Json.Schema counts licensed validations per call, not per row, and caps an
             // unlicensed process at 1,000 an hour. A school's rows are therefore validated as one
-            // array, one call per school per dataset, rather than one call per record. The messages
-            // are the same, and each already carries its row index within the school
-            // ("Path '[12].ULN'") because the record's path includes its parent array.
+            // array, one call per school per dataset, rather than one call per record. An error's
+            // path gives the index of its row in that array.
             JSchema schoolSchema = new() { Type = JSchemaType.Array, Items = { schema } };
 
             // The supplier's column names differ by file and key stage (GNUMBER is the QAN; the
@@ -239,6 +244,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
             // Capture each complete source record before any schema transformation. CsvHelper
             // counts CSV records, so a quoted field containing line breaks remains one row.
             List<IDictionary<string, object>> records = [];
+            Dictionary<IDictionary<string, object>, int> rowNumbers = new(ReferenceEqualityComparer.Instance);
             string? parseFailureCode = null;
             string? parseFailureMessage = null;
             try
@@ -246,7 +252,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                 using var reader = new StreamReader(new MemoryStream(csvBytes!));
                 using var csv = new CsvReader(reader, CultureInfo.InvariantCulture);
                 summaryCapture?.MarkFileStarted(currentDatasetSlot);
-                records = ReadCsvRecords(csv, summaryCapture, currentDatasetSlot,
+                (records, rowNumbers) = ReadCsvRecords(csv, summaryCapture, currentDatasetSlot,
                     InstitutionKey(schema), UrnKey(schema));
             }
             catch (MalformedIngressCsvException ex)
@@ -284,6 +290,8 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                     "cannot be grouped by school.");
                 yield break;
             }
+
+            IReadOnlyDictionary<string, string> fieldLabels = FieldLabels(sourceColumns, records);
 
             // #938: the schools of the window that see sample data. Their supplier rows go, and
             // generated rows take their place, also for a school that the file does not have.
@@ -341,7 +349,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
 
                 string schoolId = group.Key;
                 int groupRecordCount = group.Count();
-                List<string> schoolErrors = new List<string>();
+                List<IngressRowError> schoolErrors = [];
 
                 JArray jsonArray = new();
                 foreach (var row in group)
@@ -415,20 +423,24 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
 
                 }
 
-                if (!jsonArray.IsValid(schoolSchema, out IList<string> errorMessages))
+                if (!jsonArray.IsValid(schoolSchema, out IList<ValidationError> schemaErrors))
                 {
-                    schoolErrors.AddRange(errorMessages);
+                    IDictionary<string, object>[] rows = [.. group];
+                    schoolErrors.AddRange(schemaErrors.Select(error =>
+                        RowError(RowErrorDescriber.Describe(error), schoolId, dataset.Name, rows, rowNumbers, fieldLabels)));
                 }
 
                 if (schoolErrors.Count > 0)
                 {
                     totalErrors += schoolErrors.Count;
                     errorLogBuilder.AppendLine($"--- Validation Failed for School: {schoolId}{label} ---");
-                    foreach (var errorMessage in schoolErrors)
+                    foreach (var error in schoolErrors)
                     {
-                        errorLogBuilder.AppendLine($"Row Error: {errorMessage}");
+                        errorLogBuilder.AppendLine($"{(error.Row is { } row ? $"Row {row}" : GeneratedRow)}, {error.Field}: {error.Problem}");
                     }
                     errorLogBuilder.AppendLine();
+                    failedSchools.Add(schoolId);
+                    shownErrors.AddRange(schoolErrors.Take(options.Value.MaxErrorsShown - shownErrors.Count));
                 }
                 else
                 {
@@ -526,14 +538,15 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
 
             yield return new ValidationProgress(
                 "Failed",
-                $"Validation failed with {totalErrors} error(s) across {schoolSummary.Count} school(s). No data files saved.",
+                $"Validation failed with {totalErrors} error(s) across {failedSchools.Count} school(s). No data files saved.",
                 recordsRead,
                 recordsValidated,
                 0,
                 totalErrors,
                 true,
                 true,
-                schoolSummary);
+                schoolSummary,
+                shownErrors);
             yield break;
         }
 
@@ -791,7 +804,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
 
     /// <summary>The CSV column that holds the school's DfE number: <c>"x-ingress": { "institutionKey": "LAESTAB_0" }</c>
     /// at the schema's root, or <c>LAESTAB</c>.</summary>
-    private static List<IDictionary<string, object>> ReadCsvRecords(CsvReader csv,
+    private static (List<IDictionary<string, object>> Records, Dictionary<IDictionary<string, object>, int> RowNumbers) ReadCsvRecords(CsvReader csv,
         IngressSummaryCapture? summaryCapture, int slotIndex, string institutionKey, string urnKey)
     {
         if (!csv.Read())
@@ -813,6 +826,7 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
         summaryCapture?.SetUrnColumn(slotIndex, urnColumn is not null);
 
         var records = new List<IDictionary<string, object>>();
+        Dictionary<IDictionary<string, object>, int> rowNumbers = new(ReferenceEqualityComparer.Instance);
         while (csv.Read())
         {
             if (csv.Parser.Count != normalizedHeaders.Length)
@@ -827,12 +841,33 @@ public class CsvSchemaFileProcessor(ILogger<CsvSchemaFileProcessor> logger, IRea
                 record.Add(normalizedHeaders[column], values[column] ?? string.Empty);
 
             records.Add(record);
+            rowNumbers.Add(record, csv.Parser.Row);
             summaryCapture?.AddRow(slotIndex,
                 ReadIdentifier(record, institutionColumn), ReadIdentifier(record, urnColumn));
         }
 
-        return records;
+        return (records, rowNumbers);
     }
+
+    private static IReadOnlyDictionary<string, string> FieldLabels(
+        IReadOnlyList<SourceColumn> sourceColumns, IReadOnlyList<IDictionary<string, object>> records) =>
+        records.Count == 0
+            ? new Dictionary<string, string>()
+            : sourceColumns
+                .Where(source => !records[0].ContainsKey(source.Property))
+                .ToDictionary(source => source.Property,
+                    source => $"{source.Property} (from {string.Join(" and ", source.Columns)})",
+                    StringComparer.Ordinal);
+
+    private static IngressRowError RowError(RowErrorDescription error, string schoolId, string dataFile,
+        IReadOnlyList<IDictionary<string, object>> rows,
+        IReadOnlyDictionary<IDictionary<string, object>, int> rowNumbers,
+        IReadOnlyDictionary<string, string> fieldLabels) =>
+        new(string.IsNullOrWhiteSpace(schoolId) ? NoLaestab : schoolId,
+            dataFile,
+            error.RowIndex is { } index && rowNumbers.TryGetValue(rows[index], out var row) ? row : null,
+            string.Join(", ", error.Fields.Select(field => fieldLabels.GetValueOrDefault(field, field))),
+            error.Problem);
 
     private static string? FindHeader(IEnumerable<string> headers, string requested)
         => headers.FirstOrDefault(header => string.Equals(header, requested, StringComparison.OrdinalIgnoreCase));
@@ -1039,5 +1074,6 @@ public sealed record ProcessingResult(
     int FilesWritten,
     int ErrorCount,
     StringBuilder ErrorLogs,
-    IReadOnlyList<SchoolRecordCount>? SchoolSummary = null
+    IReadOnlyList<SchoolRecordCount>? SchoolSummary = null,
+    IReadOnlyList<IngressRowError>? RowErrors = null
     );

@@ -6,6 +6,8 @@ namespace DfE.CheckPerformanceData.Infrastructure.Ingress;
 /// final terminal event carries <see cref="IsComplete"/>. A terminal event with
 /// <see cref="IsError"/> means the run stopped without producing a clean result.
 /// </summary>
+/// <param name="RowErrors">The first errors of a failed run, up to
+/// <c>IngressValidationOptions.MaxErrorsShown</c>. <c>ErrorCount</c> is the total.</param>
 public sealed record ValidationProgress(
     string Phase,
     string Message,
@@ -15,7 +17,8 @@ public sealed record ValidationProgress(
     int ErrorCount,
     bool IsComplete,
     bool IsError,
-    IReadOnlyList<SchoolRecordCount>? SchoolSummary = null);
+    IReadOnlyList<SchoolRecordCount>? SchoolSummary = null,
+    IReadOnlyList<IngressRowError>? RowErrors = null);
 
 /// <summary>
 /// Number of records processed for a single school (LAESTAB), used to build the run summary.

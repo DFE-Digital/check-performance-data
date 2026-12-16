@@ -4,6 +4,7 @@ using Azure.Storage.Blobs;
 using DfE.CheckPerformanceData.Infrastructure.Ingress;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Newtonsoft.Json.Linq;
 using DfE.CheckPerformanceData.Domain.Enums;
 
@@ -77,7 +78,7 @@ public sealed class CsvSchemaFileProcessorTests(AzuriteFixture fixture)
 
     private CsvSchemaFileProcessor Processor() => new(
         NullLogger<CsvSchemaFileProcessor>.Instance,
-        new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData.SampleDataGenerators([]));
+        new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData.SampleDataGenerators([]), Options.Create(new IngressValidationOptions()));
 
     private static async Task<List<ValidationProgress>> DrainAsync(IAsyncEnumerable<ValidationProgress> stream)
     {

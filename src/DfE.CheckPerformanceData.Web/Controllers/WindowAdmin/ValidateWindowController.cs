@@ -47,7 +47,7 @@ public class ValidateWindowController(
     [ValidateAntiForgeryToken]
     public IResult Stream(Guid id, CheckingExerciseType exercise, CancellationToken cancellationToken)
     {
-        return Results.ServerSentEvents(Run(id, exercise, cancellationToken), eventType: "progress");
+        return Results.ServerSentEvents(Run(id, exercise, cancellationToken).Select(WithDataFileLabels), eventType: "progress");
     }
 
     // No-JS fallback: run to completion and render the final summary.
@@ -58,13 +58,11 @@ public class ValidateWindowController(
         ValidationProgress? last = null;
         await foreach (ValidationProgress progress in Run(id, exercise, cancellationToken))
         {
-            last = progress;
+            last = WithDataFileLabels(progress);
         }
 
         ValidationViewModel model = Model(id, exercise);
-        model.ProcessingResult = last is null
-            ? null
-            : new ProcessingResult(last.RecordsRead, last.FilesWritten, last.ErrorCount, new StringBuilder(last.Message), last.SchoolSummary);
+        model.ProcessingResult = ToResult(last);
 
         return View(PageView, model);
     }
@@ -100,7 +98,7 @@ public class ValidateWindowController(
         }
 
         return Results.ServerSentEvents(
-            ingress.ProcessAsync(exerciseId, cancellationToken, currentUser.Email), eventType: "progress");
+            ingress.ProcessAsync(exerciseId, cancellationToken, currentUser.Email).Select(WithDataFileLabels), eventType: "progress");
     }
 
     // No-JS fallback for the exercise-id route: run the one named exercise to completion through
@@ -121,16 +119,23 @@ public class ValidateWindowController(
         ValidationProgress? last = null;
         await foreach (ValidationProgress progress in ingress.ProcessAsync(exerciseId, cancellationToken, currentUser.Email))
         {
-            last = progress;
+            last = WithDataFileLabels(progress);
         }
 
         ValidationViewModel model = ModelForExercise(id, exerciseId, target.ExerciseType);
-        model.ProcessingResult = last is null
-            ? null
-            : new ProcessingResult(last.RecordsRead, last.FilesWritten, last.ErrorCount, new StringBuilder(last.Message), last.SchoolSummary);
+        model.ProcessingResult = ToResult(last);
 
         return View(PageView, model);
     }
+
+    private static ValidationProgress WithDataFileLabels(ValidationProgress progress) => progress.RowErrors is null
+        ? progress
+        : progress with { RowErrors = [.. progress.RowErrors.Select(error => error with { DataFile = DatasetLabels.For(error.DataFile) })] };
+
+    private static ProcessingResult? ToResult(ValidationProgress? last) => last is null
+        ? null
+        : new ProcessingResult(last.RecordsRead, last.FilesWritten, last.ErrorCount, new StringBuilder(last.Message),
+            last.SchoolSummary, last.RowErrors);
 
     private async Task<CheckingExerciseDto?> ResolveExerciseAsync(
         Guid id, Guid exerciseId, CancellationToken cancellationToken)

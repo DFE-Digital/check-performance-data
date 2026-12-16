@@ -9,6 +9,14 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// row is never deleted, even on a finished send, because the outbox can still take it. Each batch
 /// is one statement: it deletes the rows and stamps <c>recipients_purged_at_utc</c> on their sends,
 /// so a stop between batches leaves no row half deleted and no send unmarked.
+/// <para>
+/// It also deletes finished digest items older than the cutoff, before the recipient rows. An item is
+/// finished when the summary that carries it is done (its recipient row is not Pending or Sending) or
+/// when its send was cancelled, so it can never be sent. An item that still waits for a summary, or
+/// whose summary row can still be sent, stays: the summary is built from its items. An item points at
+/// its summary's recipient row with a cascading key, so the recipient delete below removes any item
+/// left on a row it deletes; the order only keeps the two deletes from depending on that cascade.
+/// </para>
 /// </summary>
 public sealed class SendRecipientPurgeService : ISendRecipientPurgeService
 {
@@ -24,6 +32,8 @@ public sealed class SendRecipientPurgeService : ISendRecipientPurgeService
 
     public async Task<int> PurgeAsync(DateTime finishedBeforeUtc, CancellationToken cancellationToken = default)
     {
+        await PurgeDigestItemsAsync(finishedBeforeUtc, cancellationToken);
+
         var total = 0;
         while (true)
         {
@@ -53,6 +63,29 @@ public sealed class SendRecipientPurgeService : ISendRecipientPurgeService
 
             total += deleted;
             if (deleted < _batchSize) return total;
+        }
+    }
+
+    private async Task PurgeDigestItemsAsync(DateTime finishedBeforeUtc, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var deleted = await _dbContext.Database.ExecuteSqlAsync($"""
+                DELETE FROM notification_digest_items
+                WHERE id IN (
+                    SELECT i.id
+                    FROM notification_digest_items i
+                    LEFT JOIN notification_send_recipients r ON r.id = i.digest_recipient_id
+                    JOIN notification_sends s ON s.id = i.notification_send_id
+                    WHERE i.created_at_utc < {finishedBeforeUtc}
+                      AND ((i.digest_recipient_id IS NOT NULL AND r.status NOT IN ('Pending', 'Sending'))
+                        OR (i.digest_recipient_id IS NULL AND s.cancelled_at_utc IS NOT NULL))
+                    LIMIT {_batchSize})
+                """, cancellationToken);
+
+            if (deleted < _batchSize) return;
         }
     }
 }

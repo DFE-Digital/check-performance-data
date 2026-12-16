@@ -10,7 +10,9 @@ public interface ISendRecipientPurgeService
     /// Deletes the recipient rows of every send that finished before
     /// <paramref name="finishedBeforeUtc"/>, in batches, and checks the token between batches. A row
     /// that is waiting or in progress is never deleted. Each send that loses rows records when.
-    /// Returns how many rows were deleted.
+    /// Also deletes, first, the finished digest items created before the cutoff. An item that waits
+    /// for a summary, or whose summary row can still be sent, is kept.
+    /// Returns how many recipient rows were deleted.
     /// </summary>
     Task<int> PurgeAsync(DateTime finishedBeforeUtc, CancellationToken cancellationToken = default);
 }

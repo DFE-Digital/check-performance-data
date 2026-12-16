@@ -212,33 +212,33 @@
       },
       "Refit": {
         "type": "Direct",
-        "requested": "[18.0.0, )",
-        "resolved": "18.0.0",
-        "contentHash": "ofvPwfTf0UMDroQV0LA5lzZLY2VowpkebsCY1+2GeEmD6KN97E5BtHSgMAZuJko+YlE0mp3Qte8MkHNeDF1iGw==",
+        "requested": "[18.1.0, )",
+        "resolved": "18.1.0",
+        "contentHash": "53AJ2zybv/xrvspnD25MrE73P2FUTZxNgY/KpYQ8ko3AlJ5P56ORXAoDZhJucqU/beaPozpE0HgReg7Mr/A8aQ==",
         "dependencies": {
           "ReactiveUI.Primitives": "10.4.1"
         }
       },
       "Refit.HttpClientFactory": {
         "type": "Direct",
-        "requested": "[18.0.0, )",
-        "resolved": "18.0.0",
-        "contentHash": "alFNMvUbJGqNIcOB7zs9ohAPs9EvkkNl3ddLFM6Y0LMcRSSJDi2W6XsR2388Do1/bMwIaT7ASIsL+5DS+IrTcg==",
+        "requested": "[18.1.0, )",
+        "resolved": "18.1.0",
+        "contentHash": "kYkgLWOFZ+bomr3eLs7O0I3Rgez4ZMP2wB8KvqnRvVI7+ArrT58BHl6ovRgfuvKy9vLTGd3unCJ8nfoxZtO4IA==",
         "dependencies": {
           "Microsoft.Extensions.Http": "10.0.15",
           "ReactiveUI.Primitives": "10.4.1",
-          "Refit": "18.0.0"
+          "Refit": "18.1.0"
         }
       },
       "Refit.Newtonsoft.Json": {
         "type": "Direct",
-        "requested": "[18.0.0, )",
-        "resolved": "18.0.0",
-        "contentHash": "yN6nb/JyE/sky8AcJko5qG++PkkoEML4wm8mU/rZZrrfcrPqLqQCmlYycO/dckwlsZchEFkVvaYqjnQo3bI/YQ==",
+        "requested": "[18.1.0, )",
+        "resolved": "18.1.0",
+        "contentHash": "OJbq2VLNH4dHzt6qyPe9t8hGdX+D8wBOL5oTEGgqTavA2kmCsAnWKMR7wxWzB09NwtDdqezag2/5JlvJ1eslQg==",
         "dependencies": {
           "Newtonsoft.Json": "13.0.4",
           "ReactiveUI.Primitives": "10.4.1",
-          "Refit": "18.0.0"
+          "Refit": "18.1.0"
         }
       },
       "Riok.Mapperly": {

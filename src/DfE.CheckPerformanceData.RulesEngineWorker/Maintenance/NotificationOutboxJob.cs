@@ -601,7 +601,7 @@ public sealed class NotificationOutboxJob(
             // A lost claim means another worker holds the row, so this worker ends no link.
             if (await RecordSentAsync(recipient, outbox, outcome, logger))
             {
-                await RevokeEarlierPreferencesLinksAsync(recipient, tokens, minted, logger);
+                await RevokeEarlierPreferencesLinksAsync(recipient, tokens, minted, rendered.Body, logger);
             }
 
             return RowResult.Delivered;
@@ -632,14 +632,21 @@ public sealed class NotificationOutboxJob(
         return RowResult.Done;
     }
 
-    // Notify has accepted an email with a new preferences link, so the earlier links end now.
+    // Notify has accepted the email. When it carries a new preferences link, the earlier links end
+    // now. A template need not use {{ManageUrl}}, and no footer adds it, so a link that the body
+    // does not carry ends nothing: the person keeps the link they already have.
     // The email has gone, so a failure here is logged and changes nothing else.
     private static async Task RevokeEarlierPreferencesLinksAsync(
-        ClaimedRecipient recipient, ISubscriberTokenService tokens, MintedLinks minted, ILogger logger)
+        ClaimedRecipient recipient, ISubscriberTokenService tokens, MintedLinks minted, string body, ILogger logger)
     {
+        var sent = minted.Tokens
+            .Where(token => body.Contains(EmailLinkRedaction.PreferencesPath(token), StringComparison.Ordinal))
+            .ToList();
+        if (sent.Count == 0) return;
+
         try
         {
-            await tokens.RevokeEarlierPreferencesLinksAsync(minted.Tokens, recipient.SendId, CancellationToken.None);
+            await tokens.RevokeEarlierPreferencesLinksAsync(sent, recipient.SendId, CancellationToken.None);
         }
         catch (Exception ex)
         {

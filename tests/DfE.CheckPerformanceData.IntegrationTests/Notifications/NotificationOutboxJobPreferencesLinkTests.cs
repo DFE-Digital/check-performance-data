@@ -63,6 +63,22 @@ public sealed partial class NotificationOutboxJobTests
         Assert.True(await PreferencesLinkWorksAsync(PreferencesTokenInTheEmail()));
     }
 
+    // The admin's template leaves out {{ManageUrl}}, so the accepted email carries no new
+    // preferences link. The link from yesterday's email is the only one the person has.
+    [Fact]
+    public async Task AnAcceptedEmailWithNoPreferencesLink_LeavesTheEarlierPreferencesLinkWorking()
+    {
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: "Stop: {{UnsubscribeUrl}}");
+        await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
+        var yesterday = await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromDays(1));
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal("Sent", (await OnlyRecipientAsync(sendId)).Status);
+        Assert.True(await PreferencesLinkWorksAsync(yesterday));
+    }
+
     // Notify refuses the email with a 4xx, so nothing reached the inbox. The link from yesterday's
     // email is the only one the person has, so it keeps working.
     [Fact]

@@ -278,10 +278,18 @@ public sealed class NotificationOutboxJob(
         ILogger logger,
         CancellationToken cancellationToken)
     {
+        // Notify may already have the email after an attempt that got no clear answer, or when a
+        // worker stopped while it held the row. A reclaimed row, or one at the attempt ceiling, has
+        // no stored reference, so it uses the one that every attempt of the send uses.
+        var reference = recipient.UnconfirmedClientReference
+            ?? (recipient.Reclaimed || recipient.AtCeiling ? recipient.SendId.ToString() : null);
+
         // A send can be stopped while this batch is being worked through. Checking each row
         // keeps what goes out after a stop down to the one email already handed to Notify for
-        // the row this worker had already reached, rather than the rest of the batch.
-        if (await outbox.IsSendCancelledAsync(recipient.SendId, cancellationToken))
+        // the row this worker had already reached, rather than the rest of the batch. A row that
+        // may have gone is not recorded as not sent until Notify is asked, below.
+        var stopped = await outbox.IsSendCancelledAsync(recipient.SendId, cancellationToken);
+        if (stopped && reference is null)
         {
             await outbox.MarkSkippedAsync(recipient, "SendCancelled", cancellationToken);
             return RowResult.Done;
@@ -289,12 +297,6 @@ public sealed class NotificationOutboxJob(
 
         try
         {
-            // Notify may already have the email after an attempt that got no clear answer, or
-            // when a worker stopped while it held the row. A reclaimed row, or one at the attempt
-            // ceiling, has no stored reference, so it uses the one that every attempt of the send
-            // uses.
-            var reference = recipient.UnconfirmedClientReference
-                ?? (recipient.Reclaimed || recipient.AtCeiling ? recipient.SendId.ToString() : null);
 
             // The last check: the row reached the attempt ceiling, or an earlier attempt may have
             // gone and the time budget ran out. Notify is asked, and the row is never sent again.
@@ -314,6 +316,13 @@ public sealed class NotificationOutboxJob(
                         return RowResult.Done;
                     case LookupResult.KeyRejected:
                         return RowResult.KeyRejected;
+                }
+
+                // Notify does not have it, and the send was stopped, so it is not sent now.
+                if (stopped)
+                {
+                    await outbox.MarkSkippedAsync(recipient, "SendCancelled", cancellationToken);
+                    return RowResult.Done;
                 }
 
                 if (lastCheck)

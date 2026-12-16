@@ -281,7 +281,10 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             // reclaimed, and the drain asks Notify for the email before it sends again.
             //
             // Cancelled sends are excluded in the same statement: a cancel must stop the remainder
-            // even if a drain is already in flight.
+            // even if a drain is already in flight. Two kinds of row on a stopped send are still
+            // offered, because Notify may already have their email: a dead worker's Sending row,
+            // and a row that holds a reference from an attempt with no clear answer. The drain only
+            // asks Notify for them. It never sends them.
             //
             // Each branch of the OR matches one partial index (Pending rows, Sending rows), and
             // PostgreSQL combines them in one bitmap scan, so the claim never reads finished rows.
@@ -293,10 +296,10 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                         SELECT r.id, r.status = 'Sending' AS reclaimed
                         FROM notification_send_recipients r
                         JOIN notification_sends s ON s.id = r.notification_send_id
-                        WHERE s.cancelled_at_utc IS NULL
-                          AND r.subscriber_id IS NOT NULL
+                        WHERE r.subscriber_id IS NOT NULL
                           AND (
                             (r.status = 'Pending'
+                             AND (s.cancelled_at_utc IS NULL OR r.unconfirmed_client_reference IS NOT NULL)
                              AND (r.next_attempt_at_utc IS NULL OR r.next_attempt_at_utc <= {now}))
                             OR
                             (r.status = 'Sending' AND r.claimed_at_utc <= {leaseExpiry})
@@ -651,11 +654,13 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                     """)
                 .SingleOrDefaultAsync(cancellationToken);
 
-            if (cancelledAtUtc is not null)
+            // The send was stopped while this attempt was in flight. A row with no reference
+            // certainly did not go, and nothing will claim it again, so it is recorded as not sent,
+            // the same as every other row the stop caught. A row with a reference may have gone:
+            // it goes back to Pending, and the claim offers it again so the drain asks Notify.
+            if (cancelledAtUtc is not null
+                && (unconfirmedClientReference ?? recipient.UnconfirmedClientReference) is null)
             {
-                // The send was stopped while this attempt was in flight. Nothing will ever claim
-                // this row again, so putting it back to Pending would strand it waiting forever —
-                // it is recorded as not sent instead, the same as every other row the stop caught.
                 return await StillClaimed(recipient)
                     .ExecuteUpdateAsync(set => set
                         .SetProperty(r => r.Status, "Skipped")
@@ -780,9 +785,11 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             // Only Pending rows. A row already claimed by a worker is mid-flight, and one already
             // Sent cannot be recalled — the point of cancelling is to stop the remainder. A row
             // re-queued to Pending after this statement has already run is caught by the same lock
-            // the re-queue takes on the send row above, not by this sweep running twice.
+            // the re-queue takes on the send row above, not by this sweep running twice. A Pending
+            // row with a reference may have gone already, so it is left for the drain to ask
+            // Notify, and it counts as in flight.
             var stopped = await dbContext.NotificationSendRecipients
-                .Where(r => r.NotificationSendId == sendId && r.Status == "Pending")
+                .Where(r => r.NotificationSendId == sendId && r.Status == "Pending" && r.UnconfirmedClientReference == null)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.Status, "Skipped")
                     .SetProperty(r => r.SkipReason, "SendCancelled"),
@@ -815,7 +822,9 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             stopped += heldRows;
 
             var inFlight = await dbContext.NotificationSendRecipients
-                .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sending", cancellationToken);
+                .CountAsync(r => r.NotificationSendId == sendId
+                    && (r.Status == "Sending" || (r.Status == "Pending" && r.UnconfirmedClientReference != null)),
+                    cancellationToken);
             var alreadySent = await dbContext.NotificationSendRecipients
                 .CountAsync(r => r.NotificationSendId == sendId && r.Status == "Sent", cancellationToken);
 
@@ -863,8 +872,8 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
     // uses to tell a dead worker from a slow one. Each shape is idempotent and safe to run from
     // both replicas at once:
     //
-    //   - it belongs to a send that has since been stopped, so the claim excludes it permanently —
-    //     nothing will ever pick it back up, and it is recorded as not sent.
+    //   - it is Pending on a send that has since been stopped, and certainly did not go, so the
+    //     claim excludes it permanently. It is recorded as not sent.
     //   - its subscriber was erased, so the claim skips it; it is recorded as not sent.
     //
     // Called at the top of every drain pass, so "sending" on the history screen never means
@@ -888,24 +897,15 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         // A dead worker's row at the attempt ceiling is not failed here. It may have gone, and only
         // the drain can ask Notify, so the claim takes it back and reports the ceiling.
 
-        var stoppedSendIds = await dbContext.Database
-            .SqlQuery<Guid>($"""
-                UPDATE notification_send_recipients r
-                SET status = 'Skipped', skip_reason = 'SendCancelled'
-                FROM notification_sends s
-                WHERE s.id = r.notification_send_id
-                  AND s.cancelled_at_utc IS NOT NULL
-                  AND r.status = 'Sending'
-                  AND r.claimed_at_utc <= {leaseExpiry}
-                RETURNING r.notification_send_id
-                """)
-            .ToListAsync(cancellationToken);
+        // A dead worker's row on a stopped send is not settled here either. It may have gone, so
+        // the claim takes it back and the drain asks Notify before it records the outcome.
 
         // The bookkeeping invariant behind the stop's safety guarantee: whatever race leaves a row
         // Pending on a send that has already been stopped — a re-queue that lands in the narrow
         // window before the stop's own lock, or any future re-queue path that does the same — this
         // catches it. No new claim can ever pick the row up (the claim excludes cancelled sends
-        // outright), so without this it would say "waiting" for ever.
+        // outright), so without this it would say "waiting" for ever. A row with a reference may
+        // have gone: the claim still offers it, so it is left for the drain to ask Notify.
         var strandedSendIds = await dbContext.Database
             .SqlQuery<Guid>($"""
                 UPDATE notification_send_recipients r
@@ -914,6 +914,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                 WHERE s.id = r.notification_send_id
                   AND s.cancelled_at_utc IS NOT NULL
                   AND r.status = 'Pending'
+                  AND r.unconfirmed_client_reference IS NULL
                 RETURNING r.notification_send_id
                 """)
             .ToListAsync(cancellationToken);
@@ -933,12 +934,12 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                 """)
             .ToListAsync(cancellationToken);
 
-        foreach (var sendId in stoppedSendIds.Concat(strandedSendIds).Concat(erasedSendIds).Distinct())
+        foreach (var sendId in strandedSendIds.Concat(erasedSendIds).Distinct())
         {
             await CompleteSendIfDrainedAsync(sendId, cancellationToken);
         }
 
-        return stoppedSendIds.Count + strandedSendIds.Count + erasedSendIds.Count;
+        return strandedSendIds.Count + erasedSendIds.Count;
     }
 
     // Stamps the send complete once no row is left to process, so the history can distinguish

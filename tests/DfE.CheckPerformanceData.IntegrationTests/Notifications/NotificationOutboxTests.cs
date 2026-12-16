@@ -1316,8 +1316,10 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Null(only.FirstFailedAtUtc);
     }
 
+    // The dead worker may have handed the email to Notify. Settling does not record the row as
+    // not sent: the claim takes it back, so the drain asks Notify first.
     [Fact]
-    public async Task Settle_ARowAbandonedOnAStoppedSend_IsNotSent()
+    public async Task ARowAbandonedOnAStoppedSend_IsTakenBackForTheLookup_NotSettledAsNotSent()
     {
         await FollowerAsync();
         var now = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
@@ -1331,18 +1333,43 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.Status, "Sending")
                 .SetProperty(r => r.Attempts, 1)
-                .SetProperty(r => r.ClaimedAtUtc, now.UtcDateTime.AddMinutes(-11)));
+                .SetProperty(r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-11)));
         await ctx.NotificationSends.Where(s => s.Id == sendId)
             .ExecuteUpdateAsync(set => set.SetProperty(s => s.CancelledAtUtc, now.UtcDateTime));
 
-        Assert.Empty(await ClaimAsync(sut, 10));
-        var settled = await sut.SettleAsync();
+        await sut.SettleAsync();
+        await using (var verify = Fresh())
+        {
+            Assert.Equal("Sending", (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId)).Status);
+        }
 
-        Assert.True(settled >= 1);
-        await using var verify = Fresh();
-        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == recipientId);
-        Assert.Equal("Skipped", row.Status);
-        Assert.Equal("SendCancelled", row.SkipReason);
+        var claimed = Assert.Single(await ClaimAsync(sut, 10));
+        Assert.Equal(recipientId, claimed.RecipientId);
+        Assert.True(claimed.Reclaimed);
+    }
+
+    // An earlier attempt got no clear answer, so the row holds a reference. A stop does not record
+    // it as not sent: it may have gone. It is counted as in flight, and the claim still offers it
+    // so that the drain can ask Notify.
+    [Fact]
+    public async Task Stop_LeavesARowThatMayHaveGoneForTheLookup()
+    {
+        var sendId = await SeedStoppableSendAsync(2);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        var maybeSent = await ctx.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId).Select(r => r.Id).FirstAsync();
+        await ctx.NotificationSendRecipients.Where(r => r.Id == maybeSent)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.UnconfirmedClientReference, sendId.ToString()));
+
+        var outcome = await sut.CancelAsync(sendId, "admin");
+
+        Assert.Equal(1, outcome.Stopped);
+        Assert.Equal(1, outcome.InFlight);
+        await sut.SettleAsync();
+        var claimed = Assert.Single(await ClaimAsync(sut, 10));
+        Assert.Equal(maybeSent, claimed.RecipientId);
+        Assert.Equal(sendId.ToString(), claimed.UnconfirmedClientReference);
     }
 
     [Fact]

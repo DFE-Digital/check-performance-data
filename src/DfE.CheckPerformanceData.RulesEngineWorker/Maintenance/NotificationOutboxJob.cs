@@ -626,7 +626,7 @@ public sealed class NotificationOutboxJob : BackgroundService
             return RowResult.NotifyUnavailable;
         }
 
-        // A 400: this email fails the same way every time, so the row is parked.
+        // A 4xx other than 429: this email fails the same way every time, so the row is parked.
         await outbox.MarkFailedAsync(
             recipient, outcome.Error ?? "Unknown error", retryable: false, cancellationToken: cancellationToken);
         return RowResult.Done;

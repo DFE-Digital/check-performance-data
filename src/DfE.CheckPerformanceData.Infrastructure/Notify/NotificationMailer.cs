@@ -430,11 +430,12 @@ public sealed class NotificationMailer : INotificationMailer
         }
         catch (global::Notify.Exceptions.NotifyClientException ex)
         {
-            // A 400 (bad request) or 403 (key refused) fails identically every time; a 5xx or a 429
-            // rate limit is worth another go. Decided by the status code at the start of the SDK's
-            // message only. A message with no status code is treated as retryable, not parked.
+            // Every 4xx except 429 fails identically every time (400 bad request, 403 key refused,
+            // and any other client error), so it is permanent. A 5xx or a 429 rate limit is worth
+            // another go, and so is a network error. Decided by the status code at the start of the
+            // SDK's message only. A message with no status code is treated as retryable, not parked.
             var message = ex.Message ?? string.Empty;
-            var permanent = EmailLogRecording.StatusCodeOf(message) is 400 or 403;
+            var permanent = EmailLogRecording.StatusCodeOf(message) is >= 400 and < 500 and not 429;
 
             _logger.LogError(ex, "GOV.UK Notify rejected a notification send.");
             await Record(EmailLogOutcome.Failed, EmailLogRecording.DescribeNotifyError(message), messageId: null);

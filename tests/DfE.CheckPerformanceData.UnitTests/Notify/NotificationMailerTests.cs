@@ -203,6 +203,8 @@ public sealed class NotificationMailerTests
     [Theory]
     [InlineData("Status code 400. ValidationError: bad", false)]
     [InlineData("Status code 403. AuthError: Invalid token", false)]
+    [InlineData("Status code 404. Exception: not found", false)]
+    [InlineData("Status code 413. Exception: payload too large", false)]
     [InlineData("Status code 500. Exception: request 4003 failed", true)]
     [InlineData("Status code 429. RateLimitError: Exceeded rate limit for key type LIVE of 3000 requests per 60 seconds", true)]
     [InlineData("Status code 503. Exception: retry after 400 ms", true)]

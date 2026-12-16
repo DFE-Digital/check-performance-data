@@ -65,4 +65,24 @@ public sealed class HmacRecipientHasherTests
 
         Assert.NotEqual(await first.HashAsync("jane@example.com"), await second.HashAsync("jane@example.com"));
     }
+
+    [Fact]
+    public async Task DifferentAddress_DifferentHash()
+    {
+        var sut = Sut(Key("test-key"));
+
+        Assert.NotEqual(await sut.HashAsync("jane@example.com"), await sut.HashAsync("john@example.com"));
+    }
+
+    // The hash is HMAC-SHA256 of the address under the stored key, as upper-case hex. Computed here
+    // with the framework's own HMAC, so a hasher that ignored the address, the key or the digest
+    // would not match.
+    [Fact]
+    public async Task TheHash_IsHmacSha256OfTheAddressUnderTheStoredKey()
+    {
+        var key = Key("test-key");
+        var expected = Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes("jane@example.com")));
+
+        Assert.Equal(expected, await Sut(key).HashAsync("jane@example.com"));
+    }
 }

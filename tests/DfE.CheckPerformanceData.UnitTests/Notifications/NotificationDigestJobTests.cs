@@ -67,6 +67,32 @@ public class NotificationDigestJobTests
         Assert.True(logger.Errors >= 2);
     }
 
+    // A cancellation that is not the host stopping (a timed-out call, say) is a failed pass: it is
+    // logged as an error and the loop goes on. Only a stop request ends the loop. The "when" filter
+    // on the catch is what tells the two apart.
+    [Fact]
+    public async Task ExecuteAsync_ACancellationThatIsNotAStop_IsLoggedAndTheLoopContinues()
+    {
+        var scopes = Substitute.For<IServiceScopeFactory>();
+        var passes = 0;
+        var secondPass = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scopes.CreateScope().Returns(_ =>
+        {
+            if (Interlocked.Increment(ref passes) >= 2) secondPass.TrySetResult();
+            throw new TaskCanceledException("a call timed out");
+        });
+        var logger = new ErrorLogger();
+        var job = new NotificationDigestJob(scopes, logger, TimeSpan.FromMilliseconds(10));
+
+        using var cts = new CancellationTokenSource();
+        await job.StartAsync(cts.Token);
+        await secondPass.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cts.CancelAsync();
+        await job.StopAsync(CancellationToken.None);
+
+        Assert.True(logger.Errors >= 1, "a cancellation that is not a stop should be logged as a failed pass");
+    }
+
     [Fact]
     public async Task ExecuteAsync_AStopDuringAPass_EndsTheLoop_WithoutLoggingAnError()
     {

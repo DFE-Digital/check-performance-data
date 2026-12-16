@@ -31,7 +31,8 @@ public sealed class NotificationGateBaselineTests
         { typeof(SubscriberAdminController), AdminNavKeys.Subscribers },
     };
 
-    // Action-level gates: the fewest actions of the controller that carry the key.
+    // Action-level gates: exactly how many actions of the controller carry the key. An exact count,
+    // because "at least" lets one gate be dropped while another is added.
     public static TheoryData<Type, string, int> ActionGates => new()
     {
         { typeof(EmailLogController), AdminNavKeys.EmailLogManage, 3 },
@@ -60,11 +61,11 @@ public sealed class NotificationGateBaselineTests
 
     [Theory]
     [MemberData(nameof(ActionGates))]
-    public void TheController_KeepsItsActionGates(Type controller, string key, int atLeast)
+    public void TheController_KeepsItsActionGates(Type controller, string key, int expected)
     {
         var gated = controller.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Count(m => m.GetCustomAttribute<RequireAdminSectionAttribute>()?.SectionKey == key);
 
-        Assert.True(gated >= atLeast, $"{controller.Name} has {gated} action(s) gated by '{key}', not {atLeast} or more.");
+        Assert.True(gated == expected, $"{controller.Name} has {gated} action(s) gated by '{key}', not {expected}.");
     }
 }

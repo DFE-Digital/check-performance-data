@@ -556,6 +556,11 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
                 $"""SELECT count(*)::int AS "Value" FROM "{column.TableName}" WHERE "{column.ColumnName}"::text ILIKE '%Zebedee{marker}%'""")
                 .SingleAsync();
             Assert.True(hitName == 0, $"{column.TableName}.{column.ColumnName} still holds the erased first name");
+
+            var hitLastName = await verify.Database.SqlQueryRaw<int>(
+                $"""SELECT count(*)::int AS "Value" FROM "{column.TableName}" WHERE "{column.ColumnName}"::text ILIKE '%Quennell{marker}%'""")
+                .SingleAsync();
+            Assert.True(hitLastName == 0, $"{column.TableName}.{column.ColumnName} still holds the erased last name");
         }
 #pragma warning restore EF1002
     }

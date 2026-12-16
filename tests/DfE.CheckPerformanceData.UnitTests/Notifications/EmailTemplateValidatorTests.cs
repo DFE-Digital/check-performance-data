@@ -162,6 +162,49 @@ public sealed class EmailTemplateValidatorTests
         Assert.Contains(EmailTemplateCatalogue.ListSignupConfirmationKey, systemKeys);
     }
 
+    // ── A confirmation email is no use without its link ─────────────────────
+
+    [Theory]
+    [InlineData(EmailTemplateTriggers.ListSignupConfirmation)]
+    [InlineData(EmailTemplateTriggers.PageFollowConfirmation)]
+    public void PublishingAConfirmationTemplate_WithoutTheConfirmLink_IsRefused(string trigger)
+    {
+        var errors = EmailTemplateValidator.Validate(trigger, "Confirm", "Please confirm your address.", forPublish: true);
+
+        var error = Assert.Single(errors, e => e.Field == "Body");
+        Assert.Contains("{{ConfirmUrl}}", error.Message);
+    }
+
+    [Theory]
+    [InlineData(EmailTemplateTriggers.ListSignupConfirmation)]
+    [InlineData(EmailTemplateTriggers.PageFollowConfirmation)]
+    public void AConfirmLinkInTheSubjectAlone_DoesNotCountAsTheLink(string trigger)
+    {
+        var errors = EmailTemplateValidator.Validate(trigger, "{{ConfirmUrl}}", "Please confirm.", forPublish: true);
+
+        Assert.Contains(errors, e => e.Field == "Body" && e.Message.Contains("{{ConfirmUrl}}"));
+    }
+
+    [Theory]
+    [InlineData(EmailTemplateTriggers.ListSignupConfirmation)]
+    [InlineData(EmailTemplateTriggers.PageFollowConfirmation)]
+    public void AConfirmationTemplate_WithTheConfirmLinkInTheBody_CanBePublished(string trigger)
+    {
+        var errors = EmailTemplateValidator.Validate(trigger, "Confirm", "[Confirm]({{ConfirmUrl}})", forPublish: true);
+
+        Assert.DoesNotContain(errors, e => e.Message.Contains("ConfirmUrl"));
+    }
+
+    [Theory]
+    [InlineData(EmailTemplateTriggers.ListSignupConfirmation)]
+    [InlineData(EmailTemplateTriggers.PageFollowConfirmation)]
+    public void SavingADraftConfirmationTemplate_WithoutTheConfirmLink_IsAllowed(string trigger)
+    {
+        var errors = EmailTemplateValidator.Validate(trigger, "Confirm", "Work in progress.", forPublish: false);
+
+        Assert.DoesNotContain(errors, e => e.Message.Contains("ConfirmUrl"));
+    }
+
     // ── Fallback syntax ─────────────────────────────────────────────────────
 
     [Fact]

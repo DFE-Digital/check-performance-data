@@ -69,4 +69,60 @@ public sealed class LazyContainerXmlRepositoryTests
         inner.Received(1).StoreElement(Arg.Any<XElement>(), "second");
         container.Received(1).CreateIfNotExists();
     }
+
+    [Fact]
+    public void GetAllElements_CreatesTheContainerFirst_ThenReturnsWhatTheInnerRepositoryHolds()
+    {
+        var container = Substitute.For<BlobContainerClient>();
+        container.CreateIfNotExists().Returns(_ => FakeSuccess());
+        var keys = new List<XElement> { new("key1"), new("key2") };
+        var inner = Substitute.For<IXmlRepository>();
+        inner.GetAllElements().Returns(keys);
+        var sut = new LazyContainerXmlRepository(container, inner);
+
+        var result = sut.GetAllElements();
+
+        Assert.Same(keys, result);
+        Received.InOrder(() =>
+        {
+            container.CreateIfNotExists();
+            inner.GetAllElements();
+        });
+    }
+
+    [Fact]
+    public void GetAllElements_WhenTheContainerCreateFails_NeverReadsTheInnerRepository_AndRetriesNextTime()
+    {
+        var container = Substitute.For<BlobContainerClient>();
+        var attempts = 0;
+        container.CreateIfNotExists().Returns(_ =>
+        {
+            if (++attempts == 1) throw new RequestFailedException("storage account unreachable");
+            return FakeSuccess();
+        });
+        var inner = Substitute.For<IXmlRepository>();
+        inner.GetAllElements().Returns([new XElement("key")]);
+        var sut = new LazyContainerXmlRepository(container, inner);
+
+        Assert.Throws<RequestFailedException>(() => sut.GetAllElements());
+        inner.DidNotReceive().GetAllElements();
+
+        Assert.Single(sut.GetAllElements());
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public void GetAllElements_CreatesTheContainerOnlyOnce()
+    {
+        var container = Substitute.For<BlobContainerClient>();
+        container.CreateIfNotExists().Returns(_ => FakeSuccess());
+        var inner = Substitute.For<IXmlRepository>();
+        inner.GetAllElements().Returns([]);
+        var sut = new LazyContainerXmlRepository(container, inner);
+
+        sut.GetAllElements();
+        sut.GetAllElements();
+
+        container.Received(1).CreateIfNotExists();
+    }
 }

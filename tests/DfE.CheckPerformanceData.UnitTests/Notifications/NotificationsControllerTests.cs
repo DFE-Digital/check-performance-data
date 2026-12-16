@@ -380,7 +380,7 @@ public sealed class NotificationsControllerTests
     [Theory]
     [InlineData("https://evil.example/")]
     [InlineData("//evil.example/")]
-    [InlineData("/\evil.example/")]
+    [InlineData(@"/\evil.example/")]
     public async Task LeaveList_RefusesAnOffsiteReturnPath_AndFallsBackWith303(string hostile)
     {
         var result = await Sut().LeaveList("a-list", hostile, CancellationToken.None);
@@ -2380,5 +2380,149 @@ public sealed class NotificationsControllerTests
         var result = await sut.UnfollowPage(pageId, CancellationToken.None);
 
         Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    // ── Who may call without signing in ─────────────────────────────────────
+
+    // The fallback policy only needs a signed-in user, so each page that works for a visitor has
+    // to say so. This pins the whole set: a new anonymous action, or one that loses its attribute
+    // (the list confirm and sign-in actions among them), fails here.
+    [Fact]
+    public void TheAnonymousActions_AreExactlyTheOnesThatServeAVisitor()
+    {
+        var anonymous = typeof(NotificationsController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetCustomAttributes<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>().Any())
+            .Where(m => m.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>() is not null)
+            .Select(m => m.Name)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        string[] expected =
+        [
+            nameof(NotificationsController.ConfirmSignup),
+            nameof(NotificationsController.ConfirmUnsubscribe),
+            nameof(NotificationsController.DoConfirmSignup),
+            nameof(NotificationsController.FollowPageForm),
+            nameof(NotificationsController.JoinListPage),
+            nameof(NotificationsController.LeaveListFromPreferences),
+            nameof(NotificationsController.PreviewLink),
+            nameof(NotificationsController.RequestFollowPage),
+            nameof(NotificationsController.RequestJoinList),
+            nameof(NotificationsController.SetCadenceFromPreferences),
+            nameof(NotificationsController.SignInToFollow),
+            nameof(NotificationsController.SignInToJoinList),
+            nameof(NotificationsController.SignupConfirmed),
+            nameof(NotificationsController.StartSignInToFollow),
+            nameof(NotificationsController.StartSignInToJoinList),
+            nameof(NotificationsController.StopPageFromPreferences),
+            nameof(NotificationsController.TokenPreferences),
+            nameof(NotificationsController.Unsubscribe)
+        ];
+        Assert.Equal(expected.Order(StringComparer.Ordinal).ToArray(), anonymous);
+    }
+
+    // ── Signed out: each action that needs a person asks them to sign in ─────
+
+    [Fact]
+    public async Task FollowPage_WhenSignedOut_Challenges_AndFollowsNothing()
+    {
+        var result = await Sut(signedIn: false).FollowPage(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.IsType<ChallengeResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
+        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task UnfollowPage_WhenSignedOut_Challenges_AndUnfollowsNothing()
+    {
+        var result = await Sut(signedIn: false).UnfollowPage(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.IsType<ChallengeResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().UnfollowPageAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task LeaveList_WhenSignedOut_Challenges_AndLeavesNothing()
+    {
+        var result = await Sut(signedIn: false).LeaveList("ks4", "/guidance", CancellationToken.None);
+
+        Assert.IsType<ChallengeResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().LeaveListAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task StopAll_WhenSignedOut_Challenges_AndStopsNothing()
+    {
+        var result = await Sut(signedIn: false).StopAll(CancellationToken.None);
+
+        Assert.IsType<ChallengeResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().UnsubscribeFromEverythingAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task JoinListWithNames_WhenSignedOut_Challenges_AndJoinsNothing()
+    {
+        var result = await Sut(signedIn: false).JoinListWithNames("ks4", "Ada", "Lovelace", CancellationToken.None, SourcePage);
+
+        Assert.IsType<ChallengeResult>(result);
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default, default);
+    }
+
+    // ── Leaving a list from the preferences link ────────────────────────────
+
+    [Fact]
+    public async Task LeaveListFromPreferences_ForAKnownLink_LeavesThatList_AndSaysSo()
+    {
+        var listId = Guid.NewGuid();
+        _tokenPreferences.LeaveListAsync("tok", listId, Arg.Any<CancellationToken>()).Returns(true);
+        var sut = Sut(signedIn: false);
+
+        var result = await sut.LeaveListFromPreferences("tok", listId, CancellationToken.None);
+
+        Assert.Equal("/notifications/preferences/tok", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+        Assert.Equal("You have left the mailing list.", sut.TempData["NotificationBanner"]);
+        await _tokenPreferences.Received(1).LeaveListAsync("tok", listId, Arg.Any<CancellationToken>());
+    }
+
+    // ── The name the person signed in with ──────────────────────────────────
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FollowPage_PassesTheSignedInGivenAndFamilyNameToTheSubscriber(bool shortClaimNames)
+    {
+        var pageId = Guid.NewGuid();
+        SubscriberIdentity? seen = null;
+        _subscriptions.FollowPageAsync(Arg.Do<SubscriberIdentity>(i => seen = i), pageId, Arg.Any<CancellationToken>())
+            .Returns(true);
+        var sut = Sut(
+            givenName: shortClaimNames ? null : "Ada", familyName: shortClaimNames ? null : "Lovelace");
+        if (shortClaimNames)
+        {
+            ((ClaimsIdentity)sut.User.Identity!).AddClaim(new Claim("given_name", "Ada"));
+            ((ClaimsIdentity)sut.User.Identity!).AddClaim(new Claim("family_name", "Lovelace"));
+        }
+
+        await sut.FollowPage(pageId, CancellationToken.None);
+
+        Assert.NotNull(seen);
+        Assert.Equal("Ada", seen!.FirstName);
+        Assert.Equal("Lovelace", seen.LastName);
+    }
+
+    [Fact]
+    public async Task FollowPage_WithNoNameClaims_PassesNoName()
+    {
+        var pageId = Guid.NewGuid();
+        SubscriberIdentity? seen = null;
+        _subscriptions.FollowPageAsync(Arg.Do<SubscriberIdentity>(i => seen = i), pageId, Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        await Sut().FollowPage(pageId, CancellationToken.None);
+
+        Assert.Null(seen!.FirstName);
+        Assert.Null(seen.LastName);
     }
 }

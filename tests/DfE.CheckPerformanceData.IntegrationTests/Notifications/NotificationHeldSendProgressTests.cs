@@ -190,8 +190,10 @@ public sealed class NotificationHeldSendProgressTests(PostgresFixture fixture) :
             await using var ctx = fixture.CreateContext();
             return await new NotificationOutbox(ctx).CancelAsync(sendId, "admin");
         });
-        // Long enough for the stop to reach the item the gather holds.
-        await Task.Delay(TimeSpan.FromMilliseconds(750));
+        // Wait until a backend is blocked on a lock, which is the stop reaching the item the gather
+        // holds, instead of guessing how long that takes. The stop must still be running.
+        await WaitForABlockedBackendAsync();
+        Assert.False(stop.IsCompleted);
         await transaction.CommitAsync();
         var outcome = await stop;
 
@@ -203,5 +205,22 @@ public sealed class NotificationHeldSendProgressTests(PostgresFixture fixture) :
         Assert.Equal(summaryRowId, item.DigestRecipientId);
         var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
         Assert.Equal(NotificationRecipientStates.HeldForDigest, row.SkipReason);
+    }
+
+    private async Task WaitForABlockedBackendAsync()
+    {
+        await using var probe = new NpgsqlConnection(fixture.ConnectionString);
+        await probe.OpenAsync();
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()",
+                probe);
+            if (Convert.ToInt32(await command.ExecuteScalarAsync()) > 0) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+
+        Assert.Fail("The stop never blocked on the item the gather holds, so the lock order was not exercised.");
     }
 }

@@ -178,11 +178,16 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
         {
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
             await Expect(row.First).ToBeVisibleAsync();
-            if (await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn on" }).CountAsync() > 0)
+            // The banner must be the one this click causes. A rule that is already on is turned off
+            // first, so the click that follows always runs and always says "turned on".
+            if (await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn on" }).CountAsync() == 0)
             {
-                await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
+                await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
+                await Expect(Banner).ToContainTextAsync("turned off");
+                await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
             }
 
+            await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
             await Expect(Banner).ToContainTextAsync("turned on");
             await Expect(row.First.Locator(".govuk-tag")).ToHaveTextAsync("On");
         }

@@ -59,6 +59,37 @@ public sealed class NotificationStatusReconcileJobTests
         Assert.True(calls >= 2, "the loop should keep running after one pass throws");
     }
 
+    // A cancellation that is not the host stopping (a timed-out call, say) is a failed pass. The
+    // loop keeps going; only a stop request ends it. The "when" filter is what tells them apart.
+    [Fact]
+    public async Task ExecuteAsync_ACancellationThatIsNotAStop_IsLoggedAndTheLoopContinues()
+    {
+        var reconciler = Substitute.For<IDeliveryStatusReconciler>();
+        var calls = 0;
+        var secondPass = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        reconciler.ReconcileDueAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1) throw new TaskCanceledException("a call timed out");
+                secondPass.TrySetResult();
+                return Task.FromResult(new ReconcileSummary(0, 0, 0, 0, 0, 0));
+            });
+        var services = new ServiceCollection();
+        services.AddScoped(_ => reconciler);
+        await using var provider = services.BuildServiceProvider();
+        var logger = new ErrorCountingLogger<NotificationStatusReconcileJob>();
+        var job = new NotificationStatusReconcileJob(
+            provider.GetRequiredService<IServiceScopeFactory>(), logger, interval: TimeSpan.FromMilliseconds(10));
+
+        using var cts = new CancellationTokenSource();
+        await job.StartAsync(cts.Token);
+        await secondPass.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cts.CancelAsync();
+        await job.StopAsync(CancellationToken.None);
+
+        Assert.True(logger.Errors >= 1, "a cancellation that is not a stop should be logged as a failed pass");
+    }
+
     [Fact]
     public async Task WithNoIntervalOverride_RunsOnePassAtStart_ThenWaitsForTheNextTick()
     {
@@ -94,5 +125,18 @@ public sealed class NotificationStatusReconcileJobTests
     public void TheDefaultInterval_IsFifteenMinutes()
     {
         Assert.Equal(TimeSpan.FromMinutes(15), NotificationStatusReconcileJob.DefaultInterval);
+    }
+
+    private sealed class ErrorCountingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        private int _errors;
+        public int Errors => Volatile.Read(ref _errors);
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Error) Interlocked.Increment(ref _errors);
+        }
     }
 }

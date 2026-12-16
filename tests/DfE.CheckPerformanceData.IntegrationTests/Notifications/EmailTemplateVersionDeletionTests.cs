@@ -105,7 +105,10 @@ public sealed class EmailTemplateVersionDeletionTests(PostgresFixture fixture) :
         Assert.Equal(TemplateVersionDeleteBlock.UsedBySends, outcome.Block);
         Assert.Equal(1, outcome.SendCount);
 
-        var reloaded = await setupCtx.EmailTemplateVersions.SingleAsync(v => v.Id == version.Id);
+        // A fresh context: setupCtx still tracks the row it loaded before the delete, so reading it
+        // again through that context would answer from memory and pass whatever the delete did.
+        await using var verifyCtx = fixture.CreateContext();
+        var reloaded = await verifyCtx.EmailTemplateVersions.AsNoTracking().SingleAsync(v => v.Id == version.Id);
         Assert.Null(reloaded.DeletedAtUtc);
     }
 }

@@ -113,6 +113,18 @@ public class NotificationPermissionKeyTests
         Assert.DoesNotContain(AdminNavKeys.NotificationTestEmail, editor);
         Assert.DoesNotContain(AdminNavKeys.EmailLog, editor);
         Assert.DoesNotContain(AdminNavKeys.EmailLogManage, editor);
+
+        // Subscriber data and erasure, and the follower screens that list addresses, stay with
+        // administrators too.
+        Assert.DoesNotContain(AdminNavKeys.Subscribers, editor);
+        Assert.DoesNotContain(AdminNavKeys.SubscriberErase, editor);
+        Assert.DoesNotContain(AdminNavKeys.PageFollowers, editor);
+
+        // And nothing else slips in: of every notification key, editors hold exactly these three.
+        Assert.Equal(
+            new[] { AdminNavKeys.NotificationSend, AdminNavKeys.NotificationSends, AdminNavKeys.NotificationStats }
+                .Order(StringComparer.Ordinal),
+            Keys.Where(editor.Contains).Order(StringComparer.Ordinal));
     }
 
     [Fact]

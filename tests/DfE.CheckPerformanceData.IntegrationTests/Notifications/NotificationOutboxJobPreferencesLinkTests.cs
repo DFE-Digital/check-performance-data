@@ -142,9 +142,12 @@ public sealed partial class NotificationOutboxJobTests
     }
 
     // Notify took the email, but the claim ran out before the row could be marked sent, so another
-    // worker holds the row. This worker ends no link. A second drain does not send the email again.
+    // worker holds the row. This worker ends no link. A second drain does not send the email again
+    // while that claim is held. The third drain is the control: once the claim is old enough to
+    // reclaim, the same drain does send, so the second drain's silence is the claim and not an
+    // empty queue.
     [Fact]
-    public async Task AnEmailWhoseClaimWasLost_EndsNoLink_AndIsNotSentAgain()
+    public async Task AnEmailWhoseClaimWasLost_EndsNoLink_AndIsNotSentAgainWhileTheClaimIsHeld()
     {
         var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: ManageBody);
         await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
@@ -152,10 +155,30 @@ public sealed partial class NotificationOutboxJobTests
         await using var services = BuildServices(markSentLost: true);
 
         await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await using (var verify = fixture.CreateContext())
+        {
+            var held = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+            Assert.Equal("Sending", held.Status);
+            Assert.NotNull(held.ClaimedAtUtc);
+        }
+
         await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
 
         Assert.Single(_mailer.ReceivedCalls(),
             c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync));
         Assert.True(await PreferencesLinkWorksAsync(yesterday));
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients
+                .Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-11)));
+        }
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal(2, _mailer.ReceivedCalls().Count(
+            c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync)));
     }
 }

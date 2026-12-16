@@ -409,6 +409,47 @@ public sealed class MailingListAdminControllerTests
         await _lists.Received(1).UpdateAsync(ListId, "New name", "New description", "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(NameCollection.None)]
+    [InlineData(NameCollection.Optional)]
+    [InlineData(NameCollection.Required)]
+    public async Task Create_PassesTheChosenNameCollectionToTheService(NameCollection chosen)
+    {
+        _lists.CreateAsync("ks4", "KS4", null, "admin-sub", chosen, Arg.Any<CancellationToken>()).Returns(ListId);
+
+        await Build().Create(
+            new MailingListFormViewModel { Key = "ks4", Name = "KS4", NameCollection = chosen }, CancellationToken.None);
+
+        await _lists.Received(1).CreateAsync("ks4", "KS4", null, "admin-sub", chosen, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(NameCollection.None)]
+    [InlineData(NameCollection.Optional)]
+    [InlineData(NameCollection.Required)]
+    public async Task Update_PassesTheChosenNameCollectionToTheService(NameCollection chosen)
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+
+        await Build().Update(
+            "ks4", new MailingListFormViewModel { Name = "KS4 updates", NameCollection = chosen }, CancellationToken.None);
+
+        await _lists.Received(1).UpdateAsync(ListId, "KS4 updates", null, "admin-sub", chosen, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(NameCollection.Optional)]
+    [InlineData(NameCollection.Required)]
+    public async Task Edit_ShowsTheListsCurrentNameCollection(NameCollection current)
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary() with { NameCollection = current });
+
+        var result = await Build().Edit("ks4", CancellationToken.None);
+
+        var model = Assert.IsType<MailingListFormViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(current, model.NameCollection);
+    }
+
     // ── Close / reopen ──────────────────────────────────────────────────────
 
     [Fact]
@@ -765,6 +806,41 @@ public sealed class MailingListAdminControllerTests
             _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>());
             _lists.StreamMembersAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<CancellationToken>());
         });
+    }
+
+    // The file holds personal data, so the filter the admin applied is the filter that is audited
+    // and the filter that is streamed: both calls get the same, parsed one.
+    [Fact]
+    public async Task Export_AuditsAndStreamsTheFilterTheAdminApplied()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(0);
+        _lists.StreamMembersAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<CancellationToken>())
+            .Returns(Members());
+        var query = new MailingListFilterQuery { La = "933", Q = "oak", Seen = "30" };
+        Assert.True(query.TryParse(out var expected, out _));
+
+        await Build().Export("ks4", query, CancellationToken.None);
+
+        Assert.Equal("933", expected.LocalAuthority);
+        await _lists.Received(1).RecordExportAsync(ListId, expected, "admin-sub", Arg.Any<CancellationToken>());
+        _lists.Received(1).StreamMembersAsync(ListId, expected, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Export_WithNoFilter_AuditsAndStreamsTheDefaultFilter()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.RecordExportAsync(ListId, Arg.Any<MailingListMemberFilter>(), "admin-sub", Arg.Any<CancellationToken>())
+            .Returns(0);
+        _lists.StreamMembersAsync(ListId, Arg.Any<MailingListMemberFilter>(), Arg.Any<CancellationToken>())
+            .Returns(Members());
+
+        await Build().Export("ks4", new MailingListFilterQuery(), CancellationToken.None);
+
+        await _lists.Received(1).RecordExportAsync(ListId, new MailingListMemberFilter(), "admin-sub", Arg.Any<CancellationToken>());
+        _lists.Received(1).StreamMembersAsync(ListId, new MailingListMemberFilter(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

@@ -38,6 +38,11 @@ public sealed class SignupConfirmationGate(IPortalDbContext dbContext) : ISignup
             .ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailedAtUtc, now), cancellationToken);
     }
 
-    public Task RecordNotSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken) =>
-        ConfirmAddressToken.RevokeUnsentAsync(dbContext, email.TokenHash, cancellationToken);
+    public Task RecordNotSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        return dbContext.SubscriberTokens
+            .Where(t => t.TokenHash == email.TokenHash && t.Scope == ConfirmScope)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailFailedAtUtc, now), cancellationToken);
+    }
 }

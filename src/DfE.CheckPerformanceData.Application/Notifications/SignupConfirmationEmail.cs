@@ -75,8 +75,9 @@ public interface ISignupConfirmationGate
     Task RecordSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Revokes the confirm token of an email that did not go. No email holds the link, so a repeat
-    /// request must send a fresh one.
+    /// Records on the confirm token that its send failed or threw. A repeat request then sends a
+    /// fresh link. The link keeps working: a send that timed out can still have reached the inbox,
+    /// and an admin can resend the email from the log.
     /// </summary>
     Task RecordNotSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken);
 }

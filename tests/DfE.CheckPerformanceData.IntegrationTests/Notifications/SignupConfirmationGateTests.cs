@@ -93,9 +93,11 @@ public sealed class SignupConfirmationGateTests(PostgresFixture fixture) : IAsyn
         Assert.Null(token.RevokedAtUtc);
     }
 
-    // No email holds a link whose send failed, so it is revoked and a repeat request mints a new one.
+    // A link whose send failed is marked, not revoked. A repeat request then sends a fresh link, an
+    // admin can still resend the email from the log, and a send that timed out but did reach the
+    // inbox keeps a link that works.
     [Fact]
-    public async Task RecordNotSent_RevokesTheLink()
+    public async Task RecordNotSent_MarksTheLinkFailed_AndLeavesItWorking()
     {
         var hash = await AddTokenAsync();
 
@@ -105,9 +107,9 @@ public sealed class SignupConfirmationGateTests(PostgresFixture fixture) : IAsyn
         }
 
         var token = await TokenAsync(hash);
-        Assert.NotNull(token.RevokedAtUtc);
+        Assert.NotNull(token.EmailFailedAtUtc);
+        Assert.Null(token.RevokedAtUtc);
         Assert.Null(token.EmailedAtUtc);
-        Assert.False(await WantedAsync(hash));
     }
 
     [Fact]

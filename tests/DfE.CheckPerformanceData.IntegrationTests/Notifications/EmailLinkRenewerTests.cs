@@ -482,6 +482,31 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Equal(tokensBefore, await TokenCountAsync(email));
     }
 
+    // A failed send leaves the sign-up waiting, so the admin can still resend it from the log.
+    [Fact]
+    public async Task AConfirmationWhoseSendFailed_IsStillRenewed_WithTheTypedName()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestPageFollowAsync(email, new SubscriberNames("Ada", "Lovelace"));
+        var entry = PageConfirmationRow(email, original, notSent: false);
+        await using (var failCtx = fixture.CreateContext())
+        {
+            await new SignupConfirmationGate(failCtx).RecordNotSentAsync(new SignupConfirmationEmail
+            {
+                Kind = SignupConfirmationKind.Page, Email = email, Title = "Renew page", ConfirmUrl = original,
+                Target = "page", TokenHash = SubscriberTokenService.HashForLookup(original.Split('/').Last())!
+            }, CancellationToken.None);
+        }
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx).RefuseAsync(entry));
+        var fresh = ConfirmTokenOf((await Sut(ctx).RenewAsync(entry))!);
+
+        var preview = await Signups(ctx).PreviewConfirmAsync(fresh);
+        Assert.NotNull(preview);
+        Assert.Equal("Ada", preview.FirstName);
+    }
+
     [Fact]
     public async Task AConfirmationWhoseSignUpWasDeleted_IsRefused_AndMakesNoToken()
     {

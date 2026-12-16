@@ -501,8 +501,8 @@ public sealed class OpenSignupService : IOpenSignupService
 
     // True when the subscriber has a confirm link for the target that is unused, unrevoked and not
     // expired, and whose email went or can still be in the queue. The live links then get the
-    // latest validated names. A link whose email was lost (a pod restart, say) does not count, so
-    // the request sends a fresh link.
+    // latest validated names. A link whose send failed, or whose email was lost (a pod restart,
+    // say), does not count, so the request sends a fresh link.
     private async Task<bool> KeepLiveLinkAsync(
         Guid subscriberId, PendingTarget target, SubscriberNames names, CancellationToken cancellationToken)
     {
@@ -515,7 +515,8 @@ public sealed class OpenSignupService : IOpenSignupService
                 && t.Scope == scope
                 && t.UsedAtUtc == null && t.RevokedAtUtc == null
                 && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > now)
-                && (t.EmailedAtUtc != null || t.CreatedAtUtc > stillQueuedAfter))
+                && (t.EmailedAtUtc != null
+                    || (t.EmailFailedAtUtc == null && t.CreatedAtUtc > stillQueuedAfter)))
             .ToListAsync(cancellationToken);
 
         if (live.Count == 0) return false;

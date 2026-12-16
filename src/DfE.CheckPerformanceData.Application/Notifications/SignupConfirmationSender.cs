@@ -38,8 +38,7 @@ public sealed class SignupConfirmationSender(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // No email holds the link. Revoked whatever the caller's token says, so a repeat request
-            // sends a fresh one.
+            // Recorded whatever the caller's token says, so a repeat request sends a fresh link.
             await gate.RecordNotSentAsync(email, CancellationToken.None);
             throw;
         }
@@ -56,7 +55,7 @@ public sealed class SignupConfirmationSender(
         // Logged without the address: an operator needs to know confirmations are not going out,
         // and does not need a log full of the addresses of people who tried to sign up.
         logger.LogWarning(
-            "Could not send a sign-up confirmation for {Target}; the link was revoked, so a repeat " +
-            "request sends a fresh one.", email.Target);
+            "Could not send a sign-up confirmation for {Target}; a repeat request sends a fresh link.",
+            email.Target);
     }
 }

@@ -42,6 +42,11 @@ public sealed class SubscriberToken
     // email can still be in the queue (OpenSignupService.UnsentLinkGrace).
     public DateTime? EmailedAtUtc { get; set; }
 
+    // When the send of the email that holds a confirm link failed or threw. The link stays working:
+    // a timed-out send can still have reached the inbox, and an admin can resend the email from the
+    // log. A repeat sign-up does not keep a link marked here, so it sends a fresh one.
+    public DateTime? EmailFailedAtUtc { get; set; }
+
     // Confirmation tokens are single-use. Unsubscribe tokens are not: a mail client may fire the
     // List-Unsubscribe request more than once, and the second attempt must still report success
     // rather than "no longer valid".

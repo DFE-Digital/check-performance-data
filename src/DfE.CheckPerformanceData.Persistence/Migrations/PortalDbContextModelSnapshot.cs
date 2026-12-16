@@ -3446,6 +3446,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
 
+                    b.Property<DateTime?>("EmailFailedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("email_failed_at_utc");
+
                     b.Property<string>("EmailNormalised")
                         .IsRequired()
                         .HasMaxLength(320)

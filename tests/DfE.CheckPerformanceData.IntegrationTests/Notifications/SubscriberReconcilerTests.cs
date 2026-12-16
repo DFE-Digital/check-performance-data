@@ -124,6 +124,51 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.DoesNotContain('@', audit.NewValues ?? string.Empty);
     }
 
+    // A confirm link proves only the mailbox it was emailed to. After a sign-in moves the row to a
+    // new address, a click in the old mailbox must not join anything for the new one. A link
+    // minted while the row is on the new address stays live.
+    [Fact]
+    public async Task SignInAddressChange_RevokesConfirmLinksEmailedToTheOldAddress()
+    {
+        var id = Guid.NewGuid();
+        var oldEmail = $"old-{Guid.NewGuid():N}@school.test";
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = _sub, EmailNormalised = oldEmail, Origin = "SignedIn",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+        string confirm, unsubscribe;
+        await using (var mint = fixture.CreateContext())
+        {
+            var tokens = new SubscriberTokenService(mint);
+            confirm = await tokens.MintAsync(id, SubscriberTokenScope.ConfirmAddress);
+            unsubscribe = await tokens.MintAsync(id, SubscriberTokenScope.UnsubscribeAll);
+        }
+
+        await using (var ctx = fixture.CreateContext()) await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        var confirmHash = SubscriberTokenService.HashForLookup(confirm);
+        var unsubscribeHash = SubscriberTokenService.HashForLookup(unsubscribe);
+        Assert.NotNull((await verify.SubscriberTokens.SingleAsync(t => t.TokenHash == confirmHash)).RevokedAtUtc);
+        Assert.Null((await verify.SubscriberTokens.SingleAsync(t => t.TokenHash == unsubscribeHash)).RevokedAtUtc);
+
+        // A second sign-in on the same address revokes nothing new.
+        string fresh;
+        await using (var mint = fixture.CreateContext())
+        {
+            fresh = await new SubscriberTokenService(mint).MintAsync(id, SubscriberTokenScope.ConfirmAddress);
+        }
+        await using (var ctx = fixture.CreateContext()) await Sut(ctx).ReconcileAsync(Identity());
+        await using var again = fixture.CreateContext();
+        var freshHash = SubscriberTokenService.HashForLookup(fresh);
+        Assert.Null((await again.SubscriberTokens.SingleAsync(t => t.TokenHash == freshHash)).RevokedAtUtc);
+    }
+
     [Fact]
     public async Task SignInAddressChange_KeepsAManualTurnOff()
     {
@@ -849,6 +894,76 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         await Sut(ctx).ReconcileAsync(Identity());
 
         Assert.Equal(1, await ctx.ListSubscriptions.CountAsync(s => s.MailingListId == listId));
+    }
+
+    // The duplicate membership's delete trigger writes a "Removed" event. It runs in the merge's
+    // save, so the events must be re-pointed after that save, or the new event names a subscriber
+    // that no longer exists.
+    [Fact]
+    public async Task Merge_LeavesNoSubscriptionEventOnTheAbsorbedRowsId()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var listId = await JoinListAsync(mineId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = anonId, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.SubscriptionEvents.AnyAsync(e => e.SubscriberId == anonId));
+        Assert.True(await verify.SubscriptionEvents.AnyAsync(
+            e => e.SubscriberId == mineId && e.MailingListId == listId && e.Kind == "Removed"));
+    }
+
+    // Two rows of one person on the same summary: the changes gathered on the row that goes are
+    // not lost with it. They move to the row that stays while it waits, or are set free for the
+    // next summary once it has gone.
+    [Theory]
+    [InlineData("Pending", true)]
+    [InlineData("Sent", false)]
+    public async Task Merge_CollidingSummaryRows_KeepTheDroppedRowsGatheredChanges(
+        string survivorsStatus, bool movedToTheSurvivor)
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var pageId = await FollowPageAsync(anonId);
+        var digestSendId = await SeedSendAsync();
+        var mineRow = await SendRecipientWithStatusAsync(digestSendId, mineId, survivorsStatus);
+        var anonRow = await SendRecipientWithStatusAsync(digestSendId, anonId, "Pending");
+        var changeSendId = Guid.NewGuid();
+        _sendIds.Add(changeSendId);
+        var itemId = Guid.NewGuid();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.NotificationSends.Add(new NotificationSend
+            {
+                Id = changeSendId, Kind = "PageChanged", PageNodeId = pageId, Subject = "Held", CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+            var follow = await seed.PageSubscriptions.SingleAsync(s => s.SubscriberId == anonId && s.PageNodeId == pageId);
+            seed.NotificationDigestItems.Add(new NotificationDigestItem
+            {
+                Id = itemId, NotificationSendId = changeSendId, PageSubscriptionId = follow.Id,
+                DigestRecipientId = anonRow, CreatedAtUtc = DateTime.UtcNow
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.NotificationSendRecipients.AnyAsync(r => r.Id == anonRow));
+        var item = await verify.NotificationDigestItems.SingleAsync(i => i.Id == itemId);
+        Assert.Equal(movedToTheSurvivor ? mineRow : null, item.DigestRecipientId);
     }
 
     [Fact]

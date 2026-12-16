@@ -338,7 +338,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
                     var row = live[message.Id];
                     var applied = await ApplyAsync(
-                        row.RecipientId, message.Id, row.Email, row.Attempts, sendId,
+                        row.RecipientId, message.Id, AddressSentTo(row, message), row.Attempts, sendId,
                         message.Status, message.CompletedAtUtc ?? nowUtc, nowUtc, cancellationToken);
 
                     stillLive.Remove(message.Id);
@@ -425,6 +425,15 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
         return new SendOutcome(recorded, suppressed, requeued, expired, calls);
     }
+
+    // The address a status is about. Notify says which address it sent to, and a sign-in can have
+    // moved the subscriber to a new address since, so Notify's answer wins. The subscriber's
+    // current address is the fallback when Notify gives none. A row an erasure anonymised stays
+    // without an address: it must not suppress anything.
+    private static string? AddressSentTo(OutstandingRow row, NotifyMessageStatus message) =>
+        row.Email is null ? null
+        : string.IsNullOrWhiteSpace(message.EmailAddress) ? row.Email
+        : EmailAddressNormaliser.Normalise(message.EmailAddress);
 
     // One recipient's resolved status, applied atomically with whatever it triggers — a status
     // write can never land without its suppression (or its re-queue) in the same transaction.

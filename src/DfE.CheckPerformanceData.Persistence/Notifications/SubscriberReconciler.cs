@@ -145,6 +145,11 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
                 return;
             }
 
+            // A confirm link proves only the mailbox it was emailed to. Once the row moves to a new
+            // address, a click in the old mailbox must not act for the new one.
+            if (mine.EmailNormalised != email)
+                await RevokeConfirmLinksAsync(mine.Id, cancellationToken);
+
             Refresh(mine, identity, email);
             outcome = ReconcileOutcome.Refreshed;
 
@@ -183,6 +188,22 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
             .Where(t => t.SubscriberId == subscriberId && t.Scope == scope && t.RevokedAtUtc == null)
             .ToListAsync(cancellationToken);
         foreach (var link in links) link.RevokedAtUtc = DateTime.UtcNow;
+    }
+
+    private async Task RevokeConfirmLinksAsync(Guid subscriberId, CancellationToken cancellationToken)
+    {
+        var scope = nameof(SubscriberTokenScope.ConfirmAddress);
+        var links = await dbContext.SubscriberTokens
+            .Where(t => t.SubscriberId == subscriberId && t.Scope == scope
+                && t.RevokedAtUtc == null && t.UsedAtUtc == null)
+            .ToListAsync(cancellationToken);
+        foreach (var link in links)
+        {
+            link.RevokedAtUtc = DateTime.UtcNow;
+            link.PendingFirstName = null;
+            link.PendingLastName = null;
+            link.PendingSourcePageNodeId = null;
+        }
     }
 
     private void Refresh(Subscriber subscriber, SubscriberIdentity identity, string email)
@@ -331,11 +352,13 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
             {
                 if (KeepsRecipientOverSurvivorsCopy(recipient, survivorsCopy))
                 {
+                    await KeepDigestItemsAsync(survivorsCopy, recipient, cancellationToken);
                     dbContext.NotificationSendRecipients.Remove(survivorsCopy);
                     recipient.SubscriberId = survivor.Id;
                 }
                 else
                 {
+                    await KeepDigestItemsAsync(recipient, survivorsCopy, cancellationToken);
                     dbContext.NotificationSendRecipients.Remove(recipient);
                 }
             }
@@ -344,15 +367,6 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
                 recipient.SubscriberId = survivor.Id;
             }
         }
-
-        // The ledger of joins and leaves is re-pointed as well. It has no foreign key, so the row
-        // delete below would leave it silently orphaned, and the unsubscribe-rate statistics join
-        // events to send recipients on subscriber id: an unsubscribe made anonymously would stop
-        // counting against the sends that person received once they signed in.
-        await dbContext.SubscriptionEvents
-            .Where(e => e.SubscriberId == absorbed.Id)
-            .ExecuteUpdateAsync(
-                setters => setters.SetProperty(e => e.SubscriberId, survivor.Id), cancellationToken);
 
         // Suppression is kept if either side had it. Someone whose address hard-bounced must not
         // become mailable again by signing in. Audited explicitly — this can run straight after
@@ -396,6 +410,30 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
             absorbed.Id, survivor.Id, movingPages.Count, movingLists.Count, tokens.Count);
 
         await dbContext.SaveChangesAsync(cancellationToken);
+
+        // The ledger of joins and leaves is re-pointed as well. It has no foreign key, so the row
+        // delete above would leave it silently orphaned, and the unsubscribe-rate statistics join
+        // events to send recipients on subscriber id: an unsubscribe made anonymously would stop
+        // counting against the sends that person received once they signed in. It runs after the
+        // save: the save deletes the absorbed row's duplicate subscriptions, and their delete
+        // triggers write events that carry the absorbed row's id too.
+        await dbContext.SubscriptionEvents
+            .Where(e => e.SubscriberId == absorbed.Id)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(e => e.SubscriberId, survivor.Id), cancellationToken);
+    }
+
+    // A summary's recipient row holds the changes gathered for it, and deleting the row deletes
+    // them. Before one of two colliding rows goes, its changes move to the row that stays while
+    // that row still waits to be sent. Once that row has gone (or will never go), they are set
+    // free instead, so the next summary gathers them.
+    private async Task KeepDigestItemsAsync(
+        NotificationSendRecipient dropped, NotificationSendRecipient kept, CancellationToken cancellationToken)
+    {
+        Guid? target = kept.Status == "Pending" ? kept.Id : null;
+        await dbContext.NotificationDigestItems
+            .Where(i => i.DigestRecipientId == dropped.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(i => i.DigestRecipientId, target), cancellationToken);
     }
 
 

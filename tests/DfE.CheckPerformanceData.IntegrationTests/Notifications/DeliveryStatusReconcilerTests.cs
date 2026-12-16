@@ -383,6 +383,50 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.DoesNotContain('@', audit.OldValues ?? string.Empty);
     }
 
+    // Notify says which address it sent to. A sign-in can move the subscriber to a new address
+    // after the send, and a bounce from the old mailbox is no evidence against the new one.
+    [Fact]
+    public async Task Reconcile_ABounceFromTheAddressTheEmailWentTo_DoesNotSuppressTheSubscribersNewAddress()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] =
+        [
+            new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, now,
+                $"old-{Guid.NewGuid():N}@school.test")
+        ];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(NotifyDeliveryStatus.PermanentFailure,
+            (await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId)).DeliveryStatus);
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Reconcile_ABounceThatNotifyReportsForTheCurrentAddress_StillSuppresses_IgnoringCase()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var email = $"{Guid.NewGuid():N}@school.test";
+        var subscriberId = await SeedSubscriberAsync(ctx, email);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] =
+        [
+            new NotifyMessageStatus(messageId, NotifyDeliveryStatus.PermanentFailure, now, " " + email.ToUpperInvariant())
+        ];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
     [Fact]
     public async Task Reconcile_PermanentFailure_SuppressesEveryRowSharingTheAddress()
     {

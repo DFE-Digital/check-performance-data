@@ -323,6 +323,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                         r.attempts > {MaxAttempts}  AS "AtCeiling",
                         COALESCE(r.first_failed_at_utc <= {budgetStart}, FALSE) AS "TimeBudgetSpent",
                         sub.user_sub IS NOT NULL    AS "SignedIn",
+                        -- The same two predicates as RecheckAsync, which reads them again per row.
                         EXISTS (
                             SELECT 1 FROM subscribers x
                             WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
@@ -402,6 +403,50 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         var now = await DatabaseNowAsync(cancellationToken);
         return await StillClaimed(recipient)
             .ExecuteUpdateAsync(set => set.SetProperty(r => r.ClaimedAtUtc, now), cancellationToken) > 0;
+    }
+
+    // The claim reads the suppression and following state once for the whole batch, and a batch
+    // can take minutes. An unsubscribe, a bounce or an admin suppression in that time is read
+    // here, just before the row is sent. The two predicates are the claim's own. A row whose
+    // subscriber was erased has no subscriber to join, so no row comes back, as for a lost claim.
+    public async Task<ClaimedRecipient?> RecheckAsync(
+        ClaimedRecipient recipient, CancellationToken cancellationToken = default)
+    {
+        var fresh = await dbContext.Database
+            .SqlQuery<RecheckedRow>($"""
+                UPDATE notification_send_recipients r
+                SET claimed_at_utc = now() AT TIME ZONE 'UTC'
+                FROM notification_sends s, subscribers sub
+                WHERE r.id = {recipient.RecipientId}
+                  AND r.status = 'Sending'
+                  AND r.claim_token = {recipient.ClaimToken}
+                  AND s.id = r.notification_send_id
+                  AND sub.id = r.subscriber_id
+                RETURNING
+                    EXISTS (
+                        SELECT 1 FROM subscribers x
+                        WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
+                    ) AS "Suppressed",
+                    (CASE
+                        WHEN s.mailing_list_id IS NOT NULL THEN EXISTS (
+                            SELECT 1 FROM list_subscriptions ls
+                            JOIN subscribers y ON y.id = ls.subscriber_id
+                            WHERE ls.mailing_list_id = s.mailing_list_id
+                              AND y.email_normalised = sub.email_normalised
+                              AND y.confirmed_at_utc IS NOT NULL)
+                        ELSE s.page_node_id IS NULL OR EXISTS (
+                            SELECT 1 FROM page_subscriptions ps
+                            JOIN subscribers y ON y.id = ps.subscriber_id
+                            WHERE ps.page_node_id = s.page_node_id
+                              AND y.email_normalised = sub.email_normalised
+                              AND y.confirmed_at_utc IS NOT NULL)
+                    END) AS "StillFollowing"
+                """)
+            .ToListAsync(cancellationToken);
+
+        return fresh.Count == 0
+            ? null
+            : recipient with { Suppressed = fresh[0].Suppressed, StillFollowing = fresh[0].StillFollowing };
     }
 
     public Task<bool> MarkFailedAsync(
@@ -892,6 +937,12 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         SendCompletion.CompleteDrainedAsync(
             dbContext, dbContext.NotificationSends.Where(s => s.Id == sendId),
             _clock.GetUtcNow().UtcDateTime, cancellationToken);
+
+    private sealed class RecheckedRow
+    {
+        public bool Suppressed { get; set; }
+        public bool StillFollowing { get; set; }
+    }
 
     // Shape returned by the claim statement. A record rather than the DTO because EF materialises
     // SqlQuery results by column name onto a type with settable members.

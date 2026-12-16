@@ -195,6 +195,15 @@ public sealed class NotificationOutboxJob(
                     break;
                 }
 
+                // Read again for each row too: the other worker may have paused the outbox, after
+                // Notify refused the key or was unavailable, while this batch was being sent.
+                if (await outbox.IsPausedAsync(cancellationToken))
+                {
+                    logger.LogInformation(
+                        "The notification outbox was paused during a pass; the rest of the batch goes back unsent");
+                    break;
+                }
+
                 started++;
 
                 var result = await ProcessOneAsync(
@@ -486,10 +495,20 @@ public sealed class NotificationOutboxJob(
         MintedLinks minted,
         CancellationToken cancellationToken)
     {
-        // A bounce recorded against an earlier send can land in the gap between the rows for this
-        // one being written and this one being claimed, so the enqueue-time suppression check
-        // cannot see it — the claim itself has to be asked again here, before anything is rendered,
-        // a token minted, or Notify called.
+        // A bounce, an unsubscribe or an erasure can land after the rows were written, and after
+        // the batch was claimed: a batch can take minutes. So the row is read again here, before
+        // anything is rendered, a token minted, or Notify called. The composer then sees whether
+        // the person still follows.
+        var rechecked = await outbox.RecheckAsync(recipient, cancellationToken);
+        if (rechecked is null)
+        {
+            logger.LogWarning(
+                "Notification recipient {RecipientId} is no longer held by this worker, or its subscriber was erased; " +
+                "this worker did not send it", recipient.RecipientId);
+            return RowResult.Done;
+        }
+        recipient = rechecked;
+
         if (recipient.Suppressed)
         {
             await outbox.MarkSkippedAsync(recipient, "Suppressed", cancellationToken);

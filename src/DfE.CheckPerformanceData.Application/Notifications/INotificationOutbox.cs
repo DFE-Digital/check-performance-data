@@ -59,6 +59,16 @@ public interface INotificationOutbox
     Task<bool> RenewClaimAsync(ClaimedRecipient recipient, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reads again, just before the row is composed and sent, what can change while a batch is
+    /// sent: whether the address is suppressed, whether the person still follows the page or list,
+    /// and whether the subscriber was erased. It also renews the lease, in the same statement.
+    /// Returns the row with fresh <see cref="ClaimedRecipient.Suppressed"/> and
+    /// <see cref="ClaimedRecipient.StillFollowing"/> values, or null when this worker no longer
+    /// holds the row or its subscriber was erased. The caller then does not send.
+    /// </summary>
+    Task<ClaimedRecipient?> RecheckAsync(ClaimedRecipient recipient, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Records that GOV.UK Notify was unavailable: a 5xx, a 429, a timeout, a network error, or a
     /// failed "does Notify already have it?" lookup. No attempt is spent. The row backs off and
     /// waits, until the time budget from its first such failure runs out; then it is parked as

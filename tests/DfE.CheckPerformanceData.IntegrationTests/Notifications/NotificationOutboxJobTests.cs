@@ -3221,6 +3221,9 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         public Task<bool> RenewClaimAsync(ClaimedRecipient recipient, CancellationToken cancellationToken = default) =>
             inner.RenewClaimAsync(recipient, cancellationToken);
 
+        public Task<ClaimedRecipient?> RecheckAsync(ClaimedRecipient recipient, CancellationToken cancellationToken = default) =>
+            inner.RecheckAsync(recipient, cancellationToken);
+
         public Task<bool> MarkSentAsync(
             ClaimedRecipient recipient, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default)
         {

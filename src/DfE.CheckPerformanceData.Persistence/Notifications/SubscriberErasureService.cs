@@ -26,11 +26,14 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
 
     private readonly IPortalDbContext _dbContext;
     private readonly IRateLimiter _rateLimiter;
+    private readonly TimeProvider _clock;
 
-    public SubscriberErasureService(IPortalDbContext dbContext, IRateLimiter rateLimiter)
+    public SubscriberErasureService(
+        IPortalDbContext dbContext, IRateLimiter rateLimiter, TimeProvider? clock = null)
     {
         _dbContext = dbContext;
         _rateLimiter = rateLimiter;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<ErasurePreview?> PreviewAsync(Guid id, CancellationToken cancellationToken = default)
@@ -154,7 +157,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             var affectedSends = skippedSendIds.Distinct().ToArray();
             await SendCompletion.CompleteDrainedAsync(
                 _dbContext, _dbContext.NotificationSends.Where(s => affectedSends.Contains(s.Id)),
-                DateTime.UtcNow, cancellationToken);
+                _clock.GetUtcNow().UtcDateTime, cancellationToken);
 
             var recipientsAnonymised = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL
@@ -200,7 +203,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                 await _rateLimiter.ForgetAsync(key, cancellationToken);
             }
 
-            var now = DateTime.UtcNow;
+            var now = _clock.GetUtcNow().UtcDateTime;
 
             if (keepBlocked)
             {

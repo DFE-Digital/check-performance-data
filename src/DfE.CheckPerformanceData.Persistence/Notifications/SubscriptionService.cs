@@ -283,11 +283,12 @@ public sealed class SubscriptionService : ISubscriptionService
             // (clearing a stale suppression, folding in an anonymous row on the new address). This
             // method is called from later, ordinary requests within that same session — writing the
             // address again here would apply none of those rules and could revert a merge or move.
-            SubscriberSnapshot.Apply(existing, identity, DateTime.UtcNow);
+            SubscriberSnapshot.Apply(existing, identity, _clock.GetUtcNow().UtcDateTime);
             await _dbContext.SaveChangesAsync(cancellationToken);
             return existing;
         }
 
+        var now = _clock.GetUtcNow().UtcDateTime;
         var subscriber = new Subscriber
         {
             Id = Guid.NewGuid(),
@@ -296,10 +297,10 @@ public sealed class SubscriptionService : ISubscriptionService
             Origin = "SignedIn",
             // No confirmation step: the identity provider asserted this address at sign-in, which is
             // a stronger proof than a click on a link we emailed.
-            ConfirmedAtUtc = DateTime.UtcNow,
-            CreatedAtUtc = DateTime.UtcNow
+            ConfirmedAtUtc = now,
+            CreatedAtUtc = now
         };
-        SubscriberSnapshot.Apply(subscriber, identity, DateTime.UtcNow);
+        SubscriberSnapshot.Apply(subscriber, identity, now);
 
         _dbContext.Subscribers.Add(subscriber);
         try

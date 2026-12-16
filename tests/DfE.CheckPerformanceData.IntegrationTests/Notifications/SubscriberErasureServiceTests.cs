@@ -139,6 +139,38 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
         return await Sut(ctx).EraseAsync(id, keepBlocked: false, "admin-sub");
     }
 
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    // The blocked row an erasure keeps is stamped from the injected clock, so a test can pin it.
+    [Fact]
+    public async Task EraseKeepingTheAddressBlocked_StampsTheBlockedRowFromTheInjectedClock()
+    {
+        var pinned = new DateTimeOffset(2041, 5, 6, 7, 8, 9, TimeSpan.Zero);
+        var (id, email) = await SeedSubscriberAsync();
+
+        await using (var runCtx = fixture.CreateContext())
+        {
+            Assert.Equal(ErasureResult.Erased, await new SubscriberErasureService(
+                runCtx, TestRateLimiter.For(runCtx), new FixedClock(pinned)).EraseAsync(id, keepBlocked: true, "admin-sub"));
+        }
+
+        await using var verify = fixture.CreateContext();
+        var blocked = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == email);
+        try
+        {
+            Assert.Equal("Blocked", blocked.Origin);
+            Assert.Equal(pinned.UtcDateTime, blocked.CreatedAtUtc);
+            Assert.Equal(pinned.UtcDateTime, blocked.SuppressedAtUtc);
+        }
+        finally
+        {
+            await verify.Subscribers.Where(s => s.Id == blocked.Id).ExecuteDeleteAsync();
+        }
+    }
+
     [Fact]
     public async Task Erasure_DeletesThePendingItems()
     {

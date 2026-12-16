@@ -89,4 +89,38 @@ public sealed class SubscriptionServiceClockTests(PostgresFixture fixture) : IAs
         var row = await verify.ListSubscriptions.SingleAsync(s => s.MailingListId == _listId);
         Assert.Equal(Pinned.UtcDateTime, row.CreatedAtUtc);
     }
+
+    [Fact]
+    public async Task ANewSignedInSubscriber_IsStampedWithTheInjectedClockTime()
+    {
+        await using (var ctx = fixture.CreateContext())
+        {
+            Assert.True(await new SubscriptionService(ctx, clock: new FixedClock(Pinned)).FollowPageAsync(Identity(), _pageId));
+        }
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal(Pinned.UtcDateTime, subscriber.CreatedAtUtc);
+        Assert.Equal(Pinned.UtcDateTime, subscriber.ConfirmedAtUtc);
+        Assert.Equal(Pinned.UtcDateTime, subscriber.LastSeenAtUtc);
+    }
+
+    [Fact]
+    public async Task AnExistingSignedInSubscriber_IsSeenAtTheInjectedClockTime()
+    {
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new SubscriptionService(ctx).FollowPageAsync(Identity(), _pageId);
+        }
+
+        var later = Pinned.AddDays(1);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new SubscriptionService(ctx, clock: new FixedClock(later)).FollowPageAsync(Identity(), _pageId);
+        }
+
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal(later.UtcDateTime, subscriber.LastSeenAtUtc);
+    }
 }

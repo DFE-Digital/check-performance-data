@@ -23,7 +23,7 @@ module "application_configuration" {
     BIGQUERY_POLICY_TAGS = var.airbyte_enabled ? jsonencode({
       hidden = "projects/${local.gcp_project_id}/locations/${local.gcp_region}/taxonomies/${local.gcp_taxonomy_id}/policyTags/${local.gcp_policy_tag_id}"
     }) : null
-  }, local.federated_auth_configmap)
+  }, local.federated_auth_configmap, local.review_app_configmap)
   secret_variables = merge({
     DATABASE_URL                      = module.postgres.url
     ConnectionStrings__Postgres       = module.postgres.dotnet_connection_string
@@ -67,6 +67,15 @@ module "web_application" {
   send_traffic_to_maintenance_page = var.send_traffic_to_maintenance_page
 
   enable_gcp_wif = var.enable_dfe_analytics_federated_auth
+}
+
+locals {
+  # Emailed confirm, unsubscribe and preferences links must open the app that wrote their token.
+  # Each review app has its own host, so its link base is set here, not in config/review.yml.
+  # The host has the same shape as the web application module's: <service>-<environment>.<domain>.
+  review_app_configmap = var.config == "review" ? {
+    Notify__LinkBaseUrl = "https://${var.service_name}-${var.environment}.${module.cluster_data.ingress_domain}/"
+  } : {}
 }
 
 locals {

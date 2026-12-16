@@ -20,15 +20,20 @@ public sealed class EstablishmentViewContextTests
     private readonly IDataProtectionProvider _protection = new EphemeralDataProtectionProvider();
     private readonly ICurrentUserService _original = Substitute.For<ICurrentUserService>();
     private readonly ICheckYourPupilDataRepository _pupils = Substitute.For<ICheckYourPupilDataRepository>();
+    private readonly MemoryDistributedCache _cache =
+        new(Options.Create(new MemoryDistributedCacheOptions()));
     private readonly IImpersonationSessionStore _store;
-    private readonly InMemoryImpersonationPreviewStore _previewStore = new(new MemoryCache(new MemoryCacheOptions()), TimeProvider.System);
+    private readonly DistributedImpersonationPreviewStore _previewStore;
     public EstablishmentViewContextTests()
     {
         _original.UserId.Returns("original-admin");
         _original.OrganisationUrn.Returns("100001");
         _original.OrganisationLaestab.Returns("1234567");
-        _store = new DistributedImpersonationSessionStore(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), _protection);
+        _store = new DistributedImpersonationSessionStore(_cache, _protection);
+        _previewStore = new DistributedImpersonationPreviewStore(_cache, _protection);
     }
+    private DistributedImpersonationPreviewStore PreviewReplica() =>
+        new(_cache, _protection);
     private ImpersonationSessionService Create(HttpContext? context = null) => new(
         new HttpContextAccessor { HttpContext = context ?? new DefaultHttpContext { Session = new TestSession() } },
         _original, _store, _protection, _pupils, _previewStore);
@@ -56,17 +61,33 @@ public sealed class EstablishmentViewContextTests
         var view = Create();
         await view.InitialiseAsync("session-a", default);
         var initialGeneration = view.State!.Generation;
-        _previewStore.Set("session-a", initialGeneration, "request_window", [1]);
+        await SavePreviewAsync("session-a", initialGeneration, [1]);
 
         await view.SetSelectionAsync(new("7654321", "100002", 11, 18), default);
 
-        Assert.False(_previewStore.TryGet("session-a", initialGeneration, "request_window", out _));
+        Assert.False(await PreviewExistsAsync("session-a", initialGeneration));
         var activeGeneration = view.State!.Generation;
-        _previewStore.Set("session-a", activeGeneration, "request_window", [2]);
+        await SavePreviewAsync("session-a", activeGeneration, [2]);
 
         await view.SetSelectionAsync(null, default);
 
-        Assert.False(_previewStore.TryGet("session-a", activeGeneration, "request_window", out _));
+        Assert.False(await PreviewExistsAsync("session-a", activeGeneration));
+    }
+
+    // Each helper uses a store of its own, which stands in for another web replica sharing the cache.
+    private async Task SavePreviewAsync(string binding, string generation, byte[] value)
+    {
+        var replica = PreviewReplica();
+        await replica.LoadAsync(binding, generation, default);
+        replica.Set("request_window", value);
+        await replica.SaveAsync(default);
+    }
+
+    private async Task<bool> PreviewExistsAsync(string binding, string generation)
+    {
+        var replica = PreviewReplica();
+        await replica.LoadAsync(binding, generation, default);
+        return replica.TryGet("request_window", out _);
     }
 
     [Fact]

@@ -1234,7 +1234,7 @@ public sealed class JourneyController(
         }
 
         var storedName = IsImpersonating
-            ? PreviewStore.SaveEvidence(PreviewBinding, PreviewGeneration, windowId, bytes)
+            ? await PreviewStore.SaveEvidenceAsync(bytes, HttpContext.RequestAborted)
             : await fileStorageService.SaveAsync(windowId, bytes);
         currentFiles.Add(new FileAnswer
         {
@@ -1281,7 +1281,7 @@ public sealed class JourneyController(
         currentFiles.RemoveAll(f => f.StoredFileName == storedFileName);
 
         if (IsImpersonating)
-            PreviewStore.RemoveEvidence(PreviewBinding, PreviewGeneration, windowId, storedFileName);
+            await PreviewStore.RemoveEvidenceAsync(storedFileName, HttpContext.RequestAborted);
         else
             await fileStorageService.DeleteAsync(windowId, storedFileName);
 
@@ -1363,7 +1363,7 @@ public sealed class JourneyController(
         if (fileAnswer is null) return NotFound();
 
         var bytes = IsImpersonating
-            ? PreviewStore.GetEvidence(PreviewBinding, PreviewGeneration, windowId, storedFileName)
+            ? await PreviewStore.GetEvidenceAsync(storedFileName, HttpContext.RequestAborted)
             : await fileStorageService.GetAsync(windowId, storedFileName);
         if (bytes is null) return NotFound();
 
@@ -2426,18 +2426,6 @@ public sealed class JourneyController(
 
     private bool IsImpersonating => HttpContext.Items[
         DfE.CheckPerformanceData.Web.Middleware.ImpersonationContextMiddleware.ReadOnlyItemKey] is true;
-
-    private string PreviewBinding => HttpContext.Items.TryGetValue(
-            DfE.CheckPerformanceData.Web.Middleware.ImpersonationContextMiddleware.PreviewBindingItemKey,
-            out var binding) && binding is string value
-        ? value
-        : throw new InvalidOperationException("The impersonation preview session is unavailable.");
-
-    private string PreviewGeneration => HttpContext.Items.TryGetValue(
-            DfE.CheckPerformanceData.Web.Middleware.ImpersonationContextMiddleware.PreviewGenerationItemKey,
-            out var generation) && generation is string value
-        ? value
-        : throw new InvalidOperationException("The impersonation preview session is unavailable.");
 
     private IImpersonationPreviewStore PreviewStore => previewStore
         ?? throw new InvalidOperationException("The impersonation preview store is unavailable.");

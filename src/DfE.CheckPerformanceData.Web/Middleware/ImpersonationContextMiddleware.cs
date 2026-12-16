@@ -11,8 +11,6 @@ namespace DfE.CheckPerformanceData.Web.Middleware;
 public sealed class ImpersonationContextMiddleware(RequestDelegate next)
 {
     public const string ReadOnlyItemKey = "CPD.Impersonation.ReadOnly";
-    public const string PreviewBindingItemKey = "CPD.Impersonation.PreviewBinding";
-    public const string PreviewGenerationItemKey = "CPD.Impersonation.PreviewGeneration";
 
     public async Task InvokeAsync(HttpContext context, ImpersonationSessionService session,
         IImpersonationSessionLock gate, IImpersonationAuditWriter audit, ICurrentUserService original)
@@ -23,20 +21,22 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
         await using var lease = await gate.AcquireAsync(binding, context.RequestAborted);
         await session.InitialiseAsync(binding, context.RequestAborted);
         using var impersonationLogScope = LogContext.PushProperty("IsImpersonating", session.IsImpersonating);
+        IImpersonationPreviewStore? previewStore = null;
+        string? previewGeneration = null;
         if (session.IsImpersonating)
         {
             context.Items[ReadOnlyItemKey] = true;
-            if (session.Binding is { } previewBinding && session.State is { } previewState)
-            {
-                context.Items[PreviewBindingItemKey] = previewBinding;
-                context.Items[PreviewGenerationItemKey] = previewState.Generation;
-            }
+            previewGeneration = session.State?.Generation;
 
-        if (session.PreviewStore is { } previewStore && session.Binding is { } activeBinding && session.State is { } activeState
+            // The preview lives in the shared store, so load it once here and save it once below,
+            // inside the impersonation lock. Every replica then reads the same journey state.
+            if (session.PreviewStore is { } store && session.Binding is { } activeBinding
+                && previewGeneration is { } activeGeneration
                 && context.Features.Get<ISessionFeature>() is { } sessionFeature)
             {
-                sessionFeature.Session = new ImpersonationPreviewSession(
-                    sessionFeature.Session, previewStore, activeBinding, activeState.Generation);
+                await store.LoadAsync(activeBinding, activeGeneration, context.RequestAborted);
+                sessionFeature.Session = new ImpersonationPreviewSession(sessionFeature.Session, store);
+                previewStore = store;
             }
         }
         if (session.IsImpersonating && !ImpersonationAccessPolicy.CanAccess(context.User))
@@ -113,6 +113,13 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
             await context.Response.WriteAsync("The request does not belong to the original authenticated establishment, or the context has changed. Reload the page before making changes.");
         }
         // MVC's session middleware is outside this scope; commit before releasing the lock.
+        // The preview saves only when this request still belongs to the generation it loaded:
+        // an exit or a selection change already removed that generation on every replica.
+        if (previewStore is not null && session.IsImpersonating
+            && session.State?.Generation == previewGeneration)
+        {
+            await previewStore.SaveAsync(context.RequestAborted);
+        }
         await context.Session.CommitAsync(context.RequestAborted);
 
         Task RecordAsync(string operation) => audit.RecordAsync(new(original.UserId,

@@ -72,6 +72,19 @@ services:
       - DfEAnalytics__Environment=${DfEAnalytics_Environment}
       - DfEAnalytics__Namespace=${DfEAnalytics_Namespace}
       - DfEAnalytics__CredentialsJson=${DfEAnalytics_CredentialsJson}
+      # The web early-warning egress reads real Zendesk decisions when
+      # Egress__UseDevOutbox is false, so it needs the same Zendesk connection
+      # settings as the rules-engine worker.
+      - ZendeskSettings__Subdomain=${ZendeskSettings_Subdomain}
+      - ZendeskSettings__Domain=${ZendeskSettings_Domain}
+      - ZendeskSettings__Email=${ZendeskSettings_Email}
+      - ZendeskSettings__ApiToken=${ZendeskSettings_ApiToken}
+      - ZendeskSettings__ClientId=${ZendeskSettings_ClientId}
+      - ZendeskSettings__ClientSecret=${ZendeskSettings_ClientSecret}
+      - SchoolCheckingExercise__TargetViewTitle=${SchoolCheckingExercise_TargetViewTitle}
+      - SchoolCheckingExercise__GroupId=${SchoolCheckingExercise_GroupId}
+      - SchoolCheckingExercise__ScrutinyGroupId=${SchoolCheckingExercise_ScrutinyGroupId}
+      - SchoolCheckingExercise__BrandId=${SchoolCheckingExercise_BrandId}
 
     extra_hosts:
       - "host.docker.internal:host-gateway"

@@ -3,6 +3,8 @@ using DfE.CheckPerformanceData.Web.Middleware;
 using GovUk.Frontend.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Serilog;
 
 namespace DfE.CheckPerformanceData.Web.Startup;
@@ -38,8 +40,10 @@ public static class RequestPipelineExtensions
     {
         app.UseForwardedHeaders();
 
+        var requestLog = app.Services.GetRequiredService<IOptions<RequestLogOptions>>().Value;
         app.UseSerilogRequestLogging(options =>
         {
+            options.GetLevel = (httpContext, _, exception) => RequestLogLevel.For(httpContext, exception, requestLog);
             options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
             {
                 diagnosticContext.Set("RequestPath", httpContext.Request.Path);
@@ -60,7 +64,7 @@ public static class RequestPipelineExtensions
 
         app.UseGovUkFrontend();
 
-        app.MapHealthChecks("/healthcheck").AllowAnonymous();
+        app.MapHealthChecks(HealthCheckEndpoint.Path).AllowAnonymous();
 
         // Configure the HTTP request pipeline.
         if (!app.Environment.IsDevelopment())

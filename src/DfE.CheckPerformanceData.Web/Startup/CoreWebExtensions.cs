@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Web.Filters;
 using DfE.CheckPerformanceData.Application.ContentStaging;
+using DfE.CheckPerformanceData.Web.Diagnostics;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -101,6 +102,11 @@ public static class CoreWebExtensions
         builder.Services.AddMemoryCache();
 
         builder.Services.AddHealthChecks();
+
+        builder.Services.AddOptions<RequestLogOptions>()
+            .Bind(builder.Configuration.GetSection(RequestLogOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
 
         return builder;
     }

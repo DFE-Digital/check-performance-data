@@ -23,8 +23,8 @@ public sealed class ImpersonationJourneyPreviewStorageTests(PlaywrightFixture fi
         await Page.WaitForURLAsync("**/admin/impersonation");
         await Page.Locator("#Laestab").FillAsync("8604070");
         await Page.Locator("#Urn").FillAsync("142313");
-        await Page.Locator("#LowestAge").FillAsync("4");
-        await Page.Locator("#HighestAge").FillAsync("11");
+        await Page.Locator("#LowestAge").FillAsync("11");
+        await Page.Locator("#HighestAge").FillAsync("16");
         await Page.GetByRole(AriaRole.Button, new() { Name = "Continue to choose where to start" }).ClickAsync();
         await Page.WaitForURLAsync("**/admin/impersonation/choices");
         await Page.GetByRole(AriaRole.Button, new() { Name = "Go to establishment home page" }).ClickAsync();
@@ -57,6 +57,9 @@ public sealed class ImpersonationJourneyPreviewStorageTests(PlaywrightFixture fi
             Buffer = OnePagePdf()
         });
         await Page.Locator("#q_how_evidence_supports").FillAsync(answerCanary);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Upload file", Exact = true }).ClickAsync();
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "preview-evidence.pdf", Exact = true }))
+            .ToBeVisibleAsync();
         await ContinueAsync();
         await Page.WaitForURLAsync($"**/Journey/{WindowId}/summary");
         await Expect(Page.GetByText("preview changes", new() { Exact = false })).ToBeVisibleAsync();
@@ -88,12 +91,32 @@ public sealed class ImpersonationJourneyPreviewStorageTests(PlaywrightFixture fi
         }]);
     }
 
+    // The smallest valid one-page PDF, duplicated from EvidenceUploadFileLimitTests: this
+    // project has no PDF library and takes no reference on the app. The cross-reference table
+    // matters: the app's parser (UglyToad.PdfPig) rejects a document without one.
     private static byte[] OnePagePdf()
     {
-        const string content = "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
-                              + "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
-                              + "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >> endobj\n"
-                              + "trailer << /Root 1 0 R >>\n%%EOF";
-        return Encoding.ASCII.GetBytes(content);
+        string[] objects =
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>"
+        ];
+
+        var pdf = new StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (var i = 0; i < objects.Length; i++)
+        {
+            offsets.Add(pdf.Length);
+            pdf.Append($"{i + 1} 0 obj\n{objects[i]}\nendobj\n");
+        }
+
+        var xrefOffset = pdf.Length;
+        pdf.Append($"xref\n0 {objects.Length + 1}\n0000000000 65535 f \n");
+        foreach (var offset in offsets)
+            pdf.Append($"{offset:D10} 00000 n \n");
+        pdf.Append($"trailer\n<< /Size {objects.Length + 1} /Root 1 0 R >>\nstartxref\n{xrefOffset}\n%%EOF\n");
+
+        return Encoding.ASCII.GetBytes(pdf.ToString());
     }
 }

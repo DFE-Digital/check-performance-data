@@ -525,8 +525,12 @@ public sealed class NotificationsController : Controller
     [HttpPost("preferences/{token}/pages/{pageId:guid}/stop")]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> StopPageFromPreferences(string token, Guid pageId, CancellationToken cancellationToken)
     {
+        // The address names the token, and so does the redirect, so neither may stay in a shared cache.
+        Response.NoStore();
+
         if (await _tokenPreferences.StopPageAsync(token, pageId, cancellationToken))
             TempData["NotificationBanner"] = "You will no longer get emails about this page.";
         return SeeOtherToTokenPreferences(token);
@@ -535,8 +539,12 @@ public sealed class NotificationsController : Controller
     [HttpPost("preferences/{token}/lists/{listId:guid}/leave")]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> LeaveListFromPreferences(string token, Guid listId, CancellationToken cancellationToken)
     {
+        // The address names the token, and so does the redirect, so neither may stay in a shared cache.
+        Response.NoStore();
+
         if (await _tokenPreferences.LeaveListAsync(token, listId, cancellationToken))
             TempData["NotificationBanner"] = "You have left the mailing list.";
         return SeeOtherToTokenPreferences(token);
@@ -545,8 +553,12 @@ public sealed class NotificationsController : Controller
     [HttpPost("preferences/{token}/how-often")]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> SetCadenceFromPreferences(string token, string cadence, CancellationToken cancellationToken)
     {
+        // The address names the token, and so does the redirect, so neither may stay in a shared cache.
+        Response.NoStore();
+
         if (await _tokenPreferences.SetCadenceAsync(token, cadence, cancellationToken))
             TempData["NotificationBanner"] = CadenceSavedBanner;
         return SeeOtherToTokenPreferences(token);
@@ -912,7 +924,9 @@ public sealed class NotificationsController : Controller
         && list is { IsActive: true }
         && !await _sourceCheck.AllowsOpenListSignupAsync(from, list.Key, cancellationToken);
 
-    // Identifies the caller for rate-limiting purposes only. See ClientNetworkKey.
+    // Identifies the caller for rate-limiting purposes only. See ClientNetworkKey. The per-client limit
+    // is only as good as the address it reads: CoreWebExtensions trusts X-Forwarded-For from any peer, so
+    // the limit relies on the ingress being the only path in to the service.
     private string ClientKey() => ClientNetworkKey.For(HttpContext?.Connection?.RemoteIpAddress);
 
     private string? UserSub()

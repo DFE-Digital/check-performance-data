@@ -5,7 +5,8 @@ namespace DfE.CheckPerformanceData.Web.Common;
 
 /// <summary>
 /// The key that the per-client sign-up limit counts against. It is for rate limiting only, and the
-/// limiter hashes it before it is stored.
+/// limiter hashes it before it is stored. The address comes from the forwarded headers, which the
+/// service trusts from any peer, so the limit holds only while the ingress is the only path in.
 /// </summary>
 public static class ClientNetworkKey
 {

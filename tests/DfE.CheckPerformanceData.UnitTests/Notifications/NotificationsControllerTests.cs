@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Session;
@@ -2195,5 +2196,21 @@ public sealed class NotificationsControllerTests
         await sut.DoConfirmSignup("tok", "<script>", null, CancellationToken.None);
 
         Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
+    // A page that names a token must not stay in a shared cache, and neither must the redirect that
+    // follows a POST to it. Every action that takes the token carries the attribute.
+    [Fact]
+    public void EveryActionThatTakesAToken_CarriesRequiresNoStore()
+    {
+        var withoutIt = typeof(NotificationsController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any())
+            .Where(m => m.GetParameters().Any(p => p.Name == "token" && p.ParameterType == typeof(string)))
+            .Where(m => !m.IsDefined(typeof(RequiresNoStoreAttribute), inherit: false))
+            .Select(m => m.Name)
+            .ToList();
+
+        Assert.Empty(withoutIt);
     }
 }

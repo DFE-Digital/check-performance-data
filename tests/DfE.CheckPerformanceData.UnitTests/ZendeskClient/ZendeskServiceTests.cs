@@ -843,6 +843,7 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "Test subject",
                 Comment = CreateTicketCommentDto.InternalNote("Body text")
             }
@@ -852,7 +853,7 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new() { Id = 99L, Subject = "Test subject" }
         };
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>()).Returns(response);
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>()).Returns(response);
 
         var result = await CreateSut().CreateTicketAsync(request);
 
@@ -866,18 +867,19 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "Created subject",
                 Comment = CreateTicketCommentDto.InternalNote("Body")
             }
         };
 
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>()).Returns(
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>()).Returns(
             new CreateTicketResponse { Ticket = new() { Id = 99L } });
 
         await CreateSut().CreateTicketAsync(request);
 
-        await _api.Received(1).CreateTicket(
-            Arg.Is<CreateTicketRequest>(r => r.Ticket!.Subject == "Created subject"));
+        await _api.Received(1).CreateTicketIdempotent(
+            Arg.Is<CreateTicketRequest>(r => r.Ticket!.Subject == "Created subject"), Arg.Any<string>());
     }
 
     // [Fact]
@@ -898,12 +900,13 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "Test",
                 Comment = CreateTicketCommentDto.InternalNote("Body")
             }
         };
 
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>())
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>())
             .Returns<Task<CreateTicketResponse>>(_ =>
                 throw new HttpRequestException("Network failure"));
 
@@ -923,6 +926,7 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "New issue",
                 Comment = CreateTicketCommentDto.InternalNote("Something is broken")
             }
@@ -938,7 +942,7 @@ public sealed class ZendeskServiceTests
                 RequesterId = 456L
             }
         };
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>()).Returns(response);
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>()).Returns(response);
 
         var result = await CreateSut().CreateTicketAsync(request);
 
@@ -953,19 +957,20 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "Test",
                 Comment = CreateTicketCommentDto.InternalNote("Body"),
                 Priority = "high"
             }
         };
 
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>()).Returns(
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>()).Returns(
             new CreateTicketResponse { Ticket = new() { Id = 99L } });
 
         await CreateSut().CreateTicketAsync(request);
 
-        await _api.Received(1).CreateTicket(
-            Arg.Is<CreateTicketRequest>(r => r.Ticket!.Priority == "high"));
+        await _api.Received(1).CreateTicketIdempotent(
+            Arg.Is<CreateTicketRequest>(r => r.Ticket!.Priority == "high"), Arg.Any<string>());
     }
 
     [Fact]
@@ -975,19 +980,20 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "Test",
                 Comment = CreateTicketCommentDto.InternalNote("Body"),
                 CustomFields = new List<CustomFieldDto> { new() { Id = 10L, Value = "Engineering" } }
             }
         };
 
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>()).Returns(
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>()).Returns(
             new CreateTicketResponse { Ticket = new() { Id = 99L } });
 
         await CreateSut().CreateTicketAsync(request);
 
-        await _api.Received(1).CreateTicket(
-            Arg.Is<CreateTicketRequest>(r => r.Ticket!.CustomFields!.Count == 1));
+        await _api.Received(1).CreateTicketIdempotent(
+            Arg.Is<CreateTicketRequest>(r => r.Ticket!.CustomFields!.Count == 1), Arg.Any<string>());
     }
 
     [Fact]
@@ -997,6 +1003,7 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "Test",
                 Comment = CreateTicketCommentDto.InternalNote("Body"),
                 GroupId = 42L,
@@ -1004,13 +1011,13 @@ public sealed class ZendeskServiceTests
             }
         };
 
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>()).Returns(
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>()).Returns(
             new CreateTicketResponse { Ticket = new() { Id = 99L } });
 
         await CreateSut().CreateTicketAsync(request);
 
-        await _api.Received(1).CreateTicket(
-            Arg.Is<CreateTicketRequest>(r => r.Ticket!.GroupId == 42));
+        await _api.Received(1).CreateTicketIdempotent(
+            Arg.Is<CreateTicketRequest>(r => r.Ticket!.GroupId == 42), Arg.Any<string>());
     }
 
     [Fact]
@@ -1020,19 +1027,20 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "Test",
                 Comment = CreateTicketCommentDto.InternalNote("Body"),
                 Type = "task"
             }
         };
 
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>()).Returns(
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>()).Returns(
             new CreateTicketResponse { Ticket = new() { Id = 99L } });
 
         await CreateSut().CreateTicketAsync(request);
 
-        await _api.Received(1).CreateTicket(
-            Arg.Is<CreateTicketRequest>(r => r.Ticket!.Type == "task"));
+        await _api.Received(1).CreateTicketIdempotent(
+            Arg.Is<CreateTicketRequest>(r => r.Ticket!.Type == "task"), Arg.Any<string>());
     }
 
     [Fact]
@@ -1042,6 +1050,7 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "Test",
                 Comment = CreateTicketCommentDto.InternalNote("Body"),
                 BrandId = 5L,
@@ -1049,13 +1058,13 @@ public sealed class ZendeskServiceTests
             }
         };
 
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>()).Returns(
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>()).Returns(
             new CreateTicketResponse { Ticket = new() { Id = 99L } });
 
         await CreateSut().CreateTicketAsync(request);
 
-        await _api.Received(1).CreateTicket(
-            Arg.Is<CreateTicketRequest>(r => r.Ticket!.BrandId == 5));
+        await _api.Received(1).CreateTicketIdempotent(
+            Arg.Is<CreateTicketRequest>(r => r.Ticket!.BrandId == 5), Arg.Any<string>());
     }
 
     [Fact]
@@ -1065,18 +1074,19 @@ public sealed class ZendeskServiceTests
         {
             Ticket = new CreateTicketDto
             {
+                ExternalId = "request-1",
                 Subject = "Test",
                 Comment = CreateTicketCommentDto.InternalNote("Body with comment")
             }
         };
 
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>()).Returns(
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>()).Returns(
             new CreateTicketResponse { Ticket = new() { Id = 99L, Subject = "Test" } });
 
         await CreateSut().CreateTicketAsync(request);
 
-        await _api.Received(1).CreateTicket(
-            Arg.Is<CreateTicketRequest>(r => r.Ticket!.Comment!.Body == "Body with comment" && !r.Ticket.Comment.Public));
+        await _api.Received(1).CreateTicketIdempotent(
+            Arg.Is<CreateTicketRequest>(r => r.Ticket!.Comment!.Body == "Body with comment" && !r.Ticket.Comment.Public), Arg.Any<string>());
     }
 
     [Fact]
@@ -1291,11 +1301,11 @@ public sealed class ZendeskServiceTests
     {
         var request = new CreateTicketRequestDto
         {
-            Ticket = new CreateTicketDto { Subject = "Test", Comment = CreateTicketCommentDto.InternalNote("Body") }
+            Ticket = new CreateTicketDto { ExternalId = "request-1", Subject = "Test", Comment = CreateTicketCommentDto.InternalNote("Body") }
         };
         var response = new CreateTicketResponse { Ticket = new() { Id = 99L } };
 
-        _api.CreateTicket(Arg.Any<CreateTicketRequest>())
+        _api.CreateTicketIdempotent(Arg.Any<CreateTicketRequest>(), Arg.Any<string>())
             .Returns(Task.FromException<CreateTicketResponse>(new HttpRequestException()), Task.FromResult(response));
 
         await CreateSut().CreateTicketAsync(request);

@@ -55,7 +55,7 @@ public sealed class SubscriptionService : ISubscriptionService
             Id = Guid.NewGuid(),
             SubscriberId = subscriber.Id,
             PageNodeId = pageNodeId,
-            CreatedAtUtc = DateTime.UtcNow
+            CreatedAtUtc = _clock.GetUtcNow().UtcDateTime
         });
 
         // False when a double-submitted form lost the race: the other request made the follow, so
@@ -111,7 +111,7 @@ public sealed class SubscriptionService : ISubscriptionService
             Id = Guid.NewGuid(),
             SubscriberId = subscriber.Id,
             MailingListId = list.Id,
-            CreatedAtUtc = DateTime.UtcNow,
+            CreatedAtUtc = _clock.GetUtcNow().UtcDateTime,
             FirstName = names.First,
             LastName = names.Last,
             SourcePageNodeId = sourcePageNodeId

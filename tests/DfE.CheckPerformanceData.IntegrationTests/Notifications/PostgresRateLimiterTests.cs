@@ -34,6 +34,34 @@ public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
             .SingleAsync());
     }
 
+    private sealed class FakeClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    // The window is read from the injected clock, so a test can step past it without sleeping.
+    [Fact]
+    public async Task Acquire_UsesTheInjectedClock_ForTheWindowStartAndTheRoll()
+    {
+        var key = UniqueKey();
+        var window = TimeSpan.FromMinutes(30);
+        var start = new DateTimeOffset(2041, 5, 6, 7, 8, 9, TimeSpan.Zero);
+        var clock = new FakeClock(start);
+        var sut = TestRateLimiter.For(fixture.CreateContext(), clock);
+
+        var first = await sut.AcquireAsync(key, limit: 1, window);
+        clock.Now = start.AddMinutes(29);
+        var refused = await sut.AcquireAsync(key, limit: 1, window);
+        clock.Now = start.AddMinutes(31);
+        var rolled = await sut.AcquireAsync(key, limit: 1, window);
+
+        Assert.Equal(start.UtcDateTime, first.WindowStartUtc);
+        Assert.False(refused.Allowed);
+        Assert.True(rolled.Allowed);
+        Assert.Equal(start.AddMinutes(31).UtcDateTime, rolled.WindowStartUtc);
+    }
+
     private static string UniqueKey() => $"test:{Guid.NewGuid()}";
 
     [Fact]

@@ -23,17 +23,19 @@ public sealed class PostgresRateLimiter : IRateLimiter
 {
     private readonly IPortalDbContext _dbContext;
     private readonly IRecipientHasher _hasher;
+    private readonly TimeProvider _clock;
 
-    public PostgresRateLimiter(IPortalDbContext dbContext, IRecipientHasher hasher)
+    public PostgresRateLimiter(IPortalDbContext dbContext, IRecipientHasher hasher, TimeProvider? clock = null)
     {
         _dbContext = dbContext;
         _hasher = hasher;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<RateLimitDecision> AcquireAsync(
         string key, int limit, TimeSpan window, CancellationToken cancellationToken = default)
     {
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
 
         // A limit of zero or less disables the check rather than blocking everything — an operator
         // clearing a setting should not take the feature offline. Nothing is written, so a disabled

@@ -14,7 +14,8 @@ internal static class TestRateLimiter
 {
     public static readonly byte[] Key = Encoding.UTF8.GetBytes("integration-test-rate-limit-key");
 
-    public static PostgresRateLimiter For(IPortalDbContext ctx) => new(ctx, new FixedKeyHasher());
+    public static PostgresRateLimiter For(IPortalDbContext ctx, TimeProvider? clock = null) =>
+        new(ctx, new FixedKeyHasher(), clock);
 
     public static string HashOf(string key) =>
         Convert.ToHexString(HMACSHA256.HashData(Key, Encoding.UTF8.GetBytes(key)));

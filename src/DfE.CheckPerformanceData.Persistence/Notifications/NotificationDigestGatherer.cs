@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -12,10 +13,11 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// Gathers the page changes held for people who chose a daily or weekly summary into one summary
 /// send for each cadence.
 ///
-/// One transaction for each cadence does all of it: take a transaction-scoped advisory lock, load
-/// the held items, write the run row for the cadence and London date, resolve the live version of
-/// the summary template, write the send with one recipient row for each address, and point every
-/// item at its address's row. The unique index on the run row is what makes it happen once: a
+/// One transaction for each cadence does all of it: take a transaction-scoped advisory lock, check
+/// that anything is held and that the summary template has a live version, load the held items,
+/// write the run row for the cadence and London date, write the send with one recipient row for
+/// each address, point every item at its address's row, and drop any row that got no item (its
+/// items were unfollowed or their send stopped meanwhile), so the counts are what goes out. The unique index on the run row is what makes it happen once: a
 /// second pass finds the row, and a second replica that read before the first committed either
 /// waits on the lock and then finds the row, or meets the index and rolls back. Either way the
 /// summary is queued once.
@@ -157,17 +159,24 @@ public sealed class NotificationDigestGatherer(
                 return new DigestGatherResult(cadence, DigestGatherStatus.AlreadyDone);
             }
 
-            var held = await LockHeldSubscribersAsync(await LoadHeldItemsAsync(cadence, cancellationToken), cancellationToken);
             var run = new NotificationDigestRun
             {
                 Id = Guid.NewGuid(), Cadence = cadence, PeriodDate = period, CreatedAtUtc = nowUtc
             };
 
-            if (held.Count == 0)
+            async Task<DigestGatherResult> RecordQuietPeriodAsync()
             {
                 dbContext.NotificationDigestRuns.Add(run);
                 await dbContext.SaveChangesAsync(cancellationToken);
                 return new DigestGatherResult(cadence, DigestGatherStatus.NoItems);
+            }
+
+            // Cheap checks first. Only when something is held and the template is live does the
+            // gather read the backlog and lock its subscribers, so a pass that has to wait for a
+            // template (and the next pass, five minutes later) reads one row, not every held item.
+            if (!await HeldItems(cadence).AnyAsync(cancellationToken))
+            {
+                return await RecordQuietPeriodAsync();
             }
 
             var template = await LiveTemplateVersionAsync(cadence, nowUtc, cancellationToken);
@@ -175,6 +184,12 @@ public sealed class NotificationDigestGatherer(
             {
                 // Hold, never drop: no run row, so the next pass tries again.
                 return new DigestGatherResult(cadence, DigestGatherStatus.TemplateNotLive);
+            }
+
+            var held = await LockHeldSubscribersAsync(await LoadHeldItemsAsync(cadence, cancellationToken), cancellationToken);
+            if (held.Count == 0)
+            {
+                return await RecordQuietPeriodAsync();
             }
 
             dbContext.NotificationDigestRuns.Add(run);
@@ -200,37 +215,64 @@ public sealed class NotificationDigestGatherer(
             };
 
             // In subscriber id order, the order every other path locks subscriber rows in.
-            QueuedSendRows.Create(
-                    send,
-                    keep.OrderBy(m => m.SubscriberId)
-                        .Select(m => new QueuedRecipient(m.SubscriberId, "Pending", Id: rowIdByEmail[m.Email])),
-                    new
-                    {
-                        sendId, kind, emailTemplateVersionId = template.Id,
-                        recipientCount = keep.Count, items = held.Count
-                    })
-                .AddTo(dbContext);
+            var queued = QueuedSendRows.Create(
+                send,
+                keep.OrderBy(m => m.SubscriberId)
+                    .Select(m => new QueuedRecipient(m.SubscriberId, "Pending", Id: rowIdByEmail[m.Email])),
+                QueueAuditValues(sendId, kind, template.Id, keep.Count, held.Count));
+            // The audit entry is added last, once the counts are known: audit rows cannot be updated.
+            dbContext.NotificationSends.Add(queued.Send);
+            dbContext.NotificationSendRecipients.AddRange(queued.Recipients);
 
             await dbContext.SaveChangesAsync(cancellationToken);
 
+            if (BeforeItemsPointed is not null) await BeforeItemsPointed();
+
             // Point every item at its address's row, in one statement. An item deleted since it was
-            // read (the person unfollowed) is simply not updated.
+            // read (the person unfollowed), or whose send has been stopped since, is not updated.
             var itemIds = held.Select(h => h.ItemId).ToArray();
             var rowIds = held.Select(h => rowIdByEmail[h.Email]).ToArray();
             var pointed = await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE notification_digest_items i
                 SET digest_recipient_id = u.row_id
-                FROM unnest({itemIds}, {rowIds}) AS u(item_id, row_id)
+                FROM unnest({itemIds}, {rowIds}) AS u(item_id, row_id), notification_sends s
                 WHERE i.id = u.item_id AND i.digest_recipient_id IS NULL
+                  AND s.id = i.notification_send_id AND s.cancelled_at_utc IS NULL
                 """, cancellationToken);
 
-            return new DigestGatherResult(cadence, DigestGatherStatus.Queued, sendId, keep.Count, pointed);
+            // The recipients and the counts are the items actually pointed, not the ones read: a
+            // row left with no item would be counted, then skipped as "nothing to send".
+            var emptied = await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                DELETE FROM notification_send_recipients r
+                WHERE r.notification_send_id = {sendId} AND r.status = 'Pending'
+                  AND NOT EXISTS (SELECT 1 FROM notification_digest_items i WHERE i.digest_recipient_id = r.id)
+                """, cancellationToken);
+            var recipientCount = keep.Count - emptied;
+            send.RecipientCount = recipientCount;
+            queued.Audit.NewValues = JsonSerializer.Serialize(
+                QueueAuditValues(sendId, kind, template.Id, recipientCount, pointed));
+            dbContext.AuditEntries.Add(queued.Audit);
+            await dbContext.SaveChangesAsync(cancellationToken);
+            if (recipientCount == 0)
+            {
+                await SendCompletion.CompleteDrainedAsync(
+                    dbContext, dbContext.NotificationSends.Where(s => s.Id == sendId), nowUtc, cancellationToken);
+            }
+
+            return new DigestGatherResult(cadence, DigestGatherStatus.Queued, sendId, recipientCount, pointed);
         }, cancellationToken);
     }
 
     /// <summary>Runs after the held items are read and before their subscribers are locked. Tests
     /// use it to erase a subscriber at that moment.</summary>
     internal Func<Task>? BeforeSubscriberLock { get; init; }
+
+    /// <summary>Runs after the recipient rows are written and before the items are pointed at them.
+    /// Tests use it to unfollow or stop a send at that moment.</summary>
+    internal Func<Task>? BeforeItemsPointed { get; init; }
+
+    private static object QueueAuditValues(Guid sendId, string kind, Guid templateVersionId, int recipientCount, int items) =>
+        new { sendId, kind, emailTemplateVersionId = templateVersionId, recipientCount, items };
 
     // Locks the subscriber rows of the held items, in subscriber id order (the order every other
     // path locks them in), so no erasure can remove one before the recipient rows are written. A
@@ -261,15 +303,18 @@ public sealed class NotificationDigestGatherer(
 
     // Items still waiting, from sends nobody stopped. A person who switched back to immediate still
     // has their waiting items go out in the next daily summary, so no item is stranded.
-    private async Task<List<HeldItem>> LoadHeldItemsAsync(string cadence, CancellationToken cancellationToken)
+    private IQueryable<NotificationDigestItem> HeldItems(string cadence)
     {
         var items = dbContext.NotificationDigestItems
             .Where(i => i.DigestRecipientId == null && i.NotificationSend.CancelledAtUtc == null);
-        items = cadence == DigestCadence.Weekly
+        return cadence == DigestCadence.Weekly
             ? items.Where(i => i.PageSubscription.Subscriber.DigestCadence == DigestCadence.Weekly)
             : items.Where(i => i.PageSubscription.Subscriber.DigestCadence != DigestCadence.Weekly);
+    }
 
-        return await items
+    private async Task<List<HeldItem>> LoadHeldItemsAsync(string cadence, CancellationToken cancellationToken)
+    {
+        return await HeldItems(cadence)
             .Select(i => new HeldItem(
                 i.Id,
                 i.PageSubscription.SubscriberId,

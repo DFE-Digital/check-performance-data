@@ -13,6 +13,7 @@ using DfE.CheckPerformanceData.Infrastructure.Ingress;
 using DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Schema;
 
@@ -112,7 +113,7 @@ public sealed class PupilSchemaUrnIngressTests(AzuriteFixture fixture)
         bool? included = json["x-ingress"]?["inclusion"]?["included"] is null ? true : null;
 
         var processor = new CsvSchemaFileProcessor(NullLogger<CsvSchemaFileProcessor>.Instance,
-            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, generators);
+            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, generators, Options.Create(new IngressValidationOptions()));
         IReadOnlyList<IngressDataset> datasets =
             [new("data", "data.csv", Checksum(csv), "data.json", Checksum(schema), included)];
 
@@ -134,7 +135,7 @@ public sealed class PupilSchemaUrnIngressTests(AzuriteFixture fixture)
         var log = run.Container.GetBlobClient(
             CheckingExerciseBlobPaths.ErrorLogBlobName(CheckingExerciseType.PupilData, run.WindowId));
         Assert.True(await log.ExistsAsync());
-        Assert.Contains($"[{RowWithNoUrn}].{Urn}", (await log.DownloadContentAsync()).Value.Content.ToString());
+        Assert.Contains($"Row {RowWithNoUrn + 2}, {Urn}: ", (await log.DownloadContentAsync()).Value.Content.ToString());
         Assert.False(await run.Container.GetBlobClient(PupilsBlob).ExistsAsync());
     }
 

@@ -7,6 +7,7 @@ using DfE.CheckPerformanceData.Infrastructure.Ingress;
 using DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Newtonsoft.Json.Linq;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
@@ -60,7 +61,7 @@ public sealed class SampleDataSchemaTests(AzuriteFixture fixture)
 
         var processor = new CsvSchemaFileProcessor(NullLogger<CsvSchemaFileProcessor>.Instance,
             new Dictionary<string, BlobServiceClient> { ["app"] = _blobs },
-            new SampleDataGenerators(SampleDataGeneratorCatalogue.All));
+            new SampleDataGenerators(SampleDataGeneratorCatalogue.All), Options.Create(new IngressValidationOptions()));
         IReadOnlyList<IngressDataset> datasets =
             [new("data", "data.csv", Checksum(csv), "data.json", Checksum(schema), included, SourceFile: "TAG")];
 

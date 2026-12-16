@@ -10,6 +10,7 @@ using DfE.CheckPerformanceData.Infrastructure.Ingress;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
 
@@ -85,7 +86,7 @@ public sealed class ResultsEnquiryIngressTests(AzuriteFixture fixture)
     {
         var processor = new CsvSchemaFileProcessor(
             NullLogger<CsvSchemaFileProcessor>.Instance,
-            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData.SampleDataGenerators([]));
+            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData.SampleDataGenerators([]), Options.Create(new IngressValidationOptions()));
 
         ValidationProgress? last = null;
         await foreach (var progress in processor.ProcessAsync(

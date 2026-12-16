@@ -20,8 +20,9 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 //
 // One deliberate difference from share tokens: an unsubscribe token is not single-use. A mail client
 // acting on List-Unsubscribe may fire the request more than once, and the second attempt has to
-// report success — telling somebody their unsubscribe link is invalid immediately after they used it
-// is the failure mode GOV.UK Notify's terms exist to prevent.
+// report success. The page a person sees for a used link says it "has already been used or is no longer
+// valid", so it does not read as a failure after they used it. Telling somebody their link is invalid
+// immediately after they used it is the failure mode GOV.UK Notify's terms exist to prevent.
 public sealed class SubscriberTokenService : ISubscriberTokenService
 {
     private const int TokenByteLength = 32;

@@ -39,9 +39,9 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
     // Unknown, revoked and expired links all open the same page, so the page cannot be used to
     // test whether a guessed token is real.
     [SkippableTheory]
-    [InlineData("/notifications/unsubscribe/not-a-real-token")]
-    [InlineData("/notifications/preferences/not-a-real-token")]
-    public async Task AnUnknownEmailLink_SaysTheLinkHasExpired_AndHowToManageEmails(string path)
+    [InlineData("/notifications/unsubscribe/not-a-real-token", "This link has already been used or is no longer valid", "If you used this link to unsubscribe")]
+    [InlineData("/notifications/preferences/not-a-real-token", "This link has expired", "No changes have been made.")]
+    public async Task AnUnknownEmailLink_SaysTheLinkIsDead_AndHowToManageEmails(string path, string heading, string explanation)
     {
         await using var anonymous = await Browser.NewContextAsync();
         var visitor = await SignedOutVisitorAsync(anonymous);
@@ -50,10 +50,10 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
 
         Assert.Equal(200, response!.Status);
         ExpectNoStore(response);
-        await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has expired");
-        await Assertions.Expect(visitor).ToHaveTitleAsync(new Regex("^This link has expired"));
+        await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync(heading);
+        await Assertions.Expect(visitor).ToHaveTitleAsync(new Regex("^" + Regex.Escape(heading)));
         var main = visitor.Locator("main");
-        await Assertions.Expect(main).ToContainTextAsync("No changes have been made.");
+        await Assertions.Expect(main).ToContainTextAsync(explanation);
         await Assertions.Expect(main).ToContainTextAsync("To manage your emails:");
         await Assertions.Expect(main.GetByRole(AriaRole.Link, new() { Name = "sign in to manage your email notifications" }))
             .ToHaveAttributeAsync("href", "/notifications");
@@ -76,7 +76,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
             var visitor = await SignedOutVisitorAsync(anonymous);
             await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/unsubscribe/{token}");
 
-            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has expired");
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has already been used or is no longer valid");
             await Assertions.Expect(visitor.GetByRole(AriaRole.Button, new() { Name = "Unsubscribe" })).ToHaveCountAsync(0);
             Assert.Equal(1, await CountAsync(conn, "SELECT count(*) FROM page_subscriptions WHERE page_node_id = @id", seeded.PageId));
         }

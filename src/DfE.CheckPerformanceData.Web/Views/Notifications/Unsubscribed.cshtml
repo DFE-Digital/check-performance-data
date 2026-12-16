@@ -1,6 +1,6 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.UnsubscribedViewModel
 @{
-    ViewData["Title"] = Model.Succeeded ? "You have unsubscribed" : "This link has expired";
+    ViewData["Title"] = Model.Succeeded ? "You have unsubscribed" : "This link has already been used or is no longer valid";
 }
 <div class="govuk-grid-row">
     <div class="govuk-grid-column-two-thirds">
@@ -15,9 +15,9 @@
         }
         else
         {
-            <h1 class="govuk-heading-xl">This link has expired</h1>
+            <h1 class="govuk-heading-xl">This link has already been used or is no longer valid</h1>
             <p class="govuk-body">
-                This link has expired or is not recognised. No changes have been made.
+                If you used this link to unsubscribe, you do not need to do anything else. If not, the link has expired or is not recognised, and no changes have been made.
             </p>
             <p class="govuk-body">To manage your emails:</p>
             <ul class="govuk-list govuk-list--bullet">

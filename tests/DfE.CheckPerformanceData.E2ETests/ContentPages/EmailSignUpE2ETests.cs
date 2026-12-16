@@ -285,7 +285,7 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
 
             // The link has been used, so opening it again shows the same page as an unknown link.
             await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/unsubscribe/{token}");
-            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has expired");
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has already been used or is no longer valid");
         }
         finally
         {

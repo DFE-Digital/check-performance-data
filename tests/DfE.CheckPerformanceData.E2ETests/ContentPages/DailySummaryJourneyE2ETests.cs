@@ -168,7 +168,7 @@ public sealed class DailySummaryJourneyE2ETests(PlaywrightFixture fixture) : See
             // 6. The follow is gone, and the used unsubscribe link says so.
             Assert.Equal(0, await FollowCountAsync(conn, address, pageId));
             await visitor.GotoAsync(OnThisStack(unsubscribeUrl));
-            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has expired");
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has already been used or is no longer valid");
         }
         finally
         {

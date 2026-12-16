@@ -100,7 +100,7 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
 
             // The leave link carries the same token, so it is now used.
             await visitor.GotoAsync($"{Fixture.BaseUrl}{leavePath}");
-            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has expired");
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This link has already been used or is no longer valid");
         }
         finally
         {

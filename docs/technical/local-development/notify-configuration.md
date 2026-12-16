@@ -343,7 +343,7 @@ own link:
   confirmation page. It returns 200, and 200 again for a link that was already used. It returns
   404 for an unknown link.
 - A person who opens a link in a browser sees a confirmation page. A link that was already used, and a
-  link that is unknown, revoked or expired, all show the same "This link has expired" page.
+  link that is unknown, revoked or expired, all show the same "This link has already been used or is no longer valid" page.
 
 Notify cannot tell the service when someone uses the Notify link. If that option is on, the email
 shows two unsubscribe links, and the service does not know about one of them. Confirmation, test

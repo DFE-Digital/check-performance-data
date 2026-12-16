@@ -1,6 +1,6 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.UnsubscribeViewModel
 @{
-    ViewData["Title"] = Model.Target is null ? "This link has expired"
+    ViewData["Title"] = Model.Target is null ? "This link has already been used or is no longer valid"
         : "Stop these emails";
 }
 @*
@@ -12,11 +12,11 @@
     <div class="govuk-grid-column-two-thirds">
         @if (Model.Target is null)
         {
-            @* One page for unknown, revoked and expired alike. Telling them apart would make this
+            @* One page for used, unknown, revoked and expired alike. Telling them apart would make this
                endpoint an oracle for guessing valid tokens. *@
-            <h1 class="govuk-heading-xl">This link has expired</h1>
+            <h1 class="govuk-heading-xl">This link has already been used or is no longer valid</h1>
             <p class="govuk-body">
-                This link has expired or is not recognised. No changes have been made.
+                If you used this link to unsubscribe, you do not need to do anything else. If not, the link has expired or is not recognised, and no changes have been made.
             </p>
             <p class="govuk-body">To manage your emails:</p>
             <ul class="govuk-list govuk-list--bullet">

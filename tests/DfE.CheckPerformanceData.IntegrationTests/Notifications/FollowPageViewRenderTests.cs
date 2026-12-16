@@ -197,27 +197,29 @@ public sealed class FollowPageViewRenderTests
     }
 
     [Fact]
-    public async Task TheUnsubscribePage_ForAnExpiredOrUnknownLink_SaysItHasExpiredAndHowToManageEmails()
+    public async Task TheUnsubscribePage_ForAnExpiredOrUnknownLink_SaysItWasUsedOrIsNoLongerValidAndHowToManageEmails()
     {
         var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/Unsubscribe.cshtml", new UnsubscribeViewModel
         {
             Token = "abc", Target = null
         });
 
-        Assert.Contains("<h1 class=\"govuk-heading-xl\">This link has expired</h1>", html);
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">This link has already been used or is no longer valid</h1>", html);
+        Assert.Contains("If you used this link to unsubscribe, you do not need to do anything else.", html);
         AssertExplainsHowToManageEmails(html);
         Assert.DoesNotContain("<form", html);
     }
 
     [Fact]
-    public async Task TheUnsubscribeResult_ForAnExpiredOrUnknownLink_SaysItHasExpiredAndHowToManageEmails()
+    public async Task TheUnsubscribeResult_ForAnExpiredOrUnknownLink_SaysItWasUsedOrIsNoLongerValidAndHowToManageEmails()
     {
         var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/Unsubscribed.cshtml", new UnsubscribedViewModel
         {
             Succeeded = false
         });
 
-        Assert.Contains("<h1 class=\"govuk-heading-xl\">This link has expired</h1>", html);
+        Assert.Contains("<h1 class=\"govuk-heading-xl\">This link has already been used or is no longer valid</h1>", html);
+        Assert.Contains("If you used this link to unsubscribe, you do not need to do anything else.", html);
         AssertExplainsHowToManageEmails(html);
     }
 

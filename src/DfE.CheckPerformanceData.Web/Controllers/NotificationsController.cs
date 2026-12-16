@@ -452,7 +452,8 @@ public sealed class NotificationsController : Controller
 
         var described = await _tokens.DescribeAsync(token, cancellationToken);
 
-        // A used link counts as unknown too: the same page as an unknown, revoked or expired one.
+        // A used link counts as unknown too. The page says the link "has already been used or is no longer
+        // valid", which is true for a used, unknown, revoked or expired one.
         var target = described is { AlreadyUnsubscribed: true } ? null : described;
 
         // Unknown, revoked, expired and used all render the same page. Distinguishing them would turn this
@@ -484,7 +485,9 @@ public sealed class NotificationsController : Controller
 
         // A token that was already used is a success: the subscription is gone, which is what was
         // asked for. A mail provider reads a non-2xx as a failure, so a repeat POST gets 200.
-        // An unknown, revoked or expired token gets 404, so a mail client does not try again.
+        // An unknown, revoked or expired token gets 404, so a mail client does not try again. The GET page
+        // above stays uniform, but this POST answers 200 for a used token and 404 for the rest. That is
+        // what RFC 8058 mail clients need, and a 256-bit token makes the difference harmless to an attacker.
         // The person who posts the form still sees the service page that says the link is not valid.
         var view = View("~/Views/Notifications/Unsubscribed.cshtml", new UnsubscribedViewModel
         {

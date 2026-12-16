@@ -127,6 +127,67 @@ public sealed class SignupConfirmationQueueTests
         Assert.DoesNotContain(Address, entry.Message);
     }
 
+    // The gate records what happened to the email. A sent link is kept for a repeat request. A
+    // link with no email behind it is revoked, so a repeat request sends a fresh one.
+    [Fact]
+    public async Task Sender_WhenTheEmailGoes_RecordsItSent()
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
+        var gate = AllowAll();
+        var email = Email();
+
+        await new SignupConfirmationSender(mailer, gate, NullLogger<SignupConfirmationSender>.Instance)
+            .SendAsync(email, CancellationToken.None);
+
+        await gate.Received(1).RecordSentAsync(email, Arg.Any<CancellationToken>());
+        await gate.DidNotReceiveWithAnyArgs().RecordNotSentAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Sender_WhenTheMailerReportsFailure_RecordsItNotSent()
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(false);
+        var gate = AllowAll();
+        var email = Email();
+
+        await new SignupConfirmationSender(mailer, gate, NullLogger<SignupConfirmationSender>.Instance)
+            .SendAsync(email, CancellationToken.None);
+
+        await gate.Received(1).RecordNotSentAsync(email, Arg.Any<CancellationToken>());
+        await gate.DidNotReceiveWithAnyArgs().RecordSentAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Sender_WhenTheMailerThrows_RecordsItNotSent_AndRethrows()
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!)
+            .ReturnsForAnyArgs<Task<bool>>(_ => throw new HttpRequestException("Status code 500"));
+        var gate = AllowAll();
+        var email = Email();
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            new SignupConfirmationSender(mailer, gate, NullLogger<SignupConfirmationSender>.Instance)
+                .SendAsync(email, CancellationToken.None));
+
+        await gate.Received(1).RecordNotSentAsync(email, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Sender_WhenTheGateRefuses_RecordsNothing()
+    {
+        var gate = Substitute.For<ISignupConfirmationGate>();
+        gate.IsStillWantedAsync(default!, default).ReturnsForAnyArgs(false);
+
+        await new SignupConfirmationSender(Substitute.For<INotificationMailer>(), gate, NullLogger<SignupConfirmationSender>.Instance)
+            .SendAsync(Email(), CancellationToken.None);
+
+        await gate.DidNotReceiveWithAnyArgs().RecordSentAsync(default!, default);
+        await gate.DidNotReceiveWithAnyArgs().RecordNotSentAsync(default!, default);
+    }
+
     [Fact]
     public void Email_ToString_DoesNotShowTheAddress()
     {

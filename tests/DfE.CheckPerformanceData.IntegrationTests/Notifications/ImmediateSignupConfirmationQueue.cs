@@ -11,7 +11,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 /// a real mailer awaits <see cref="DrainAsync"/> before it reads what the send wrote.
 /// </summary>
 internal sealed class ImmediateSignupConfirmationQueue(
-    INotificationMailer mailer, bool accept = true, ISignupConfirmationGate? gate = null)
+    INotificationMailer mailer, bool accept = true, ISignupConfirmationGate? gate = null, bool lose = false)
     : ISignupConfirmationQueue
 {
     private readonly SignupConfirmationSender _sender =
@@ -25,6 +25,12 @@ internal sealed class ImmediateSignupConfirmationQueue(
     {
         public Task<bool> IsStillWantedAsync(SignupConfirmationEmail email, CancellationToken cancellationToken) =>
             Task.FromResult(true);
+
+        public Task RecordSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task RecordNotSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
     }
 
     public List<SignupConfirmationEmail> Queued { get; } = [];
@@ -35,6 +41,8 @@ internal sealed class ImmediateSignupConfirmationQueue(
     {
         if (!accept) return false;
         Queued.Add(email);
+        // A lost email: the queue took it, as one held in memory when the pod stops, and never sent it.
+        if (lose) return true;
         _sends.Add(_sender.SendAsync(email, CancellationToken.None));
         return true;
     }

@@ -37,6 +37,11 @@ public sealed class SubscriberToken
 
     public DateTime CreatedAtUtc { get; set; }
 
+    // When the email that holds a confirm link went. Null while the email waits in the queue, and
+    // for ever if it was lost. A repeat sign-up keeps a link only once its email went, or while the
+    // email can still be in the queue (OpenSignupService.UnsentLinkGrace).
+    public DateTime? EmailedAtUtc { get; set; }
+
     // Confirmation tokens are single-use. Unsubscribe tokens are not: a mail client may fire the
     // List-Unsubscribe request more than once, and the second attempt must still report success
     // rather than "no longer valid".

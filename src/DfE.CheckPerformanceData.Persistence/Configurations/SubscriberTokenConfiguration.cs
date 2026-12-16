@@ -22,6 +22,8 @@ internal sealed class SubscriberTokenConfiguration : IEntityTypeConfiguration<Su
         builder.Property(x => x.MailingListId).HasColumnName("mailing_list_id");
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
+        builder.Property(x => x.EmailedAtUtc)
+            .HasColumnName("emailed_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.UsedAtUtc)
             .HasColumnName("used_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.RevokedAtUtc)

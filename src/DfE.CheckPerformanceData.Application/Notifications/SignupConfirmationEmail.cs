@@ -67,4 +67,16 @@ public interface ISignupConfirmationGate
     /// expired) and the address is not suppressed.
     /// </summary>
     Task<bool> IsStillWantedAsync(SignupConfirmationEmail email, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records that the email went, on its confirm token. A repeat request then keeps this link and
+    /// sends nothing.
+    /// </summary>
+    Task RecordSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Revokes the confirm token of an email that did not go. No email holds the link, so a repeat
+    /// request must send a fresh one.
+    /// </summary>
+    Task RecordNotSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken);
 }

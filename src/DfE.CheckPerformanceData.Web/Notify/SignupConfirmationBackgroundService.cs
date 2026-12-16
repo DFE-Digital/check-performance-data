@@ -23,7 +23,8 @@ public sealed class SignupConfirmationBackgroundService(
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Shutdown. Emails still queued are lost; the visitor can sign up again.
+            // Shutdown. Emails still queued are lost. Their links were never marked as emailed, so
+            // a repeat sign-up after the grace sends a fresh link.
         }
     }
 

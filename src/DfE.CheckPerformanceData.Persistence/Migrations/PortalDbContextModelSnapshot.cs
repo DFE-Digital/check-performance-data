@@ -3453,6 +3453,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnName("email_normalised")
                         .HasAnnotation("Cpd:PersonalData", true);
 
+                    b.Property<DateTime?>("EmailedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("emailed_at_utc");
+
                     b.Property<DateTime?>("ExpiresAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at_utc");

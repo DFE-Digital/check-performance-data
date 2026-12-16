@@ -16,6 +16,13 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // person is on a government mailing list.
 public sealed class OpenSignupService : IOpenSignupService
 {
+    /// <summary>
+    /// How long a confirm link whose email has not gone yet still counts as live. The queue sends
+    /// in seconds, so after this the email is taken as lost (for example in a pod restart), and a
+    /// repeat request sends a fresh link.
+    /// </summary>
+    public static readonly TimeSpan UnsentLinkGrace = TimeSpan.FromMinutes(10);
+
     private readonly IPortalDbContext _dbContext;
     private readonly ISubscriberTokenService _tokens;
     private readonly ISignupConfirmationQueue _confirmations;
@@ -493,18 +500,22 @@ public sealed class OpenSignupService : IOpenSignupService
     }
 
     // True when the subscriber has a confirm link for the target that is unused, unrevoked and not
-    // expired. The live links then get the latest validated names.
+    // expired, and whose email went or can still be in the queue. The live links then get the
+    // latest validated names. A link whose email was lost (a pod restart, say) does not count, so
+    // the request sends a fresh link.
     private async Task<bool> KeepLiveLinkAsync(
         Guid subscriberId, PendingTarget target, SubscriberNames names, CancellationToken cancellationToken)
     {
         var scope = SubscriberTokenScope.ConfirmAddress.ToString();
         var now = DateTime.UtcNow;
+        var stillQueuedAfter = now - UnsentLinkGrace;
         var live = await _dbContext.SubscriberTokens
             .Where(t => t.SubscriberId == subscriberId
                 && t.MailingListId == target.MailingListId && t.PageNodeId == target.PageNodeId
                 && t.Scope == scope
                 && t.UsedAtUtc == null && t.RevokedAtUtc == null
-                && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > now))
+                && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > now)
+                && (t.EmailedAtUtc != null || t.CreatedAtUtc > stillQueuedAfter))
             .ToListAsync(cancellationToken);
 
         if (live.Count == 0) return false;
@@ -523,17 +534,9 @@ public sealed class OpenSignupService : IOpenSignupService
         return true;
     }
 
-    private async Task RevokeUnsentLinkAsync(string token, CancellationToken cancellationToken)
-    {
-        var hash = SubscriberTokenService.HashForLookup(token);
-        await _dbContext.SubscriberTokens
-            .Where(t => t.TokenHash == hash)
-            .ExecuteUpdateAsync(u => u
-                .SetProperty(t => t.RevokedAtUtc, DateTime.UtcNow)
-                .SetProperty(t => t.PendingFirstName, (string?)null)
-                .SetProperty(t => t.PendingLastName, (string?)null)
-                .SetProperty(t => t.PendingSourcePageNodeId, (Guid?)null), cancellationToken);
-    }
+    private Task RevokeUnsentLinkAsync(string token, CancellationToken cancellationToken) =>
+        ConfirmAddressToken.RevokeUnsentAsync(
+            _dbContext, SubscriberTokenService.HashForLookup(token)!, cancellationToken);
 
     private static string BuildConfirmUrl(string token) => EmailLinkRedaction.ConfirmPath(token);
 }

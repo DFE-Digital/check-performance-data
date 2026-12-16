@@ -65,6 +65,51 @@ public sealed class SignupConfirmationGateTests(PostgresFixture fixture) : IAsyn
         return await new SignupConfirmationGate(ctx).IsStillWantedAsync(email, CancellationToken.None);
     }
 
+    private SignupConfirmationEmail EmailFor(string hash) => new()
+    {
+        Kind = SignupConfirmationKind.List, Email = _address, Title = "News",
+        ConfirmUrl = "/notifications/confirm/x", Target = "list news", TokenHash = hash
+    };
+
+    private async Task<SubscriberToken> TokenAsync(string hash)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.SubscriberTokens.AsNoTracking().SingleAsync(t => t.TokenHash == hash);
+    }
+
+    // A link whose email went is kept for a repeat request, however old it is.
+    [Fact]
+    public async Task RecordSent_MarksTheLinkEmailed()
+    {
+        var hash = await AddTokenAsync();
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new SignupConfirmationGate(ctx).RecordSentAsync(EmailFor(hash), CancellationToken.None);
+        }
+
+        var token = await TokenAsync(hash);
+        Assert.NotNull(token.EmailedAtUtc);
+        Assert.Null(token.RevokedAtUtc);
+    }
+
+    // No email holds a link whose send failed, so it is revoked and a repeat request mints a new one.
+    [Fact]
+    public async Task RecordNotSent_RevokesTheLink()
+    {
+        var hash = await AddTokenAsync();
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new SignupConfirmationGate(ctx).RecordNotSentAsync(EmailFor(hash), CancellationToken.None);
+        }
+
+        var token = await TokenAsync(hash);
+        Assert.NotNull(token.RevokedAtUtc);
+        Assert.Null(token.EmailedAtUtc);
+        Assert.False(await WantedAsync(hash));
+    }
+
     [Fact]
     public async Task ALiveLinkForAnUnsuppressedAddress_IsWanted() =>
         Assert.True(await WantedAsync(await AddTokenAsync()));

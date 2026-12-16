@@ -35,4 +35,20 @@ internal static class ConfirmAddressToken
         await dbContext.SaveChangesAsync(cancellationToken);
         return token;
     }
+
+    /// <summary>
+    /// Revokes the confirm link with this hash when no email holds it, and drops the names parked on
+    /// it. A used link is left alone.
+    /// </summary>
+    public static Task RevokeUnsentAsync(
+        IPortalDbContext dbContext, string tokenHash, CancellationToken cancellationToken) =>
+        dbContext.SubscriberTokens
+            .Where(t => t.TokenHash == tokenHash
+                && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress)
+                && t.UsedAtUtc == null)
+            .ExecuteUpdateAsync(u => u
+                .SetProperty(t => t.RevokedAtUtc, t => t.RevokedAtUtc ?? DateTime.UtcNow)
+                .SetProperty(t => t.PendingFirstName, (string?)null)
+                .SetProperty(t => t.PendingLastName, (string?)null)
+                .SetProperty(t => t.PendingSourcePageNodeId, (Guid?)null), cancellationToken);
 }

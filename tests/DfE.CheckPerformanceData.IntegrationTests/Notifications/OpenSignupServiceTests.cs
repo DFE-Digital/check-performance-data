@@ -1174,6 +1174,105 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Single(queue.Queued);
     }
 
+    // ── A lost confirmation never blocks a fresh one ─────────────────────────
+
+    // The real gate, on its own context: the test queue starts the send without waiting for it.
+    private SignupConfirmationGate RealGate() => new(Fresh());
+
+    private static INotificationMailer MailerThat(Func<bool> send)
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => send());
+        return mailer;
+    }
+
+    private async Task BackdateAsync(string tokenHash, TimeSpan by)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.SubscriberTokens.Where(t => t.TokenHash == tokenHash)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.CreatedAtUtc, t => t.CreatedAtUtc - by));
+    }
+
+    [Fact]
+    public async Task Request_WhenNotifyDoesNotSendTheEmail_ARepeatSendsAFreshOne()
+    {
+        var address = NewAddress();
+        var queue = new ImmediateSignupConfirmationQueue(MailerThat(() => false), gate: RealGate());
+        await Sut(Fresh(), queue: queue).RequestAsync(address, _listKey, NewClient());
+        await queue.DrainAsync();
+
+        var again = new ImmediateSignupConfirmationQueue(_mailer);
+        await Sut(Fresh(), queue: again).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Single(again.Queued);
+        Assert.NotEqual(queue.Queued[0].TokenHash, again.Queued[0].TokenHash);
+    }
+
+    [Fact]
+    public async Task Request_WhenTheSendThrows_ARepeatSendsAFreshOne()
+    {
+        var address = NewAddress();
+        var queue = new ImmediateSignupConfirmationQueue(
+            MailerThat(() => throw new HttpRequestException("Status code 500")), gate: RealGate());
+        await Sut(Fresh(), queue: queue).RequestAsync(address, _listKey, NewClient());
+        Assert.IsType<HttpRequestException>(await Record.ExceptionAsync(queue.DrainAsync));
+
+        var again = new ImmediateSignupConfirmationQueue(_mailer);
+        await Sut(Fresh(), queue: again).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Single(again.Queued);
+    }
+
+    // An email still in the in-memory queue when the pod stops is lost, and nothing records that.
+    // Its link was never marked as emailed, so once the queue has had time to send it, a repeat
+    // request treats it as lost and sends a fresh link.
+    [Fact]
+    public async Task Request_WhenTheQueuedEmailIsLost_ARepeatAfterTheGraceSendsAFreshOne()
+    {
+        var address = NewAddress();
+        var lost = new ImmediateSignupConfirmationQueue(_mailer, lose: true);
+        await Sut(Fresh(), queue: lost).RequestAsync(address, _listKey, NewClient());
+        await BackdateAsync(lost.Queued[0].TokenHash, OpenSignupService.UnsentLinkGrace + TimeSpan.FromMinutes(1));
+
+        var again = new ImmediateSignupConfirmationQueue(_mailer);
+        await Sut(Fresh(), queue: again).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Single(again.Queued);
+    }
+
+    // Inside the grace the email may still be waiting in the queue, so a repeat sends nothing.
+    [Fact]
+    public async Task Request_WhileTheFirstEmailMayStillBeQueued_ARepeatSendsNothing()
+    {
+        var address = NewAddress();
+        var lost = new ImmediateSignupConfirmationQueue(_mailer, lose: true);
+        await Sut(Fresh(), queue: lost).RequestAsync(address, _listKey, NewClient());
+
+        var again = new ImmediateSignupConfirmationQueue(_mailer);
+        await Sut(Fresh(), queue: again).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Empty(again.Queued);
+    }
+
+    // A link whose email went stays the live link, however old, so the form cannot mail the inbox
+    // again and again.
+    [Fact]
+    public async Task Request_WhenTheEmailWent_ARepeatLaterStillSendsNothing()
+    {
+        var address = NewAddress();
+        var queue = new ImmediateSignupConfirmationQueue(_mailer, gate: RealGate());
+        await Sut(Fresh(), queue: queue).RequestAsync(address, _listKey, NewClient());
+        await queue.DrainAsync();
+        await BackdateAsync(queue.Queued[0].TokenHash, OpenSignupService.UnsentLinkGrace + TimeSpan.FromMinutes(1));
+
+        var again = new ImmediateSignupConfirmationQueue(_mailer);
+        await Sut(Fresh(), queue: again).RequestAsync(address, _listKey, NewClient());
+
+        Assert.Empty(again.Queued);
+    }
+
     // ── A list that requires names enforces them at the confirm step too ────
 
     private async Task<string> RequestOnRequiredListAsync(string address)

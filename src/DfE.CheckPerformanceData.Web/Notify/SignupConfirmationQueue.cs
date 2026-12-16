@@ -10,8 +10,9 @@ namespace DfE.CheckPerformanceData.Web.Notify;
 ///
 /// Bounded, because the form is public: a flood must not hold unbounded addresses in memory. When
 /// the channel is full, <see cref="TryEnqueue"/> refuses the email at once instead of waiting, so
-/// the request time does not change. An email lost on a full queue or a pod restart costs the
-/// visitor one more sign-up, because the subscriber and the token are already written.
+/// the request time does not change. A full queue revokes the new link at once. An email lost in a
+/// pod restart leaves its link unmarked as emailed, so after <c>OpenSignupService.UnsentLinkGrace</c>
+/// a repeat sign-up sends a fresh link.
 /// </summary>
 public sealed class SignupConfirmationQueue : ISignupConfirmationQueue
 {

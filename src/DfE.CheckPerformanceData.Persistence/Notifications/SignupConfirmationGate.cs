@@ -8,7 +8,8 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// Checks a queued sign-up confirmation again just before it is sent. The email can wait in the
 /// queue while an admin erases the address (and its tokens), keeps it blocked, or while the link is
 /// revoked, used or expired. Sending then would mail an address that must not be mailed, and would
-/// write a new email log row for it.
+/// write a new email log row for it. After the send, the gate records on the token whether the
+/// email went, so a lost email never stops a repeat request from sending a fresh link.
 /// </summary>
 public sealed class SignupConfirmationGate(IPortalDbContext dbContext) : ISignupConfirmationGate
 {
@@ -28,4 +29,15 @@ public sealed class SignupConfirmationGate(IPortalDbContext dbContext) : ISignup
 
         return !await AddressSuppression.IsSuppressedAsync(dbContext, email.Email, cancellationToken);
     }
+
+    public Task RecordSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        return dbContext.SubscriberTokens
+            .Where(t => t.TokenHash == email.TokenHash && t.Scope == ConfirmScope)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailedAtUtc, now), cancellationToken);
+    }
+
+    public Task RecordNotSentAsync(SignupConfirmationEmail email, CancellationToken cancellationToken) =>
+        ConfirmAddressToken.RevokeUnsentAsync(dbContext, email.TokenHash, cancellationToken);
 }

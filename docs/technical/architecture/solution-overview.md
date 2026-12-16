@@ -131,7 +131,7 @@ sequenceDiagram
   W->>Q: Enqueue saved RequestDocument per Decided request ("zendesk") + ProcessingStatus=TicketQueued
   ZC->>Q: Dequeue
   ZC->>DB: Claim (CrmId null AND TicketQueued → TicketCreating)
-  ZC->>Z: Create ticket + upload evidence attachments
+  ZC->>Z: Find ticket by external_id, or create it, + upload evidence attachments
   ZC->>DB: CrmId + ProcessingStatus=TicketCreated
 ```
 
@@ -140,7 +140,7 @@ Key points (`Application/RequestSubmission/RequestService.cs`, `RulesEngineWorke
 - The `ChangeRequest` row is written **before** enqueueing so its id can ride in the message. The `RequestDocument` is saved to blob storage at submit (`request_{reference}.json`); the close sweep sends that copy. The journey JSON blob backs the read-only view.
 - `RulesConsumer` converts **any** mapping/engine exception into a synthetic **Scrutiny** decision (`_mapper_error` / `_engine_error`) — a fault never silently auto-decides. Decision persistence runs in a transaction; the `request_decision` analytics event is emitted after commit, never inside it.
 - **Rules → Zendesk hand-over.** Closing a checking exercise, or **Send … requests for processing** after it closed, sends each `Decided` amendment's saved `RequestDocument` to `zendesk` and sets `TicketQueued`. A request the Rules Engine has not decided is reported as waiting and sent by a later run. The same sweep cancels unsubmitted drafts (`NotSubmitted`). The service also runs the sweep by itself: `ExerciseHandOverJob` starts 2 hours after an exercise's end and tries every 5 minutes for 24 hours (`ExerciseHandOver__Enabled`, on by default). See `docs/technical/domain/exercise-close-and-hand-over.md`.
-- `ZendeskConsumer` is idempotent: conditional `ExecuteUpdateAsync` claim + a **partial unique index on `CrmId`** (migration `20260615083842`). Ticket priority/status derive from the decision (Scrutiny → high/new/question; Auto\* → normal/open/task); custom fields carry decision, URN, CYPMD id, pupil identifiers.
+- `ZendeskConsumer` is idempotent: conditional `ExecuteUpdateAsync` claim + a **partial unique index on `CrmId`** (migration `20260615083842`). Ticket priority/status derive from the decision (Scrutiny → high/new/question; Auto\* → normal/open/task); custom fields carry decision, URN, CYPMD id, pupil identifiers. It finds a ticket from an earlier attempt by `external_id`, and hands its claim back after a failure. See `docs/technical/journeys/rules-engine.md`.
 
 **Status enums** (`Domain/Enums/RequestStatus.cs`):
 

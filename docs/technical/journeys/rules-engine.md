@@ -58,11 +58,11 @@ sequenceDiagram
     ZC->>ZQ: dequeue ticket message
     ZC->>DB: claim TicketQueued row (ProcessingStatus = TicketCreating)
     ZC->>DB: read the persisted decision
-    ZC->>Z: create ticket (priority/fields by decision) + evidence
+    ZC->>Z: find the ticket by external_id, or create it (priority/fields by decision), + evidence
     ZC->>DB: record CrmId, ProcessingStatus = TicketCreated
 ```
 
-The two stages are decoupled through the database: the `RulesConsumer` writes the decision onto the request's `ChangeRequest` row, and the `ZendeskConsumer` reads it back when it builds the ticket (so ticket creation never re-evaluates the rules). Ticket creation is idempotent — it claims the row before calling Zendesk, so a redelivery never opens a duplicate.
+The two stages are decoupled through the database: the `RulesConsumer` writes the decision onto the request's `ChangeRequest` row, and the `ZendeskConsumer` reads it back when it builds the ticket (so ticket creation never re-evaluates the rules). A redelivery does not open a second ticket: see [One ticket for each request](#one-ticket-for-each-request).
 
 If the mapper or the engine throws, the `RulesConsumer` catches it and still records a **synthetic Scrutiny** decision (rule id `_mapper_error` or `_engine_error`), so a fault can never silently auto-decide.
 
@@ -356,6 +356,31 @@ rule until Add rules are written). Results enquiries skip the Rules Engine: they
 | `Status` (what the school did) | `ProcessingStatus` (on the way to a ticket) |
 |---|---|
 | `InProgress`, `ReadyToSubmit`, `Submitted`, `Withdrawn`, `NotSubmitted` | null → `Decided` → `TicketQueued` → `TicketCreating` → `TicketCreated` (+ `CrmId`) |
+
+### One ticket for each request
+
+The queue can deliver a message again, and a call to Zendesk can time out after Zendesk made the
+ticket. Three things stop a second ticket:
+
+- **The claim.** The worker changes the row from `TicketQueued` to `TicketCreating` before it calls
+  Zendesk. Only one worker can do this, so two workers do not work on one request at the same time.
+- **The lookup.** Each ticket has the change request's id as its Zendesk `external_id`. Before the
+  worker creates a ticket, it asks Zendesk for a ticket with that id. If there is one, the worker
+  adds the evidence to it and records it. The id is not the reference number, because environments
+  that share one Zendesk can hold the same reference.
+- **The key.** The create call sends the same id as its `Idempotency-Key`. For two hours, Zendesk
+  answers a repeat of the call with the first ticket.
+
+When a step after the claim fails, for example because Zendesk does not answer in time, the worker
+sets the row back to `TicketQueued`. The queue then tries the message again. After the last try the
+message is a dead letter, and an admin can replay it. If the failure came after the worker added the
+evidence, the ticket can show the evidence twice.
+
+A row stays in `TicketCreating` only when the worker process is killed, or when the database does not
+accept the change back. Each try then fails with `Could not claim ticket creation`. A developer sets
+the row back to `TicketQueued`, and an admin replays the dead letter. The lookup finds the ticket if
+there is one. It does not find a ticket that has no `external_id`, which is every ticket made before
+the worker sent one: search Zendesk for the reference first.
 
 **Ticket group and status.** The decision sets the Zendesk group and status of the ticket.
 The Zendesk views select tickets by these values. The worker does not change the views.

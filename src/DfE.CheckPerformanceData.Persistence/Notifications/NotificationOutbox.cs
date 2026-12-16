@@ -636,8 +636,10 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
     // the outcome of the attempt removes it again. Called after the row is updated: that update
     // waits for an erasure holding the row lock, so the subscriber id read here is the committed
     // one. When the address has signed up again since, its log rows belong to the new subscriber
-    // and stay. The email log stores each recipient lower-cased, so a plain comparison matches and
-    // can use the recipient index.
+    // and stay. The Blocked row that a "keep blocked" erasure leaves is not a sign-up: it receives
+    // no email and has no log rows of its own, so it does not keep the log rows. The email log
+    // stores each recipient lower-cased, so a plain comparison matches and can use the recipient
+    // index.
     private async Task ForgetErasedAddressAsync(ClaimedRecipient recipient, CancellationToken cancellationToken)
     {
         var erased = await dbContext.NotificationSendRecipients
@@ -645,7 +647,8 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         if (!erased) return;
 
         var email = EmailAddressNormaliser.Normalise(recipient.Email);
-        if (await dbContext.Subscribers.AnyAsync(s => s.EmailNormalised == email, cancellationToken)) return;
+        if (await dbContext.Subscribers.AnyAsync(
+                s => s.EmailNormalised == email && s.Origin != "Blocked", cancellationToken)) return;
 
         await dbContext.EmailLogEntries
             .Where(e => e.Recipient == email)

@@ -2038,7 +2038,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     // Erasure leaves a row inside its lease to the worker holding it. The worker may finish the
     // send after the erasure has cleared the email log, and the mailer then writes a new log row
     // with the erased address. Recording the outcome removes it again.
-    private async Task<(ClaimedRecipient Claimed, string Email)> ClaimThenEraseAsync()
+    private async Task<(ClaimedRecipient Claimed, string Email)> ClaimThenEraseAsync(bool keepBlocked = false)
     {
         var email = $"erased-{Guid.NewGuid():N}@school.test";
         var followerId = await FollowerAsync(email: email);
@@ -2048,7 +2048,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
         await using var eraseCtx = fixture.CreateContext();
         await new SubscriberErasureService(eraseCtx, TestRateLimiter.For(eraseCtx))
-            .EraseAsync(followerId, keepBlocked: false, "admin-sub");
+            .EraseAsync(followerId, keepBlocked, "admin-sub");
         return (claimed, email);
     }
 
@@ -2093,6 +2093,31 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         finally
         {
             await DeleteEmailLogRowsAsync(email, otherEmail);
+        }
+    }
+
+    // "Keep blocked" leaves a bare Blocked row with the address. It is a block marker, not a
+    // sign-up, so the log row for the erased person still goes.
+    [Fact]
+    public async Task MarkSent_ForARecipientErasedAndKeptBlockedDuringTheSend_LeavesNoEmailLogRowForTheAddress()
+    {
+        var (claimed, email) = await ClaimThenEraseAsync(keepBlocked: true);
+        try
+        {
+            await WriteEmailLogRowAsync(email);
+            await using var ctx = fixture.CreateContext();
+
+            Assert.True(await Sut(ctx).MarkSentAsync(claimed, "notify-id", mocked: false));
+
+            await using var verify = Fresh();
+            Assert.False(await verify.EmailLogEntries.AnyAsync(e => e.Recipient.ToLower() == email));
+            Assert.True(await verify.Subscribers.AnyAsync(s => s.EmailNormalised == email && s.Origin == "Blocked"));
+        }
+        finally
+        {
+            await DeleteEmailLogRowsAsync(email);
+            await using var cleanup = fixture.CreateContext();
+            await cleanup.Subscribers.Where(s => s.EmailNormalised == email).ExecuteDeleteAsync();
         }
     }
 

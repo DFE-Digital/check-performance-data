@@ -110,7 +110,7 @@ services:
       # Must follow the same flag as the web app: the outbox drain here resolves a Notify channel
       # per send exactly as the web app's request handlers do (see docs/technical/local-development/notify-configuration.md).
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
-      - Notify__ApiKey=${NOTIFY_API_KEY:-}
+      - Notify__ApiKey=${NOTIFY_API_KEY:-${NOTIFY_APIKEY:-}}
       - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
       - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
       - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}

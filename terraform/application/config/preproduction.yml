@@ -28,6 +28,9 @@ Notify__UtmCampaigns__submission-confirm: preprod-submission-confirm
 Notify__UtmCampaigns__withdraw-confirm: preprod-withdraw-confirm
 Notify__UtmCampaigns__pupil-data-check: preprod-pupil-data-check
 Notify__ServiceLabel: "Pre-production"
+# The real GOV.UK Notify client, as in production. The API key comes from the environment's
+# secrets (Notify__ApiKey). Without one, the journey emails fall back to the console with a warning.
+Notify__UseFake: false
 
 # Rules Engine Worker configuration
 RulesEngineOptions__QueueName: change-requests

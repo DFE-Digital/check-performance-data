@@ -719,6 +719,16 @@ public static class DependencyManager
         var configuredKey = config[$"{NotifySettings.SectionName}:ApiKey"];
         var journeyIsReal = !useFakeConfigured && NotifyApiKeyFormat.IsValid(configuredKey);
 
+        // In Production a missing or malformed key would send submission confirmations and the
+        // dead-letter alert to the console, with a warning nobody reads. Stop the host instead.
+        // The message never includes the configured value.
+        if (!journeyIsReal && NotifyServiceRegistration.IsProduction(config))
+        {
+            throw new InvalidOperationException(
+                $"{NotifySettings.SectionName}:ApiKey is missing or is not a GOV.UK Notify API key. " +
+                "Production needs it for the journey emails. Set it in the environment's secrets.");
+        }
+
         if (!journeyIsReal)
         {
             // The same NotifyService as the real path, over the console client and told it is

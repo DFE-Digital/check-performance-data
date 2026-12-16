@@ -28,6 +28,9 @@ Notify__UtmCampaigns__submission-confirm: prod-submission-confirm
 Notify__UtmCampaigns__withdraw-confirm: prod-withdraw-confirm
 Notify__UtmCampaigns__pupil-data-check: prod-pupil-data-check
 Notify__ServiceLabel: Production
+# The real GOV.UK Notify client. Production refuses the console fake at start-up; the API key
+# comes from the environment's secrets (Notify__ApiKey).
+Notify__UseFake: false
 
 
 # Rules Engine Worker configuration

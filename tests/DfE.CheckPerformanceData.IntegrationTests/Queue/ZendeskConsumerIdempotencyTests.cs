@@ -402,6 +402,33 @@ public sealed class ZendeskConsumerIdempotencyTests
     [Fact]
     public async Task A_stop_during_the_call_still_adds_the_evidence_and_records_the_ticket()
     {
+        var attachments = await RunHostedAfterStopDuringCreateAsync(
+            () => Task.FromResult(new CreateTicketResponseDto { Ticket = new TicketDto { Id = FirstTicketId } }));
+
+        var saved = await SavedRequestAsync();
+        Assert.Equal("7200", saved.CrmId);
+        Assert.Equal(ProcessingStatus.TicketCreated, saved.ProcessingStatus);
+        await attachments.Received(1).AddAttachmentAsync(
+            FirstTicketId, "evidence.pdf", Arg.Any<Stream>(), Arg.Any<string>());
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_call_then_a_failure_still_hands_the_claim_back()
+    {
+        await RunHostedAfterStopDuringCreateAsync(
+            () => Task.FromException<CreateTicketResponseDto>(
+                new ZendeskApiException("Failed to create ticket.", new TimeoutException())));
+
+        var saved = await SavedRequestAsync();
+        Assert.Null(saved.CrmId);
+        Assert.Equal(ProcessingStatus.TicketQueued, saved.ProcessingStatus);
+    }
+
+    // Runs the hosted consumer on one message. The create call stops the worker, then does
+    // what afterStop says.
+    private async Task<IZendeskAttachmentService> RunHostedAfterStopDuringCreateAsync(
+        Func<Task<CreateTicketResponseDto>> afterStop)
+    {
         await ResetChangeRequestsAsync();
         await SeedChangeRequestAsync();
         ZendeskConsumer? consumer = null;
@@ -427,7 +454,7 @@ public sealed class ZendeskConsumerIdempotencyTests
         zendesk.CreateTicketAsync(Arg.Any<CreateTicketRequestDto>()).Returns(call =>
         {
             _ = consumer!.StopAsync(CancellationToken.None);
-            return new CreateTicketResponseDto { Ticket = new TicketDto { Id = FirstTicketId } };
+            return afterStop();
         });
         var attachments = Substitute.For<IZendeskAttachmentService>();
 
@@ -459,11 +486,7 @@ public sealed class ZendeskConsumerIdempotencyTests
         await consumer.StartAsync(CancellationToken.None);
         await consumer.ExecuteTask!.WaitAsync(HostedRunLimit);
 
-        var saved = await SavedRequestAsync();
-        Assert.Equal("7200", saved.CrmId);
-        Assert.Equal(ProcessingStatus.TicketCreated, saved.ProcessingStatus);
-        await attachments.Received(1).AddAttachmentAsync(
-            FirstTicketId, "evidence.pdf", Arg.Any<Stream>(), Arg.Any<string>());
+        return attachments;
     }
 
     private async Task DeliverAsync(IZendeskService zendesk)

@@ -165,6 +165,34 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
     }
 
+    // A confirm that read the list just before an admin deleted or closed it must not commit a
+    // membership after that change. The link stays unspent, as for a list that was already closed.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Confirm_RacingAListDeleteOrClose_DoesNotJoin(bool delete)
+    {
+        var address = NewAddress();
+        await using (var request = fixture.CreateContext())
+        {
+            await Sut(request).RequestAsync(address, _listKey, NewClient());
+        }
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        await using var change = delete
+            ? await UncommittedListChange.DeleteAsync(fixture.ConnectionString, _listId)
+            : await UncommittedListChange.CloseAsync(fixture.ConnectionString, _listId);
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await change.CommitWhileRunningAsync(() => Sut(ctx).ConfirmAsync(token, null, null));
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, outcome.Result);
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == _listId));
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        Assert.Null(subscriber.ConfirmedAtUtc);
+    }
+
     [Fact]
     public async Task Request_ThenConfirm_StoresTheSourcePageOnTheMembership()
     {

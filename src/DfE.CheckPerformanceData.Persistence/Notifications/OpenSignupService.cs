@@ -129,9 +129,29 @@ public sealed class OpenSignupService : IOpenSignupService
     public async Task<ConfirmSignupOutcome> ConfirmAsync(
         string token, string? firstName, string? lastName, CancellationToken cancellationToken = default)
     {
+        // One transaction from reading the link to the membership insert. A list membership takes
+        // a share lock on its list first (see OpenListLock), so a delete or a close of the list
+        // cannot commit in between, and the link is not spent when the list has gone.
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            // Cleared and read inside the delegate, so a retried transaction starts clean.
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+            return await ConfirmInTransactionAsync(token, firstName, lastName, cancellationToken);
+        }, cancellationToken);
+    }
+
+    private async Task<ConfirmSignupOutcome> ConfirmInTransactionAsync(
+        string token, string? firstName, string? lastName, CancellationToken cancellationToken)
+    {
         var resolved = await ResolveTokenAsync(token, cancellationToken);
         if (resolved is not { } found) return ConfirmSignupOutcome.Invalid;
         var row = found.Row;
+
+        // The list was open when the link was read. The lock waits for a delete or a close in
+        // flight and checks again, so the answer is the same as for a list already closed.
+        if (found.List is { } openList && !await OpenListLock.TakeAsync(_dbContext, openList.Id, cancellationToken))
+            return ConfirmSignupOutcome.Invalid;
 
         // The page lets the owner edit or clear whatever was parked at request time, so what is
         // stored is validated as typed here, not trusted from the token. A list applies its own

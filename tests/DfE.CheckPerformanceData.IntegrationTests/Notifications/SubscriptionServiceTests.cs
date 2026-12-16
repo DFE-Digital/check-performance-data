@@ -78,6 +78,35 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
 
     private SubscriptionService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
 
+    // A join that read the list just before an admin deleted or closed it must not commit a
+    // membership after that change: the query filter would hide it on a deleted list, and a
+    // closed list takes no new members. The join takes a share lock on the list row and checks it
+    // again, so it waits for the change and then sees it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Join_RacingAListDeleteOrClose_DoesNotJoin(bool delete)
+    {
+        var key = await SeedListAsync();
+        Guid listId;
+        await using (var seed = fixture.CreateContext())
+        {
+            listId = (await seed.MailingLists.SingleAsync(l => l.Key == key)).Id;
+            await Sut(seed).FollowPageAsync(Identity(), await SeedPageAsync());
+        }
+
+        await using var change = delete
+            ? await UncommittedListChange.DeleteAsync(fixture.ConnectionString, listId)
+            : await UncommittedListChange.CloseAsync(fixture.ConnectionString, listId);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await change.CommitWhileRunningAsync(() => Sut(ctx).JoinListAsync(Identity(), key));
+
+        Assert.Equal(JoinListResult.NotJoined, result);
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == listId));
+    }
+
     // ── Page watching ───────────────────────────────────────────────────────
 
     [Fact]

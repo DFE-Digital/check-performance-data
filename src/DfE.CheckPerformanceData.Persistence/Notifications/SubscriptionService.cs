@@ -98,6 +98,25 @@ public sealed class SubscriptionService : ISubscriptionService
             return alreadyMember ? JoinListResult.Done : JoinListResult.NamesNeeded;
         }
 
+        // One transaction from the list lock to the membership insert, so a delete or a close of
+        // the list cannot commit in between (see OpenListLock).
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            // Cleared inside the delegate, so a retried transaction starts clean.
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+
+            if (!await OpenListLock.TakeAsync(_dbContext, list.Id, cancellationToken))
+                return JoinListResult.NotJoined;
+
+            return await JoinOpenListAsync(identity, list, names, sourcePageNodeId, cancellationToken);
+        }, cancellationToken);
+    }
+
+    private async Task<JoinListResult> JoinOpenListAsync(
+        SubscriberIdentity identity, MailingList list, SubscriberNames names, Guid? sourcePageNodeId,
+        CancellationToken cancellationToken)
+    {
         var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
 
         if (await _dbContext.ListSubscriptions.AnyAsync(

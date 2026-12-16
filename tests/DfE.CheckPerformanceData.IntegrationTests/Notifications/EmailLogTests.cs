@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -27,6 +28,8 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private static readonly DateTimeOffset Future = new(2199, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
+    private const string AdminUserId = "email-log-admin-sub";
+
     private readonly EmailLogTestClock _clock = new(Future);
     private readonly List<string> _recipients = [];
     private ServiceProvider _provider = null!;
@@ -37,6 +40,9 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         // Scoped, as in the hosts: the log must resolve a fresh context per call from its own scope.
         services.AddScoped(_ => fixture.CreateContext());
         services.AddScoped<IPortalDbContext>(sp => sp.GetRequiredService<PortalDbContext>());
+        var currentUser = Substitute.For<ICurrentUserService>();
+        currentUser.UserId.Returns(AdminUserId);
+        services.AddSingleton(currentUser);
         _provider = services.BuildServiceProvider();
         return Task.CompletedTask;
     }
@@ -333,19 +339,44 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         Assert.False(await Sut().DeleteAsync(id));
     }
 
+    // The bulk delete skips the automatic audit, so the log writes its own entry: who deleted
+    // which row, with the address masked and none of the email's content.
+    [Fact]
+    public async Task Delete_writes_an_audit_entry_with_the_admin_and_a_masked_address()
+    {
+        var recipient = NewRecipient();
+        var id = await RecordAtAsync(Entry(recipient), Future.AddMinutes(41));
+
+        Assert.True(await Sut().DeleteAsync(id));
+        Assert.False(await Sut().DeleteAsync(id));
+
+        await using var ctx = fixture.CreateContext();
+        var audits = await ctx.AuditEntries.AsNoTracking().Where(a => a.EntityId == id.ToString()).ToListAsync();
+
+        var audit = Assert.Single(audits);
+        Assert.Equal("EmailLogEntry", audit.EntityType);
+        Assert.Equal("Delete", audit.Action);
+        Assert.Equal(AdminUserId, audit.UserId);
+        using var old = System.Text.Json.JsonDocument.Parse(audit.OldValues!);
+        Assert.Equal("Generic", old.RootElement.GetProperty("templateKey").GetString());
+        Assert.Equal(RecipientMask.Mask(recipient), old.RootElement.GetProperty("recipient").GetString());
+        Assert.DoesNotContain(recipient, audit.OldValues);
+        Assert.DoesNotContain("Body text", audit.OldValues);
+    }
+
     [Fact]
     public async Task Mark_resent_stamps_who_and_when()
     {
         var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
         _clock.Now = Future.AddMinutes(45);
 
-        Assert.True(await Sut().TryClaimResendAsync(id, "admin@example.test"));
+        Assert.NotNull(await Sut().TryClaimResendAsync(id, "admin@example.test"));
 
         var entry = await Sut().GetAsync(id);
         Assert.Equal(Future.AddMinutes(45).UtcDateTime, entry!.ResentAtUtc);
         Assert.Equal("admin@example.test", entry.ResentBy);
         Assert.True(entry.CanBeResent);
-        Assert.False(await Sut().TryClaimResendAsync(Guid.NewGuid(), "admin@example.test"));
+        Assert.Null(await Sut().TryClaimResendAsync(Guid.NewGuid(), "admin@example.test"));
     }
 
     [Fact]
@@ -354,9 +385,9 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
         _clock.Now = Future.AddMinutes(45);
 
-        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+        Assert.NotNull(await Sut().TryClaimResendAsync(id, "first@example.test"));
         _clock.Now = Future.AddMinutes(45).AddSeconds(5);
-        Assert.False(await Sut().TryClaimResendAsync(id, "second@example.test"));
+        Assert.Null(await Sut().TryClaimResendAsync(id, "second@example.test"));
 
         Assert.Equal("first@example.test", (await Sut().GetAsync(id))!.ResentBy);
     }
@@ -366,11 +397,11 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
     {
         var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
         _clock.Now = Future.AddMinutes(45);
-        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+        Assert.NotNull(await Sut().TryClaimResendAsync(id, "first@example.test"));
 
         _clock.Now = Future.AddMinutes(45) + IEmailLog.ResendCooldown + TimeSpan.FromSeconds(1);
 
-        Assert.True(await Sut().TryClaimResendAsync(id, "second@example.test"));
+        Assert.NotNull(await Sut().TryClaimResendAsync(id, "second@example.test"));
     }
 
     [Fact]
@@ -378,14 +409,14 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
     {
         var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
         _clock.Now = Future.AddMinutes(45);
-        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+        var claimedAt = (await Sut().TryClaimResendAsync(id, "first@example.test"))!.Value;
 
-        Assert.True(await Sut().ReleaseResendClaimAsync(id, "first@example.test", null, null));
+        Assert.True(await Sut().ReleaseResendClaimAsync(id, "first@example.test", claimedAt, null, null));
 
         var entry = await Sut().GetAsync(id);
         Assert.Null(entry!.ResentAtUtc);
         Assert.Null(entry.ResentBy);
-        Assert.True(await Sut().TryClaimResendAsync(id, "second@example.test"));
+        Assert.NotNull(await Sut().TryClaimResendAsync(id, "second@example.test"));
     }
 
     [Fact]
@@ -393,13 +424,13 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
     {
         var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
         _clock.Now = Future.AddMinutes(45);
-        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+        Assert.NotNull(await Sut().TryClaimResendAsync(id, "first@example.test"));
         var earlier = await Sut().GetAsync(id);
         _clock.Now = Future.AddMinutes(45) + IEmailLog.ResendCooldown + TimeSpan.FromSeconds(1);
-        Assert.True(await Sut().TryClaimResendAsync(id, "second@example.test"));
+        var claimedAt = (await Sut().TryClaimResendAsync(id, "second@example.test"))!.Value;
 
         Assert.True(await Sut().ReleaseResendClaimAsync(
-            id, "second@example.test", earlier!.ResentAtUtc, earlier.ResentBy));
+            id, "second@example.test", claimedAt, earlier!.ResentAtUtc, earlier.ResentBy));
 
         var entry = await Sut().GetAsync(id);
         Assert.NotNull(entry!.ResentAtUtc);
@@ -412,11 +443,28 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
     {
         var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
         _clock.Now = Future.AddMinutes(45);
-        Assert.True(await Sut().TryClaimResendAsync(id, "first@example.test"));
+        var claimedAt = (await Sut().TryClaimResendAsync(id, "first@example.test"))!.Value;
 
-        Assert.False(await Sut().ReleaseResendClaimAsync(id, "second@example.test", null, null));
+        Assert.False(await Sut().ReleaseResendClaimAsync(id, "second@example.test", claimedAt, null, null));
 
         Assert.Equal("first@example.test", (await Sut().GetAsync(id))!.ResentBy);
+    }
+
+    // The same admin can hold a newer claim once the cooldown has passed. A late release from the
+    // earlier attempt must not put the old values back over it, or the cooldown opens again.
+    [Fact]
+    public async Task Release_resend_claim_from_an_earlier_attempt_leaves_a_newer_claim_by_the_same_admin()
+    {
+        var id = await RecordAtAsync(Entry(NewRecipient(), EmailLogOutcome.NotSent), Future.AddMinutes(40));
+        _clock.Now = Future.AddMinutes(45).AddTicks(1234567);
+        var firstClaim = (await Sut().TryClaimResendAsync(id, "first@example.test"))!.Value;
+        _clock.Now = Future.AddMinutes(45) + IEmailLog.ResendCooldown + TimeSpan.FromSeconds(1);
+        var secondClaim = (await Sut().TryClaimResendAsync(id, "first@example.test"))!.Value;
+
+        Assert.False(await Sut().ReleaseResendClaimAsync(id, "first@example.test", firstClaim, null, null));
+
+        Assert.Equal(secondClaim, (await Sut().GetAsync(id))!.ResentAtUtc);
+        Assert.True(await Sut().ReleaseResendClaimAsync(id, "first@example.test", secondClaim, null, null));
     }
 
     [Fact]
@@ -428,7 +476,7 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         var claims = await Task.WhenAll(
             Sut().TryClaimResendAsync(id, "a@example.test"), Sut().TryClaimResendAsync(id, "b@example.test"));
 
-        Assert.Single(claims, c => c);
+        Assert.Single(claims, c => c is not null);
     }
 
     [Fact]

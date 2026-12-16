@@ -11,6 +11,7 @@ namespace DfE.CheckPerformanceData.UnitTests.Notify;
 public sealed class EmailLogResenderTests
 {
     private const string ResentBy = "admin@education.gov.uk";
+    private static readonly DateTime ClaimedAt = new(2026, 6, 1, 9, 0, 0, DateTimeKind.Utc);
 
     private readonly IEmailLog _log = Substitute.For<IEmailLog>();
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
@@ -53,7 +54,7 @@ public sealed class EmailLogResenderTests
             ResentAtUtc = resentAtUtc
         };
         _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
-        _log.TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        _log.TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(ClaimedAt);
         return entry;
     }
 
@@ -83,7 +84,7 @@ public sealed class EmailLogResenderTests
         Assert.Equal("This address is suppressed, so nothing can be sent to it.", result.Detail);
         Assert.Empty(_mailer.ReceivedCalls());
         await _log.Received(1).ReleaseResendClaimAsync(
-            entry.Id, ResentBy, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
+            entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -98,19 +99,19 @@ public sealed class EmailLogResenderTests
         await _sut.ResendAsync(entry.Id, ResentBy);
 
         await _log.Received(1).ReleaseResendClaimAsync(
-            entry.Id, ResentBy, earlierAt, "earlier@education.gov.uk", Arg.Any<CancellationToken>());
+            entry.Id, ResentBy, ClaimedAt, earlierAt, "earlier@education.gov.uk", Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task ALostClaim_SpendsNoAllowance_AndReleasesNothing()
     {
         var entry = StoredGeneric();
-        _log.TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
+        _log.TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((DateTime?)null);
 
         await _sut.ResendAsync(entry.Id, ResentBy);
 
         await _guard.DidNotReceiveWithAnyArgs().RefuseAsync(default!, default);
-        await _log.DidNotReceiveWithAnyArgs().ReleaseResendClaimAsync(default, default!, default, default, default);
+        await _log.DidNotReceiveWithAnyArgs().ReleaseResendClaimAsync(default, default!, default, default, default, default);
     }
 
     [Fact]
@@ -139,7 +140,7 @@ public sealed class EmailLogResenderTests
         Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
         Assert.Empty(_mailer.ReceivedCalls());
         await _log.Received(1).ReleaseResendClaimAsync(
-            entry.Id, ResentBy, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
+            entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -150,7 +151,7 @@ public sealed class EmailLogResenderTests
 
         await _sut.ResendAsync(entry.Id, ResentBy);
 
-        await _log.DidNotReceiveWithAnyArgs().ReleaseResendClaimAsync(default, default!, default, default, default);
+        await _log.DidNotReceiveWithAnyArgs().ReleaseResendClaimAsync(default, default!, default, default, default, default);
     }
 
     // --- Fresh links: the log keeps no live token ---
@@ -245,7 +246,7 @@ public sealed class EmailLogResenderTests
     public async Task ALostClaim_SendsNothing()
     {
         var entry = StoredGeneric();
-        _log.TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
+        _log.TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((DateTime?)null);
 
         var result = await _sut.ResendAsync(entry.Id, ResentBy);
 

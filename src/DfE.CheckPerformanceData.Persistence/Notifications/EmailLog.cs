@@ -1,4 +1,6 @@
 using System.Text.Json;
+using DfE.CheckPerformance.Persistence.Entities;
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -125,16 +127,51 @@ public sealed class EmailLog : IEmailLog
         return row is null ? null : ToView(row);
     }
 
+    // An admin's delete is audited. The bulk delete skips the automatic audit, so the entry is
+    // written here, in the same transaction. It holds the masked address only, never the content.
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
     {
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
-        return await db.EmailLogEntries.Where(e => e.Id == id).ExecuteDeleteAsync(ct) > 0;
+        var userId = scope.ServiceProvider.GetService<ICurrentUserService>()?.UserId;
+
+        return await db.ExecuteInTransactionAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            var row = await db.EmailLogEntries.AsNoTracking()
+                .Where(e => e.Id == id)
+                .Select(e => new { e.TemplateKey, e.Recipient, e.CreatedAtUtc, e.Outcome })
+                .SingleOrDefaultAsync(ct);
+            if (row is null) return false;
+
+            if (await db.EmailLogEntries.Where(e => e.Id == id).ExecuteDeleteAsync(ct) == 0) return false;
+
+            db.AuditEntries.Add(new AuditEntry
+            {
+                EntityType = nameof(EmailLogEntry),
+                EntityId = id.ToString(),
+                Action = "Delete",
+                OldValues = JsonSerializer.Serialize(new
+                {
+                    templateKey = row.TemplateKey,
+                    recipient = RecipientMask.Mask(row.Recipient),
+                    createdAtUtc = row.CreatedAtUtc,
+                    outcome = row.Outcome
+                }),
+                Timestamp = _clock.GetUtcNow().UtcDateTime,
+                UserId = userId
+            });
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
     }
 
-    public async Task<bool> TryClaimResendAsync(Guid id, string by, CancellationToken ct = default)
+    public async Task<DateTime?> TryClaimResendAsync(Guid id, string by, CancellationToken ct = default)
     {
-        var now = _clock.GetUtcNow().UtcDateTime;
+        // Cut to whole microseconds, the precision PostgreSQL keeps, so the release can match the
+        // stored value exactly.
+        var clock = _clock.GetUtcNow().UtcDateTime;
+        var now = new DateTime(clock.Ticks - clock.Ticks % 10, DateTimeKind.Utc);
         var claimableBefore = now - IEmailLog.ResendCooldown;
         var resentBy = Fit(by, ResentByLength);
 
@@ -142,15 +179,16 @@ public sealed class EmailLog : IEmailLog
         var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
         // One UPDATE with the condition in its WHERE clause. PostgreSQL re-checks the condition
         // after a concurrent update commits, so only one of two simultaneous claims changes the row.
-        return await db.EmailLogEntries
+        var claimed = await db.EmailLogEntries
             .Where(e => e.Id == id && (e.ResentAtUtc == null || e.ResentAtUtc < claimableBefore))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(e => e.ResentAtUtc, now)
                 .SetProperty(e => e.ResentBy, resentBy), ct) > 0;
+        return claimed ? now : null;
     }
 
     public async Task<bool> ReleaseResendClaimAsync(
-        Guid id, string by, DateTime? previousResentAtUtc, string? previousResentBy,
+        Guid id, string by, DateTime claimedAtUtc, DateTime? previousResentAtUtc, string? previousResentBy,
         CancellationToken ct = default)
     {
         var holder = Fit(by, ResentByLength);
@@ -159,7 +197,7 @@ public sealed class EmailLog : IEmailLog
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
         return await db.EmailLogEntries
-            .Where(e => e.Id == id && e.ResentBy == holder)
+            .Where(e => e.Id == id && e.ResentBy == holder && e.ResentAtUtc == claimedAtUtc)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(e => e.ResentAtUtc, previousResentAtUtc)
                 .SetProperty(e => e.ResentBy, previousBy), ct) > 0;

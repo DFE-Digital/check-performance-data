@@ -62,7 +62,7 @@ public sealed class EmailLogResender : IEmailLogResender
         // Claimed before the guard, so a second click finds the row taken and spends none of the
         // admin's allowance. The row can be resent again once IEmailLog.ResendCooldown has passed.
         var claimedBy = string.IsNullOrWhiteSpace(resentBy) ? UnknownResender : resentBy;
-        if (!await _log.TryClaimResendAsync(id, claimedBy, ct))
+        if (await _log.TryClaimResendAsync(id, claimedBy, ct) is not { } claimedAt)
         {
             return new EmailLogResendResult(
                 EmailLogResendStatus.NotResendable,
@@ -72,7 +72,7 @@ public sealed class EmailLogResender : IEmailLogResender
         // Nothing is sent on the paths below, so each one gives the claim back and no cooldown sticks.
         if (await _guard.RefuseAsync(entry, ct) is { } refusal)
         {
-            await ReleaseAsync(entry, claimedBy, ct);
+            await ReleaseAsync(entry, claimedBy, claimedAt, ct);
             return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
         }
 
@@ -81,7 +81,7 @@ public sealed class EmailLogResender : IEmailLogResender
         var renewed = await _links.RenewAsync(entry, ct);
         if (renewed is null || HoldsMaskedLink(renewed))
         {
-            await ReleaseAsync(entry, claimedBy, ct);
+            await ReleaseAsync(entry, claimedBy, claimedAt, ct);
             return new EmailLogResendResult(
                 EmailLogResendStatus.NotResendable,
                 "The links in this email could not be made again, so it was not sent.");
@@ -98,8 +98,8 @@ public sealed class EmailLogResender : IEmailLogResender
         return EmailLogResendResult.From(attempt);
     }
 
-    private Task ReleaseAsync(EmailLogEntryView entry, string claimedBy, CancellationToken ct) =>
-        _log.ReleaseResendClaimAsync(entry.Id, claimedBy, entry.ResentAtUtc, entry.ResentBy, ct);
+    private Task ReleaseAsync(EmailLogEntryView entry, string claimedBy, DateTime claimedAt, CancellationToken ct) =>
+        _log.ReleaseResendClaimAsync(entry.Id, claimedBy, claimedAt, entry.ResentAtUtc, entry.ResentBy, ct);
 
     private static bool HoldsMaskedLink(EmailLogEntryView entry) =>
         EmailLinkRedaction.HoldsMaskedLink(entry.Subject)

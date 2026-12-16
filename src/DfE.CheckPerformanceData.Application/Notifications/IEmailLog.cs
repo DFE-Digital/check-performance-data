@@ -31,16 +31,19 @@ public interface IEmailLog
     /// Claims the row for a resend and stamps it as resent by <paramref name="by"/>, before anything
     /// is sent. One conditional update decides, so two requests at once cannot both win. False when
     /// there is no such row, or when the row was resent less than <see cref="ResendCooldown"/> ago.
+    /// Otherwise the instant the claim wrote, which identifies this claim to
+    /// <see cref="ReleaseResendClaimAsync"/>.
     /// </summary>
-    Task<bool> TryClaimResendAsync(Guid id, string by, CancellationToken ct = default);
+    Task<DateTime?> TryClaimResendAsync(Guid id, string by, CancellationToken ct = default);
 
     /// <summary>
     /// Gives back a claim taken by <see cref="TryClaimResendAsync"/> when nothing was sent, so no
     /// cooldown sticks. Puts back the values the row held before the claim. Changes the row only
-    /// while <paramref name="by"/> still holds the claim.
+    /// while this claim still holds it: <paramref name="by"/> and <paramref name="claimedAtUtc"/>
+    /// must both match. A late release of an earlier claim then cannot undo a newer one.
     /// </summary>
     Task<bool> ReleaseResendClaimAsync(
-        Guid id, string by, DateTime? previousResentAtUtc, string? previousResentBy,
+        Guid id, string by, DateTime claimedAtUtc, DateTime? previousResentAtUtc, string? previousResentBy,
         CancellationToken ct = default);
 
     /// <summary>

@@ -238,21 +238,24 @@ public sealed class EmailSignUpE2ETests(PlaywrightFixture fixture) : SeedingPage
             .ToHaveAttributeAsync("formaction", "/notifications/lists/development-testing/sign-in");
     }
 
-    // The join page is a URL anyone can type. Without a published page that opens the list to
-    // everyone, it asks for a sign-in: no source, an unknown page, or a value that is not a page id.
+    // The join page is a URL anyone can type. Without a published page that offers the list, it
+    // says the list is not available, with no list name, no form and no sign-in: no source, an
+    // unknown page, or a value that is not a page id.
     [SkippableTheory]
     [InlineData("")]
     [InlineData("?from=00000000-0000-0000-0000-000000000000")]
     [InlineData("?from=7d1c2a0e-5b7f-4c8e-9d3a-1f2e3d4c5b6a")]
     [InlineData("?from=not-a-page")]
-    public async Task SignedOut_TheJoinPage_WithoutAPageThatAllowsIt_OffersSignInOnly(string query)
+    public async Task SignedOut_TheJoinPage_WithoutAPageThatOffersIt_SaysItIsNotAvailable(string query)
     {
         await using var anonymous = await Browser.NewContextAsync();
         var visitor = await SignedOutVisitorAsync(anonymous);
 
         await visitor.GotoAsync($"{Fixture.BaseUrl}/notifications/lists/development-testing/join{query}");
 
-        await ExpectSignInOnlyAsync(visitor);
+        await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("This mailing list is not available");
+        await Assertions.Expect(visitor.Locator("form[action*='/join']")).ToHaveCountAsync(0);
+        await Assertions.Expect(visitor.Locator("form[action*='/sign-in']")).ToHaveCountAsync(0);
     }
 
     // Checklist step 9: the link in an email is opened by someone who is not signed in. The token

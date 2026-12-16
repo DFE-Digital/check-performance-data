@@ -317,6 +317,66 @@ public sealed class OpenSignupSourceCheckTests
         Assert.False(await Sut().OffersListAsync(PageId, "ks4"));
     }
 
+    // A signed-in visitor follows only a page whose published version has a page-mode widget. The
+    // sign-in setting does not matter: a ticked widget offers the follow to signed-in people too.
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    [InlineData(null)]
+    public async Task OffersPageFollow_APageModeWidget_OnThePublishedPage_IsTrue(string? requireSignIn)
+    {
+        LivePage($"[{Widget("page", "", requireSignIn)}]");
+
+        Assert.True(await Sut().OffersPageFollowAsync(PageId));
+    }
+
+    [Fact]
+    public async Task OffersPageFollow_APublishedPageWithNoWidget_IsFalse()
+    {
+        LivePage("[]");
+
+        Assert.False(await Sut().OffersPageFollowAsync(PageId));
+    }
+
+    [Fact]
+    public async Task OffersPageFollow_AListModeWidgetOnly_IsFalse()
+    {
+        LivePage($"[{Widget("list", "ks4", "false")}]");
+
+        Assert.False(await Sut().OffersPageFollowAsync(PageId));
+    }
+
+    [Fact]
+    public async Task OffersPageFollow_APageThatIsNotAContentPage_IsFalse()
+    {
+        LivePage($"[{Widget("page", "", "true")}]", pageType: "landing");
+
+        Assert.False(await Sut().OffersPageFollowAsync(PageId));
+    }
+
+    [Fact]
+    public async Task OffersPageFollow_ADeletedOrUnknownPage_IsFalse()
+    {
+        Assert.False(await Sut().OffersPageFollowAsync(Guid.NewGuid()));
+        Assert.False(await Sut().OffersPageFollowAsync(Guid.Empty));
+
+        LivePage($"[{Widget("page", "", "true")}]", deleted: Now.UtcDateTime);
+        Assert.False(await Sut().OffersPageFollowAsync(PageId));
+    }
+
+    [Fact]
+    public async Task OffersPageFollow_APageWithNoLiveVersion_IsFalse()
+    {
+        _pageNodes.GetNodeByIdAsync(PageId).Returns(new PageNodeDto
+        {
+            Id = PageId, Segment = "p", Path = "dev/p", Title = "P", PageType = "content"
+        });
+        _pageNodes.GetLivePageAsync("dev/p", Now.UtcDateTime).Returns((LivePageResult?)null);
+
+        Assert.False(await Sut().OffersPageFollowAsync(PageId));
+    }
+
     [Fact]
     public async Task OffersList_NoSourcePageOrNoKey_IsFalse()
     {

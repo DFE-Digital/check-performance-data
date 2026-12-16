@@ -48,6 +48,9 @@ public sealed class EmailLinkRenewer(
     private const string PageNotOpenRefusal =
         "The page no longer takes sign-up without sign-in. The person can sign up again.";
 
+    private const string ListNotOpenRefusal =
+        "No published page takes sign-up to this list without sign-in now. The person can sign up again.";
+
     private const string OtherRefusal =
         "This email holds a personal link, and the email log does not keep live links. " +
         "Fresh links can be made only for a page change, confirmation or welcome email.";
@@ -136,7 +139,7 @@ public sealed class EmailLinkRenewer(
 
     // The sign-up a confirmation email was sent for: the target of the confirm token that the first
     // send minted.
-    private sealed record Signup(Guid SubscriberId, Guid? MailingListId, Guid? PageNodeId);
+    private sealed record Signup(Guid SubscriberId, Guid? MailingListId, Guid? PageNodeId, Guid? SourcePageNodeId);
 
     private sealed record Plan(string? Refusal, Follower? Follower = null, Signup? Signup = null);
 
@@ -194,7 +197,10 @@ public sealed class EmailLinkRenewer(
             .Where(t => t.SubscriberId == target.SubscriberId
                 && t.MailingListId == target.MailingListId && t.PageNodeId == target.PageNodeId)
             .OrderByDescending(t => t.CreatedAtUtc)
-            .Select(t => new { t.SubscriberId, t.MailingListId, t.PageNodeId, t.UsedAtUtc, t.RevokedAtUtc })
+            .Select(t => new
+            {
+                t.SubscriberId, t.MailingListId, t.PageNodeId, t.UsedAtUtc, t.RevokedAtUtc, t.PendingSourcePageNodeId
+            })
             .FirstAsync(ct);
         if (source.RevokedAtUtc is not null) return new Plan(SignupGoneRefusal);
         if (source.UsedAtUtc is not null) return new Plan(AlreadyConfirmedRefusal);
@@ -213,6 +219,16 @@ public sealed class EmailLinkRenewer(
             return new Plan(PageNotOpenRefusal);
         }
 
+        // A list sign-up likewise needs the page it came from to open the list without sign-in.
+        if (source.MailingListId is { } joinedListId)
+        {
+            var listKey = await dbContext.MailingLists.AsNoTracking()
+                .Where(l => l.Id == joinedListId).Select(l => l.Key).SingleOrDefaultAsync(ct);
+            if (listKey is null) return new Plan(SignupGoneRefusal);
+            if (!await sourceCheck.AllowsOpenListSignupAsync(source.PendingSourcePageNodeId, listKey, ct))
+                return new Plan(ListNotOpenRefusal);
+        }
+
         // Another link can have confirmed the same sign-up. A sign-up request sends nothing then.
         var confirmed = await dbContext.Subscribers.AsNoTracking()
             .Where(s => s.Id == source.SubscriberId && s.ConfirmedAtUtc != null)
@@ -221,7 +237,8 @@ public sealed class EmailLinkRenewer(
                 : s.PageSubscriptions.Any(m => m.PageNodeId == source.PageNodeId), ct);
         if (confirmed) return new Plan(AlreadyConfirmedRefusal);
 
-        return new Plan(null, Signup: new Signup(source.SubscriberId, source.MailingListId, source.PageNodeId));
+        return new Plan(null, Signup: new Signup(
+            source.SubscriberId, source.MailingListId, source.PageNodeId, source.PendingSourcePageNodeId));
     }
 
     // A welcome email is sent when a follow starts, so that follow names the subscriber and the page.
@@ -334,7 +351,7 @@ public sealed class EmailLinkRenewer(
 
         return await ConfirmAddressToken.MintAsync(
             dbContext, tokens, _clock.GetUtcNow().UtcDateTime, abuse.Value.ConfirmationLifetime, signup.SubscriberId,
-            signup.MailingListId, signup.PageNodeId, names, ct);
+            signup.MailingListId, signup.PageNodeId, names, ct, signup.SourcePageNodeId);
     }
 
     private static IEnumerable<string?> TextsOf(EmailLogEntryView entry) =>

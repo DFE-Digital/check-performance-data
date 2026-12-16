@@ -8,42 +8,55 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// Reads the published version of the page that sent the visitor, never a draft. A draft can hold
 /// an unticked widget that no editor has published. The page id comes from the request, so it is
 /// only a lookup key: the published content decides.
+///
+/// Every sign-up asks the same question through <see cref="Offers"/>: does the published page have
+/// an Email sign-up widget for this target, and may this audience use it? A signed-in visitor may
+/// use any such widget. Somebody who is not signed in may use only one with "Only people signed in
+/// with DfE Sign-in can sign up" unticked.
 /// </summary>
 public sealed class OpenSignupSourceCheck(IPageNodeService pageNodes, TimeProvider timeProvider) : IOpenSignupSourceCheck
 {
+    private enum Audience { SignedIn, Anyone }
+
     public Task<bool> AllowsOpenListSignupAsync(
         Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default) =>
-        HasListWidgetAsync(sourcePageId, listKey, w => !SubscribeWidgetSettings.RequiresSignIn(w));
+        OffersListToAsync(sourcePageId, listKey, Audience.Anyone);
 
     public Task<bool> OffersListAsync(
         Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default) =>
-        HasListWidgetAsync(sourcePageId, listKey, _ => true);
+        OffersListToAsync(sourcePageId, listKey, Audience.SignedIn);
 
-    // True when the published page has a list-mode widget for the key that also passes the filter.
-    private async Task<bool> HasListWidgetAsync(Guid? sourcePageId, string listKey, Func<WidgetNode, bool> filter)
+    public Task<OpenPageFollowSource?> GetOpenPageFollowAsync(
+        Guid? sourcePageId, CancellationToken cancellationToken = default) =>
+        PageFollowForAsync(sourcePageId, Audience.Anyone);
+
+    public async Task<bool> OffersPageFollowAsync(Guid pageId, CancellationToken cancellationToken = default) =>
+        await PageFollowForAsync(pageId, Audience.SignedIn) is not null;
+
+    private async Task<bool> OffersListToAsync(Guid? sourcePageId, string listKey, Audience audience)
     {
         if (string.IsNullOrWhiteSpace(listKey)) return false;
 
         var key = listKey.Trim();
         return await ReadPublishedWidgetsAsync(sourcePageId, (_, widgets) => widgets.Any(w =>
-            SubscribeModes.Parse(w.GetString("mode")) == SubscribeMode.List
-            && string.Equals(w.GetString("listKey")?.Trim(), key, StringComparison.OrdinalIgnoreCase)
-            && filter(w)));
+            Offers(w, SubscribeMode.List, audience)
+            && string.Equals(w.GetString("listKey")?.Trim(), key, StringComparison.OrdinalIgnoreCase)));
     }
 
-    public Task<OpenPageFollowSource?> GetOpenPageFollowAsync(
-        Guid? sourcePageId, CancellationToken cancellationToken = default) =>
-        ReadPublishedWidgetsAsync(sourcePageId, (node, widgets) =>
+    private Task<OpenPageFollowSource?> PageFollowForAsync(Guid? pageId, Audience audience) =>
+        ReadPublishedWidgetsAsync(pageId, (node, widgets) =>
         {
-            var open = widgets
-                .Where(w => SubscribeModes.Parse(w.GetString("mode")) == SubscribeMode.Page
-                            && !SubscribeWidgetSettings.RequiresSignIn(w))
-                .ToList();
+            var offering = widgets.Where(w => Offers(w, SubscribeMode.Page, audience)).ToList();
 
-            return open.Count == 0
+            return offering.Count == 0
                 ? null
-                : new OpenPageFollowSource(node.Id, node.Title, open.Any(SubscribeWidgetSettings.AsksName));
+                : new OpenPageFollowSource(node.Id, node.Title, offering.Any(SubscribeWidgetSettings.AsksName));
         });
+
+    // The one rule: a widget in the right mode, and a sign-in setting this audience passes.
+    private static bool Offers(WidgetNode widget, SubscribeMode mode, Audience audience) =>
+        SubscribeModes.Parse(widget.GetString("mode")) == mode
+        && (audience == Audience.SignedIn || !SubscribeWidgetSettings.RequiresSignIn(widget));
 
     public async Task<bool> IsPublishedPageAsync(Guid pageId, CancellationToken cancellationToken = default)
     {

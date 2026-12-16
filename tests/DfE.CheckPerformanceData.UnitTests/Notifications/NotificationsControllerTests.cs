@@ -61,6 +61,7 @@ public sealed class NotificationsControllerTests
         _currentUser.OrganisationName.Returns("Test School");
         _currentUser.Ukprn.Returns("10001234");
         _sourceCheck.IsPublishedPageAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
+        _sourceCheck.OffersPageFollowAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
 
         var controller = new NotificationsController(
             _subscriptions, _tokens, _openSignup, _reader, _pageNodes, _currentUser, _sourceCheck, _tokenPreferences,
@@ -283,11 +284,11 @@ public sealed class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task StartSignInToFollow_ForAPageThatIsNotPublished_Returns404_AndIssuesNothing()
+    public async Task StartSignInToFollow_ForAPageThatOffersNoFollow_Returns404_AndIssuesNothing()
     {
         var pageId = Guid.NewGuid();
         var sut = Sut(signedIn: false);
-        _sourceCheck.IsPublishedPageAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+        _sourceCheck.OffersPageFollowAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
 
         var result = await sut.StartSignInToFollow(pageId, CancellationToken.None);
 
@@ -470,11 +471,11 @@ public sealed class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task FollowPage_ForAPageThatIsNotPublished_Returns404AndFollowsNothing()
+    public async Task FollowPage_ForAPageThatOffersNoFollow_Returns404AndFollowsNothing()
     {
         var pageId = Guid.NewGuid();
         var sut = Sut();
-        _sourceCheck.IsPublishedPageAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+        _sourceCheck.OffersPageFollowAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
 
         var result = await sut.FollowPage(pageId, CancellationToken.None);
 
@@ -484,11 +485,11 @@ public sealed class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task SignInToFollow_ForAPageThatIsNotPublished_Returns404AndFollowsNothing()
+    public async Task SignInToFollow_ForAPageThatOffersNoFollow_Returns404AndFollowsNothing()
     {
         var pageId = Guid.NewGuid();
         var sut = Sut();
-        _sourceCheck.IsPublishedPageAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+        _sourceCheck.OffersPageFollowAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
 
         var result = await sut.SignInToFollow(pageId, CancellationToken.None);
 
@@ -497,11 +498,11 @@ public sealed class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task SignInToFollow_ForAPageThatIsNotPublished_DoesNotChallengeAVisitorWhoIsSignedOut()
+    public async Task SignInToFollow_ForAPageThatOffersNoFollow_DoesNotChallengeAVisitorWhoIsSignedOut()
     {
         var pageId = Guid.NewGuid();
         var sut = Sut(signedIn: false);
-        _sourceCheck.IsPublishedPageAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+        _sourceCheck.OffersPageFollowAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
 
         var result = await sut.SignInToFollow(pageId, CancellationToken.None);
 
@@ -970,7 +971,7 @@ public sealed class NotificationsControllerTests
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
         });
-        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(OpenSignupOutcome.Accepted);
 
         AllowOpenSignupFromTheSourcePage();
@@ -991,7 +992,7 @@ public sealed class NotificationsControllerTests
             NameCollection = NameCollection.Optional
         });
         _openSignup.RequestAsync(
-                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(OpenSignupOutcome.Accepted);
 
         AllowOpenSignupFromTheSourcePage();
@@ -1002,7 +1003,7 @@ public sealed class NotificationsControllerTests
         await _openSignup.Received(1).RequestAsync(
             "someone@example.test", "ks4", Arg.Any<string>(),
             Arg.Is<SubscriberNames?>(n => n!.First == "Zebedee" && n.Last == "Quennell"),
-            Arg.Any<CancellationToken>());
+            Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
     }
 
     [Fact]
@@ -1034,10 +1035,8 @@ public sealed class NotificationsControllerTests
             SourcePage);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RequestJoinList_PassesFromOnlyWhenThePageOffersTheList(bool offered)
+    [Fact]
+    public async Task RequestJoinList_PassesTheSourcePageThatAllowsTheForm()
     {
         _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
         {
@@ -1049,14 +1048,13 @@ public sealed class NotificationsControllerTests
                 Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(OpenSignupOutcome.Accepted);
         AllowOpenSignupFromTheSourcePage();
-        if (offered) OfferTheListOnTheSourcePage();
 
         await Sut(signedIn: false).RequestJoinList(
             "ks4", "someone@example.test", null, null, CancellationToken.None, SourcePage);
 
         await _openSignup.Received(1).RequestAsync(
             "someone@example.test", "ks4", Arg.Any<string>(), Arg.Any<SubscriberNames?>(),
-            Arg.Any<CancellationToken>(), offered ? SourcePage : null);
+            Arg.Any<CancellationToken>(), SourcePage);
     }
 
     [Theory]
@@ -1072,7 +1070,7 @@ public sealed class NotificationsControllerTests
         var keys = new List<string>();
         _openSignup.RequestAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Do<string>(keys.Add), Arg.Any<SubscriberNames?>(),
-                Arg.Any<CancellationToken>())
+                Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(OpenSignupOutcome.Accepted);
         AllowOpenSignupFromTheSourcePage();
 
@@ -1096,7 +1094,7 @@ public sealed class NotificationsControllerTests
             NameCollection = NameCollection.Required
         });
         _openSignup.RequestAsync(
-                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(OpenSignupOutcome.InvalidName);
 
         AllowOpenSignupFromTheSourcePage();
@@ -1119,7 +1117,7 @@ public sealed class NotificationsControllerTests
             NameCollection = NameCollection.Required
         });
         _openSignup.RequestAsync(
-                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(OpenSignupOutcome.InvalidName);
 
         AllowOpenSignupFromTheSourcePage();
@@ -1140,7 +1138,7 @@ public sealed class NotificationsControllerTests
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
         });
-        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(outcome);
 
         AllowOpenSignupFromTheSourcePage();
@@ -1168,21 +1166,10 @@ public sealed class NotificationsControllerTests
         });
 
     [Fact]
-    public async Task JoinListPage_SignedOut_WithNoSourcePage_OffersSignInOnly()
-    {
-        ActiveList();
-
-        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None);
-
-        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Equal("KS4 updates", model.ListName);
-        Assert.True(model.SignInOnly);
-    }
-
-    [Fact]
     public async Task JoinListPage_SignedOut_FromAPageTheCheckRefuses_OffersSignInOnly()
     {
         ActiveList();
+        OfferTheListOnTheSourcePage();
 
         var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
 
@@ -1208,6 +1195,7 @@ public sealed class NotificationsControllerTests
     public async Task RequestJoinList_SignedOut_FromAPageTheCheckRefuses_SendsNothing_AndOffersSignInOnly()
     {
         ActiveList();
+        OfferTheListOnTheSourcePage();
 
         var result = await Sut(signedIn: false).RequestJoinList(
             "ks4", "someone@example.test", cancellationToken: CancellationToken.None, from: SourcePage);
@@ -1438,6 +1426,7 @@ public sealed class NotificationsControllerTests
     public async Task StartSignInToJoinList_SignedOut_IssuesTheValue_AndChallengesWithItInTheReturnUrl()
     {
         ActiveList();
+        OfferTheListOnTheSourcePage();
 
         var result = await Sut(signedIn: false).StartSignInToJoinList("ks4", SourcePage, CancellationToken.None);
 
@@ -1451,10 +1440,11 @@ public sealed class NotificationsControllerTests
     public async Task StartSignInToJoinList_SignedIn_RedirectsWith303_ToTheJoinPage()
     {
         ActiveList();
+        OfferTheListOnTheSourcePage();
 
-        var result = await Sut().StartSignInToJoinList("ks4", null, CancellationToken.None);
+        var result = await Sut().StartSignInToJoinList("ks4", SourcePage, CancellationToken.None);
 
-        Assert.StartsWith("/notifications/lists/ks4/join?intent=", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+        Assert.StartsWith($"/notifications/lists/ks4/join?from={SourcePage}&intent=", Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 
     [Fact]
@@ -1607,7 +1597,7 @@ public sealed class NotificationsControllerTests
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
         });
-        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(OpenSignupOutcome.NoSuchList);
 
         var result = await Sut(signedIn: false).RequestJoinList("ks4", "someone@example.test", cancellationToken: CancellationToken.None);
@@ -2097,7 +2087,7 @@ public sealed class NotificationsControllerTests
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
         });
-        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(OpenSignupOutcome.NoSuchList);
         AllowOpenSignupFromTheSourcePage();
 
@@ -2119,7 +2109,7 @@ public sealed class NotificationsControllerTests
         {
             Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true
         });
-        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
+        _openSignup.RequestAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
             .Returns(OpenSignupOutcome.Accepted);
         AllowOpenSignupFromTheSourcePage();
 
@@ -2127,7 +2117,7 @@ public sealed class NotificationsControllerTests
             "ks4", "someone@example.test", cancellationToken: CancellationToken.None, from: SourcePage, website: "");
 
         await _openSignup.Received(1).RequestAsync(
-            "someone@example.test", "ks4", Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>());
+            "someone@example.test", "ks4", Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
         Assert.Empty(_logger.Entries);
     }
 
@@ -2212,5 +2202,183 @@ public sealed class NotificationsControllerTests
             .ToList();
 
         Assert.Empty(withoutIt);
+    }
+
+    // ── One check for every way in ──────────────────────────────────────────
+    //
+    // A signed-in visitor joins with the address DfE Sign-in gives, never a typed one. Somebody who
+    // is not signed in sees a list's name, or its form, only from a page that offers the list.
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RequestJoinList_SignedIn_GoesToTheSignedInJoinPage_AndSendsNothingToATypedAddress(bool open)
+    {
+        ActiveList();
+        if (open)
+        {
+            AllowOpenSignupFromTheSourcePage();
+            OfferTheListOnTheSourcePage();
+        }
+
+        var result = await Sut().RequestJoinList(
+            "ks4", "anyone@elsewhere.test", cancellationToken: CancellationToken.None, from: SourcePage);
+
+        Assert.Equal($"/notifications/lists/ks4/join?from={SourcePage}", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+        await _openSignup.DidNotReceiveWithAnyArgs().RequestAsync(default!, default!, default!, default, default, default);
+        await _subscriptions.DidNotReceiveWithAnyArgs().JoinListAsync(default!, default!, default, default, default);
+        Assert.Empty(_session.Keys);
+    }
+
+    [Fact]
+    public async Task RequestJoinList_SignedIn_WithTheSpamTrapFilled_StillSendsNothing()
+    {
+        ActiveList();
+
+        var result = await Sut().RequestJoinList(
+            "ks4", "anyone@elsewhere.test", cancellationToken: CancellationToken.None, from: SourcePage, website: "x");
+
+        Assert.IsType<SeeOtherRedirectResult>(result);
+        await _openSignup.DidNotReceiveWithAnyArgs().RequestAsync(default!, default!, default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task RequestJoinList_SignedOut_ForAListThePageDoesNotOffer_SendsNothing_AndDoesNotNameTheList()
+    {
+        ActiveList();
+
+        var result = await Sut(signedIn: false).RequestJoinList(
+            "ks4", "someone@example.test", cancellationToken: CancellationToken.None, from: SourcePage);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.ListName);
+        Assert.True(model.NotOffered);
+        Assert.False(model.SignInOnly);
+        await _openSignup.DidNotReceiveWithAnyArgs().RequestAsync(default!, default!, default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task RequestJoinList_SignedOut_ForASignInOnlyList_SendsNothing_AndOffersSignIn()
+    {
+        ActiveList();
+        OfferTheListOnTheSourcePage();
+
+        var result = await Sut(signedIn: false).RequestJoinList(
+            "ks4", "someone@example.test", cancellationToken: CancellationToken.None, from: SourcePage);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("KS4 updates", model.ListName);
+        Assert.True(model.SignInOnly);
+        await _openSignup.DidNotReceiveWithAnyArgs().RequestAsync(default!, default!, default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task RequestJoinList_SignedOut_WhenTheServiceRefuses_ShowsNoListName()
+    {
+        ActiveList();
+        AllowOpenSignupFromTheSourcePage();
+        _openSignup.RequestAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(),
+                Arg.Any<CancellationToken>(), Arg.Any<Guid?>())
+            .Returns(OpenSignupOutcome.NoSuchList);
+
+        var result = await Sut(signedIn: false).RequestJoinList(
+            "ks4", "someone@example.test", cancellationToken: CancellationToken.None, from: SourcePage);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(OpenSignupOutcome.NoSuchList, model.Outcome);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task JoinListPage_SignedOut_ForAListThePageDoesNotOffer_DoesNotNameTheList(bool withSource)
+    {
+        ActiveList();
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, withSource ? SourcePage : null);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.ListName);
+        Assert.True(model.NotOffered);
+        Assert.False(model.SignInOnly);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedOut_ForASignInOnlyList_NamesItAndOffersSignIn()
+    {
+        ActiveList();
+        OfferTheListOnTheSourcePage();
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("KS4 updates", model.ListName);
+        Assert.True(model.SignInOnly);
+    }
+
+    [Fact]
+    public async Task JoinListPage_SignedOut_AskedForTheSignInPage_ForAListThePageDoesNotOffer_DoesNotNameTheList()
+    {
+        ActiveList();
+
+        var result = await Sut(signedIn: false).JoinListPage("ks4", CancellationToken.None, SourcePage, signIn: true);
+
+        Assert.Null(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model).ListName);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartSignInToJoinList_ForAListThePageDoesNotOffer_IssuesNothing_AndStartsNoSignIn(bool signedIn)
+    {
+        ActiveList();
+
+        var result = await Sut(signedIn).StartSignInToJoinList("ks4", SourcePage, CancellationToken.None);
+
+        Assert.Equal($"/notifications/lists/ks4/join?from={SourcePage}", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+        Assert.Empty(_session.Keys);
+    }
+
+    [Fact]
+    public async Task FollowPage_SignedIn_ForAPublishedPageWithNoFollowWidget_FollowsNothing()
+    {
+        var pageId = Guid.NewGuid();
+        var sut = Sut();
+        _sourceCheck.OffersPageFollowAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await sut.FollowPage(pageId, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _sourceCheck.Received(1).OffersPageFollowAsync(pageId, Arg.Any<CancellationToken>());
+        await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task UnfollowPage_ForAPageThatOffersNoFollow_StillStopsTheEmails()
+    {
+        var pageId = Guid.NewGuid();
+        var sut = Sut();
+        _sourceCheck.OffersPageFollowAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await sut.UnfollowPage(pageId, CancellationToken.None);
+
+        await _subscriptions.Received(1).UnfollowPageAsync(UserSub, pageId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UnfollowPage_ForAPageThatIsNotPublished_DoesNotRevealItsPath()
+    {
+        var pageId = Guid.NewGuid();
+        var sut = Sut();
+        _sourceCheck.IsPublishedPageAsync(pageId, Arg.Any<CancellationToken>()).Returns(false);
+        _pageNodes.GetNodeByIdAsync(pageId).Returns(new PageNodeDto
+        {
+            Id = pageId, Segment = "draft", Path = "guidance/secret-draft", Title = "Draft", PageType = "content"
+        });
+
+        var result = await sut.UnfollowPage(pageId, CancellationToken.None);
+
+        Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 }

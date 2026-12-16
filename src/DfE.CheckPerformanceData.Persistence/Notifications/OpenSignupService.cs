@@ -67,6 +67,13 @@ public sealed class OpenSignupService : IOpenSignupService
         var list = await FindActiveListAsync(listKey, cancellationToken);
         if (list is null) return OpenSignupOutcome.NoSuchList;
 
+        // The address form is open only from a published page that offers this list to people who
+        // are not signed in. The controller asks too; asking here as well means no caller can mail a
+        // list that is sign-in only or that no page offers. Checked before the rate limits, so a
+        // refusal spends nothing and never depends on the address.
+        if (!await _sourceCheck.AllowsOpenListSignupAsync(sourcePageNodeId, list.Key, cancellationToken))
+            return OpenSignupOutcome.NoSuchList;
+
         // An anonymous request's confirmation email never renders the name it was typed with (see
         // SignupConfirmationSender). The confirm page shows the name for the owner to approve, edit
         // or clear before it is ever stored against the membership.
@@ -417,7 +424,14 @@ public sealed class OpenSignupService : IOpenSignupService
         // A closed list takes no new members, so a link sent before it closed is no longer valid.
         var list = await _dbContext.MailingLists
             .SingleOrDefaultAsync(l => l.Id == listId && l.IsActive, cancellationToken);
-        return list is null ? null : (row, list, null);
+        if (list is null) return null;
+
+        // As for a page follow, the page the sign-up came from must still open the list to people who
+        // are not signed in. An editor can turn on "sign-in only", remove the widget or unpublish the
+        // page after the link was sent. Nothing is spent: the link works again if the page opens again.
+        return await _sourceCheck.AllowsOpenListSignupAsync(row.PendingSourcePageNodeId, list.Key, cancellationToken)
+            ? (row, list, null)
+            : null;
     }
 
     private Task<MailingList?> FindActiveListAsync(string listKey, CancellationToken cancellationToken)

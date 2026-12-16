@@ -3,7 +3,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
 /// <summary>
-/// A sign-up source check for tests. Every page is open for a follow by default. Set
+/// A sign-up source check for tests. Every page is open for a follow or a list join by default. Set
 /// <see cref="Open"/> to false to close them, as an editor does by turning on "sign-in only" or
 /// unpublishing the page.
 /// </summary>
@@ -16,12 +16,21 @@ internal sealed class FakeSourceCheck : IOpenSignupSourceCheck
         Task.FromResult<OpenPageFollowSource?>(
             Open && sourcePageId is { } id ? new OpenPageFollowSource(id, "Page", false) : null);
 
+    /// <summary>The source pages the list check was asked about, in order.</summary>
+    public List<Guid?> ListSourcesAsked { get; } = [];
+
     public Task<bool> AllowsOpenListSignupAsync(
-        Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default) =>
-        Task.FromResult(Open);
+        Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default)
+    {
+        ListSourcesAsked.Add(sourcePageId);
+        return Task.FromResult(Open);
+    }
 
     public Task<bool> OffersListAsync(
         Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Open);
+
+    public Task<bool> OffersPageFollowAsync(Guid pageId, CancellationToken cancellationToken = default) =>
         Task.FromResult(Open);
 
     public Task<bool> IsPublishedPageAsync(Guid pageId, CancellationToken cancellationToken = default) =>

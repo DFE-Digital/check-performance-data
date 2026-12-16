@@ -13,7 +13,9 @@ public enum OpenSignupOutcome
     /// </summary>
     Accepted,
 
-    /// <summary>The list does not exist or is closed.</summary>
+    /// <summary>
+    /// The list does not exist, is closed, or is not open to the address form from the page given.
+    /// </summary>
     NoSuchList,
 
     /// <summary>The address is not a plausible email address.</summary>

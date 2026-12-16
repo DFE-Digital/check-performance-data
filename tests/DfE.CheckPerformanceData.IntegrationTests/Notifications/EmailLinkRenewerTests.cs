@@ -382,18 +382,47 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     }
 
     [Fact]
-    public async Task AListConfirmation_IsStillRenewed_WhenPagesTakeNoOpenSignUp()
+    public async Task AListConfirmation_IsRefused_WhenNoPageOpensTheListToTheForm()
     {
-        // The page check is for page follows only. A list sign-up has no page.
+        // The confirm page refuses a list link once its page turns sign-in on or stops offering the
+        // list, so a fresh link would only be refused.
         var email = NewSignupAddress();
         var original = await RequestListAsync(email);
         var entry = ListConfirmationRow(email, original, fallback: false);
         var closed = new FakeSourceCheck { Open = false };
 
         await using var ctx = fixture.CreateContext();
+        var tokensBefore = await ctx.SubscriberTokens.CountAsync(t => t.Subscriber.EmailNormalised == email);
 
-        Assert.Null(await Sut(ctx, closed).RefuseAsync(entry));
-        Assert.NotNull(await Sut(ctx, closed).RenewAsync(entry));
+        Assert.Equal(
+            "No published page takes sign-up to this list without sign-in now. The person can sign up again.",
+            await Sut(ctx, closed).RefuseAsync(entry));
+        Assert.Null(await Sut(ctx, closed).RenewAsync(entry));
+        Assert.Equal(tokensBefore, await ctx.SubscriberTokens.CountAsync(t => t.Subscriber.EmailNormalised == email));
+    }
+
+    [Fact]
+    public async Task AFreshListConfirmLink_KeepsThePageTheSignUpCameFrom()
+    {
+        // The confirm page checks that page again, so a fresh link without it would never work.
+        var email = NewSignupAddress();
+        var source = Guid.NewGuid();
+        await using (var signupCtx = fixture.CreateContext())
+        {
+            await Signups(signupCtx).RequestAsync(
+                email, _listKey, $"client-{Guid.NewGuid():N}", sourcePageNodeId: source);
+        }
+        var original = CapturedConfirmUrl(nameof(INotificationMailer.SendListConfirmationAsync));
+        var entry = ListConfirmationRow(email, original, fallback: false);
+        var sourceCheck = new FakeSourceCheck();
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx, sourceCheck).RefuseAsync(entry));
+        Assert.Contains(source, sourceCheck.ListSourcesAsked);
+        var fresh = ConfirmTokenOf((await Sut(ctx, sourceCheck).RenewAsync(entry))!);
+
+        var hash = SubscriberTokenService.HashForLookup(fresh);
+        Assert.Equal(source, (await ctx.SubscriberTokens.AsNoTracking().SingleAsync(t => t.TokenHash == hash)).PendingSourcePageNodeId);
     }
 
     [Fact]

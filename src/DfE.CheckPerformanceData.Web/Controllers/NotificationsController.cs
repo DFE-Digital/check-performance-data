@@ -85,8 +85,9 @@ public sealed class NotificationsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> FollowPage(Guid pageNodeId, CancellationToken cancellationToken)
     {
-        // An unknown or unpublished page is a 404, before anything is stored.
-        if (!await sourceCheck.IsPublishedPageAsync(pageNodeId, cancellationToken)) return NotFound();
+        // A page that does not offer a follow (unknown, unpublished, or with no page-mode Email
+        // sign-up widget) is a 404, before anything is stored.
+        if (!await sourceCheck.OffersPageFollowAsync(pageNodeId, cancellationToken)) return NotFound();
 
         var userSub = UserSub();
         if (userSub is null) return Challenge();
@@ -123,9 +124,9 @@ public sealed class NotificationsController(
     {
         Response.NoStore();
 
-        // Checked before anything is stored or any sign-in starts, so a page that is not there never
-        // reaches the identity provider.
-        if (!await sourceCheck.IsPublishedPageAsync(page, cancellationToken)) return NotFound();
+        // Checked before anything is stored or any sign-in starts, so a page that offers no follow
+        // never reaches the identity provider.
+        if (!await sourceCheck.OffersPageFollowAsync(page, cancellationToken)) return NotFound();
 
         var intent = joinIntents.Issue(HttpContext.Session, ListJoinIntents.PageSubject(page));
         var returnUrl = $"/notifications/sign-in?page={page}&intent={Uri.EscapeDataString(intent)}";
@@ -146,9 +147,9 @@ public sealed class NotificationsController(
     {
         Response.NoStore();
 
-        // Checked before the sign-in bounce, so a link to a page that is not there never reaches the
-        // identity provider.
-        if (!await sourceCheck.IsPublishedPageAsync(page, cancellationToken)) return NotFound();
+        // Checked before the sign-in bounce, so a link to a page that offers no follow never reaches
+        // the identity provider.
+        if (!await sourceCheck.OffersPageFollowAsync(page, cancellationToken)) return NotFound();
 
         var userSub = UserSub();
         if (userSub is null)
@@ -580,8 +581,13 @@ public sealed class NotificationsController(
 
         // A list nobody created gets the generic "not available" page; a closed one gets a page
         // that says so — either way, ListName stays null so the view never renders the form for a
-        // list that would refuse the submission anyway. Nothing is written to the session here: the
-        // one-time value is issued by the POST of the "sign in to join" button.
+        // list that would refuse the submission anyway. A list the page does not offer gets the
+        // "not available" page too, so a guessed key never shows a list's name. Nothing is written
+        // to the session here: the one-time value is issued by the POST of the "sign in to join"
+        // button.
+        var offer = await AnonymousListOfferAsync(list, from, cancellationToken);
+        if (offer == ListOffer.NotOffered) return NotOfferedView(listKey);
+
         return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
         {
             ListKey = listKey,
@@ -589,7 +595,7 @@ public sealed class NotificationsController(
             IsClosed = list is { IsActive: false },
             NameCollection = list?.NameCollection ?? NameCollection.None,
             From = from,
-            SignInOnly = list is { IsActive: true } && (signIn || await SignInOnlyAsync(list, from, cancellationToken))
+            SignInOnly = list is { IsActive: true } && (offer == ListOffer.SignInOnly || signIn)
         });
     }
 
@@ -608,8 +614,10 @@ public sealed class NotificationsController(
         Response.NoStore();
 
         var list = await reader.GetListByKeyAsync(listKey, cancellationToken);
-        // A closed or missing list gets the page that says so, and nothing is stored.
-        if (list is not { IsActive: true }) return new SeeOtherRedirectResult(JoinPageUrl(listKey, from, null));
+        // A closed or missing list, or one the page does not offer, gets the page that says so, and
+        // nothing is stored. Any audience may sign in to join, so the sign-in setting does not matter.
+        if (list is not { IsActive: true } || !await sourceCheck.OffersListAsync(from, list.Key, cancellationToken))
+            return new SeeOtherRedirectResult(JoinPageUrl(listKey, from, null));
 
         var joinPage = JoinPageUrl(list.Key, from, joinIntents.Issue(HttpContext.Session, list.Key));
         if (UserSub() is not null) return new SeeOtherRedirectResult(joinPage);
@@ -647,17 +655,25 @@ public sealed class NotificationsController(
         // The invalid-name and invalid-address re-render shows the typed address back.
         Response.NoStore();
 
+        // A signed-in visitor joins with the address DfE Sign-in gives them, never one typed here,
+        // so the typed address is ignored and they go to the signed-in join page. That page checks
+        // that the source page offers the list. Nothing is sent and nothing is stored.
+        if (UserSub() is not null) return new SeeOtherRedirectResult(JoinPageUrl(listKey, from, null));
+
         var list = await reader.GetListByKeyAsync(listKey, cancellationToken);
 
         // Checked again on the POST: the form can be posted without the GET. The answer depends
         // only on the source page, never on the address, so it tells nobody who is on a list.
-        if (await SignInOnlyAsync(list, from, cancellationToken))
+        var offer = await AnonymousListOfferAsync(list, from, cancellationToken);
+        if (offer == ListOffer.NotOffered) return NotOfferedView(listKey);
+        if (offer == ListOffer.SignInOnly)
         {
             return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
             {
                 ListKey = listKey,
                 ListName = ActiveListName(list),
                 NameCollection = list!.NameCollection,
+                From = from,
                 SignInOnly = true
             });
         }
@@ -673,10 +689,10 @@ public sealed class NotificationsController(
 
         var names = new SubscriberNames(firstName, lastName);
 
-        // The source is a request value, so it is kept only for a page that offers this list.
-        var sourcePage = await sourceCheck.OffersListAsync(from, listKey, cancellationToken) ? from : null;
+        // The service checks the source page again, so a caller that skips this controller still
+        // cannot send a confirmation for a list no page opens to the address form.
         var outcome = await openSignup.RequestAsync(
-            email ?? string.Empty, listKey, ClientKey(), names, cancellationToken, sourcePage);
+            email ?? string.Empty, listKey, ClientKey(), names, cancellationToken, from);
 
         if (outcome is OpenSignupOutcome.InvalidAddress or OpenSignupOutcome.NoSuchList
             or OpenSignupOutcome.RateLimited or OpenSignupOutcome.InvalidName)
@@ -888,13 +904,20 @@ public sealed class NotificationsController(
     // this is the one place that decides whether a visitor-facing page is allowed to show it.
     private static string? ActiveListName(MailingListDto? list) => list is { IsActive: true } ? list.Name : null;
 
-    // A visitor who is not signed in gets the address form only when the page they came from allows
-    // it (IOpenSignupSourceCheck). A missing or closed list keeps its own page, and a signed-in
-    // visitor never needs the form.
-    private async Task<bool> SignInOnlyAsync(MailingListDto? list, Guid? from, CancellationToken cancellationToken) =>
-        UserSub() is null
-        && list is { IsActive: true }
-        && !await sourceCheck.AllowsOpenListSignupAsync(from, list.Key, cancellationToken);
+    private enum ListOffer { Open, SignInOnly, NotOffered }
+
+    // What the page a visitor who is not signed in came from offers them for an active list: the
+    // address form, a sign-in, or nothing (IOpenSignupSourceCheck decides). A missing or closed list
+    // counts as open here, so it keeps its own page.
+    private async Task<ListOffer> AnonymousListOfferAsync(
+        MailingListDto? list, Guid? from, CancellationToken cancellationToken)
+    {
+        if (list is not { IsActive: true }) return ListOffer.Open;
+        if (await sourceCheck.AllowsOpenListSignupAsync(from, list.Key, cancellationToken)) return ListOffer.Open;
+        return await sourceCheck.OffersListAsync(from, list.Key, cancellationToken)
+            ? ListOffer.SignInOnly
+            : ListOffer.NotOffered;
+    }
 
     // Identifies the caller for rate-limiting purposes only. See ClientNetworkKey. The per-client limit
     // is only as good as the address it reads: CoreWebExtensions trusts X-Forwarded-For from any peer, so
@@ -938,8 +961,11 @@ public sealed class NotificationsController(
 
     // Back to the page the control was on. Built from the stored path rather than a Referer header
     // or a supplied URL, so there is no value in the request that could redirect somebody offsite.
+    // Only a published page: the path of a draft is not for the public.
     private async Task<IActionResult> RedirectToPageAsync(Guid pageNodeId, CancellationToken cancellationToken)
     {
+        if (!await sourceCheck.IsPublishedPageAsync(pageNodeId, cancellationToken)) return SeeOtherToPreferences();
+
         var node = await pageNodes.GetNodeByIdAsync(pageNodeId);
         return node is null
             ? SeeOtherToPreferences()

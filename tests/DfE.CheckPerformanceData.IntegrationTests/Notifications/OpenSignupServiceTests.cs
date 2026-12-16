@@ -63,11 +63,12 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx,
         NotificationAbuseSettings? abuse = null,
         ISignupConfirmationQueue? queue = null,
-        ILogger<OpenSignupService>? logger = null) =>
+        ILogger<OpenSignupService>? logger = null,
+        FakeSourceCheck? sourceCheck = null) =>
         new(ctx,
             new SubscriberTokenService(ctx),
             queue ?? new ImmediateSignupConfirmationQueue(_mailer),
-            TestRateLimiter.For(ctx), new FakeSourceCheck(),
+            TestRateLimiter.For(ctx), sourceCheck ?? new FakeSourceCheck(),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
             logger ?? NullLogger<OpenSignupService>.Instance);
 
@@ -1707,5 +1708,95 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
 
         Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(first, null, null)).Result);
         Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(second, null, null)).Result);
+    }
+
+    // ── The list must still be open to the address form ─────────────────────
+    //
+    // The controller checks the source page, and the service checks it again, so a caller that skips
+    // the controller still cannot mail a list that no page opens to the form. The confirm link checks
+    // it once more when it is used, as a page follow's link does.
+
+    private static readonly Guid SourcePage = Guid.NewGuid();
+
+    [Fact]
+    public async Task Request_WhenNoPageOpensTheListToTheForm_StoresAndSendsNothing()
+    {
+        var address = NewAddress();
+        var closed = new FakeSourceCheck { Open = false };
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx, sourceCheck: closed).RequestAsync(
+            address, _listKey, NewClient(), sourcePageNodeId: SourcePage);
+
+        Assert.Equal(OpenSignupOutcome.NoSuchList, outcome);
+        Assert.Equal([SourcePage], closed.ListSourcesAsked);
+        Assert.False(await ctx.Subscribers.AnyAsync(s => s.EmailNormalised == address));
+        await _mailer.DidNotReceiveWithAnyArgs().SendListConfirmationAsync(default!, default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task Request_KeepsTheSourcePageOnTheLink()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+
+        await Sut(ctx).RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: SourcePage);
+
+        var hash = SubscriberTokenService.HashForLookup(TokenFrom(CapturedUrl(_mailer)));
+        Assert.Equal(SourcePage, (await ctx.SubscriberTokens.SingleAsync(t => t.TokenHash == hash)).PendingSourcePageNodeId);
+    }
+
+    [Fact]
+    public async Task Confirm_AListLink_WhenThePageNoLongerOpensTheList_RefusesAndJoinsNothing()
+    {
+        var address = NewAddress();
+        var sourceCheck = new FakeSourceCheck();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, sourceCheck: sourceCheck);
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: SourcePage);
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        sourceCheck.Open = false;
+        sourceCheck.ListSourcesAsked.Clear();
+        var outcome = await sut.ConfirmAsync(token, null, null);
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, outcome.Result);
+        Assert.Equal([SourcePage], sourceCheck.ListSourcesAsked);
+        var subscriber = await ctx.Subscribers.AsNoTracking().SingleAsync(s => s.EmailNormalised == address);
+        Assert.Null(subscriber.ConfirmedAtUtc);
+        Assert.False(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+    }
+
+    [Fact]
+    public async Task Preview_AListLink_WhenThePageNoLongerOpensTheList_ShowsNothing()
+    {
+        var address = NewAddress();
+        var sourceCheck = new FakeSourceCheck();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, sourceCheck: sourceCheck);
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: SourcePage);
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        sourceCheck.Open = false;
+
+        Assert.Null(await sut.PreviewConfirmAsync(token));
+    }
+
+    [Fact]
+    public async Task Confirm_AListLink_WhenThePageOpensTheListAgain_TheSameLinkWorks()
+    {
+        // A refused click spends nothing, as for a page follow.
+        var address = NewAddress();
+        var sourceCheck = new FakeSourceCheck();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, sourceCheck: sourceCheck);
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: SourcePage);
+        var token = TokenFrom(CapturedUrl(_mailer));
+        sourceCheck.Open = false;
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, (await sut.ConfirmAsync(token, null, null)).Result);
+
+        sourceCheck.Open = true;
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, (await sut.ConfirmAsync(token, null, null)).Result);
     }
 }

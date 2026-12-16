@@ -153,6 +153,39 @@ public sealed class OpenSignupService : IOpenSignupService
         if (found.List is { } openList && !await OpenListLock.TakeAsync(_dbContext, openList.Id, cancellationToken))
             return ConfirmSignupOutcome.Invalid;
 
+        // Then the subscriber row, so two confirms for one address (a double click, or two links
+        // opened at once) take turns. Without it each holds its own link and then waits for the
+        // other's when it revokes the address's other links: a deadlock.
+        await _dbContext.Database.SqlQuery<int>($"""
+            SELECT 1 AS "Value" FROM subscribers WHERE id = {row.SubscriberId} FOR UPDATE
+            """).ToListAsync(cancellationToken);
+
+        // Then the link itself, so an unsubscribe that revokes it (SubscriptionRemoval) and this
+        // confirm cannot both go ahead. Locked after the list, in the same order as a list delete,
+        // which locks the list and then revokes the list's links. The lock may wait for another
+        // transaction, so the link's state is read again under it.
+        var stillLive = await _dbContext.Database.SqlQuery<bool>($"""
+            SELECT (revoked_at_utc IS NULL AND used_at_utc IS NULL) AS "Value" FROM subscriber_tokens
+            WHERE id = {row.Id}
+            FOR UPDATE
+            """).SingleAsync(cancellationToken);
+
+        // Spent or revoked while this request waited. A double click of this link, or a second
+        // link for the same address and target clicked at the same moment, has confirmed it: the
+        // membership exists, which is what was asked for, so the answer is the same. An
+        // unsubscribe that revoked the link has removed the membership, so the link is invalid.
+        var confirmedElsewhere = false;
+        if (!stillLive)
+        {
+            var member = found.Page is { } racedPage
+                ? await _dbContext.PageSubscriptions.AnyAsync(
+                    s => s.SubscriberId == row.SubscriberId && s.PageNodeId == racedPage.Id, cancellationToken)
+                : await _dbContext.ListSubscriptions.AnyAsync(
+                    s => s.SubscriberId == row.SubscriberId && s.MailingListId == found.List!.Id, cancellationToken);
+            if (!member) return ConfirmSignupOutcome.Invalid;
+            confirmedElsewhere = true;
+        }
+
         // The page lets the owner edit or clear whatever was parked at request time, so what is
         // stored is validated as typed here, not trusted from the token. A list applies its own
         // setting, as the sign-up form does: required names must be present, optional ones only
@@ -214,10 +247,13 @@ public sealed class OpenSignupService : IOpenSignupService
 
         // Single-use, unlike the unsubscribe tokens. This one grants joining something, so a
         // leaked or replayed link is worth having; an unsubscribe link only ever takes away.
-        row.UsedAtUtc = Now;
-        row.PendingFirstName = null;
-        row.PendingLastName = null;
-        row.PendingSourcePageNodeId = null;
+        if (!confirmedElsewhere)
+        {
+            row.UsedAtUtc = Now;
+            row.PendingFirstName = null;
+            row.PendingLastName = null;
+            row.PendingSourcePageNodeId = null;
+        }
 
         try
         {

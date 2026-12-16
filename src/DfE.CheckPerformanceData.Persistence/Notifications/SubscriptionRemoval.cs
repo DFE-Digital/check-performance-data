@@ -45,6 +45,14 @@ internal static class SubscriptionRemoval
         var subscriberIds = dbContext.Subscribers.Where(who).Select(s => s.Id);
         var removed = 0;
 
+        // The links are revoked first. A confirm locks its link before it inserts a membership, so
+        // a confirm in flight either finishes before the revoke (and its membership is deleted
+        // below) or waits for it and finds the link revoked. Revoking last would let a confirm
+        // insert after the delete and keep the membership.
+        var addresses = dbContext.Subscribers.Where(who).Select(s => s.EmailNormalised);
+        await ConfirmLinkRevoker.RevokeAsync(
+            dbContext, addresses, mailingListId, pageNodeId, exceptTokenId: null, cancellationToken, pagesOnly);
+
         if (all || pageNodeId is not null)
         {
             removed += await dbContext.PageSubscriptions
@@ -58,10 +66,6 @@ internal static class SubscriptionRemoval
                 .Where(s => (all || s.MailingListId == mailingListId) && subscriberIds.Contains(s.SubscriberId))
                 .ExecuteDeleteAsync(cancellationToken);
         }
-
-        var addresses = dbContext.Subscribers.Where(who).Select(s => s.EmailNormalised);
-        await ConfirmLinkRevoker.RevokeAsync(
-            dbContext, addresses, mailingListId, pageNodeId, exceptTokenId: null, cancellationToken, pagesOnly);
 
         return removed;
     }

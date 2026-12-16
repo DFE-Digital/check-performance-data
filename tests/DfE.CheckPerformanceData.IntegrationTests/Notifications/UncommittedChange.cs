@@ -3,18 +3,18 @@ using Npgsql;
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
 /// <summary>
-/// Holds a change to one mailing list row (a delete or a close) in an open transaction on its own
-/// connection, so a test can start a join or a confirm while the change is not yet committed, then
-/// commit it. A plain UPDATE takes a lock that a foreign key check does not wait for, so without a
+/// Holds a change to one row (a list delete or close, a link revoke, a template archive) in an
+/// open transaction on its own connection, so a test can start the code under test while the
+/// change is not yet committed, then commit it. A plain UPDATE takes a lock that a foreign key check does not wait for, so without a
 /// lock of its own the membership insert finishes first and survives the delete.
 /// </summary>
-internal sealed class UncommittedListChange : IAsyncDisposable
+internal sealed class UncommittedChange : IAsyncDisposable
 {
     private readonly NpgsqlConnection _connection;
     private readonly NpgsqlTransaction _transaction;
     private readonly string _connectionString;
 
-    private UncommittedListChange(
+    private UncommittedChange(
         NpgsqlConnection connection, NpgsqlTransaction transaction, string connectionString)
     {
         _connection = connection;
@@ -22,23 +22,61 @@ internal sealed class UncommittedListChange : IAsyncDisposable
         _connectionString = connectionString;
     }
 
-    public static Task<UncommittedListChange> DeleteAsync(string connectionString, Guid listId) =>
+    public static Task<UncommittedChange> DeleteAsync(string connectionString, Guid listId) =>
         StartAsync(connectionString, listId, "deleted_at_utc = now()");
 
-    public static Task<UncommittedListChange> CloseAsync(string connectionString, Guid listId) =>
+    public static Task<UncommittedChange> CloseAsync(string connectionString, Guid listId) =>
         StartAsync(connectionString, listId, "is_active = false");
 
-    private static async Task<UncommittedListChange> StartAsync(string connectionString, Guid listId, string set)
+    /// <summary>Archives an email template, as an archive does.</summary>
+    public static Task<UncommittedChange> ArchiveTemplateAsync(string connectionString, Guid templateId) =>
+        StartAsync(connectionString, templateId, "", """
+            UPDATE email_templates SET archived_at_utc = now() WHERE id = @id
+            """);
+
+    /// <summary>Ends the window of every version of an email template at <paramref name="endUtc"/>,
+    /// as a cancel or a newer publish ends the live version's window.</summary>
+    public static async Task<UncommittedChange> EndTemplateVersionsAsync(
+        string connectionString, Guid templateId, DateTime endUtc)
+    {
+        var change = await StartAsync(connectionString, templateId, "", """
+            SELECT 1 FROM email_templates WHERE id = @id
+            """);
+        await change.RunAsync(
+            "UPDATE email_template_versions SET publish_to_utc = @end WHERE email_template_id = @id AND deleted_at_utc IS NULL",
+            templateId, endUtc);
+        return change;
+    }
+
+    private async Task RunAsync(string sql, Guid id, DateTime value)
+    {
+        await using var cmd = _connection.CreateCommand();
+        cmd.Transaction = _transaction;
+        cmd.CommandText = sql;
+        cmd.Parameters.AddWithValue("id", id);
+        cmd.Parameters.AddWithValue("end", value);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Revokes every live confirm link of a subscriber, as an unsubscribe does.</summary>
+    public static Task<UncommittedChange> RevokeConfirmLinksAsync(string connectionString, Guid subscriberId) =>
+        StartAsync(connectionString, subscriberId, "", """
+            UPDATE subscriber_tokens SET revoked_at_utc = now()
+            WHERE subscriber_id = @id AND scope = 'ConfirmAddress' AND used_at_utc IS NULL AND revoked_at_utc IS NULL
+            """);
+
+    private static async Task<UncommittedChange> StartAsync(
+        string connectionString, Guid listId, string set, string? sql = null)
     {
         var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         var transaction = await connection.BeginTransactionAsync();
         await using var cmd = connection.CreateCommand();
         cmd.Transaction = transaction;
-        cmd.CommandText = $"UPDATE mailing_lists SET {set} WHERE id = @id";
+        cmd.CommandText = sql ?? $"UPDATE mailing_lists SET {set} WHERE id = @id";
         cmd.Parameters.AddWithValue("id", listId);
         await cmd.ExecuteNonQueryAsync();
-        return new UncommittedListChange(connection, transaction, connectionString);
+        return new UncommittedChange(connection, transaction, connectionString);
     }
 
     /// <summary>

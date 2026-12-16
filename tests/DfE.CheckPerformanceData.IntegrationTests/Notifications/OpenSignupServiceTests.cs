@@ -180,8 +180,8 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var token = TokenFrom(CapturedUrl(_mailer));
 
         await using var change = delete
-            ? await UncommittedListChange.DeleteAsync(fixture.ConnectionString, _listId)
-            : await UncommittedListChange.CloseAsync(fixture.ConnectionString, _listId);
+            ? await UncommittedChange.DeleteAsync(fixture.ConnectionString, _listId)
+            : await UncommittedChange.CloseAsync(fixture.ConnectionString, _listId);
         await using var ctx = fixture.CreateContext();
 
         var outcome = await change.CommitWhileRunningAsync(() => Sut(ctx).ConfirmAsync(token, null, null));
@@ -191,6 +191,33 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.False(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == _listId));
         var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
         Assert.Null(subscriber.ConfirmedAtUtc);
+    }
+
+    // An unsubscribe revokes the address's live confirm links. A confirm that read its link just
+    // before must not then spend it and join: it waits for the revoke and sees it.
+    [Fact]
+    public async Task Confirm_RacingAnUnsubscribeThatRevokesTheLink_DoesNotJoin()
+    {
+        var address = NewAddress();
+        await using (var request = fixture.CreateContext())
+        {
+            await Sut(request).RequestAsync(address, _listKey, NewClient());
+        }
+        var token = TokenFrom(CapturedUrl(_mailer));
+        Guid subscriberId;
+        await using (var read = fixture.CreateContext())
+        {
+            subscriberId = (await read.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
+        }
+
+        await using var revoke = await UncommittedChange.RevokeConfirmLinksAsync(fixture.ConnectionString, subscriberId);
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await revoke.CommitWhileRunningAsync(() => Sut(ctx).ConfirmAsync(token, null, null));
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, outcome.Result);
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriberId));
     }
 
     [Fact]

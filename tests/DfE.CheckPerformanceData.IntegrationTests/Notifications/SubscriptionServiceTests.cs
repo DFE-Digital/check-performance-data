@@ -96,8 +96,8 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         }
 
         await using var change = delete
-            ? await UncommittedListChange.DeleteAsync(fixture.ConnectionString, listId)
-            : await UncommittedListChange.CloseAsync(fixture.ConnectionString, listId);
+            ? await UncommittedChange.DeleteAsync(fixture.ConnectionString, listId)
+            : await UncommittedChange.CloseAsync(fixture.ConnectionString, listId);
         await using var ctx = fixture.CreateContext();
 
         var result = await change.CommitWhileRunningAsync(() => Sut(ctx).JoinListAsync(Identity(), key));

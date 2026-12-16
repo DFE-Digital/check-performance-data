@@ -28,6 +28,19 @@ internal static class SubscriptionRemoval
         IPortalDbContext dbContext, Expression<Func<Subscriber, bool>> who,
         Guid? pageNodeId, Guid? mailingListId, CancellationToken cancellationToken, bool pagesOnly = false)
     {
+        // The page delete, the list delete and the link revoke are one unit. Inside a caller's
+        // transaction this joins it. Otherwise it opens its own, so a failure part-way cannot leave
+        // the page follows gone and the memberships kept. Only bulk statements run here, so a
+        // retry of the delegate starts from nothing tracked.
+        return await dbContext.ExecuteInTransactionAsync(
+            () => RemoveInTransactionAsync(dbContext, who, pageNodeId, mailingListId, cancellationToken, pagesOnly),
+            cancellationToken);
+    }
+
+    private static async Task<int> RemoveInTransactionAsync(
+        IPortalDbContext dbContext, Expression<Func<Subscriber, bool>> who,
+        Guid? pageNodeId, Guid? mailingListId, CancellationToken cancellationToken, bool pagesOnly)
+    {
         var all = pageNodeId is null && mailingListId is null;
         var subscriberIds = dbContext.Subscribers.Where(who).Select(s => s.Id);
         var removed = 0;

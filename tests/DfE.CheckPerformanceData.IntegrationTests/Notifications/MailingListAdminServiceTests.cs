@@ -50,6 +50,38 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
 
     private MailingListAdminService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
 
+    // Two administrators create lists with the same name at the same moment, in two tabs. Both
+    // read "name free" before either writes, unless the name check and the insert are serialised.
+    // Exactly one list may end up with the name.
+    [Fact]
+    public async Task TwoCreatesWithTheSameName_AtTheSameMoment_MakeOneList()
+    {
+        var name = $"Governors {Guid.NewGuid():N}";
+        var meet = new MeetAtCommandInterceptor("btrim(", parties: 2, TimeSpan.FromSeconds(3));
+        await using var ctxA = fixture.CreateRetryingContext(meet);
+        await using var ctxB = fixture.CreateRetryingContext(meet);
+
+        async Task<Guid?> CreateAsync(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx)
+        {
+            try
+            {
+                return await Sut(ctx).CreateAsync($"gov-{Guid.NewGuid():N}"[..28], name, null, "admin");
+            }
+            catch (Exception ex) when (ex is TimeoutException || ex.InnerException is TimeoutException)
+            {
+                // The serialised create held the other one back past the meeting point.
+                return null;
+            }
+        }
+
+        await Task.WhenAll(CreateAsync(ctxA), CreateAsync(ctxB));
+
+        await using var verify = fixture.CreateContext();
+        var ids = await verify.MailingLists.Where(l => l.Name == name).Select(l => l.Id).ToListAsync();
+        _listIds.AddRange(ids);
+        Assert.Single(ids);
+    }
+
     private async Task<Guid> NewListAsync()
     {
         await using var ctx = fixture.CreateContext();

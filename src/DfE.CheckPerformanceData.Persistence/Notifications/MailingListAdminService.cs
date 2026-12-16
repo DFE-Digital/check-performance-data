@@ -56,31 +56,43 @@ public sealed class MailingListAdminService : IMailingListAdminService
         if (string.IsNullOrEmpty(normalised) || string.IsNullOrWhiteSpace(name)) return null;
         if (MailingListKey.IsReserved(normalised) || normalised.Length > MailingListKey.MaxLength) return null;
 
-        // Taken keys are refused rather than silently reusing the existing list: two lists sharing
-        // a key would make which one a visitor joined depend on row order.
-        // A deleted list still owns its key, so the check looks past the delete filter.
-        if (await _dbContext.MailingLists.IgnoreQueryFilters().AnyAsync(l => l.Key == normalised, cancellationToken))
-            return null;
-
-        // No two lists share a name, page follower lists included.
-        if (await IsNameTakenAsync(name, null, cancellationToken)) return null;
-
         var id = Guid.NewGuid();
-        _dbContext.MailingLists.Add(new MailingList
-        {
-            Id = id,
-            Key = normalised,
-            Name = name.Trim(),
-            Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
-            IsActive = true,
-            NameCollection = nameCollection,
-            CreatedAtUtc = DateTime.UtcNow,
-            CreatedBy = userId
-        });
-
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
         try
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            var created = await _dbContext.ExecuteInTransactionAsync(async () =>
+            {
+                if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+
+                // No unique index holds the name, so two creates in two tabs could both see it
+                // free. The lock makes the name check and the insert one step for every writer.
+                await LockListNamesAsync(cancellationToken);
+
+                // Taken keys are refused rather than silently reusing the existing list: two lists
+                // sharing a key would make which one a visitor joined depend on row order.
+                // A deleted list still owns its key, so the check looks past the delete filter.
+                if (await _dbContext.MailingLists.IgnoreQueryFilters().AnyAsync(l => l.Key == normalised, cancellationToken))
+                    return false;
+
+                // No two lists share a name, page follower lists included.
+                if (await IsNameTakenAsync(name, null, cancellationToken)) return false;
+
+                _dbContext.MailingLists.Add(new MailingList
+                {
+                    Id = id,
+                    Key = normalised,
+                    Name = name.Trim(),
+                    Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
+                    IsActive = true,
+                    NameCollection = nameCollection,
+                    CreatedAtUtc = DateTime.UtcNow,
+                    CreatedBy = userId
+                });
+                await _dbContext.SaveChangesAsync(cancellationToken);
+                return true;
+            }, cancellationToken);
+
+            if (!created) return null;
         }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
         {
@@ -96,6 +108,12 @@ public sealed class MailingListAdminService : IMailingListAdminService
         return id;
     }
 
+    // A transaction-scoped advisory lock that every mailing list name change takes before it
+    // checks the name. Released at commit, so it is safe on a pooled, retried connection.
+    private Task LockListNamesAsync(CancellationToken cancellationToken) =>
+        _dbContext.Database.ExecuteSqlRawAsync(
+            "SELECT pg_advisory_xact_lock(hashtext('mailing_list_names'))", cancellationToken);
+
     public Task<bool> IsNameTakenAsync(
         string name, Guid? excludeListId = null, CancellationToken cancellationToken = default) =>
         ListNameQueries.IsTakenAsync(_dbContext, name, excludeListId, null, cancellationToken);
@@ -105,8 +123,25 @@ public sealed class MailingListAdminService : IMailingListAdminService
         NameCollection nameCollection = NameCollection.None,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(name)) return MailingListUpdateResult.NotFound;
+
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+
+            // The same lock as CreateAsync, so a rename and a create cannot both take one name.
+            await LockListNamesAsync(cancellationToken);
+            return await UpdateUnderNameLockAsync(id, name, description, nameCollection, cancellationToken);
+        }, cancellationToken);
+    }
+
+    private async Task<MailingListUpdateResult> UpdateUnderNameLockAsync(
+        Guid id, string name, string? description, NameCollection nameCollection,
+        CancellationToken cancellationToken)
+    {
         var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
-        if (list is null || string.IsNullOrWhiteSpace(name)) return MailingListUpdateResult.NotFound;
+        if (list is null) return MailingListUpdateResult.NotFound;
 
         // An unchanged name is always kept, so a list that already shares a name can still be saved.
         if (ListNames.Normalise(name) != ListNames.Normalise(list.Name)
@@ -143,11 +178,19 @@ public sealed class MailingListAdminService : IMailingListAdminService
         {
             // Cleared and read inside the delegate, so a retried transaction starts clean.
             _dbContext.ChangeTracker.Clear();
+
+            // The row lock comes first. A join or a confirm inserting a membership holds a key-share
+            // lock on this row through the foreign key, so the delete waits for it to commit and
+            // then removes that membership too, and the count below includes it.
+            var locked = await _dbContext.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM mailing_lists
+                WHERE id = {id} AND deleted_at_utc IS NULL
+                FOR UPDATE
+                """).ToListAsync(cancellationToken);
+            if (locked.Count == 0) return;
+
             var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
             if (list is null) return;
-
-            var memberCount = await _dbContext.ListSubscriptions
-                .CountAsync(s => s.MailingListId == id, cancellationToken);
 
             // The memberships hold names, and nothing sends to a deleted list, so they go with it.
             // The ledger records each one as a list deletion, which the statistics do not count
@@ -155,7 +198,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
             await _dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT set_config('cpd.subscription_change_source', {SubscriptionEventSources.ListDeleted}, true)",
                 cancellationToken);
-            await SubscriptionRemoval.RemoveAsync(_dbContext, _ => true, null, id, cancellationToken);
+            var memberCount = await SubscriptionRemoval.RemoveAsync(_dbContext, _ => true, null, id, cancellationToken);
 
             list.DeletedAtUtc = DateTime.UtcNow;
             list.DeletedBy = userId;

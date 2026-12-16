@@ -345,23 +345,35 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
         Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == openSendId)).CompletedAtUtc);
     }
 
+    // Sign-up counts against the mailbox, not the address as typed, in two windows. Erasure must
+    // forget both keys, built the way sign-up builds them, or the erased address stays limited and a
+    // value made from it stays in the rate-limit table.
     [Fact]
-    public async Task Erase_ForgetsTheSignupRateLimit()
+    public async Task Erase_ForgetsBothSignupRateLimits_ForTheMailbox()
     {
-        var (id, email) = await SeedSubscriberAsync();
+        var (id, email) = await SeedSubscriberAsync($"erase-{Guid.NewGuid():N}+news@example.test");
+        var keys = SignupRateLimitKeys.ForAddress(email);
+        Assert.Equal(2, keys.Count);
+        Assert.All(keys, key => Assert.DoesNotContain("+news", key));
         await using (var ctx = fixture.CreateContext())
         {
-            await TestRateLimiter.For(ctx).AcquireAsync($"signup:addr:{email}", 3, TimeSpan.FromDays(1));
+            foreach (var key in keys)
+            {
+                await TestRateLimiter.For(ctx).AcquireAsync(key, 3, TimeSpan.FromDays(1));
+            }
         }
 
         await using var runCtx = fixture.CreateContext();
         await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub");
 
+        // No direct read of the hashed rate-limit table is exposed, so this proves each key starts
+        // fresh: a first acquire after erasure reports count 1, not a continuation.
         await using var verify = fixture.CreateContext();
-        // No direct read of the hashed rate-limit table is exposed, so this proves the same key
-        // starts fresh: a first acquire after erasure reports count 1, not a continuation.
-        var decision = await TestRateLimiter.For(verify).AcquireAsync($"signup:addr:{email}", 3, TimeSpan.FromDays(1));
-        Assert.Equal(1, decision.Count);
+        foreach (var key in keys)
+        {
+            var decision = await TestRateLimiter.For(verify).AcquireAsync(key, 3, TimeSpan.FromDays(1));
+            Assert.Equal(1, decision.Count);
+        }
     }
 
     [Fact]

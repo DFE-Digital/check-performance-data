@@ -194,7 +194,11 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                 .Where(e => e.Recipient == email)
                 .ExecuteDeleteAsync(cancellationToken);
 
-            await _rateLimiter.ForgetAsync($"signup:addr:{email}", cancellationToken);
+            // The keys come from the same builder sign-up uses, so they name the mailbox it counted.
+            foreach (var key in SignupRateLimitKeys.ForAddress(email))
+            {
+                await _rateLimiter.ForgetAsync(key, cancellationToken);
+            }
 
             var now = DateTime.UtcNow;
 

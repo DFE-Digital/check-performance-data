@@ -271,7 +271,9 @@ send stays in the send history, which then says that the recipient details were 
 
 Erasing a subscriber also deletes every email log row for their address in
 the same transaction as the rest of the erasure. The erasure's audit entry records how many rows
-went, never the address.
+went, never the address. The erasure also forgets the sign-up rate limits of the address. Sign-up
+counts against the mailbox in two windows, and `SignupRateLimitKeys` builds the keys for both the
+sign-up and the erasure.
 
 An email can be in progress when the erasure runs. When the worker records the result of that
 email, it deletes the log rows for the erased address again.

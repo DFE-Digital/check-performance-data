@@ -266,7 +266,7 @@ public sealed class OpenSignupService : IOpenSignupService
         // The client is checked first. A source over its own limit then cannot use up the
         // allowance of an address it names, which would stop the owner signing up themselves.
         if (!await _rateLimiter.TryAcquireAsync(
-                $"signup:client:{clientKey}", _abuse.SignupsPerClientPerWindow,
+                SignupRateLimitKeys.Client(clientKey), _abuse.SignupsPerClientPerWindow,
                 _abuse.SignupWindow, cancellationToken))
         {
             return OpenSignupOutcome.RateLimited;
@@ -276,14 +276,14 @@ public sealed class OpenSignupService : IOpenSignupService
         // jane+2@ reach one inbox. The subscriber row still keeps the address as typed.
         var mailbox = EmailAddressNormaliser.MailboxKey(normalised);
         if (!await _rateLimiter.TryAcquireAsync(
-                $"signup:addr:{mailbox}", _abuse.SignupsPerAddressPerWindow,
+                SignupRateLimitKeys.Address(mailbox), _abuse.SignupsPerAddressPerWindow,
                 _abuse.SignupWindow, cancellationToken))
         {
             return OpenSignupOutcome.RateLimited;
         }
 
         if (!await _rateLimiter.TryAcquireAsync(
-                $"signup:addr-day:{mailbox}", _abuse.SignupsPerAddressPerDay,
+                SignupRateLimitKeys.AddressDay(mailbox), _abuse.SignupsPerAddressPerDay,
                 _abuse.SignupDayWindow, cancellationToken))
         {
             return OpenSignupOutcome.RateLimited;

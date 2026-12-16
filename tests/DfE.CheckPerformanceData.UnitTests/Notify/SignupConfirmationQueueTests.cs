@@ -73,7 +73,7 @@ public sealed class SignupConfirmationQueueTests
     public async Task Sender_AsksTheGateAboutTheQueuedEmail()
     {
         var mailer = Substitute.For<INotificationMailer>();
-        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(DirectSendResult.Sent);
         var gate = AllowAll();
         var sut = new SignupConfirmationSender(mailer, gate, NullLogger<SignupConfirmationSender>.Instance);
         var email = Email();
@@ -87,7 +87,7 @@ public sealed class SignupConfirmationQueueTests
     public async Task Sender_ListEmail_SendsAListConfirmationWithNoNames()
     {
         var mailer = Substitute.For<INotificationMailer>();
-        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(DirectSendResult.Sent);
         var sut = new SignupConfirmationSender(mailer, AllowAll(), NullLogger<SignupConfirmationSender>.Instance);
 
         await sut.SendAsync(Email(), CancellationToken.None);
@@ -101,7 +101,7 @@ public sealed class SignupConfirmationQueueTests
     public async Task Sender_PageEmail_SendsAPageFollowConfirmation()
     {
         var mailer = Substitute.For<INotificationMailer>();
-        mailer.SendPageFollowConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
+        mailer.SendPageFollowConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(DirectSendResult.Sent);
         var sut = new SignupConfirmationSender(mailer, AllowAll(), NullLogger<SignupConfirmationSender>.Instance);
 
         await sut.SendAsync(Email(SignupConfirmationKind.Page, "KS4 guidance"), CancellationToken.None);
@@ -115,7 +115,7 @@ public sealed class SignupConfirmationQueueTests
     public async Task Sender_WhenTheMailerReportsFailure_LogsAWarningWithoutTheAddress()
     {
         var mailer = Substitute.For<INotificationMailer>();
-        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(false);
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(DirectSendResult.NotSent);
         var logger = new RecordingLogger<SignupConfirmationSender>();
         var sut = new SignupConfirmationSender(mailer, AllowAll(), logger);
 
@@ -133,7 +133,7 @@ public sealed class SignupConfirmationQueueTests
     public async Task Sender_WhenTheEmailGoes_RecordsItSent()
     {
         var mailer = Substitute.For<INotificationMailer>();
-        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(true);
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(DirectSendResult.Sent);
         var gate = AllowAll();
         var email = Email();
 
@@ -148,9 +148,45 @@ public sealed class SignupConfirmationQueueTests
     public async Task Sender_WhenTheMailerReportsFailure_RecordsItNotSent()
     {
         var mailer = Substitute.For<INotificationMailer>();
-        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(false);
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(DirectSendResult.NotSent);
         var gate = AllowAll();
         var email = Email();
+
+        await new SignupConfirmationSender(mailer, gate, NullLogger<SignupConfirmationSender>.Instance)
+            .SendAsync(email, CancellationToken.None);
+
+        await gate.Received(1).RecordNotSentAsync(email, Arg.Any<CancellationToken>());
+        await gate.DidNotReceiveWithAnyArgs().RecordSentAsync(default!, default);
+    }
+
+    // A mocked email went only to the log. Nobody got it, so the link does not count as emailed,
+    // and a repeat request sends a real one once sending is live. Not a warning: nothing failed.
+    [Fact]
+    public async Task Sender_WhenTheEmailIsMocked_RecordsItNotSent_AndLogsNoWarning()
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(DirectSendResult.Mocked);
+        var gate = AllowAll();
+        var logger = new RecordingLogger<SignupConfirmationSender>();
+        var email = Email();
+
+        await new SignupConfirmationSender(mailer, gate, logger).SendAsync(email, CancellationToken.None);
+
+        await gate.Received(1).RecordNotSentAsync(email, Arg.Any<CancellationToken>());
+        await gate.DidNotReceiveWithAnyArgs().RecordSentAsync(default!, default);
+        Assert.DoesNotContain(logger.Entries, e => e.Level >= LogLevel.Warning);
+        Assert.All(logger.Entries, e => Assert.DoesNotContain(Address, e.Message));
+    }
+
+    [Theory]
+    [InlineData(DirectSendResult.NotSent)]
+    [InlineData(DirectSendResult.MayHaveGone)]
+    public async Task Sender_WhenTheEmailDidNotSurelyGo_RecordsItNotSent(DirectSendResult result)
+    {
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendPageFollowConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(result);
+        var gate = AllowAll();
+        var email = Email(SignupConfirmationKind.Page, "KS4 guidance");
 
         await new SignupConfirmationSender(mailer, gate, NullLogger<SignupConfirmationSender>.Instance)
             .SendAsync(email, CancellationToken.None);
@@ -164,7 +200,7 @@ public sealed class SignupConfirmationQueueTests
     {
         var mailer = Substitute.For<INotificationMailer>();
         mailer.SendListConfirmationAsync(default!, default!, default!)
-            .ReturnsForAnyArgs<Task<bool>>(_ => throw new HttpRequestException("Status code 500"));
+            .ReturnsForAnyArgs<Task<DirectSendResult>>(_ => throw new HttpRequestException("Status code 500"));
         var gate = AllowAll();
         var email = Email();
 
@@ -253,7 +289,7 @@ public sealed class SignupConfirmationQueueTests
         mailer.SendListConfirmationAsync(default!, default!, default!).ReturnsForAnyArgs(ci =>
         {
             sent.Add(ci.ArgAt<string>(1));
-            return true;
+            return DirectSendResult.Sent;
         });
         var (service, queue, scopes) = Build(mailer);
         await service.StartAsync(CancellationToken.None);
@@ -276,7 +312,7 @@ public sealed class SignupConfirmationQueueTests
             var title = ci.ArgAt<string>(1);
             if (title == "First") throw new InvalidOperationException($"Notify refused {Address}");
             sent.Add(title);
-            return true;
+            return DirectSendResult.Sent;
         });
         var logger = new RecordingLogger<SignupConfirmationBackgroundService>();
         var (service, queue, _) = Build(mailer, logger);
@@ -302,7 +338,7 @@ public sealed class SignupConfirmationQueueTests
         {
             started.TrySetResult();
             await Task.Delay(Timeout.Infinite, ci.ArgAt<CancellationToken>(4));
-            return true;
+            return DirectSendResult.Sent;
         });
         var (service, queue, _) = Build(mailer);
         await service.StartAsync(CancellationToken.None);
@@ -324,7 +360,7 @@ public sealed class SignupConfirmationQueueTests
         {
             started.TrySetResult();
             await Task.Delay(Timeout.Infinite, ci.ArgAt<CancellationToken>(4));
-            return true;
+            return DirectSendResult.Sent;
         });
         var logger = new RecordingLogger<SignupConfirmationBackgroundService>();
         var (service, queue, _) = Build(mailer, logger);

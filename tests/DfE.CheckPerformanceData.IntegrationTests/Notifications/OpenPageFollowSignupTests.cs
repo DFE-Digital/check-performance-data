@@ -36,7 +36,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
 
         _mailer.SendPageFollowConfirmationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(true);
+            .Returns(DirectSendResult.Sent);
     }
 
     public async Task DisposeAsync()
@@ -87,7 +87,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
     {
         // A known address gets no email and returns at once, so a new one must not wait on Notify.
         var address = NewAddress();
-        var neverSent = new TaskCompletionSource<bool>();
+        var neverSent = new TaskCompletionSource<DirectSendResult>();
         _mailer.SendPageFollowConfirmationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(neverSent.Task);

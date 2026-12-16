@@ -197,7 +197,7 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
         var mailer = Substitute.For<INotificationMailer>();
         mailer.SendListConfirmationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
-            .Returns(true);
+            .Returns(DirectSendResult.Sent);
 
         var address = $"redact-{Guid.NewGuid():N}@example.test";
         await using (var ctx = fixture.CreateContext())

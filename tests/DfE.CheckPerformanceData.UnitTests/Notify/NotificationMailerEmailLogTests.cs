@@ -318,7 +318,7 @@ public sealed class NotificationMailerEmailLogTests
 
         var result = await Sut().SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
 
-        Assert.True(result);
+        Assert.Equal(DirectSendResult.Sent, result);
     }
 
     // --- Resending from the email log ---
@@ -425,7 +425,7 @@ public sealed class NotificationMailerEmailLogTests
         var sent = await Sut().SendPageFollowWelcomeAsync(
             "alice@example.org", "Check your data", "guidance/ks4", "/notifications/unsubscribe/abc");
 
-        Assert.False(sent);
+        Assert.Equal(DirectSendResult.NotSent, sent);
         var row = Assert.Single(_rows);
         Assert.Equal("PageFollowWelcome", row.TemplateKey);
         Assert.Equal("Page follow welcome", row.Subject);
@@ -448,7 +448,7 @@ public sealed class NotificationMailerEmailLogTests
         var sent = await Sut().SendPageFollowWelcomeAsync(
             "alice@example.org", "Check your data", "guidance/ks4", "/notifications/unsubscribe/abc");
 
-        Assert.False(sent);
+        Assert.Equal(DirectSendResult.NotSent, sent);
         var row = Assert.Single(_rows);
         Assert.Equal("PageFollowWelcome", row.TemplateKey);
         Assert.Equal(EmailLogOutcome.NotSent, row.Outcome);
@@ -578,7 +578,7 @@ public sealed class NotificationMailerEmailLogTests
         var sent = await Sut(keySource: ValueSource.Admin)
             .SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
 
-        Assert.False(sent);
+        Assert.Equal(DirectSendResult.NotSent, sent);
         await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
             default!, default!, default!, default!, default!, default!, default!);
         Assert.Equal(EmailLogOutcome.NotSent, Assert.Single(_rows).Outcome);

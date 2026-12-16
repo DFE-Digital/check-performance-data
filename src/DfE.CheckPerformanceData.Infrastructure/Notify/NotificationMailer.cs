@@ -43,7 +43,7 @@ public sealed class NotificationMailer : INotificationMailer
         _logger = logger;
     }
 
-    public async Task<bool> SendListConfirmationAsync(
+    public async Task<DirectSendResult> SendListConfirmationAsync(
         string email, string listName, string confirmUrl, SubscriberNames? names = null,
         CancellationToken cancellationToken = default)
     {
@@ -82,23 +82,24 @@ public sealed class NotificationMailer : INotificationMailer
                     email, templateId: null, fallbackPersonalisation, EmailLogOutcome.NotSent,
                     $"The published mailing list confirmation template contains a link that is not allowed: {rejected}",
                     messageId: null);
-                return false;
+                return DirectSendResult.NotSent;
             }
 
             // Recorded by the generic path itself, as one row.
             var outcome = await SendGenericTemplateAsync(
                 email, rendered.Subject, rendered.Body, unsubscribeUrl: null,
                 clientReference: ListSignupClientReference, cancellationToken);
-            return outcome.Succeeded;
+            return DirectResultFor(outcome);
         }
 
-        // A mocked channel still counts as handled here, as it always has: the email was written
-        // to the application log, which is where a mocked host's confirmation link is read from.
-        var (handled, _) = await SendListConfirmationFallbackAsync(email, fallbackPersonalisation, cancellationToken);
-        return handled;
+        // A mocked channel writes the email, link and all, to the application log, which is where a
+        // mocked host's confirmation link is read from. It is still reported as mocked, not sent:
+        // nobody got an email, so the link must not count as emailed.
+        var (result, _) = await SendListConfirmationFallbackAsync(email, fallbackPersonalisation, cancellationToken);
+        return result;
     }
 
-    public async Task<bool> SendPageFollowConfirmationAsync(
+    public async Task<DirectSendResult> SendPageFollowConfirmationAsync(
         string email, string pageTitle, string confirmUrl, CancellationToken cancellationToken = default)
     {
         var values = new Dictionary<string, string?>
@@ -106,17 +107,17 @@ public sealed class NotificationMailer : INotificationMailer
             ["PageTitle"] = pageTitle,
             ["ConfirmUrl"] = Absolute(confirmUrl)
         };
-        var (succeeded, _) = await SendPageFollowConfirmationCoreAsync(email, values, cancellationToken);
-        return succeeded;
+        var (result, _) = await SendPageFollowConfirmationCoreAsync(email, values, cancellationToken);
+        return result;
     }
 
-    public async Task<bool> SendPageFollowWelcomeAsync(
+    public async Task<DirectSendResult> SendPageFollowWelcomeAsync(
         string email, string pageTitle, string pagePath, string unsubscribePath,
         CancellationToken cancellationToken = default)
     {
         var values = PageChangedEmailValues.ForWelcome(pageTitle, pagePath, unsubscribePath, _settings.LinkBaseUrl);
-        var (succeeded, _) = await SendPageFollowWelcomeCoreAsync(email, values, cancellationToken);
-        return succeeded;
+        var (result, _) = await SendPageFollowWelcomeCoreAsync(email, values, cancellationToken);
+        return result;
     }
 
     public async Task<EmailResendResult> ResendPageFollowWelcomeAsync(
@@ -130,7 +131,7 @@ public sealed class NotificationMailer : INotificationMailer
         return result;
     }
 
-    private async Task<(bool Succeeded, EmailResendResult Result)> SendPageFollowWelcomeCoreAsync(
+    private async Task<(DirectSendResult Direct, EmailResendResult Result)> SendPageFollowWelcomeCoreAsync(
         string email, Dictionary<string, string?> values, CancellationToken cancellationToken)
     {
         var rendered = await _templates.RenderPublishedAsync(
@@ -158,13 +159,13 @@ public sealed class NotificationMailer : INotificationMailer
                     PageFollowWelcomeClientReference, UnsubscribeUrl: unsubscribeUrl,
                     EmailLogOutcome.NotSent, notSent, NotifyMessageId: null),
                 _logger);
-            return (false, new EmailResendResult(EmailLogOutcome.NotSent, notSent));
+            return (DirectSendResult.NotSent, new EmailResendResult(EmailLogOutcome.NotSent, notSent));
         }
 
         var outcome = await SendGenericTemplateAsync(
             email, rendered!.Subject, rendered.Body, unsubscribeUrl,
             clientReference: PageFollowWelcomeClientReference, cancellationToken);
-        return (outcome.Succeeded, ResendResultFor(outcome));
+        return (DirectResultFor(outcome), ResendResultFor(outcome));
     }
 
     public async Task<EmailResendResult> ResendPageFollowConfirmationAsync(
@@ -179,7 +180,7 @@ public sealed class NotificationMailer : INotificationMailer
         return result;
     }
 
-    private async Task<(bool Succeeded, EmailResendResult Result)> SendPageFollowConfirmationCoreAsync(
+    private async Task<(DirectSendResult Direct, EmailResendResult Result)> SendPageFollowConfirmationCoreAsync(
         string email, Dictionary<string, string?> values, CancellationToken cancellationToken)
     {
         var rendered = await _templates.RenderPublishedAsync(
@@ -205,14 +206,24 @@ public sealed class NotificationMailer : INotificationMailer
                     EmailLogRecording.Snapshot(values.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty))),
                     PageFollowClientReference, UnsubscribeUrl: null, EmailLogOutcome.NotSent, notSent, NotifyMessageId: null),
                 _logger);
-            return (false, new EmailResendResult(EmailLogOutcome.NotSent, notSent));
+            return (DirectSendResult.NotSent, new EmailResendResult(EmailLogOutcome.NotSent, notSent));
         }
 
         var outcome = await SendGenericTemplateAsync(
             email, rendered!.Subject, rendered.Body, unsubscribeUrl: null,
             clientReference: PageFollowClientReference, cancellationToken);
-        return (outcome.Succeeded, ResendResultFor(outcome));
+        return (DirectResultFor(outcome), ResendResultFor(outcome));
     }
+
+    // How a send through the generic path is reported back to a caller that sends straight away.
+    // A mocked send succeeded as far as the mailer is concerned, but no email went.
+    private static DirectSendResult DirectResultFor(NotifySendOutcome outcome) => outcome switch
+    {
+        { Succeeded: true, Mocked: true } => DirectSendResult.Mocked,
+        { Succeeded: true } => DirectSendResult.Sent,
+        { NotSent: true } => DirectSendResult.NotSent,
+        _ => DirectSendResult.MayHaveGone
+    };
 
     // How a send through the generic path is reported back to a resend: a failure keeps its
     // reason, and a mocked channel counts as not sent, with why.
@@ -283,7 +294,7 @@ public sealed class NotificationMailer : INotificationMailer
     // which an administrator can have replaced with a key for a different service, where this id
     // is missing or is another template. So when an admin key is in use, nothing is sent (a
     // mocked channel sends nothing anyway, so it still logs as before).
-    private async Task<(bool Handled, EmailResendResult Result)> SendListConfirmationFallbackAsync(
+    private async Task<(DirectSendResult Direct, EmailResendResult Result)> SendListConfirmationFallbackAsync(
         string email, Dictionary<string, object> personalisation, CancellationToken cancellationToken)
     {
         var templateId = _settings.ListSignupConfirmTemplateId;
@@ -301,7 +312,7 @@ public sealed class NotificationMailer : INotificationMailer
                 "Notify service, but an admin-entered key is in use.");
             await RecordListConfirmationAsync(
                 email, templateId: null, personalisation, EmailLogOutcome.NotSent, adminKeyDetail, messageId: null);
-            return (false, new EmailResendResult(EmailLogOutcome.NotSent, adminKeyDetail));
+            return (DirectSendResult.NotSent, new EmailResendResult(EmailLogOutcome.NotSent, adminKeyDetail));
         }
 
         if (channel.IsMocked)
@@ -321,7 +332,7 @@ public sealed class NotificationMailer : INotificationMailer
                 "Set Notify:ListSignupConfirmTemplateId.";
             await RecordListConfirmationAsync(
                 email, templateId: null, personalisation, EmailLogOutcome.NotSent, detail, messageId: null);
-            return (false, new EmailResendResult(EmailLogOutcome.NotSent, detail));
+            return (DirectSendResult.NotSent, new EmailResendResult(EmailLogOutcome.NotSent, detail));
         }
 
         // An administrator types the list name, and the interim template puts it into a Markdown
@@ -345,7 +356,7 @@ public sealed class NotificationMailer : INotificationMailer
                 : new EmailResendResult(EmailLogOutcome.Sent, null, response.Id);
             await RecordListConfirmationAsync(
                 email, templateId, personalisation, result.Outcome, result.Detail, result.NotifyMessageId);
-            return (true, result);
+            return (channel.IsMocked ? DirectSendResult.Mocked : DirectSendResult.Sent, result);
         }
         catch (Exception ex)
         {
@@ -357,7 +368,8 @@ public sealed class NotificationMailer : INotificationMailer
             var detail = EmailLogRecording.FailureDetail(ex);
             await RecordListConfirmationAsync(
                 email, templateId, personalisation, EmailLogOutcome.Failed, detail, messageId: null);
-            return (false, new EmailResendResult(EmailLogOutcome.Failed, detail));
+            // The outcome is unknown: a timeout can come after Notify accepted the email.
+            return (DirectSendResult.MayHaveGone, new EmailResendResult(EmailLogOutcome.Failed, detail));
         }
     }
 

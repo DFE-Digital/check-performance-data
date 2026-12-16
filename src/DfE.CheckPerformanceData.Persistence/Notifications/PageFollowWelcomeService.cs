@@ -2,6 +2,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -52,38 +53,30 @@ public sealed class PageFollowWelcomeService(
             if (page is null) return;
 
             // One welcome for each person and page in 24 hours, so a follow, unfollow, follow loop
-            // does not send a stream of emails. The mark is EmailedAtUtc on the welcome's own link,
-            // set only after the send went. A link revoked after a failed send has no mark, so a
-            // failed send does not start the wait. A page-change email's link has no mark either.
-            var since = _clock.GetUtcNow().UtcDateTime - Cooldown;
-            var unsubscribeScope = nameof(SubscriberTokenScope.UnsubscribePage);
-            var recent = await dbContext.SubscriberTokens.AnyAsync(
-                t => t.SubscriberId == subscriber.Id && t.PageNodeId == pageNodeId
-                     && t.Scope == unsubscribeScope && t.EmailedAtUtc >= since,
-                cancellationToken);
-            if (recent) return;
+            // does not send a stream of emails. The wait is reserved before the send (see
+            // ReserveAsync), so two welcomes that run at once cannot both pass it.
+            var token = await ReserveAsync(subscriber.Id, pageNodeId, cancellationToken);
+            if (token is null) return;
 
-            var token = await tokens.MintAsync(
-                subscriber.Id, SubscriberTokenScope.UnsubscribePage,
-                pageNodeId: pageNodeId, cancellationToken: cancellationToken);
-
-            // A throw leaves the link live: the outcome is unknown, as for every other send.
-            var sent = await mailer.SendPageFollowWelcomeAsync(
+            // A throw keeps the reservation and leaves the link live: the outcome is unknown.
+            var result = await mailer.SendPageFollowWelcomeAsync(
                 subscriber.EmailNormalised, page.Title, page.Path, EmailLinkRedaction.UnsubscribePath(token),
                 cancellationToken);
 
-            if (sent)
+            // Sent: the reservation stands. MayHaveGone (a timeout after Notify may have accepted
+            // the email): the person may have it, so its unsubscribe link keeps working and the
+            // wait stands too. NotSent or Mocked: nobody got an email, so no live link may point at
+            // it and the wait is given back. A mocked welcome is only in the log.
+            if (result is DirectSendResult.NotSent or DirectSendResult.Mocked)
             {
                 var hash = SubscriberTokenService.HashForLookup(token);
                 var now = _clock.GetUtcNow().UtcDateTime;
                 await dbContext.SubscriberTokens
                     .Where(t => t.TokenHash == hash)
-                    .ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailedAtUtc, now), cancellationToken);
-            }
-            else
-            {
-                // The email certainly did not go, so no live link may point at it.
-                await tokens.RevokeAsync(token, cancellationToken);
+                    .ExecuteUpdateAsync(
+                        u => u.SetProperty(t => t.EmailedAtUtc, (DateTime?)null)
+                            .SetProperty(t => t.RevokedAtUtc, now),
+                        cancellationToken);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -93,5 +86,49 @@ public sealed class PageFollowWelcomeService(
                 "The welcome email for page {PageNodeId} was not sent: {ExceptionType}.",
                 pageNodeId, ex.GetType().Name);
         }
+    }
+
+    // Returns the welcome's unsubscribe link, with the wait already marked on it, or null when a
+    // welcome for this person and page is within the wait. The mark is EmailedAtUtc on the welcome's
+    // own link. It is given back when nobody got the email, so a failed send does not start the
+    // wait. A page-change email's link has no mark. The check and the mark run under a transaction
+    // lock for the person and page, so a second welcome waits for the first one's mark.
+    private async Task<string?> ReserveAsync(Guid subscriberId, Guid pageNodeId, CancellationToken cancellationToken)
+    {
+        string? token = null;
+        await dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            // A retry after a transient fault re-runs this whole delegate. The link the failed attempt
+            // added is let go, or the retry would save it alongside its own.
+            token = null;
+            foreach (var entry in dbContext.ChangeTracker.Entries<SubscriberToken>()
+                         .Where(e => e.State == EntityState.Added).ToList())
+            {
+                entry.State = EntityState.Detached;
+            }
+
+            var lockKey = $"page-follow-welcome:{subscriberId:N}:{pageNodeId:N}";
+            await dbContext.Database.ExecuteSqlAsync(
+                $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))", cancellationToken);
+
+            var now = _clock.GetUtcNow().UtcDateTime;
+            var since = now - Cooldown;
+            var unsubscribeScope = nameof(SubscriberTokenScope.UnsubscribePage);
+            var recent = await dbContext.SubscriberTokens.AnyAsync(
+                t => t.SubscriberId == subscriberId && t.PageNodeId == pageNodeId
+                     && t.Scope == unsubscribeScope && t.EmailedAtUtc >= since,
+                cancellationToken);
+            if (recent) return;
+
+            var minted = await tokens.MintAsync(
+                subscriberId, SubscriberTokenScope.UnsubscribePage,
+                pageNodeId: pageNodeId, cancellationToken: cancellationToken);
+            var hash = SubscriberTokenService.HashForLookup(minted);
+            await dbContext.SubscriberTokens
+                .Where(t => t.TokenHash == hash)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailedAtUtc, now), cancellationToken);
+            token = minted;
+        }, cancellationToken);
+        return token;
     }
 }

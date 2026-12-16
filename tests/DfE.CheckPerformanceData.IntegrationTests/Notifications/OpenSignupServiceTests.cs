@@ -38,7 +38,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
 
         _mailer.SendListConfirmationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
-            .Returns(true);
+            .Returns(DirectSendResult.Sent);
     }
 
     public async Task DisposeAsync()
@@ -544,7 +544,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         // A known address returns at once, because nothing is sent to it. If a new address waited
         // for GOV.UK Notify, the response time would show which addresses the service knows.
         var address = NewAddress();
-        var neverSent = new TaskCompletionSource<bool>();
+        var neverSent = new TaskCompletionSource<DirectSendResult>();
         _mailer.SendListConfirmationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(neverSent.Task);
@@ -1180,7 +1180,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     // The real gate, on its own context: the test queue starts the send without waiting for it.
     private SignupConfirmationGate RealGate() => new(Fresh());
 
-    private static INotificationMailer MailerThat(Func<bool> send)
+    private static INotificationMailer MailerThat(Func<DirectSendResult> send)
     {
         var mailer = Substitute.For<INotificationMailer>();
         mailer.SendListConfirmationAsync(
@@ -1200,7 +1200,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     public async Task Request_WhenNotifyDoesNotSendTheEmail_ARepeatSendsAFreshOne()
     {
         var address = NewAddress();
-        var queue = new ImmediateSignupConfirmationQueue(MailerThat(() => false), gate: RealGate());
+        var queue = new ImmediateSignupConfirmationQueue(MailerThat(() => DirectSendResult.NotSent), gate: RealGate());
         await Sut(Fresh(), queue: queue).RequestAsync(address, _listKey, NewClient());
         await queue.DrainAsync();
 
@@ -1576,7 +1576,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         // ours, not the visitor's.
         _mailer.SendListConfirmationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
-            .Returns(false);
+            .Returns(DirectSendResult.NotSent);
 
         await using var ctx = fixture.CreateContext();
 

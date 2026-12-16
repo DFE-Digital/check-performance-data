@@ -20,26 +20,28 @@ public interface INotificationMailer
     /// inbox it names before the owner has confirmed anything — so the placeholders render only
     /// their author-chosen fallback until a future caller has a proven name to offer.
     /// </summary>
-    Task<bool> SendListConfirmationAsync(
+    Task<DirectSendResult> SendListConfirmationAsync(
         string email, string listName, string confirmUrl, SubscriberNames? names = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sends the double-opt-in link for following a page without signing in. Only the published
     /// "Page follow confirmation" template is used; there is no interim GOV.UK Notify template.
-    /// Returns false, and records the email as not sent, when nothing is published. Failure is
-    /// reported, not thrown, for the same reason as <see cref="SendListConfirmationAsync"/>.
+    /// Returns <see cref="DirectSendResult.NotSent"/>, and records the email as not sent, when
+    /// nothing is published. Failure is reported, not thrown, for the same reason as
+    /// <see cref="SendListConfirmationAsync"/>.
     /// </summary>
-    Task<bool> SendPageFollowConfirmationAsync(
+    Task<DirectSendResult> SendPageFollowConfirmationAsync(
         string email, string pageTitle, string confirmUrl, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Tells a signed-in person that they now follow a page, from the published "Page follow
     /// welcome" template. <paramref name="pagePath"/> and <paramref name="unsubscribePath"/> are
-    /// made absolute against the configured link base. Returns false, and sends nothing, when no
-    /// template is published or it has a link that is not allowed. Never throws for a Notify outage.
+    /// made absolute against the configured link base. Returns <see cref="DirectSendResult.NotSent"/>,
+    /// and sends nothing, when no template is published or it has a link that is not allowed. Never
+    /// throws for a Notify outage.
     /// </summary>
-    Task<bool> SendPageFollowWelcomeAsync(
+    Task<DirectSendResult> SendPageFollowWelcomeAsync(
         string email, string pageTitle, string pagePath, string unsubscribePath,
         CancellationToken cancellationToken = default);
 

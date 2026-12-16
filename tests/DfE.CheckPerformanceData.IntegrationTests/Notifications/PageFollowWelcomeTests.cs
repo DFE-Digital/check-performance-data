@@ -42,7 +42,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
         });
         _mailer.SendPageFollowWelcomeAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(true);
+            .Returns(DirectSendResult.Sent);
     }
 
     public async Task DisposeAsync()
@@ -182,28 +182,81 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
             default!, default!, default!, default!, default);
     }
 
-    [Fact]
-    public async Task Welcome_WhenTheMailerReturnsFalse_RevokesItsToken_AndDoesNotStartACooldown()
+    // An email that certainly did not go, and a mocked one that only went to the log, leave no live
+    // link and start no wait. Once sending is live, the next follow gets a real welcome.
+    [Theory]
+    [InlineData(DirectSendResult.NotSent)]
+    [InlineData(DirectSendResult.Mocked)]
+    public async Task Welcome_ThatNobodyGot_RevokesItsToken_AndDoesNotStartACooldown(DirectSendResult first)
     {
         await FollowAsync();
-        _mailer.SendPageFollowWelcomeAsync(
-                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(false);
+        MailerReturns(first);
 
         await SendWelcomeAsync();
 
         var tokens = await WelcomeTokensAsync();
         Assert.Single(tokens);
         Assert.NotNull(tokens[0].RevokedAtUtc);
+        Assert.Null(tokens[0].EmailedAtUtc);
 
-        _mailer.SendPageFollowWelcomeAsync(
-                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(true);
+        MailerReturns(DirectSendResult.Sent);
         await SendWelcomeAsync();
 
         await _mailer.ReceivedWithAnyArgs(2).SendPageFollowWelcomeAsync(
             default!, default!, default!, default!, default);
     }
+
+    // A timeout after Notify accepted the email: the person may have it, so its unsubscribe link
+    // keeps working, and a second welcome within the wait would be a duplicate.
+    [Fact]
+    public async Task Welcome_ThatMayHaveGone_KeepsItsLinkLive_AndStartsTheCooldown()
+    {
+        await FollowAsync();
+        MailerReturns(DirectSendResult.MayHaveGone);
+
+        await SendWelcomeAsync();
+
+        var tokens = await WelcomeTokensAsync();
+        Assert.Single(tokens);
+        Assert.Null(tokens[0].RevokedAtUtc);
+
+        MailerReturns(DirectSendResult.Sent);
+        await SendWelcomeAsync();
+
+        await _mailer.ReceivedWithAnyArgs(1).SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+    }
+
+    // A follow, unfollow and follow that land together run two welcomes at once. Both pass a
+    // cooldown that is only read, so the wait is reserved before the send.
+    [Fact]
+    public async Task Welcome_TwoAtOnce_SendsOne()
+    {
+        await FollowAsync();
+        var release = new TaskCompletionSource();
+        _mailer.SendPageFollowWelcomeAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await release.Task;
+                return DirectSendResult.Sent;
+            });
+
+        var first = SendWelcomeAsync();
+        var second = SendWelcomeAsync();
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        release.SetResult();
+        await Task.WhenAll(first, second);
+
+        await _mailer.ReceivedWithAnyArgs(1).SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+        Assert.Single(await WelcomeTokensAsync());
+    }
+
+    private void MailerReturns(DirectSendResult result) =>
+        _mailer.SendPageFollowWelcomeAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(result);
 
     [Fact]
     public async Task Welcome_WhenSendingIsOff_SendsNoEmailAndMintsNoToken()
@@ -242,7 +295,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
         await FollowAsync();
         _mailer.SendPageFollowWelcomeAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns<Task<bool>>(_ => throw new InvalidOperationException("Notify is down"));
+            .Returns<Task<DirectSendResult>>(_ => throw new InvalidOperationException("Notify is down"));
 
         await SendWelcomeAsync();
 

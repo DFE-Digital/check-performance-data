@@ -87,7 +87,7 @@ public sealed class NotificationMailerLoggingTests
 
         var sent = await Sut().SendListConfirmationAsync(Address, "Weekly digest", "/confirm");
 
-        Assert.False(sent);
+        Assert.Equal(DirectSendResult.MayHaveGone, sent);
         AssertNothingLoggedHoldsTheAddress();
     }
 }

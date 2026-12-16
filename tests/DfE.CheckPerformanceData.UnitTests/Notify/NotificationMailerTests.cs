@@ -370,7 +370,7 @@ public sealed class NotificationMailerTests
     // --- SendListConfirmationAsync ---
 
     [Fact]
-    public async Task SendListConfirmationAsync_ClientThrows_ReturnsFalse()
+    public async Task SendListConfirmationAsync_ClientThrows_ReportsThatItMayHaveGone()
     {
         _client.SendEmailAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
@@ -380,7 +380,7 @@ public sealed class NotificationMailerTests
 
         var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm");
 
-        Assert.False(result);
+        Assert.Equal(DirectSendResult.MayHaveGone, result);
     }
 
     // --- List confirmation from the CMS template (once published) ───────────────────────────
@@ -397,7 +397,7 @@ public sealed class NotificationMailerTests
 
         var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
 
-        Assert.True(result);
+        Assert.Equal(DirectSendResult.Sent, result);
         await _client.Received(1).SendEmailAsync(
             "alice@example.org",
             ValidTemplateId,
@@ -440,7 +440,7 @@ public sealed class NotificationMailerTests
 
         var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
 
-        Assert.True(result);
+        Assert.Equal(DirectSendResult.Sent, result);
         // The interim id is always the configured one — never the channel's own effective
         // template id, which belongs to whatever service an admin key might point at.
         await _client.Received(1).SendEmailAsync(
@@ -461,7 +461,7 @@ public sealed class NotificationMailerTests
 
         // The confirmation row and token already exist by the time this runs (OpenSignupService's
         // job) — a mocked channel still reports success so the public flow completes normally.
-        Assert.True(result);
+        Assert.Equal(DirectSendResult.Mocked, result);
         await _client.Received(1).SendEmailAsync(
             "alice@example.org", Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>());
@@ -481,7 +481,7 @@ public sealed class NotificationMailerTests
 
         var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
 
-        Assert.False(result);
+        Assert.Equal(DirectSendResult.NotSent, result);
         await _client.DidNotReceive().SendEmailAsync(
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>());
@@ -583,7 +583,7 @@ public sealed class NotificationMailerTests
 
         var result = await sut.SendPageFollowConfirmationAsync("alice@example.org", "KS4 guidance", "/notifications/confirm/abc");
 
-        Assert.True(result);
+        Assert.Equal(DirectSendResult.Sent, result);
         Assert.Equal("KS4 guidance", captured!["PageTitle"]);
         Assert.Equal("https://cpd.example/notifications/confirm/abc", captured["ConfirmUrl"]);
         await _client.Received(1).SendEmailAsync(
@@ -607,7 +607,7 @@ public sealed class NotificationMailerTests
 
         var result = await sut.SendPageFollowConfirmationAsync("alice@example.org", "KS4 guidance", "/notifications/confirm/abc");
 
-        Assert.False(result);
+        Assert.Equal(DirectSendResult.NotSent, result);
         await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
             default!, default!, default!, default, default, default, default);
     }
@@ -630,7 +630,7 @@ public sealed class NotificationMailerTests
         var result = await sut.SendPageFollowWelcomeAsync(
             "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
 
-        Assert.True(result);
+        Assert.Equal(DirectSendResult.Sent, result);
         Assert.Equal("KS4 guidance", captured!["PageTitle"]);
         Assert.Equal("https://cpd.example/guidance/ks4", captured["PageUrl"]);
         Assert.Equal("https://cpd.example/notifications/unsubscribe/abc", captured["UnsubscribeUrl"]);
@@ -645,6 +645,77 @@ public sealed class NotificationMailerTests
             Arg.Any<IReadOnlyList<string>?>());
     }
 
+    private void PublishedWelcome() =>
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.PageFollowWelcomeKey,
+                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "Following KS4", Body = "You are following it" });
+
+    // A mocked channel only writes the welcome to the log: reported as mocked, never as sent.
+    [Fact]
+    public async Task PageFollowWelcome_OnAMockedChannel_ReportsMocked()
+    {
+        PublishedWelcome();
+        ClientReturns(Result());
+        var sut = Sut(RealSettings(), mocked: true, mockReason: NotifyMockReason.NoKey);
+
+        var result = await sut.SendPageFollowWelcomeAsync(
+            "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.Equal(DirectSendResult.Mocked, result);
+    }
+
+    // A timeout can come after Notify accepted the email, so the outcome is unknown, not "not sent".
+    [Fact]
+    public async Task PageFollowWelcome_WhenTheCallTimesOut_ReportsThatItMayHaveGone()
+    {
+        PublishedWelcome();
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new TaskCanceledException("The operation has timed out."));
+        var sut = Sut(RealSettings());
+
+        var result = await sut.SendPageFollowWelcomeAsync(
+            "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.Equal(DirectSendResult.MayHaveGone, result);
+    }
+
+    // A 4xx rejection: the email certainly did not go.
+    [Fact]
+    public async Task PageFollowWelcome_WhenNotifyRejectsIt_ReportsNotSent()
+    {
+        PublishedWelcome();
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new global::Notify.Exceptions.NotifyClientException(
+                "Status code 400. ValidationError: bad"));
+        var sut = Sut(RealSettings());
+
+        var result = await sut.SendPageFollowWelcomeAsync(
+            "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.Equal(DirectSendResult.NotSent, result);
+    }
+
+    // The published list confirmation template on a mocked channel: mocked too.
+    [Fact]
+    public async Task ListConfirmation_FromThePublishedTemplate_OnAMockedChannel_ReportsMocked()
+    {
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.ListSignupConfirmationKey,
+                Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(new RenderedTemplate { Subject = "Confirm your list", Body = "Confirm here" });
+        ClientReturns(Result());
+        var sut = Sut(RealSettings(), mocked: true, mockReason: NotifyMockReason.SendingOff);
+
+        var result = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm/abc");
+
+        Assert.Equal(DirectSendResult.Mocked, result);
+    }
+
     [Fact]
     public async Task PageFollowWelcome_WithNoPublishedTemplate_SendsNothing_AndSaysSo()
     {
@@ -654,7 +725,7 @@ public sealed class NotificationMailerTests
         var result = await sut.SendPageFollowWelcomeAsync(
             "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
 
-        Assert.False(result);
+        Assert.Equal(DirectSendResult.NotSent, result);
         await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
             default!, default!, default!, default, default, default, default);
     }
@@ -675,7 +746,7 @@ public sealed class NotificationMailerTests
         var result = await sut.SendPageFollowWelcomeAsync(
             "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
 
-        Assert.False(result);
+        Assert.Equal(DirectSendResult.NotSent, result);
         await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
             default!, default!, default!, default, default, default, default);
     }

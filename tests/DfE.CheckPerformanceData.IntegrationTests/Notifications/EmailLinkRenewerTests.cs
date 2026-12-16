@@ -58,10 +58,10 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         _mailer.SendListConfirmationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(),
                 Arg.Any<CancellationToken>())
-            .Returns(true);
+            .Returns(DirectSendResult.Sent);
         _mailer.SendPageFollowConfirmationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(true);
+            .Returns(DirectSendResult.Sent);
     }
 
     public async Task DisposeAsync()

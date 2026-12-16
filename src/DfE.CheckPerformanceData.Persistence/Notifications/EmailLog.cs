@@ -33,6 +33,13 @@ public sealed class EmailLog : IEmailLog
         _purgeBatchSize = purgeBatchSize;
     }
 
+    /// <summary>How many matches a search counts. Past this the page says "more than", and the
+    /// admin narrows the search.</summary>
+    public const int DefaultSearchMatchCap = 1000;
+
+    /// <summary>Tests set a small cap.</summary>
+    internal int SearchMatchCap { get; init; } = DefaultSearchMatchCap;
+
     public async Task RecordAsync(EmailLogRecord record, CancellationToken ct = default)
     {
         try
@@ -110,13 +117,45 @@ public sealed class EmailLog : IEmailLog
             query = query.Where(e => e.Outcome == value);
         }
 
+        var skip = (Math.Max(page, 1) - 1) * pageSize;
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            return await SearchPageAsync(db, query, skip, pageSize, ct);
+        }
+
         var total = await query.CountAsync(ct);
         var rows = await query
             .OrderByDescending(e => e.CreatedAtUtc).ThenByDescending(e => e.Id)
-            .Skip((Math.Max(page, 1) - 1) * pageSize).Take(pageSize)
+            .Skip(skip).Take(pageSize)
             .ToListAsync(ct);
 
         return new EmailLogPage(rows.Select(ToView).ToList(), total);
+    }
+
+    // A search cannot use an index (it matches inside the text), so it reads the table once: the
+    // ids of the newest matches, up to one past the cap, in page order. The count and the page both
+    // come from that list, and the page's rows are then read by primary key. A count and a page
+    // query would each read the whole table.
+    private async Task<EmailLogPage> SearchPageAsync(
+        IPortalDbContext db, IQueryable<EmailLogEntry> matches, int skip, int pageSize, CancellationToken ct)
+    {
+        var ids = await matches
+            .OrderByDescending(e => e.CreatedAtUtc).ThenByDescending(e => e.Id)
+            .Select(e => e.Id)
+            .Take(SearchMatchCap + 1)
+            .ToListAsync(ct);
+
+        var capped = ids.Count > SearchMatchCap;
+        var pageIds = ids.Take(SearchMatchCap).Skip(skip).Take(pageSize).ToList();
+        var byId = pageIds.Count == 0
+            ? new Dictionary<Guid, EmailLogEntry>()
+            : await db.EmailLogEntries.AsNoTracking()
+                .Where(e => pageIds.Contains(e.Id))
+                .ToDictionaryAsync(e => e.Id, ct);
+
+        // A row deleted between the two reads is left out.
+        var rows = pageIds.Where(byId.ContainsKey).Select(id => ToView(byId[id])).ToList();
+        return new EmailLogPage(rows, Math.Min(ids.Count, SearchMatchCap), capped);
     }
 
     public async Task<EmailLogEntryView?> GetAsync(Guid id, CancellationToken ct = default)

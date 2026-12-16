@@ -40,7 +40,14 @@
 
 @if (Model.Search.Length > 0 && Model.Page.Entries.Count > 0)
 {
-    <p class="govuk-body">@Model.Page.Total @(Model.Page.Total == 1 ? "email matches" : "emails match") your search.</p>
+    @if (Model.Page.TotalIsCapped)
+    {
+        <p class="govuk-body">More than @Model.Page.Total.ToString("N0") emails match your search. Only the newest @Model.Page.Total.ToString("N0") are shown. Add more to your search to find others.</p>
+    }
+    else
+    {
+        <p class="govuk-body">@Model.Page.Total @(Model.Page.Total == 1 ? "email matches" : "emails match") your search.</p>
+    }
 }
 
 @if (Model.Page.Entries.Count == 0)

@@ -22,7 +22,7 @@ namespace DfE.CheckPerformanceData.Infrastructure.ZendeskClient
         Task<ListViewsResponse> GetViews([Query] int? per_page = null);
 
         [Get("/api/v2/views/{view_id}/tickets")]
-        Task<ListViewTicketsResponse> GetTicketsForView(long view_id, [Query] Dictionary<string, object>? query = null);
+        Task<ListViewTicketsResponse> GetTicketsForView(long view_id, [Query, QueryConverter(typeof(DictionaryQueryConverter))] Dictionary<string, object>? query = null);
 
         [Get("/api/v2/tickets/{ticket_id}")]
         Task<GetTicketResponse> GetTicket(long ticket_id);

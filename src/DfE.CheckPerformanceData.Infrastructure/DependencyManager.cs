@@ -556,7 +556,7 @@ public static class DependencyManager
         services.AddTransient<DfE.CheckPerformanceData.Infrastructure.ZendeskClient.ZendeskOAuthHandler>();
 
 
-        services.AddRefitClient<IZendeskApi>(new RefitSettings
+        services.AddRefitGeneratedClient<IZendeskApi>(new RefitSettings
         {
             ContentSerializer = new NewtonsoftJsonContentSerializer()
         })

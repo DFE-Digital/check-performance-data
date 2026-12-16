@@ -219,17 +219,15 @@
           "ReactiveUI.Primitives": "10.0.0"
         }
       },
-      "Refit.HttpClientFactory.Reflection": {
+      "Refit.HttpClientFactory": {
         "type": "Direct",
         "requested": "[17.0.0, )",
         "resolved": "17.0.0",
-        "contentHash": "O9dU3ZpLYL6n/+umWnC2WGAc0M9ypN4FC8Gw8ZlheQxJd37E3plsFFOvWqWiAcKU+qBvJ0+wiNvhYFTmLjWHbA==",
+        "contentHash": "inADcvLCDFVTkWPwMzHfAhnTYmMcodt9ni87RtJ2D5PTmsa0ctAH1nx+BzDTSvpA3ZwjlvOiLjOEPpQflyaHRw==",
         "dependencies": {
           "Microsoft.Extensions.Http": "10.0.15",
           "ReactiveUI.Primitives": "10.0.0",
-          "Refit": "17.0.0",
-          "Refit.HttpClientFactory": "17.0.0",
-          "Refit.Reflection": "17.0.0"
+          "Refit": "17.0.0"
         }
       },
       "Refit.Newtonsoft.Json": {
@@ -671,25 +669,6 @@
         "contentHash": "hx+N2FuqokmTDFdO6+jHnX9tt3BI+aNRWiQcxv8ADn4m4ls8KUuZRF0hLJGbHF0Vzz+QltcKc7URsKbgLL1mpA==",
         "dependencies": {
           "ReactiveUI.Disposables": "10.0.0"
-        }
-      },
-      "Refit.HttpClientFactory": {
-        "type": "Transitive",
-        "resolved": "17.0.0",
-        "contentHash": "inADcvLCDFVTkWPwMzHfAhnTYmMcodt9ni87RtJ2D5PTmsa0ctAH1nx+BzDTSvpA3ZwjlvOiLjOEPpQflyaHRw==",
-        "dependencies": {
-          "Microsoft.Extensions.Http": "10.0.15",
-          "ReactiveUI.Primitives": "10.0.0",
-          "Refit": "17.0.0"
-        }
-      },
-      "Refit.Reflection": {
-        "type": "Transitive",
-        "resolved": "17.0.0",
-        "contentHash": "ubDY4rRLXVw+FcFdIHzDnIyDEyl39LEmXF+UGrhrwaxxe6QR5rh2sevxIJszQK99GJvxYP1n5dDQhxyvldAYNA==",
-        "dependencies": {
-          "ReactiveUI.Primitives": "10.0.0",
-          "Refit": "17.0.0"
         }
       },
       "SkiaSharp.NativeAssets.macOS": {

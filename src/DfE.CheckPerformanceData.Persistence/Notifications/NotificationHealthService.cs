@@ -63,9 +63,17 @@ public sealed class NotificationHealthService : INotificationHealthService
         var sendingHeld = _notifyRuntime is not null
             && (await _notifyRuntime.GetStateAsync(ct)).Outbox == OutboxBehaviour.Hold;
 
+        // The pause the outbox writes after repeated Notify failures (NotificationOutbox.PauseAsync).
+        // It lives on the settings row, not in the runtime state, so the hold above never sees it.
+        // One that has ended is not a pause.
+        var pausedUntil = await _dbContext.NotifyServiceSettings
+            .Where(s => s.OutboxPausedUntilUtc != null && s.OutboxPausedUntilUtc > now)
+            .Select(s => s.OutboxPausedUntilUtc)
+            .FirstOrDefaultAsync(ct);
+
         return new NotificationHealthReport(
             widgets, templateDrafts, templateGaps, suppressed, sharedCount, sharedMasked,
-            unconfirmedCount, oldestUnconfirmed, stuckSends, sendingHeld);
+            unconfirmedCount, oldestUnconfirmed, stuckSends, sendingHeld, pausedUntil);
     }
 
     // Sign-up widgets pointing at a missing, blank or closed list.

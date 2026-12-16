@@ -40,6 +40,7 @@ public sealed class NotificationStatsController(
         var mostWatchedPages = await statsService.GetMostWatchedPagesAsync(TableRowLimit, ct);
         var largestLists = await statsService.GetLargestListsAsync(TableRowLimit, ct);
         var recentSends = await statsService.GetRecentSendsAsync(window, TableRowLimit, ct);
+        var recipientDataPurgedBefore = await statsService.GetRecipientDataPurgedBeforeAsync(window, ct);
         var staleWatchedPages = await statsService.GetStaleWatchedPagesAsync(StaleTableLimit, ct);
 
         var health = await healthService.GetReportAsync(ct);
@@ -67,6 +68,7 @@ public sealed class NotificationStatsController(
             MostWatchedPages = mostWatchedPages,
             LargestLists = largestLists,
             RecentSends = recentSends,
+            RecipientDataPurgedBeforeUtc = recipientDataPurgedBefore,
             StaleWatchedPages = staleWatchedPages,
             CanOpenPages = await accessPolicy.CanAccessAsync(User, AdminNavKeys.ContentPages),
             CanOpenLists = await accessPolicy.CanAccessAsync(User, AdminNavKeys.MailingLists),

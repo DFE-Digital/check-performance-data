@@ -16,4 +16,7 @@ public sealed record RecentSendRow(
     bool Completed,
     string Kind = NotificationSendKinds.PageChanged,
     int Held = 0,
-    int HeldWaiting = 0);
+    int HeldWaiting = 0,
+    /// <summary>True once the recipient purge has deleted this send's per-recipient rows: its
+    /// delivery counts are no longer held, which is not the same as zero.</summary>
+    bool RecipientsPurged = false);

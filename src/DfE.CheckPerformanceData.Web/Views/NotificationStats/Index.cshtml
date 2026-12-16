@@ -220,6 +220,15 @@
     </table>
 }
 
+@if (health.OutboxPausedUntilUtc is { } pausedUntil)
+{
+    <div class="govuk-inset-text">
+        Sending is paused after repeated failures from GOV.UK Notify. Emails waiting to be sent
+        will go after @pausedUntil.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture) (UTC),
+        when the pause ends by itself.
+    </div>
+}
+
 @if (health.SendingHeld && health.StuckSends.Count > 0)
 {
     <div class="govuk-inset-text">
@@ -376,6 +385,15 @@
     to @SearchAnalyticsRangeQuery.InclusiveEndDate(window.ToUtc).ToString("d MMM yyyy", CultureInfo.InvariantCulture) (UTC),
     grouped by @window.BucketSize.ToString().ToLowerInvariant().
 </p>
+@if (Model.RecipientDataPurgedBeforeUtc is { } purgedBefore)
+{
+    <div class="govuk-inset-text">
+        Data no longer held: the record of each email is deleted some time after it is sent. For
+        sends queued up to @purgedBefore.ToString("d MMM yyyy", CultureInfo.InvariantCulture), the
+        emails sent, delivery outcomes and unsubscribe rates are not shown. A zero for that time
+        does not mean nothing was sent.
+    </div>
+}
 
 <section class="sa-chart-panel">
     <h3 class="govuk-heading-m">Active subscriptions</h3>
@@ -582,18 +600,25 @@ else
                     <td class="govuk-table__cell">@(row.TriggeredBy ?? "—")</td>
                     <td class="govuk-table__cell govuk-table__cell--numeric">@N(row.Recipients)</td>
                     <td class="govuk-table__cell">
-                        @N(row.Delivery.Delivered) delivered &middot; @N(row.Delivery.Failed) failed &middot; @N(row.Delivery.Unknown) unknown
-                        @if (row.Pending + row.InFlight > 0)
+                        @if (row.RecipientsPurged)
                         {
-                            <text>&middot; @N(row.Pending + row.InFlight) pending</text>
+                            <text>Data no longer held</text>
                         }
-                        @if (row.Skipped > 0)
+                        else
                         {
-                            <text>&middot; @N(row.Skipped) skipped</text>
-                        }
-                        @if (row.Held > 0)
-                        {
-                            <text>&middot; @N(row.Held) in a summary email</text>
+                            <text>@N(row.Delivery.Delivered) delivered &middot; @N(row.Delivery.Failed) failed &middot; @N(row.Delivery.Unknown) unknown</text>
+                            @if (row.Pending + row.InFlight > 0)
+                            {
+                                <text>&middot; @N(row.Pending + row.InFlight) pending</text>
+                            }
+                            @if (row.Skipped > 0)
+                            {
+                                <text>&middot; @N(row.Skipped) skipped</text>
+                            }
+                            @if (row.Held > 0)
+                            {
+                                <text>&middot; @N(row.Held) in a summary email</text>
+                            }
                         }
                     </td>
                     <td class="govuk-table__cell">

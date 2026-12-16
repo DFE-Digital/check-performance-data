@@ -49,6 +49,7 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
         var mostWatched = await stats.GetMostWatchedPagesAsync(10);
         var largestLists = await stats.GetLargestListsAsync(10);
         var recentSends = await stats.GetRecentSendsAsync(window, 10);
+        var purgedBefore = await stats.GetRecipientDataPurgedBeforeAsync(window);
         var stalePages = await stats.GetStaleWatchedPagesAsync(20);
         var report = await health.GetReportAsync();
 
@@ -122,6 +123,7 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
             MostWatchedPages = mostWatched,
             LargestLists = largestLists,
             RecentSends = recentSends,
+            RecipientDataPurgedBeforeUtc = purgedBefore,
             StaleWatchedPages = stalePages,
             CanOpenPages = canOpenPages,
             CanOpenLists = true,
@@ -309,6 +311,75 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
         var html = await RenderAsync(ctx, now);
 
         Assert.Contains($"/admin/pages/{pageId}/edit", html);
+    }
+
+    [Fact]
+    public async Task TheHealthPanelShowsAPersistedPause_AndWhenItEnds()
+    {
+        var now = new DateTime(2026, 3, 4, 10, 0, 0, DateTimeKind.Utc);
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotifyServiceSettings.ExecuteUpdateAsync(
+            set => set.SetProperty(s => s.OutboxPausedUntilUtc, now.AddMinutes(15)));
+        try
+        {
+            var html = await RenderAsync(ctx, now);
+
+            Assert.Contains("Sending is paused after repeated failures from GOV.UK Notify", html);
+            Assert.Contains("4 Mar 2026, 10:15", html);
+            Assert.DoesNotContain("turned back on", html);
+        }
+        finally
+        {
+            await ctx.NotifyServiceSettings.ExecuteUpdateAsync(
+                set => set.SetProperty(s => s.OutboxPausedUntilUtc, (DateTime?)null));
+        }
+    }
+
+    [Fact]
+    public async Task TheHealthPanelSaysNothingAboutAPause_WhenThereIsNone()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+
+        var html = await RenderAsync(ctx, now);
+
+        Assert.DoesNotContain("Sending is paused", html);
+    }
+
+    [Fact]
+    public async Task ASendWhosePerRecipientDataWasPurged_ShowsDataNoLongerHeld_NotZero()
+    {
+        var now = new DateTime(2026, 3, 4, 10, 0, 0, DateTimeKind.Utc);
+        await using var ctx = fixture.CreateContext();
+        var pageId = Guid.NewGuid();
+        var slug = pageId.ToString("N")[..12];
+        ctx.PageNodes.Add(new PageNode
+        {
+            Id = pageId, Segment = slug, Path = $"render-{slug}", Title = "Purged page",
+            PageType = "content", CreatedDate = now, UpdatedDate = now
+        });
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = Guid.NewGuid(), Kind = "PageChanged", PageNodeId = pageId, Subject = "Purged send",
+            CreatedAtUtc = now.AddDays(-40), RecipientCount = 12, RecipientsPurgedAtUtc = now.AddDays(-5)
+        });
+        await ctx.SaveChangesAsync();
+
+        var html = await RenderAsync(ctx, now);
+
+        Assert.Contains("Data no longer held", html);
+        Assert.Contains("23 Jan 2026", html);
+        Assert.DoesNotContain("0 delivered", html);
+    }
+
+    [Fact]
+    public async Task WithNothingPurged_ThePageSaysNothingAboutDataNoLongerHeld()
+    {
+        await using var ctx = fixture.CreateContext();
+
+        var html = await RenderAsync(ctx, DateTime.UtcNow);
+
+        Assert.DoesNotContain("Data no longer held", html);
     }
 
     [Fact]

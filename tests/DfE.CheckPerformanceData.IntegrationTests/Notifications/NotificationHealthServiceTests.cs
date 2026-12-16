@@ -55,6 +55,52 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
         Assert.True(report.SendingHeld);
     }
 
+    // A pause after repeated Notify failures is written to the settings row, not the runtime
+    // state, so the report reads it from there. It is reported on its own: it ends by itself, so
+    // the "turned back on" wording of a hold would be wrong for it.
+    [Fact]
+    public async Task APersistedOutboxPause_IsReportedWithItsEnd()
+    {
+        var now = DateTime.UtcNow;
+        var until = now.AddMinutes(20);
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotifyServiceSettings.ExecuteUpdateAsync(
+            set => set.SetProperty(s => s.OutboxPausedUntilUtc, until));
+        try
+        {
+            var report = await Sut(ctx, now).GetReportAsync();
+
+            Assert.NotNull(report.OutboxPausedUntilUtc);
+            Assert.Equal(until, report.OutboxPausedUntilUtc!.Value, TimeSpan.FromMilliseconds(1));
+            Assert.False(report.SendingHeld);
+        }
+        finally
+        {
+            await ctx.NotifyServiceSettings.ExecuteUpdateAsync(
+                set => set.SetProperty(s => s.OutboxPausedUntilUtc, (DateTime?)null));
+        }
+    }
+
+    [Fact]
+    public async Task APauseThatHasEnded_IsNotReported()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotifyServiceSettings.ExecuteUpdateAsync(
+            set => set.SetProperty(s => s.OutboxPausedUntilUtc, now.AddMinutes(-1)));
+        try
+        {
+            var report = await Sut(ctx, now).GetReportAsync();
+
+            Assert.Null(report.OutboxPausedUntilUtc);
+        }
+        finally
+        {
+            await ctx.NotifyServiceSettings.ExecuteUpdateAsync(
+                set => set.SetProperty(s => s.OutboxPausedUntilUtc, (DateTime?)null));
+        }
+    }
+
     [Fact]
     public async Task Live_DoesNotFlagHeld()
     {

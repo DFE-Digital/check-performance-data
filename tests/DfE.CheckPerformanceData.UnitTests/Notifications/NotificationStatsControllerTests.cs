@@ -108,6 +108,20 @@ public sealed class NotificationStatsControllerTests
     }
 
     [Fact]
+    public async Task Index_PassesThePurgeMarkerToTheView()
+    {
+        var now = DateTime.UtcNow;
+        var purgedBefore = now.AddDays(-40);
+        _stats.GetRecipientDataPurgedBeforeAsync(Arg.Any<NotificationStatsWindow>(), Arg.Any<CancellationToken>())
+            .Returns(purgedBefore);
+
+        var result = await Sut(now: now).Index(null, null, null, CancellationToken.None);
+
+        var model = Assert.IsType<NotificationStatsViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(purgedBefore, model.RecipientDataPurgedBeforeUtc);
+    }
+
+    [Fact]
     public void TheController_TakesNoTimeProvider()
     {
         // The stats service owns the clock, so the controller stays thin.

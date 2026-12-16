@@ -23,6 +23,10 @@ public sealed class NotificationStatsViewModel
     public required IReadOnlyList<WatchedPageRow> MostWatchedPages { get; init; }
     public required IReadOnlyList<ListSizeRow> LargestLists { get; init; }
     public required IReadOnlyList<RecentSendRow> RecentSends { get; init; }
+
+    /// <summary>See <see cref="INotificationStatsService.GetRecipientDataPurgedBeforeAsync"/>.
+    /// Null when nothing in the window was purged.</summary>
+    public DateTime? RecipientDataPurgedBeforeUtc { get; init; }
     public required IReadOnlyList<StaleWatchedPageRow> StaleWatchedPages { get; init; }
 
     public required bool CanOpenPages { get; init; }

@@ -395,12 +395,23 @@ public sealed class NotificationStatsService : INotificationStatsService
             .ToListAsync(ct);
     }
 
+    // The recipient purge deletes a send's per-recipient rows and stamps recipients_purged_at_utc
+    // on the send (SendRecipientPurgeService). The charts built from those rows then read zero for
+    // that send's period, which is "no longer held", not "nothing happened".
+    public async Task<DateTime?> GetRecipientDataPurgedBeforeAsync(
+        NotificationStatsWindow window, CancellationToken ct = default) =>
+        await _dbContext.NotificationSends
+            .Where(s => s.RecipientsPurgedAtUtc != null
+                && s.CreatedAtUtc >= window.FromUtc && s.CreatedAtUtc < window.ToUtc)
+            .MaxAsync(s => (DateTime?)s.CreatedAtUtc, ct);
+
     public async Task<IReadOnlyList<RecentSendRow>> GetRecentSendsAsync(
         NotificationStatsWindow window, int limit, CancellationToken ct = default)
     {
         const string sendsSql = """
             SELECT s.id, s.created_at_utc, s.subject, s.page_node_id, s.created_by,
-                   s.recipient_count, s.cancelled_at_utc, s.completed_at_utc, s.kind
+                   s.recipient_count, s.cancelled_at_utc, s.completed_at_utc, s.kind,
+                   s.recipients_purged_at_utc IS NOT NULL
             FROM notification_sends s
             WHERE s.created_at_utc >= @from AND s.created_at_utc < @to
             ORDER BY s.created_at_utc DESC
@@ -408,7 +419,8 @@ public sealed class NotificationStatsService : INotificationStatsService
             """;
 
         var sends = new List<(Guid Id, DateTime CreatedAtUtc, string Subject, Guid? PageNodeId,
-            string? CreatedBy, int RecipientCount, bool Cancelled, bool Completed, string Kind)>();
+            string? CreatedBy, int RecipientCount, bool Cancelled, bool Completed, string Kind,
+            bool RecipientsPurged)>();
 
         await ReadAsync(sendsSql, ct, c =>
         {
@@ -420,7 +432,8 @@ public sealed class NotificationStatsService : INotificationStatsService
                 reader.GetGuid(0), AsUtc(reader.GetDateTime(1)), reader.GetString(2),
                 reader.IsDBNull(3) ? null : reader.GetGuid(3),
                 reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.GetInt32(5), !reader.IsDBNull(6), !reader.IsDBNull(7), reader.GetString(8)));
+                reader.GetInt32(5), !reader.IsDBNull(6), !reader.IsDBNull(7), reader.GetString(8),
+                reader.GetBoolean(9)));
         });
 
         if (sends.Count == 0) return [];
@@ -484,7 +497,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                 send.PageNodeId is { } pid && pageTitles.TryGetValue(pid, out var title) ? title : null,
                 triggeredBy, send.RecipientCount, new DeliveryBreakdown(delivered, failed, unknown),
                 pending, inFlight, skipped, send.Cancelled, send.Completed, send.Kind, held,
-                heldWaitingBySend.GetValueOrDefault(send.Id)));
+                heldWaitingBySend.GetValueOrDefault(send.Id), send.RecipientsPurged));
         }
 
         return result;

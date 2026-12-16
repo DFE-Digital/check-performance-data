@@ -739,6 +739,63 @@ public sealed class NotificationStatsServiceTests(PostgresFixture fixture) : IAs
         Assert.Equal(1, rows[0].Delivery.Delivered);
     }
 
+    // Once the recipient purge has run, a send's counts are gone, not zero. The read model says
+    // which sends were purged, and the latest purged send in the window, so the page can say
+    // "data no longer held" instead of showing 0.
+    [Fact]
+    public async Task RecentSends_MarkASendWhoseRecipientsWerePurged()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var purged = await SendAsync(ctx, page, now.AddDays(-20));
+        var kept = await SendAsync(ctx, page, now.AddDays(-2));
+        await ctx.NotificationSends.Where(s => s.Id == purged).ExecuteUpdateAsync(
+            set => set.SetProperty(s => s.RecipientsPurgedAtUtc, now.AddDays(-1)));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var rows = await Sut(ctx, now).GetRecentSendsAsync(window, 10);
+
+        Assert.True(rows.Single(r => r.SendId == purged).RecipientsPurged);
+        Assert.False(rows.Single(r => r.SendId == kept).RecipientsPurged);
+    }
+
+    [Fact]
+    public async Task RecipientDataPurgedBefore_IsTheLatestPurgedSendInTheWindow()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        var older = await SendAsync(ctx, page, now.AddDays(-25));
+        var newer = await SendAsync(ctx, page, now.AddDays(-15));
+        await SendAsync(ctx, page, now.AddDays(-2));
+        var outside = await SendAsync(ctx, page, now.AddDays(-60));
+        await ctx.NotificationSends.Where(s => s.Id == older || s.Id == newer || s.Id == outside)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.RecipientsPurgedAtUtc, now.AddDays(-1)));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+        var marker = await Sut(ctx, now).GetRecipientDataPurgedBeforeAsync(window);
+
+        Assert.NotNull(marker);
+        Assert.Equal(now.AddDays(-15), marker!.Value, TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
+    public async Task RecipientDataPurgedBefore_IsNull_WhenNothingInTheWindowWasPurged()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var page = await PageAsync(ctx);
+        await SendAsync(ctx, page, now.AddDays(-2));
+        var outside = await SendAsync(ctx, page, now.AddDays(-60));
+        await ctx.NotificationSends.Where(s => s.Id == outside)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.RecipientsPurgedAtUtc, now.AddDays(-1)));
+
+        var window = NotificationStatsWindow.Resolve("30d", null, null, now);
+
+        Assert.Null(await Sut(ctx, now).GetRecipientDataPurgedBeforeAsync(window));
+    }
+
     [Fact]
     public async Task RecentSends_CountsSendingRowsAsInFlight_SeparatelyFromPending()
     {

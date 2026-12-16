@@ -33,4 +33,12 @@ public interface INotificationStatsService
         NotificationStatsWindow window, int limit, CancellationToken ct = default);
 
     Task<IReadOnlyList<StaleWatchedPageRow>> GetStaleWatchedPagesAsync(int limit, CancellationToken ct = default);
+
+    /// <summary>
+    /// The creation time of the latest send in the window whose per-recipient rows the recipient
+    /// purge has deleted, or null when none in the window was purged. Emails sent, delivery
+    /// outcomes and unsubscribe rates for sends up to this time are no longer held, so the page
+    /// says so rather than showing them as zero.
+    /// </summary>
+    Task<DateTime?> GetRecipientDataPurgedBeforeAsync(NotificationStatsWindow window, CancellationToken ct = default);
 }

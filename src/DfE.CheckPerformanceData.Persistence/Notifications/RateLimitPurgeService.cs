@@ -35,6 +35,7 @@ public sealed class RateLimitPurgeService : IRateLimitPurgeService
                     SELECT key FROM notification_rate_limits
                     WHERE window_start_utc < {cutoffUtc}
                     LIMIT {_batchSize})
+                  AND window_start_utc < {cutoffUtc}
                 """, cancellationToken);
 
             total += deleted;

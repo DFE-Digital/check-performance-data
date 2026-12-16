@@ -96,6 +96,50 @@ public sealed class RateLimitPurgeServiceTests(PostgresFixture fixture) : IAsync
         Assert.Equal(["old"], await RemainingAsync());
     }
 
+    // A new request for the key starts a new window while the purge runs. The purge chose the row
+    // while its window had ended, waits for the request's lock, and must then see the new window.
+    [Fact]
+    public async Task Purge_DoesNotDeleteARowWhoseWindowARequestRenewedWhileThePurgeRan()
+    {
+        await SeedAsync("renewed", Cutoff.AddHours(-5));
+
+        await using var renew = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await renew.OpenAsync();
+        await using var renewTx = await renew.BeginTransactionAsync();
+        await using (var command = new Npgsql.NpgsqlCommand(
+            "UPDATE notification_rate_limits SET window_start_utc = @now, count = 1 WHERE key = @key",
+            renew, renewTx))
+        {
+            command.Parameters.AddWithValue("now", Cutoff.AddHours(1));
+            command.Parameters.AddWithValue("key", _prefix + "renewed");
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var purge = PurgeAsync();
+        await WaitUntilBlockedOnAsync("notification_rate_limits");
+        await renewTx.CommitAsync();
+        await purge;
+
+        Assert.Equal(["renewed"], await RemainingAsync());
+    }
+
+    // Polls pg_stat_activity until a backend waits for a row lock on the table, rather than
+    // trusting a fixed delay. Bounded, so a statement that never waits fails the test.
+    private async Task WaitUntilBlockedOnAsync(string table)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            await using var poll = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await poll.OpenAsync();
+            await using var command = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE @table", poll);
+            command.Parameters.AddWithValue("table", $"%DELETE FROM {table}%");
+            if ((long)(await command.ExecuteScalarAsync())! > 0) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.Fail($"The purge never waited for a lock on {table}");
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

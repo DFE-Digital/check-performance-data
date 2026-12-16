@@ -178,6 +178,49 @@ public sealed class SendRecipientPurgeServiceTests(PostgresFixture fixture) : IA
         Assert.Throws<ArgumentOutOfRangeException>(() => new SendRecipientPurgeService(ctx, batchSize));
     }
 
+    // "Retry failed emails" makes a Failed row Pending while the purge runs. The purge chose the
+    // row while it was Failed, waits for the retry's lock, and must then see it is Pending.
+    [Fact]
+    public async Task Purge_DoesNotDeleteARowThatARetryMadePendingWhileThePurgeRan()
+    {
+        var old = await SeedSendAsync(Cutoff.AddDays(-1), "Failed");
+
+        await using var retry = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await retry.OpenAsync();
+        await using var retryTx = await retry.BeginTransactionAsync();
+        await using (var command = new Npgsql.NpgsqlCommand(
+            "UPDATE notification_send_recipients SET status = 'Pending' WHERE notification_send_id = @id",
+            retry, retryTx))
+        {
+            command.Parameters.AddWithValue("id", old);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var purge = PurgeAsync();
+        await WaitUntilBlockedOnAsync("notification_send_recipients");
+        await retryTx.CommitAsync();
+        await purge;
+
+        Assert.Equal(["Pending"], await RemainingAsync(old));
+    }
+
+    // Polls pg_stat_activity until a backend waits for a row lock on the table, rather than
+    // trusting a fixed delay. Bounded, so a statement that never waits fails the test.
+    private async Task WaitUntilBlockedOnAsync(string table)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            await using var poll = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+            await poll.OpenAsync();
+            await using var command = new Npgsql.NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE @table", poll);
+            command.Parameters.AddWithValue("table", $"%DELETE FROM {table}%");
+            if ((long)(await command.ExecuteScalarAsync())! > 0) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.Fail($"The purge never waited for a lock on {table}");
+    }
+
     // The send history reads its counts from the rows. After the purge it says the details went.
     [Fact]
     public async Task History_ForAPurgedSend_CarriesWhenItsRecipientDetailsWereDeleted()

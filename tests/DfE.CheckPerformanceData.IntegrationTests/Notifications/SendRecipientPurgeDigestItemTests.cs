@@ -57,8 +57,11 @@ public sealed class SendRecipientPurgeDigestItemTests(PostgresFixture fixture) :
     }
 
     // One held change on its own page-change send. "gatheredStatus" puts the item on a summary
-    // recipient row of that status; null leaves it waiting. "cancelled" stops the page-change send.
-    private async Task<Guid> SeedItemAsync(DateTime createdAtUtc, string? gatheredStatus = null, bool cancelled = false)
+    // recipient row of that status; null leaves it waiting. A summary whose row is done finished
+    // when the item was made, unless "summaryFinishedAtUtc" says when. "cancelled" stops the
+    // page-change send.
+    private async Task<Guid> SeedItemAsync(
+        DateTime createdAtUtc, string? gatheredStatus = null, bool cancelled = false, DateTime? summaryFinishedAtUtc = null)
     {
         var changeSendId = Guid.NewGuid();
         var digestSendId = Guid.NewGuid();
@@ -78,7 +81,8 @@ public sealed class SendRecipientPurgeDigestItemTests(PostgresFixture fixture) :
             recipientId = Guid.NewGuid();
             ctx.NotificationSends.Add(new NotificationSend
             {
-                Id = digestSendId, Kind = "Digest", Subject = "Summary", CreatedAtUtc = createdAtUtc, RecipientCount = 1
+                Id = digestSendId, Kind = "Digest", Subject = "Summary", CreatedAtUtc = createdAtUtc, RecipientCount = 1,
+                CompletedAtUtc = gatheredStatus is "Pending" or "Sending" ? null : summaryFinishedAtUtc ?? createdAtUtc
             });
             ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
             {
@@ -148,6 +152,18 @@ public sealed class SendRecipientPurgeDigestItemTests(PostgresFixture fixture) :
     public async Task Purge_KeepsAnOldItemWhoseSummaryRowIsStillToBeSent(string status)
     {
         var item = await SeedItemAsync(Old, gatheredStatus: status);
+
+        await PurgeAsync();
+
+        Assert.True(await ExistsAsync(item));
+    }
+
+    // The summary failed recently, so "Retry failed emails" can still send it again. Its items
+    // stay, however old, or the retried summary would list no pages.
+    [Fact]
+    public async Task Purge_KeepsAnOldItemWhoseSummaryFinishedRecently_SoARetryCanCarryIt()
+    {
+        var item = await SeedItemAsync(Old, gatheredStatus: "Failed", summaryFinishedAtUtc: Recent);
 
         await PurgeAsync();
 

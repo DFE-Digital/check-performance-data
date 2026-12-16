@@ -10,9 +10,11 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// is one statement: it deletes the rows and stamps <c>recipients_purged_at_utc</c> on their sends,
 /// so a stop between batches leaves no row half deleted and no send unmarked.
 /// <para>
-/// It also deletes finished digest items older than the cutoff, before the recipient rows. An item is
-/// finished when the summary that carries it is done (its recipient row is not Pending or Sending) or
-/// when its send was cancelled, so it can never be sent. An item that still waits for a summary, or
+/// It also deletes finished digest items, before the recipient rows. An item on a summary ages with
+/// that summary: it goes when the summary's row is done (not Pending or Sending) and the summary
+/// send finished before the cutoff, the same rule as the row. Until then "Retry failed emails" can
+/// send the summary again, and the summary is built from its items. An item that was never gathered
+/// goes when its own send was cancelled, so it can never be sent, and it is older than the cutoff. An item that still waits for a summary, or
 /// whose summary row can still be sent, stays: the summary is built from its items. An item points at
 /// its summary's recipient row with a cascading key, so the recipient delete below removes any item
 /// left on a row it deletes; the order only keeps the two deletes from depending on that cascade.
@@ -39,6 +41,9 @@ public sealed class SendRecipientPurgeService : ISendRecipientPurgeService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            // The status check is repeated on the DELETE itself. A retry can make a chosen row
+            // Pending while this statement waits for its lock, and only the DELETE's own condition
+            // is checked again on the new row.
             // The data-changing CTEs run in full even though the outer SELECT reads only one.
             // ToListAsync, not SingleAsync: EF would wrap the statement in a sub-select, and
             // PostgreSQL allows a data-changing WITH only at the top level.
@@ -52,6 +57,7 @@ public sealed class SendRecipientPurgeService : ISendRecipientPurgeService
                         WHERE s.completed_at_utc < {finishedBeforeUtc}
                           AND r.status NOT IN ('Pending', 'Sending')
                         LIMIT {_batchSize})
+                      AND status NOT IN ('Pending', 'Sending')
                     RETURNING notification_send_id),
                 stamped AS (
                     UPDATE notification_sends
@@ -78,10 +84,14 @@ public sealed class SendRecipientPurgeService : ISendRecipientPurgeService
                     SELECT i.id
                     FROM notification_digest_items i
                     LEFT JOIN notification_send_recipients r ON r.id = i.digest_recipient_id
+                    LEFT JOIN notification_sends rs ON rs.id = r.notification_send_id
                     JOIN notification_sends s ON s.id = i.notification_send_id
-                    WHERE i.created_at_utc < {finishedBeforeUtc}
-                      AND ((i.digest_recipient_id IS NOT NULL AND r.status NOT IN ('Pending', 'Sending'))
-                        OR (i.digest_recipient_id IS NULL AND s.cancelled_at_utc IS NOT NULL))
+                    WHERE (i.digest_recipient_id IS NOT NULL
+                           AND r.status NOT IN ('Pending', 'Sending')
+                           AND rs.completed_at_utc < {finishedBeforeUtc})
+                       OR (i.digest_recipient_id IS NULL
+                           AND s.cancelled_at_utc IS NOT NULL
+                           AND i.created_at_utc < {finishedBeforeUtc})
                     LIMIT {_batchSize})
                 """, cancellationToken);
 

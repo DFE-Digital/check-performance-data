@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -21,9 +22,11 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
     private readonly string _email = $"welcome-{Guid.NewGuid():N}@school.test";
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
     private readonly IPageNodeService _pages = Substitute.For<IPageNodeService>();
+    private readonly INotifyRuntime _notify = Substitute.For<INotifyRuntime>();
 
     public async Task InitializeAsync()
     {
+        _notify.IsSendingEnabledAsync(Arg.Any<CancellationToken>()).Returns(true);
         await using var ctx = fixture.CreateContext();
         var slug = _pageId.ToString("N")[..12];
         ctx.PageNodes.Add(new PageNode
@@ -65,7 +68,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
     {
         await using var ctx = fixture.CreateContext();
         await new PageFollowWelcomeService(
-                ctx, new SubscriberTokenService(ctx), _mailer, _pages, NullLogger<PageFollowWelcomeService>.Instance)
+                ctx, new SubscriberTokenService(ctx), _mailer, _pages, _notify, NullLogger<PageFollowWelcomeService>.Instance)
             .SendAsync(_userSub, _pageId);
     }
 
@@ -87,6 +90,88 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
             _email, "KS4 guidance", Arg.Is<string>(p => p.StartsWith("welcome-test-")),
             Arg.Is<string>(u => u.StartsWith("/notifications/unsubscribe/") && u.Length > 40),
             Arg.Any<CancellationToken>());
+    }
+
+    private async Task UnfollowAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        await new SubscriptionService(ctx).UnfollowPageAsync(_userSub, _pageId);
+    }
+
+    private async Task<List<SubscriberToken>> WelcomeTokensAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.SubscriberTokens
+            .Where(t => t.Subscriber.UserSub == _userSub && t.PageNodeId == _pageId)
+            .ToListAsync();
+    }
+
+    [Fact]
+    public async Task Welcome_FollowUnfollowFollowWithin24Hours_SendsOne()
+    {
+        await FollowAsync();
+        await SendWelcomeAsync();
+        await UnfollowAsync();
+        await FollowAsync();
+
+        await SendWelcomeAsync();
+
+        await _mailer.ReceivedWithAnyArgs(1).SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+        Assert.Single(await WelcomeTokensAsync());
+    }
+
+    [Fact]
+    public async Task Welcome_AfterTheCooldown_SendsAgain()
+    {
+        await FollowAsync();
+        await SendWelcomeAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.SubscriberTokens.Where(t => t.Subscriber.UserSub == _userSub)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailedAtUtc, DateTime.UtcNow.AddHours(-25)));
+        }
+
+        await SendWelcomeAsync();
+
+        await _mailer.ReceivedWithAnyArgs(2).SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+    }
+
+    [Fact]
+    public async Task Welcome_WhenTheMailerReturnsFalse_RevokesItsToken_AndDoesNotStartACooldown()
+    {
+        await FollowAsync();
+        _mailer.SendPageFollowWelcomeAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(false);
+
+        await SendWelcomeAsync();
+
+        var tokens = await WelcomeTokensAsync();
+        Assert.Single(tokens);
+        Assert.NotNull(tokens[0].RevokedAtUtc);
+
+        _mailer.SendPageFollowWelcomeAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        await SendWelcomeAsync();
+
+        await _mailer.ReceivedWithAnyArgs(2).SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+    }
+
+    [Fact]
+    public async Task Welcome_WhenSendingIsOff_SendsNoEmailAndMintsNoToken()
+    {
+        await FollowAsync();
+        _notify.IsSendingEnabledAsync(Arg.Any<CancellationToken>()).Returns(false);
+
+        await SendWelcomeAsync();
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+        Assert.Empty(await WelcomeTokensAsync());
     }
 
     [Fact]

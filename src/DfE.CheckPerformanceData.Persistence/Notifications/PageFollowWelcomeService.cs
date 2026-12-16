@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
@@ -13,10 +14,13 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // failure here is logged and swallowed.
 public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
 {
+    private static readonly TimeSpan Cooldown = TimeSpan.FromHours(24);
+
     private readonly IPortalDbContext _dbContext;
     private readonly ISubscriberTokenService _tokens;
     private readonly INotificationMailer _mailer;
     private readonly IPageNodeService _pages;
+    private readonly INotifyRuntime _notify;
     private readonly ILogger<PageFollowWelcomeService> _logger;
 
     public PageFollowWelcomeService(
@@ -24,12 +28,14 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
         ISubscriberTokenService tokens,
         INotificationMailer mailer,
         IPageNodeService pages,
+        INotifyRuntime notify,
         ILogger<PageFollowWelcomeService> logger)
     {
         _dbContext = dbContext;
         _tokens = tokens;
         _mailer = mailer;
         _pages = pages;
+        _notify = notify;
         _logger = logger;
     }
 
@@ -45,6 +51,10 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
                 .SingleOrDefaultAsync(cancellationToken);
             if (subscriber is null) return;
 
+            // The sending switch is read again on each call. When it is off, no email goes and no
+            // link is minted, so no live link points at an email that was never sent.
+            if (!await _notify.IsSendingEnabledAsync(cancellationToken)) return;
+
             // Address-level, like every other send: a bounce on any row for this address stops mail.
             if (await AddressSuppression.IsSuppressedAsync(_dbContext, subscriber.EmailNormalised, cancellationToken))
             {
@@ -54,13 +64,40 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
             var page = await _pages.GetNodeByIdAsync(pageNodeId);
             if (page is null) return;
 
+            // One welcome for each person and page in 24 hours, so a follow, unfollow, follow loop
+            // does not send a stream of emails. The mark is EmailedAtUtc on the welcome's own link,
+            // set only after the send went. A link revoked after a failed send has no mark, so a
+            // failed send does not start the wait. A page-change email's link has no mark either.
+            var since = DateTime.UtcNow - Cooldown;
+            var unsubscribeScope = nameof(SubscriberTokenScope.UnsubscribePage);
+            var recent = await _dbContext.SubscriberTokens.AnyAsync(
+                t => t.SubscriberId == subscriber.Id && t.PageNodeId == pageNodeId
+                     && t.Scope == unsubscribeScope && t.EmailedAtUtc >= since,
+                cancellationToken);
+            if (recent) return;
+
             var token = await _tokens.MintAsync(
                 subscriber.Id, SubscriberTokenScope.UnsubscribePage,
                 pageNodeId: pageNodeId, cancellationToken: cancellationToken);
 
-            await _mailer.SendPageFollowWelcomeAsync(
+            // A throw leaves the link live: the outcome is unknown, as for every other send.
+            var sent = await _mailer.SendPageFollowWelcomeAsync(
                 subscriber.EmailNormalised, page.Title, page.Path, EmailLinkRedaction.UnsubscribePath(token),
                 cancellationToken);
+
+            if (sent)
+            {
+                var hash = SubscriberTokenService.HashForLookup(token);
+                var now = DateTime.UtcNow;
+                await _dbContext.SubscriberTokens
+                    .Where(t => t.TokenHash == hash)
+                    .ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailedAtUtc, now), cancellationToken);
+            }
+            else
+            {
+                // The email certainly did not go, so no live link may point at it.
+                await _tokens.RevokeAsync(token, cancellationToken);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

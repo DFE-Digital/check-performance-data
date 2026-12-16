@@ -5,6 +5,8 @@ using Microsoft.Playwright.Xunit;
 
 namespace DfE.CheckPerformanceData.E2ETests.Web;
 
+// The E2E stack runs with Zendesk__UseFake=true, so a submission writes to the dev outbox and
+// creates no real Zendesk ticket.
 [Trait("Category", "Smoke")]
 [Collection("E2E")]
 public sealed class ContactUsTests(PlaywrightFixture fixture) : PageTest
@@ -12,43 +14,63 @@ public sealed class ContactUsTests(PlaywrightFixture fixture) : PageTest
     private readonly PlaywrightFixture _fixture = fixture;
 
     [Fact]
-    public async Task Anonymous_shows_reduced_list_and_contact_fields()
+    public async Task Anonymous_sees_an_empty_form_with_the_contact_fields()
     {
         await Page.GotoAsync($"{_fixture.BaseUrl}/contact");
 
-        await Expect(Page.GetByLabel("Your name")).ToBeVisibleAsync();
-        await Expect(Page.GetByLabel("Your email address")).ToBeVisibleAsync();
-
-        var radios = Page.Locator("input[name='EnquiryType']");
-        await Expect(radios).ToHaveCountAsync(3);
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Contact us", Level = 1 })).ToBeVisibleAsync();
+        await Expect(Page.GetByLabel("Your email address")).ToHaveValueAsync("");
+        await Expect(Page.GetByLabel("Your name")).ToHaveValueAsync("");
+        await Expect(Page.GetByLabel("Subject")).ToBeVisibleAsync();
+        await Expect(Page.Locator("#website")).ToBeHiddenAsync();
     }
 
     [Fact]
-    public async Task NoSelection_shows_error_summary()
+    public async Task An_empty_submission_shows_the_error_summary()
     {
         await Page.GotoAsync($"{_fixture.BaseUrl}/contact");
-        await Page.GetByRole(AriaRole.Button, new() { Name = "Submit" }).ClickAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Send message" }).ClickAsync();
         await Page.StabiliseAsync();
 
-        await Expect(Page.Locator(".govuk-error-summary")).ToContainTextAsync("There is a problem");
+        var summary = Page.Locator(".govuk-error-summary");
+        await Expect(summary).ToContainTextAsync("There is a problem");
+        await Expect(summary).ToContainTextAsync("Enter your email address");
+        await Expect(Page).ToHaveTitleAsync(new System.Text.RegularExpressions.Regex("^Error: "));
     }
 
     [Fact]
-    public async Task ValidSubmit_redirects_and_shows_no_details_banner()
+    public async Task A_valid_submission_shows_the_confirmation_with_a_reference()
     {
         await Page.GotoAsync($"{_fixture.BaseUrl}/contact");
-        await Page.Locator("input[name='EnquiryType'][value='technical-problem']").CheckAsync();
-        await Page.GetByRole(AriaRole.Button, new() { Name = "Submit" }).ClickAsync();
+        await Page.GetByLabel("Your email address").FillAsync("e2e@example.com");
+        await Page.GetByLabel("Your name").FillAsync("E2E Tester");
+        await Page.GetByLabel("I want to sign up to receive CYPMD email updates").CheckAsync();
+        await Page.GetByLabel("KS4", new() { Exact = true }).First.CheckAsync();
+        await Page.GetByLabel("Subject").FillAsync("E2E sign up");
+        await Page.GetByLabel("Description").FillAsync("Made-up message from the E2E suite.");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Send message" }).ClickAsync();
         await Page.StabiliseAsync();
 
-        // Anonymous direct-GET has no returnUrl, so it falls back to the guidance landing.
-        await Expect(Page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("/guidance$"));
-        await Expect(Page.Locator(".govuk-notification-banner"))
-            .ToContainTextAsync("We haven't recorded any details");
+        await Expect(Page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("/contact/sent$"));
+        await Expect(Page.Locator(".govuk-panel")).ToContainTextAsync("Message sent");
+        await Expect(Page.Locator(".govuk-panel")).ToContainTextAsync("Your reference number");
     }
 
     [Fact]
-    public async Task SignedIn_shows_full_list_and_hides_contact_fields()
+    public async Task The_DfE_Sign_in_option_blocks_the_form()
+    {
+        await Page.GotoAsync($"{_fixture.BaseUrl}/contact");
+        await Page.GetByLabel("Technical issue", new() { Exact = true }).CheckAsync();
+        await Page.GetByLabel("I am unable to create a DfE Sign-in account, or have forgotten my login details").CheckAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Send message" }).ClickAsync();
+        await Page.StabiliseAsync();
+
+        await Expect(Page.Locator(".govuk-error-summary"))
+            .ToContainTextAsync("You cannot send this form about a DfE Sign-in account");
+    }
+
+    [Fact]
+    public async Task SignedIn_is_told_that_their_details_are_filled_in()
     {
         // Impersonate as editor (an authenticated principal) so the signed-in variant renders,
         // then attach the cookie to the browser context before navigating.
@@ -59,8 +81,6 @@ public sealed class ContactUsTests(PlaywrightFixture fixture) : PageTest
 
         await Page.GotoAsync($"{_fixture.BaseUrl}/contact");
 
-        var radios = Page.Locator("input[name='EnquiryType']");
-        await Expect(radios).ToHaveCountAsync(4);
-        await Expect(Page.GetByLabel("Your name")).ToHaveCountAsync(0);
+        await Expect(Page.GetByText("We have filled in some of your details")).ToBeVisibleAsync();
     }
 }

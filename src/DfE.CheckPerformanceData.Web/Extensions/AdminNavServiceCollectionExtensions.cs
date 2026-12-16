@@ -46,6 +46,7 @@ public static class AdminNavServiceCollectionExtensions
         services.AddSingleton<IAdminNavEntry, DeletedPagesNavEntry>();
         services.AddSingleton<IAdminNavEntry, SearchAdminNavEntry>();
         services.AddSingleton<IAdminNavEntry, MessagesInboxNavEntry>();
+        services.AddSingleton<IAdminNavEntry, ContactMessagesNavEntry>();
         services.AddSingleton<IAdminNavEntry, SeedSamplePagesNavEntry>();
         services.AddSingleton<IAdminNavEntry, TestDataGroupNavEntry>();
         services.AddSingleton<IAdminNavEntry, SystemSettingsNavEntry>();

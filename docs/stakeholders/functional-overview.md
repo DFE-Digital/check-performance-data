@@ -76,7 +76,7 @@ Schools receive emails (via GOV.UK Notify) when they: submit a request (one requ
 
 **Not yet built / known limitations**
 - Amendment journeys exist for **Key Stage 4 June** (add, include, merge, remove), **KS4 Autumn** (add, include, merge, remove, plus three results-enquiry journeys), **Key Stage 2** (remove) and **16-19** (include, merge, remove, plus three results-enquiry journeys). New journeys are added by configuration, not code.
-- The **Contact us** page is a signpost only: it doesn't record or send anything yet, pending a decision on how enquiries should be routed.
+- The **Contact us** page is the one place to send a question to the team. It asks the same questions as the "Send a message" form on the help centre. When a user sends it, the team gets a Zendesk ticket at once, and the user sees a reference number. Users do not need to sign in. If they are signed in, the page fills in their name, email address and school details. The service keeps a copy of each message. Admins can read the messages, download them and their files, and open each Zendesk ticket from the *Contact us messages* page.
 - The home page's "get email notifications" link is a placeholder.
 
 ## Risks & assumptions a manager should know about

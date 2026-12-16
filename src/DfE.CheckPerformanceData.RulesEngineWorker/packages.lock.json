@@ -287,24 +287,6 @@
           "ReactiveUI.Disposables": "10.4.1"
         }
       },
-      "Refit.HttpClientFactory": {
-        "type": "Transitive",
-        "resolved": "18.0.0",
-        "contentHash": "alFNMvUbJGqNIcOB7zs9ohAPs9EvkkNl3ddLFM6Y0LMcRSSJDi2W6XsR2388Do1/bMwIaT7ASIsL+5DS+IrTcg==",
-        "dependencies": {
-          "ReactiveUI.Primitives": "10.4.1",
-          "Refit": "18.0.0"
-        }
-      },
-      "Refit.Reflection": {
-        "type": "Transitive",
-        "resolved": "18.0.0",
-        "contentHash": "Dr5gsLDGHqEmLPScuDy0K40ooI4LZDVD6JZIxC0g0iG3mz8+AkwNIzcdAnJDgSe5VgeYTJlSyxAsHqaaQA6JoQ==",
-        "dependencies": {
-          "ReactiveUI.Primitives": "10.4.1",
-          "Refit": "18.0.0"
-        }
-      },
       "Serilog": {
         "type": "Transitive",
         "resolved": "4.4.2",
@@ -432,7 +414,7 @@
           "Newtonsoft.Json.Schema": "[4.0.2, )",
           "Polly": "[8.9.1, )",
           "Refit": "[18.0.0, )",
-          "Refit.HttpClientFactory.Reflection": "[18.0.0, )",
+          "Refit.HttpClientFactory": "[18.0.0, )",
           "Refit.Newtonsoft.Json": "[18.0.0, )",
           "Riok.Mapperly": "[4.3.1, )",
           "SkiaSharp": "[4.159.0, )",
@@ -585,16 +567,14 @@
           "ReactiveUI.Primitives": "10.4.1"
         }
       },
-      "Refit.HttpClientFactory.Reflection": {
+      "Refit.HttpClientFactory": {
         "type": "CentralTransitive",
         "requested": "[18.0.0, )",
         "resolved": "18.0.0",
-        "contentHash": "2f6yNGK5t7GwVYiv4qFk9Z8cIDJr5vqVmmqzdxq2aADCzgYIKdWZAE9ep8jNSBeBkGsA29Tri/+mXE3If3Kb+A==",
+        "contentHash": "alFNMvUbJGqNIcOB7zs9ohAPs9EvkkNl3ddLFM6Y0LMcRSSJDi2W6XsR2388Do1/bMwIaT7ASIsL+5DS+IrTcg==",
         "dependencies": {
           "ReactiveUI.Primitives": "10.4.1",
-          "Refit": "18.0.0",
-          "Refit.HttpClientFactory": "18.0.0",
-          "Refit.Reflection": "18.0.0"
+          "Refit": "18.0.0"
         }
       },
       "Refit.Newtonsoft.Json": {

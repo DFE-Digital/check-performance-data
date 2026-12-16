@@ -48,6 +48,7 @@
     <!-- Content the service ships with. ManifestContentImporter imports each file listed in
          manifest.json at start-up, in every environment. -->
     <Content Update="Data/Import/*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="Data/ContactForm/*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Update="Data/Impersonation/*.csv" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

@@ -136,3 +136,16 @@ when it is missing. Get every name from `MediaBlobKeys`. Do not build one by han
 
 The URL signing key is blob `media-url-signing-key` in the `data-protection-keys` container, next
 to the Data Protection key ring. See [media-library.md](../content/media-library.md#the-signing-key).
+
+## Contact us attachments
+
+The `contact-attachments` container holds the files of every Contact us message. The worker reads
+them to send a queued message. The admin Contact us messages page downloads them.
+
+| Path | Holds |
+| --- | --- |
+| `{submissionId}/{guid}` | One attached file. The name has no part of the user's file name, because a file name can contain personal data. |
+
+`ContactAttachmentBlobStore` writes the files before the portal sends the message. Nothing deletes
+them: there is no retention rule yet. The `attachments` column of `contact_messages` holds each blob
+name. See [contact-us.md](../journeys/contact-us.md).

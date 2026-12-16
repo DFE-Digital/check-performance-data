@@ -1,0 +1,166 @@
+@using DfE.CheckPerformanceData.Application.ContactForm
+@using DfE.CheckPerformanceData.Web.Controllers
+@model ContactFieldView
+@*
+    One field of the Contact us form. Radios and checkboxes render the fields of each option in a
+    GOV.UK conditional reveal, through this partial again. Without JavaScript every reveal shows;
+    the server reads only the fields under the selected options.
+*@
+@{
+    var form = Model.Form;
+    var field = Model.Field;
+    var id = field.Id;
+    var error = form.ErrorFor(id);
+    var hasError = error is not null;
+    var hintId = $"{id}-hint";
+    var errorId = $"{id}-error";
+    var describedBy = string.Join(" ", new[] { field.Hint is null ? null : hintId, hasError ? errorId : null }.Where(x => x is not null));
+    var optional = field.Required ? "" : " (optional)";
+    var legendSize = Model.Nested ? "govuk-fieldset__legend--s" : "govuk-fieldset__legend--m";
+    var labelSize = Model.Nested ? "" : " govuk-label--m";
+    var groupClass = "govuk-form-group" + (hasError ? " govuk-form-group--error" : "");
+    var hiddenField = field.HiddenWhen?.Field;
+    var hiddenValue = field.HiddenWhen?.Value;
+}
+
+@if (field.Type == ContactFieldType.Message)
+{
+    <div class="govuk-inset-text">
+        <p class="govuk-body">@field.Text</p>
+        @if (!string.IsNullOrEmpty(field.LinkHref))
+        {
+            <p class="govuk-body"><a class="govuk-link" href="@field.LinkHref" rel="noreferrer noopener">@(field.LinkText ?? field.LinkHref)</a></p>
+        }
+    </div>
+    return;
+}
+
+<div class="@groupClass" data-hidden-when-field="@hiddenField" data-hidden-when-value="@hiddenValue">
+    @switch (field.Type)
+    {
+        case ContactFieldType.Radios:
+        case ContactFieldType.Checkboxes:
+            var isRadios = field.Type == ContactFieldType.Radios;
+            var kind = isRadios ? "radios" : "checkboxes";
+            var options = field.Options.Where(o => o.IsAvailable).ToList();
+            <fieldset class="govuk-fieldset" aria-describedby="@(describedBy.Length > 0 ? describedBy : null)">
+                <legend class="govuk-fieldset__legend @legendSize">@field.Label@optional</legend>
+                @if (field.Hint is not null)
+                {
+                    <div id="@hintId" class="govuk-hint">@field.Hint</div>
+                }
+                @if (hasError)
+                {
+                    <p id="@errorId" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> @error</p>
+                }
+                <div class="govuk-@kind" data-module="govuk-@kind">
+                    @for (var i = 0; i < options.Count; i++)
+                    {
+                        var option = options[i];
+                        var itemId = i == 0 ? id : $"{id}-{i + 1}";
+                        var conditionalId = $"conditional-{itemId}";
+                        var selected = form.IsSelected(id, option.Value);
+                        var hasChildren = option.Fields.Count > 0;
+                        <div class="govuk-@(kind)__item">
+                            <input class="govuk-@(kind)__input" id="@itemId" name="@id" type="@(isRadios ? "radio" : "checkbox")"
+                                   value="@option.Value" checked="@selected" data-aria-controls="@(hasChildren ? conditionalId : null)" />
+                            <label class="govuk-label govuk-@(kind)__label" for="@itemId">@option.Label</label>
+                        </div>
+                        @if (hasChildren)
+                        {
+                            <div class="govuk-@(kind)__conditional@(selected ? "" : $" govuk-{kind}__conditional--hidden")" id="@conditionalId">
+                                @foreach (var child in option.Fields)
+                                {
+                                    <partial name="_ContactField" model="new ContactFieldView(form, child, Nested: true)" />
+                                }
+                            </div>
+                        }
+                    }
+                </div>
+            </fieldset>
+            break;
+
+        case ContactFieldType.Checkbox:
+            if (hasError)
+            {
+                <p id="@errorId" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> @error</p>
+            }
+            <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+                <div class="govuk-checkboxes__item">
+                    <input class="govuk-checkboxes__input" id="@id" name="@id" type="checkbox" value="true"
+                           checked="@(form.Value(id) == "true")" aria-describedby="@(hasError ? errorId : null)" />
+                    <label class="govuk-label govuk-checkboxes__label" for="@id">@field.Label@optional</label>
+                </div>
+            </div>
+            break;
+
+        case ContactFieldType.Date:
+            <fieldset class="govuk-fieldset" role="group" aria-describedby="@(describedBy.Length > 0 ? describedBy : null)">
+                <legend class="govuk-fieldset__legend @legendSize">@field.Label@optional</legend>
+                @if (field.Hint is not null)
+                {
+                    <div id="@hintId" class="govuk-hint">@field.Hint</div>
+                }
+                @if (hasError)
+                {
+                    <p id="@errorId" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> @error</p>
+                }
+                <div class="govuk-date-input" id="@id">
+                    @foreach (var (suffix, label, width) in new[] { (ContactFormEvaluator.DaySuffix, "Day", 2), (ContactFormEvaluator.MonthSuffix, "Month", 2), (ContactFormEvaluator.YearSuffix, "Year", 4) })
+                    {
+                        var partId = id + suffix;
+                        <div class="govuk-date-input__item">
+                            <div class="govuk-form-group">
+                                <label class="govuk-label govuk-date-input__label" for="@partId">@label</label>
+                                <input class="govuk-input govuk-date-input__input govuk-input--width-@width@(hasError ? " govuk-input--error" : "")"
+                                       id="@partId" name="@partId" type="text" inputmode="numeric" value="@form.Value(partId)" />
+                            </div>
+                        </div>
+                    }
+                </div>
+            </fieldset>
+            break;
+
+        case ContactFieldType.TextArea:
+            <div class="govuk-character-count" data-module="govuk-character-count" data-maxlength="@field.MaxLength">
+                <label class="govuk-label@(labelSize)" for="@id">@field.Label@optional</label>
+                @if (field.Hint is not null)
+                {
+                    <div id="@hintId" class="govuk-hint">@field.Hint</div>
+                }
+                @if (hasError)
+                {
+                    <p id="@errorId" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> @error</p>
+                }
+                <textarea class="govuk-textarea govuk-js-character-count@(hasError ? " govuk-textarea--error" : "")" id="@id" name="@id" rows="5"
+                          aria-describedby="@(string.Join(" ", new[] { describedBy, $"{id}-info" }.Where(x => x.Length > 0)))">@form.Value(id)</textarea>
+                <div id="@id-info" class="govuk-hint govuk-character-count__message">You can enter up to @field.MaxLength characters</div>
+            </div>
+            break;
+
+        default:
+            var isEmail = field.Type == ContactFieldType.Email;
+            var isInteger = field.Type == ContactFieldType.Integer;
+            var autocomplete = field.Role switch
+            {
+                ContactFieldRole.RequesterEmail => "email",
+                ContactFieldRole.RequesterName => "name",
+                _ => "off",
+            };
+            var widthClass = isInteger ? " govuk-input--width-20" : "";
+            <label class="govuk-label@(labelSize)" for="@id">@field.Label@optional</label>
+            if (field.Hint is not null)
+            {
+                <div id="@hintId" class="govuk-hint">@field.Hint</div>
+            }
+            if (hasError)
+            {
+                <p id="@errorId" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> @error</p>
+            }
+            <input class="govuk-input@(widthClass)@(hasError ? " govuk-input--error" : "")" id="@id" name="@id"
+                   type="@(isEmail ? "email" : "text")" value="@form.Value(id)" autocomplete="@autocomplete"
+                   spellcheck="@(isEmail || isInteger ? "false" : null)" inputmode="@(isInteger ? "numeric" : null)"
+                   aria-describedby="@(describedBy.Length > 0 ? describedBy : null)" />
+            break;
+    }
+</div>

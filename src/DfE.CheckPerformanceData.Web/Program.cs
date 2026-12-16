@@ -47,6 +47,8 @@ try
         .AddCpdExerciseHandOver(configuration)
         .AddCpdBigQueryAnalytics(configuration);
 
+    builder.AddCpdContactForm();
+
     builder.AddCpdDevImpersonation();
 
     builder.AddCpdDataProtection();

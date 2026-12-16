@@ -49,6 +49,7 @@ public sealed class PayloadRedactor
         MaskPupilContainer(obj["MatchedPupil"]);
         MaskSubmittedBy(obj["SubmittedBy"]);
         MaskAnswers(obj["Answers"]);
+        MaskContactTicket(obj);
 
         return obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
@@ -81,6 +82,23 @@ public sealed class PayloadRedactor
         "OriginalFileName",
         "StoredFileName",
     };
+
+    // A Contact us message (ContactTicketMessage). Its whole ticket is the user's text: the
+    // requester's name and email, the description and the answers, which can name a pupil.
+    private static void MaskContactTicket(JsonObject obj)
+    {
+        if (obj["Ticket"] is not null)
+            obj["Ticket"] = Mask;
+
+        if (obj["Attachments"] is not JsonArray attachments)
+            return;
+
+        foreach (var attachment in attachments)
+        {
+            if (attachment is JsonObject file && file.ContainsKey("FileName"))
+                file["FileName"] = Mask;
+        }
+    }
 
     private static void MaskSubmittedBy(JsonNode? node)
     {

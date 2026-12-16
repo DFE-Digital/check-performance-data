@@ -203,7 +203,6 @@
    default BodyEnd branch, and this layout defines its own BodyEnd. Without the argument the two
    module imports and the js-enabled snippet were the scripts the browser blocked (#611). *@
 @Html.GovUkFrontendJsEnabledScript(CspNonce.Get(Context))
-@await Html.PartialAsync("_ContactUsBanner")
 @RenderBody()
 @Html.GovUkFrontendScriptImports(CspNonce.Get(Context))
 

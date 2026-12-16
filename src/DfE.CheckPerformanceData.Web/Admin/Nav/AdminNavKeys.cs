@@ -59,6 +59,9 @@ public static class AdminNavKeys
     public const string SearchAnalytics = "search-analytics";
     public const string MessagesInbox = "messages-inbox";
 
+    // The stored Contact us messages. They hold personal data, so the section has its own grant.
+    public const string ContactMessages = "contact-messages";
+
     // Top-level container that groups every incoming-message surface: the search-feedback
     // inbox and the dead-letter queue. Group entries carry no [RequireAdminSection] gate
     // themselves — access to the group is implied by access to at least one child, so this

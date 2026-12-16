@@ -64,6 +64,9 @@ public static class WorkerServiceExtensions
             configuration,
             requireRealClient: !ZendeskServiceRegistration.ShouldUseFake(configuration));
         services.AddInfrastructureDependencies(configuration);
+        // Contact us tickets that Zendesk did not accept at submit time. Zendesk:UseFake selects
+        // the dev outbox or the real Zendesk, as for the change request tickets.
+        services.AddContactTicketSending(configuration);
         services.AddNotifyService(configuration);
 
         // When Zendesk:UseFake is set the real Zendesk service is replaced with a fake that captures
@@ -85,6 +88,7 @@ public static class WorkerServiceExtensions
 
         services.AddHostedService<RulesConsumer>();
         services.AddHostedService<ZendeskConsumer>();
+        services.AddHostedService<ContactConsumer>();
         services.AddHostedService(sp =>
             new DlqRetentionJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),

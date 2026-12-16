@@ -15,8 +15,8 @@
           "versionId": 1,
           "minorVersion": 0,
           "publishFrom": "2026-08-10T18:56:36.120072Z",
-          "content": "[\n  {\n    \"kind\": \"region\",\n    \"layout\": \"single\",\n    \"columns\": [\n      [\n        {\n          \"kind\": \"widget\",\n          \"type\": \"heading\",\n          \"props\": {\n            \"level\": 2,\n            \"text\": \"Contact the helpline\"\n          }\n        },\n        {\n          \"kind\": \"widget\",\n          \"type\": \"richtext\",\n          \"props\": {\n            \"html\": \"\\u003Cp\\u003ERaise a \\u003Cstrong\\u003EContact us\\u003C/strong\\u003E request from the home page, or telephone the schools\\u0027 helpline during opening hours. Include your DfE number so we can find your school\\u0027s records.\\u003C/p\\u003E\"\n          }\n        }\n      ]\n    ]\n  }\n]",
-          "bodyPlainText": "Contact the helpline Raise a Contact us request from the home page, or telephone the schools' helpline during opening hours. Include your DfE number so we can find your school's records."
+          "content": "[\n  {\n    \"kind\": \"region\",\n    \"layout\": \"single\",\n    \"columns\": [\n      [\n        {\n          \"kind\": \"widget\",\n          \"type\": \"heading\",\n          \"props\": {\n            \"level\": 2,\n            \"text\": \"Contact the helpline\"\n          }\n        },\n        {\n          \"kind\": \"widget\",\n          \"type\": \"richtext\",\n          \"props\": {\n            \"html\": \"\\u003Cp\\u003ERaise a \\u003Cstrong\\u003EContact us\\u003C/strong\\u003E request from the link in the page footer, or telephone the schools\\u0027 helpline during opening hours. Include your DfE number so we can find your school\\u0027s records.\\u003C/p\\u003E\"\n          }\n        }\n      ]\n    ]\n  }\n]",
+          "bodyPlainText": "Contact the helpline Raise a Contact us request from the link in the page footer, or telephone the schools' helpline during opening hours. Include your DfE number so we can find your school's records."
         }
       ]
     },

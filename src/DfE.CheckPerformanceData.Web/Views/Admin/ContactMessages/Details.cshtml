@@ -1,0 +1,86 @@
+@using System.Globalization
+@using DfE.CheckPerformanceData.Application.ContactForm
+@model ContactMessageDetails
+@{
+    var message = Model.Message;
+    ViewData["Title"] = message.Subject;
+
+    // Admin pages show UTC (AGENTS.md: Time).
+    string Utc(DateTime value) => value.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture) + " UTC";
+    string Kb(long bytes) => (bytes / 1024.0).ToString("F2", CultureInfo.InvariantCulture) + "KB";
+}
+
+<a href="/admin/contact-messages" class="govuk-back-link">Back to Contact us messages</a>
+
+<span class="govuk-caption-l">Contact us message</span>
+<h1 class="govuk-heading-xl">@message.Subject</h1>
+
+<govuk-summary-list>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Status</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value><partial name="~/Views/Admin/ContactMessages/_StatusTag.cshtml" model="message.Status" /></govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Zendesk ticket</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>
+            @if (Model.ZendeskTicketUrl is { } ticketUrl)
+            {
+                <a href="@ticketUrl" class="govuk-link" target="_blank" rel="noopener noreferrer">@message.ZendeskTicketId (opens in new tab)</a>
+            }
+            else
+            {
+                @(message.ZendeskTicketId?.ToString(CultureInfo.InvariantCulture) ?? "—")
+            }
+        </govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Sent by the user</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@Utc(message.SubmittedAtUtc)</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Ticket created</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(message.SentAtUtc is { } sentAt ? Utc(sentAt) : "—")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Query type</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@Model.QueryTypeLabel</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+    <govuk-summary-list-row>
+        <govuk-summary-list-row-key>Signed in</govuk-summary-list-row-key>
+        <govuk-summary-list-row-value>@(message.WasSignedIn ? "Yes" : "No")</govuk-summary-list-row-value>
+    </govuk-summary-list-row>
+</govuk-summary-list>
+
+<h2 class="govuk-heading-m">Answers</h2>
+<dl class="govuk-summary-list">
+    @foreach (var question in message.Questions)
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">@question.Question</dt>
+            <dd class="govuk-summary-list__value app-contact-answer">@question.Answer</dd>
+        </div>
+    }
+</dl>
+
+<h2 class="govuk-heading-m">Attachments</h2>
+@if (message.Attachments.Count == 0)
+{
+    <p class="govuk-body">There are no attachments.</p>
+}
+else
+{
+    <ul class="govuk-list">
+        @foreach (var attachment in message.Attachments)
+        {
+            <li>
+                <a class="govuk-link" href="/admin/contact-messages/@message.Id/attachments/@attachment.Id" download>Download @attachment.FileName<span class="govuk-visually-hidden">, attached to the message @message.Subject</span></a>
+                (@Kb(attachment.SizeBytes))
+            </li>
+        }
+    </ul>
+}
+
+<h2 class="govuk-heading-m">Download</h2>
+<p class="govuk-body">
+    <a class="govuk-link" href="/admin/contact-messages/@message.Id/json" download>Download this message as JSON</a>
+</p>

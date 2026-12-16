@@ -680,32 +680,12 @@
           "Refit": "18.0.0"
         }
       },
-      "Refit.HttpClientFactory.Reflection": {
-        "type": "Transitive",
-        "resolved": "18.0.0",
-        "contentHash": "2f6yNGK5t7GwVYiv4qFk9Z8cIDJr5vqVmmqzdxq2aADCzgYIKdWZAE9ep8jNSBeBkGsA29Tri/+mXE3If3Kb+A==",
-        "dependencies": {
-          "ReactiveUI.Primitives": "10.4.1",
-          "Refit": "18.0.0",
-          "Refit.HttpClientFactory": "18.0.0",
-          "Refit.Reflection": "18.0.0"
-        }
-      },
       "Refit.Newtonsoft.Json": {
         "type": "Transitive",
         "resolved": "18.0.0",
         "contentHash": "yN6nb/JyE/sky8AcJko5qG++PkkoEML4wm8mU/rZZrrfcrPqLqQCmlYycO/dckwlsZchEFkVvaYqjnQo3bI/YQ==",
         "dependencies": {
           "Newtonsoft.Json": "13.0.4",
-          "ReactiveUI.Primitives": "10.4.1",
-          "Refit": "18.0.0"
-        }
-      },
-      "Refit.Reflection": {
-        "type": "Transitive",
-        "resolved": "18.0.0",
-        "contentHash": "Dr5gsLDGHqEmLPScuDy0K40ooI4LZDVD6JZIxC0g0iG3mz8+AkwNIzcdAnJDgSe5VgeYTJlSyxAsHqaaQA6JoQ==",
-        "dependencies": {
           "ReactiveUI.Primitives": "10.4.1",
           "Refit": "18.0.0"
         }
@@ -981,7 +961,7 @@
           "Newtonsoft.Json.Schema": "[4.0.2, )",
           "Polly": "[8.9.1, )",
           "Refit": "[18.0.0, )",
-          "Refit.HttpClientFactory.Reflection": "[18.0.0, )",
+          "Refit.HttpClientFactory": "[18.0.0, )",
           "Refit.Newtonsoft.Json": "[18.0.0, )",
           "Riok.Mapperly": "[4.3.1, )",
           "SkiaSharp": "[4.159.0, )",

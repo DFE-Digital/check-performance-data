@@ -15,7 +15,7 @@ A content block is one piece of text with a name, called its **key**. For exampl
 | Key | Where it appears |
 |---|---|
 | `home-title`, `home-content_v2` | The home page |
-| `contact-title`, `contact-intro`, `contact-highlight` | The Contact us page. The highlight is hidden from visitors while it is empty. |
+| `contact-form-intro`, `contact-highlight` | The Contact us page. The highlight is hidden from visitors while it is empty. |
 | `privacy` | The Privacy page |
 | `accessibility-v2` | The Accessibility statement |
 | `footer-support-and-guidance-v2` | The *Support and guidance* text in the footer of every public page |

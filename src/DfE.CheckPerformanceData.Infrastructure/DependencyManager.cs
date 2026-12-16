@@ -5,6 +5,8 @@ using System.Security.Claims;
 using System.Text;
 using Azure.Storage.Blobs;
 using DfE.CheckPerformanceData.Application.Common;
+using DfE.CheckPerformanceData.Application.ContactForm;
+using DfE.CheckPerformanceData.Infrastructure.ContactForm;
 using Dfe.Analytics;
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
@@ -394,6 +396,32 @@ public static class DependencyManager
         return services;
     }
 
+    /// <summary>
+    /// Registers the Contact us ticket sending, for the web app and the worker. With
+    /// <c>Zendesk:UseFake</c> true (the default when it is not set) tickets go to the dev outbox
+    /// table. Otherwise they go to the real Zendesk, and the Zendesk settings must be complete.
+    /// </summary>
+    public static IServiceCollection AddContactTicketSending(this IServiceCollection services, IConfiguration config)
+    {
+        services.Configure<ContactFormSettings>(config.GetSection(ContactFormSettings.SectionName));
+        services.AddScoped<IContactTicketBuilder, ContactTicketBuilder>();
+        services.AddScoped<IContactAttachmentStore, ContactAttachmentBlobStore>();
+        services.AddScoped<IContactMessageStore, Persistence.ContactForm.ContactMessageStore>();
+        services.AddScoped<IContactSubmissionService, ContactSubmissionService>();
+
+        if (config.GetValue(ZendeskUseFakeKey, defaultValue: true))
+        {
+            services.AddScoped<IContactTicketGateway, DevOutboxContactTicketGateway>();
+        }
+        else
+        {
+            services.AddZendeskApiClient(config, requireRealClient: true);
+            services.AddScoped<IContactTicketGateway, ZendeskContactTicketGateway>();
+        }
+
+        return services;
+    }
+
     // Links from admin pages to tickets. It needs only the host settings, so it does not need
     // the API client or its credentials.
     public static IServiceCollection AddZendeskTicketLinks(this IServiceCollection services)
@@ -478,6 +506,11 @@ public static class DependencyManager
     public static IServiceCollection AddZendeskApiClient(
         this IServiceCollection services, IConfiguration config, bool requireRealClient = true)
     {
+        // More than one feature needs the client (the egress, the Contact us form, the worker).
+        // The first call registers it. A second call changes nothing.
+        if (services.Any(d => d.ServiceType == typeof(IZendeskApi)))
+            return services;
+
         services.AddTransient<RefitLoggingHandler>();
         
 
@@ -523,7 +556,7 @@ public static class DependencyManager
         services.AddTransient<DfE.CheckPerformanceData.Infrastructure.ZendeskClient.ZendeskOAuthHandler>();
 
 
-        services.AddRefitClient<IZendeskApi>(new RefitSettings
+        services.AddRefitGeneratedClient<IZendeskApi>(new RefitSettings
         {
             ContentSerializer = new NewtonsoftJsonContentSerializer()
         })

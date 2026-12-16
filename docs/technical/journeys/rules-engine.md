@@ -32,6 +32,8 @@ flowchart LR
 
 The background worker (`RulesEngineWorker`) runs a **two-stage queue pipeline**. The first stage evaluates the request; the second turns the decision into a support ticket. Both stages share a common dequeue loop (`ConsumerBase`): claim a message, process it, acknowledge on success, or dead-letter it once it exceeds the attempt cap — and each records a per-stage queue metric.
 
+The worker also reads a third queue, `contact`. It holds Contact us tickets that Zendesk did not accept when the user sent the form. `ContactConsumer` sends them, and records no metric. See [contact-us.md](contact-us.md).
+
 ```mermaid
 sequenceDiagram
     participant Web

@@ -76,8 +76,8 @@ public sealed class AdminNavRegistryGroupingTests
 		// together and the Storage administration group went when the blob browser moved under
 		// Danger zone, which this overload registers along with the browser but without the
 		// gated Reset seed data tile — plus the Data egress group and its Start a new egress
-		// The Media library tile adds one more, giving 36.
-		Assert.Equal(36, keys.Count);
+		// The Media library tile adds one more, giving 36. The Contact us messages tile gives 37.
+		Assert.Equal(37, keys.Count);
 		Assert.Equal(keys.Count, keys.Distinct().Count());
 	}
 

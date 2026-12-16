@@ -293,6 +293,48 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
         Assert.Contains("KS4 updates", send.Subject);
     }
 
+    // A welcome still waiting to go renders the membership at send time. A rejoin after the wait,
+    // while it still waits (sending held, say), would otherwise queue a second welcome for the
+    // same membership. The waiting one is enough.
+    [Fact]
+    public async Task Rejoin_WhileTheFirstWelcomeStillWaits_QueuesNoSecondOne()
+    {
+        await TurnRuleOnAsync();
+        var identity = NewIdentity();
+        await JoinAsync(identity);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new SubscriptionService(ctx, Rules(ctx)).LeaveListAsync(identity.UserSub!, _listKey);
+            await ctx.NotificationSendRecipients
+                .Where(r => r.NotificationSend.MailingListId == _listId)
+                .ExecuteUpdateAsync(u => u.SetProperty(r => r.CreatedAtUtc, r => r.CreatedAtUtc.AddHours(-25)));
+        }
+
+        await JoinAsync(identity);
+
+        var sends = await SendsAsync();
+        Assert.Equal(2, sends.Count);
+        Assert.Equal(1, sends.Sum(s => s.RecipientCount));
+    }
+
+    // The service sends a welcome by itself. The member who joined did not send it, so neither the
+    // send history nor its audit entry names their DfE Sign-in account as the sender.
+    [Fact]
+    public async Task SignedInJoin_TheWelcomeRecordsNoSender()
+    {
+        await TurnRuleOnAsync();
+        var identity = NewIdentity();
+
+        await JoinAsync(identity);
+
+        var send = Assert.Single(await SendsAsync());
+        Assert.Null(send.CreatedBy);
+        await using var ctx = fixture.CreateContext();
+        var entry = await ctx.AuditEntries
+            .SingleAsync(a => a.EntityType == "NotificationSend" && a.EntityId == send.Id.ToString());
+        Assert.NotEqual(identity.UserSub, entry.UserId);
+    }
+
     [Fact]
     public async Task Welcome_WritesOneAuditEntry()
     {

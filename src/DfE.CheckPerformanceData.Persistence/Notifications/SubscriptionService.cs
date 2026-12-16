@@ -118,9 +118,11 @@ public sealed class SubscriptionService : ISubscriptionService
         });
 
         // Staged before the save that creates the membership: a join that loses a duplicate race
-        // is rolled back together with its welcome.
+        // is rolled back together with its welcome. The service sends the welcome by itself, so it
+        // records no sender. The member who joined did not send it, and the send history must not
+        // hold their DfE Sign-in account.
         await ListWelcomeSend.StageAsync(
-            _dbContext, _rules, subscriber, list, identity.UserSub, _clock, _logger, cancellationToken);
+            _dbContext, _rules, subscriber, list, userId: null, _clock, _logger, cancellationToken);
 
         await SaveToleratingDuplicateAsync(cancellationToken);
         return JoinListResult.Done;

@@ -77,15 +77,17 @@ internal static class ListWelcomeSend
             .AddTo(dbContext);
     }
 
-    // Any earlier welcome row counts, whatever happened to it, except one this rule skipped: a
-    // skipped repeat must not extend the window, or a loop would block a real rejoin for ever.
+    // Any earlier welcome row in the window counts, whatever happened to it, except one this rule
+    // skipped: a skipped repeat must not extend the window, or a loop would block a real rejoin for
+    // ever. A welcome that has not gone yet counts at any age. It renders the membership when it
+    // goes, so a second one would only be the same email again.
     private static Task<bool> HadRecentWelcomeAsync(
         IPortalDbContext dbContext, Guid subscriberId, Guid listId, DateTime now, CancellationToken cancellationToken)
     {
         var since = now - RepeatWindow;
         return dbContext.NotificationSendRecipients.AnyAsync(r =>
             r.SubscriberId == subscriberId
-            && r.CreatedAtUtc >= since
+            && (r.CreatedAtUtc >= since || r.Status == "Pending" || r.Status == "Sending")
             && r.SkipReason != NotificationRecipientStates.RecentWelcome
             && r.NotificationSend.Kind == ListWelcomeEmailComposer.SendKind
             && r.NotificationSend.MailingListId == listId,

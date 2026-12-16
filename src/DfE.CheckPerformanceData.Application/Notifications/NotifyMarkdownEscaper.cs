@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace DfE.CheckPerformanceData.Application.Notifications;
@@ -32,12 +33,16 @@ public static class NotifyMarkdownEscaper
     // interpolated value must not be able to start one. "<" opens an HTML tag or an autolink.
     private const string Significant = @"\`*_{}[]()#+-.!|<>~^";
 
-    // Control characters (C0, DEL and C1) and the bidirectional marks, overrides and isolates are
-    // invisible in an email but change what a reader sees: an override can make a link label read
-    // backwards. Line breaks are handled by the callers before this is asked.
+    // Control characters (C0, DEL and C1) and every Unicode Format character (bidirectional marks,
+    // overrides and isolates, zero-width spaces and joiners, the word joiner, the byte-order mark,
+    // the Arabic letter mark, the soft hyphen) are invisible in an email but change what a reader
+    // sees or split a word a filter would match. EmailLinkGuard refuses the same set in a link.
+    // Line breaks are handled by the callers before this is asked.
     private static bool IsHidden(char ch) =>
-        char.IsControl(ch) ||
-        ch is '\u200E' or '\u200F' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
+        char.IsControl(ch) || CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format;
+
+    // The Unicode line and paragraph separators end a line like a newline does.
+    private static bool IsLineBreak(char ch) => ch is '\r' or '\n' or '\u2028' or '\u2029';
 
     /// <summary>
     /// Returns <paramref name="value"/> with every Markdown-significant character escaped, and
@@ -49,12 +54,14 @@ public static class NotifyMarkdownEscaper
 
         var builder = new StringBuilder(value.Length + 16);
 
-        foreach (var ch in value)
+        for (var i = 0; i < value.Length; i++)
         {
+            var ch = value[i];
+
             // A newline inside an interpolated value can end the construct it sits in — turning
             // one line of a bulleted list into several, or closing a blockquote early. Collapsed to
             // a space, because a page title spanning lines is not something any email wants.
-            if (ch is '\r' or '\n')
+            if (IsLineBreak(ch))
             {
                 if (builder.Length > 0 && builder[^1] != ' ') builder.Append(' ');
                 continue;
@@ -62,7 +69,11 @@ public static class NotifyMarkdownEscaper
 
             if (IsHidden(ch)) continue;
 
-            if (Significant.Contains(ch)) builder.Append('\\');
+            // "://" is what makes a mail client turn bare text into a link, so the colon of a scheme
+            // separator is escaped. A colon anywhere else is left alone.
+            var startsSchemeSeparator = ch == ':' && value.AsSpan(i + 1).StartsWith("//");
+
+            if (startsSchemeSeparator || Significant.Contains(ch)) builder.Append('\\');
             builder.Append(ch);
         }
 
@@ -83,7 +94,7 @@ public static class NotifyMarkdownEscaper
 
         foreach (var ch in value)
         {
-            if (ch is '\r' or '\n')
+            if (IsLineBreak(ch))
             {
                 if (builder.Length > 0 && builder[^1] != ' ') builder.Append(' ');
                 continue;

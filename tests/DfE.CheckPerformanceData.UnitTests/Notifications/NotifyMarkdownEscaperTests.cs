@@ -40,13 +40,85 @@ public class NotifyMarkdownEscaperTests
     {
         var escaped = NotifyMarkdownEscaper.Escape(hostile);
 
-        // Every significant character is preceded by a backslash, so nothing can open a construct.
-        foreach (var (ch, index) in escaped.Select((c, i) => (c, i)))
+        // Every significant character is escaped by its own backslash, and so is every backslash.
+        Assert.Null(FirstUnescapedSignificant(escaped));
+    }
+
+    // Walks the output as escape pairs: a backslash takes the next character with it. A significant
+    // character met outside a pair, or a backslash with nothing to escape, is a hole. Looking back
+    // one character instead would let an escaper that stopped escaping backslash itself pass.
+    internal static string? FirstUnescapedSignificant(string escaped)
+    {
+        for (var i = 0; i < escaped.Length; i++)
         {
-            if (!@"`*_{}[]()#+-.!|<>~^".Contains(ch)) continue;
-            Assert.True(index > 0 && escaped[index - 1] == '\\',
-                $"'{ch}' at {index} in \"{escaped}\" was not escaped.");
+            if (escaped[i] == '\\')
+            {
+                if (i + 1 >= escaped.Length) return $"dangling backslash at {i} in \"{escaped}\"";
+                i++;
+                continue;
+            }
+
+            if (@"`*_{}[]()#+-.!|<>~^".Contains(escaped[i])) return $"'{escaped[i]}' at {i} in \"{escaped}\"";
         }
+
+        return null;
+    }
+
+    [Fact]
+    public void ABackslashInTheValue_IsItselfEscaped()
+    {
+        Assert.Equal(@"a\\b", NotifyMarkdownEscaper.Escape(@"a\b"));
+        Assert.Null(FirstUnescapedSignificant(NotifyMarkdownEscaper.Escape(@"\[x\]")));
+    }
+
+    [Theory]
+    [InlineData("http://3232235777/login")]
+    [InlineData("HTTPS://evil")]
+    [InlineData("ftp://host/x")]
+    public void ASchemeSeparator_IsBroken_SoABareUrlIsNotAutoLinked(string url)
+    {
+        var escaped = NotifyMarkdownEscaper.Escape("See " + url);
+
+        // The colon is escaped, so "://" never appears bare.
+        Assert.False(System.Text.RegularExpressions.Regex.IsMatch(escaped, @"(?<!\\)://"), escaped);
+        Assert.Contains(@"\://", escaped);
+        Assert.Contains("See", escaped);
+    }
+
+    [Fact]
+    public void AColonThatIsNotASchemeSeparator_IsLeftAlone()
+    {
+        Assert.Equal("Results: June", NotifyMarkdownEscaper.Escape("Results: June"));
+    }
+
+    // Every Unicode Format character is invisible in an email, and EmailLinkGuard refuses all of
+    // them in a link; the escaper and the subject flattener drop them too. U+2028 and U+2029 are
+    // line separators, not Format, and are flattened like a newline.
+    [Theory]
+    [InlineData('\u200B')]
+    [InlineData('\u200C')]
+    [InlineData('\u200D')]
+    [InlineData('\u2060')]
+    [InlineData('\uFEFF')]
+    [InlineData('\u061C')]
+    [InlineData('\u00AD')]
+    [InlineData('\u202E')]
+    [InlineData('\u2066')]
+    public void InvisibleFormatCharacters_AreStripped(char invisible)
+    {
+        var value = $"pa{invisible}ge";
+
+        Assert.Equal("page", NotifyMarkdownEscaper.Escape(value));
+        Assert.Equal("page", NotifyMarkdownEscaper.Flatten(value));
+    }
+
+    [Theory]
+    [InlineData('\u2028')]
+    [InlineData('\u2029')]
+    public void UnicodeLineSeparators_AreFlattenedToASpace(char separator)
+    {
+        Assert.Equal("one two", NotifyMarkdownEscaper.Escape($"one{separator}two"));
+        Assert.Equal("one two", NotifyMarkdownEscaper.Flatten($"one{separator}two"));
     }
 
     [Fact]

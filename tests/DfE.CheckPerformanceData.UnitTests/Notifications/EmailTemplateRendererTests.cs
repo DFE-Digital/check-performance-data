@@ -143,15 +143,24 @@ public sealed class EmailTemplateRendererTests
         Assert.DoesNotContain("](https://evil.example", rendered.Body);
         Assert.False(HasUnescaped(rendered.Body, '['), $"Unescaped '[' in: {rendered.Body}");
         Assert.False(HasUnescaped(rendered.Body, '('), $"Unescaped '(' in: {rendered.Body}");
+        Assert.False(HasUnescaped(rendered.Body, '\\'), $"Unescaped backslash in: {rendered.Body}");
     }
 
-    // True when `ch` appears anywhere in `text` without an immediately preceding backslash.
+    // True when `ch` appears anywhere in `text` outside an escape pair (a backslash and the character
+    // it takes with it). Looking back one character instead would call the second backslash of an
+    // escaped backslash "escaped", and so could not tell whether backslash itself is escaped.
     private static bool HasUnescaped(string text, char ch)
     {
         for (var i = 0; i < text.Length; i++)
         {
-            if (text[i] != ch) continue;
-            if (i == 0 || text[i - 1] != '\\') return true;
+            if (text[i] == '\\')
+            {
+                if (ch == '\\' && i + 1 >= text.Length) return true;
+                i++;
+                continue;
+            }
+
+            if (text[i] == ch) return true;
         }
         return false;
     }

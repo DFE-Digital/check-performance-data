@@ -92,9 +92,7 @@ public sealed class NotificationsController(
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        await FollowAndWelcomeAsync(userSub, pageNodeId, cancellationToken);
-
-        TempData["NotificationBanner"] = "You will get an email when this page changes.";
+        TempData["NotificationBanner"] = await FollowAndWelcomeAsync(userSub, pageNodeId, cancellationToken);
         return await RedirectToPageAsync(pageNodeId, cancellationToken);
     }
 
@@ -167,9 +165,7 @@ public sealed class NotificationsController(
             return View("~/Views/Notifications/ConfirmFollowPage.cshtml", new FollowPageViewModel { PageId = page });
         }
 
-        await FollowAndWelcomeAsync(userSub, page, cancellationToken);
-
-        TempData["NotificationBanner"] = "You will get an email when this page changes.";
+        TempData["NotificationBanner"] = await FollowAndWelcomeAsync(userSub, page, cancellationToken);
         return await RedirectToPageAsync(page, cancellationToken);
     }
 
@@ -938,10 +934,24 @@ public sealed class NotificationsController(
 
     // The welcome email goes only with a follow this call created, so a second click, a replayed
     // POST or a sign-in bounce for a page already followed sends nothing.
-    private async Task FollowAndWelcomeAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken)
+    internal const string FollowingBanner = "You will get an email when this page changes.";
+    internal const string NoEmailToFollowBanner =
+        "We could not follow this page because your account has no email address.";
+
+    // Returns the banner to show. FollowPageAsync returns false for "already following" and for a
+    // double click that lost the race, where the follow exists and the usual banner is right. It
+    // also returns false for an account with no email claim, where nothing was stored, and saying
+    // "you will get an email" would be untrue.
+    private async Task<string> FollowAndWelcomeAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken)
     {
         var created = await subscriptions.FollowPageAsync(await IdentityAsync(userSub), pageNodeId, cancellationToken);
-        if (created) await welcome.SendAsync(userSub, pageNodeId, cancellationToken);
+        if (created)
+        {
+            await welcome.SendAsync(userSub, pageNodeId, cancellationToken);
+            return FollowingBanner;
+        }
+
+        return string.IsNullOrWhiteSpace(currentUser.Email) ? NoEmailToFollowBanner : FollowingBanner;
     }
 
     private Task<SubscriberIdentity> IdentityAsync(string userSub) =>

@@ -174,6 +174,57 @@ public sealed class NotificationsControllerTests
         await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
     }
 
+    // An account with no email address cannot follow anything: nothing is stored, so the banner
+    // must not say that emails will come.
+    [Fact]
+    public async Task FollowPage_WithNoEmailOnTheAccount_SaysTheFollowCouldNotBeMade()
+    {
+        var pageId = Guid.NewGuid();
+        _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
+            .Returns(false);
+        var sut = Sut();
+        _currentUser.Email.Returns("");
+
+        await sut.FollowPage(pageId, CancellationToken.None);
+
+        Assert.Equal(
+            "We could not follow this page because your account has no email address.",
+            sut.TempData["NotificationBanner"]);
+        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+    }
+
+    [Fact]
+    public async Task SignInToFollow_WithNoEmailOnTheAccount_SaysTheFollowCouldNotBeMade()
+    {
+        var pageId = Guid.NewGuid();
+        _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
+            .Returns(false);
+        var intent = _joinIntents.Issue(_session, ListJoinIntents.PageSubject(pageId));
+        var sut = Sut();
+        _currentUser.Email.Returns("  ");
+
+        await sut.SignInToFollow(pageId, CancellationToken.None, intent);
+
+        Assert.Equal(
+            "We could not follow this page because your account has no email address.",
+            sut.TempData["NotificationBanner"]);
+    }
+
+    // False also means "already following" or "a double click made it first": the follow exists,
+    // so the usual banner is right.
+    [Fact]
+    public async Task FollowPage_WhenAlreadyFollowing_KeepsTheFollowingBanner()
+    {
+        var pageId = Guid.NewGuid();
+        _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
+            .Returns(false);
+        var sut = Sut();
+
+        await sut.FollowPage(pageId, CancellationToken.None);
+
+        Assert.Equal("You will get an email when this page changes.", sut.TempData["NotificationBanner"]);
+    }
+
     [Fact]
     public async Task SignInToFollow_ForANewFollow_SendsTheWelcomeEmail()
     {

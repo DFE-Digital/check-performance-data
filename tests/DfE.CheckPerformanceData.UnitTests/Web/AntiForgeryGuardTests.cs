@@ -27,7 +27,6 @@ public sealed class AntiForgeryGuardTests
         ["DevEgressController.Cleanup"] = "development tool, off in production",
         ["DevEgressController.Seed"] = "development tool, off in production",
         ["DevGuidanceCopyController.Copy"] = "development tool, off in production",
-        ["DevNotifyDigestController.Run"] = "development tool, off in production",
         ["DevImpersonationController.Admin"] = "development sign-in, off in production",
         ["DevImpersonationController.AdminSession"] = "development sign-in, off in production",
         ["DevImpersonationController.AsUser"] = "development sign-in, off in production",

@@ -12,7 +12,8 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 //
 // It is gated like the other Dev*Controller classes: Dev:ToolsEnabled AND a hard production guard.
 // The caller is also an administrator with the notification settings section. Each refusal is a 404.
-// There is no form and no antiforgery token: a test calls it directly.
+// The POST needs an antiforgery token, so a link on another site cannot make a signed-in admin's
+// browser start a summary early. A test gets one from GET /dev/antiforgery-token.
 [RequireAdminSection(AdminNavKeys.NotificationSettings)]
 public sealed class DevNotifyDigestController(
     IConfiguration configuration,
@@ -27,6 +28,7 @@ public sealed class DevNotifyDigestController(
         && !environment.IsProduction();
 
     [HttpPost("dev/notify/digest")]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> Run(string? cadence, CancellationToken cancellationToken)
     {
         if (!IsAllowed) return NotFound();

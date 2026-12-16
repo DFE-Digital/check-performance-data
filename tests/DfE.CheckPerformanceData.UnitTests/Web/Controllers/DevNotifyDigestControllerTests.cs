@@ -96,4 +96,14 @@ public sealed class DevNotifyDigestControllerTests
         Assert.IsType<HttpPostAttribute>(post);
         Assert.StartsWith("dev/", post!.Template);
     }
+
+    // A link on another site must not make a signed-in admin's browser start a summary early.
+    [Fact]
+    public void Run_ValidatesTheAntiforgeryToken()
+    {
+        var check = typeof(DevNotifyDigestController).GetMethod(nameof(DevNotifyDigestController.Run))!
+            .GetCustomAttribute<ValidateAntiForgeryTokenAttribute>();
+
+        Assert.NotNull(check);
+    }
 }

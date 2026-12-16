@@ -127,8 +127,9 @@ on `Dev:ToolsEnabled` for the worker too. A host with the capture off does not u
 ### Send a summary now
 
 A daily or weekly summary goes at its due time. To test a summary without a wait, use
-`POST /dev/notify/digest?cadence=Daily` or `POST /dev/notify/digest?cadence=Weekly`. The endpoint
-runs the summary gather for that cadence now:
+`POST /dev/notify/digest?cadence=Daily` or `POST /dev/notify/digest?cadence=Weekly`. The POST must
+carry an antiforgery token, which `GET /dev/antiforgery-token` gives. The endpoint runs the summary
+gather for that cadence now:
 
 1. It removes the recorded summary runs of that cadence. The other cadence keeps its runs.
 2. It runs the same gather as the worker, for the period that is due now.

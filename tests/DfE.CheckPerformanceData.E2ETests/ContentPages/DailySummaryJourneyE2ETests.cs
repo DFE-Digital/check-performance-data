@@ -107,7 +107,15 @@ public sealed class DailySummaryJourneyE2ETests(PlaywrightFixture fixture) : See
             // 4. Gather the daily summary now. The worker's own pass can gather the change first, and
             // then this answers NoItems or AlreadyDone. The email that arrives is the proof. Only a
             // summary template that is not live stops the journey here.
-            var run = await Page.Context.APIRequest.PostAsync($"{Fixture.BaseUrl}/dev/notify/digest?cadence=Daily");
+            // The endpoint checks the antiforgery token. The GET stores the matching cookie in this
+            // browser context, so the POST below carries both.
+            var tokenPage = await Page.Context.APIRequest.GetAsync($"{Fixture.BaseUrl}/dev/antiforgery-token");
+            var tokenMatch = Regex.Match(await tokenPage.TextAsync(), @"value=""([^""]+)""");
+            Assert.True(tokenMatch.Success, $"/dev/antiforgery-token answered {tokenPage.Status} with no token");
+            var form = Page.Context.APIRequest.CreateFormData();
+            form.Set("__RequestVerificationToken", System.Net.WebUtility.HtmlDecode(tokenMatch.Groups[1].Value));
+            var run = await Page.Context.APIRequest.PostAsync(
+                $"{Fixture.BaseUrl}/dev/notify/digest?cadence=Daily", new() { Form = form });
             Assert.True(run.Status == 200, $"/dev/notify/digest answered {run.Status}");
             using (var json = JsonDocument.Parse(await run.TextAsync()))
             {

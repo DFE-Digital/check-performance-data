@@ -17,6 +17,7 @@ namespace DfE.CheckPerformanceData.Infrastructure.ZendeskClient
         /// <param name="idempotencyKey">The id of the record that the ticket is for.</param>
         /// <returns>The created ticket, or the ticket that the first call created.</returns>
         /// <exception cref="ApiException">Zendesk refused the ticket.</exception>
+        /// <exception cref="ApiRequestException">Zendesk did not answer.</exception>
         [Post("/api/v2/tickets.json")]
         Task<CreateTicketResponse> CreateTicketIdempotent(
             [Body] CreateTicketRequest request,
@@ -26,6 +27,7 @@ namespace DfE.CheckPerformanceData.Infrastructure.ZendeskClient
         /// <param name="external_id">The external id that the ticket was created with.</param>
         /// <returns>The first page of tickets. External ids are not unique in Zendesk.</returns>
         /// <exception cref="ApiException">Zendesk refused the call.</exception>
+        /// <exception cref="ApiRequestException">Zendesk did not answer.</exception>
         [Get("/api/v2/tickets")]
         Task<ListViewTicketsResponse> GetTicketsByExternalId([Query] string external_id);
        

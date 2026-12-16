@@ -44,7 +44,7 @@ public sealed partial class DevOutboxZendeskService(IPortalDbContext dbContext) 
         };
     }
 
-    // Nothing to find: a create in the outbox cannot time out.
+    // The outbox is not searched, so a repeat writes a second row.
     public Task<long?> FindTicketIdByExternalIdAsync(string externalId) => Task.FromResult<long?>(null);
 
     // The reference number is embedded as a trailing "(REF-...)" by the ticket builder.

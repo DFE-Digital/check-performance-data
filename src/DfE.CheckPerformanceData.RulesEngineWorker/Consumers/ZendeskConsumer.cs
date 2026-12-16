@@ -272,7 +272,7 @@ public sealed class ZendeskConsumer : ConsumerBase
     // Guarded on CrmId == null and the Creating state so it can never disturb a row that a
     // concurrent delivery has since ticketed. Best effort: if this write itself fails, the original
     // exception is the one worth surfacing, and the row's stuck state surfaces on the next attempt.
-    // A row stays in TicketCreating only when the process is killed or the database refuses this write.
+    // A row stays in TicketCreating only when the process ends first (a deploy during a slow call) or the database refuses this write.
     private async Task ReleaseTicketCreationClaimAsync(string referenceNumber)
     {
         try

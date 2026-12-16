@@ -369,15 +369,19 @@ ticket. Three things stop a second ticket:
   adds the evidence to it and records it. The id is not the reference number, because environments
   that share one Zendesk can hold the same reference.
 - **The key.** The create call sends the same id as its `Idempotency-Key`. For two hours, Zendesk
-  answers a repeat of the call with the first ticket.
+  answers a repeat of the call with the first ticket, but only when the body is the same. The same
+  key with another body is refused with a 400 error.
 
 When a step after the claim fails, for example because Zendesk does not answer in time, the worker
-sets the row back to `TicketQueued`. The queue then tries the message again. After the last try the
-message is a dead letter, and an admin can replay it. If the failure came after the worker added the
-evidence, the ticket can show the evidence twice.
+sets the row back to `TicketQueued`. The queue then tries the message again. While a slow call runs,
+another worker can use up the tries of the message, so the message can already be a dead letter. An
+admin replays a dead letter. A replay is safe, because the lookup finds the ticket if there is one.
+If the failure came after the worker added the evidence, the ticket can show the evidence twice.
 
-A row stays in `TicketCreating` only when the worker process is killed, or when the database does not
-accept the change back. Each try then fails with `Could not claim ticket creation`. A developer sets
+A row stays in `TicketCreating` only when the process ends before the worker hands the claim back, or
+when the database does not accept the change back. A deploy or restart can end the process while a
+slow call to Zendesk is still running, because the call can take longer than the host waits at
+shutdown. Each try then fails with `Could not claim ticket creation`. A developer sets
 the row back to `TicketQueued`, and an admin replays the dead letter. The lookup finds the ticket if
 there is one. It does not find a ticket that has no `external_id`, which is every ticket made before
 the worker sent one: search Zendesk for the reference first.

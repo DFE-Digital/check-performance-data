@@ -17,7 +17,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.PageTree;
 // every start so an emptied page comes back. The bundle is a file in the web project's Data/Import
 // folder, imported with the rest of the content the service ships with. These tests pin the
 // properties the suite relies on — a bundle is data, and nothing in the compiler checks it.
-public class TestFixtureSeedBundleTests
+public sealed class TestFixtureSeedBundleTests
 {
     [Fact]
     public void Bundle_IsInTheImportFolderAndParses()
@@ -149,6 +149,18 @@ public class TestFixtureSeedBundleTests
         var bundle = ShippedContent.Fixtures();
 
         Assert.Contains(bundle.PageNodes, p => p.Segment == segment);
+    }
+
+    // The join page and the follow-without-signing-in page are the pages the notification journeys
+    // open. The follow page sits beneath the join page, so its path is the join page's plus its own.
+    [Fact]
+    public void Bundle_CarriesTheJoinPage_AndTheFollowWithoutSigningInPageBeneathIt()
+    {
+        var nodes = ShippedContent.Fixtures().PageNodes;
+
+        var join = Assert.Single(nodes, p => p.Segment == "email-sign-up-test-page");
+        var follow = Assert.Single(nodes, p => p.Segment == "follow-without-signing-in");
+        Assert.Equal(join.Id, follow.ParentId);
     }
 
     // The long fixture has to out-scroll the viewport or every assertion the back-to-top suite

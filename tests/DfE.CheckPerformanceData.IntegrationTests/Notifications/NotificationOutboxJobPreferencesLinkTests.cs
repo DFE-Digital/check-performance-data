@@ -120,4 +120,42 @@ public sealed partial class NotificationOutboxJobTests
         Assert.True(await PreferencesLinkWorksAsync(PreferencesTokenInTheEmail()));
         Assert.False(await PreferencesLinkWorksAsync(older));
     }
+
+    // Without a template no email is composed, so none goes out and no link ends.
+    [Fact]
+    public async Task AnEmailSkippedForAMissingTemplate_LeavesTheEarlierPreferencesLinkWorking()
+    {
+        var templates = Substitute.For<IEmailTemplateService>();
+        templates.RenderVersionByIdAsync(
+                Arg.Any<Guid>(), Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns((RenderedTemplate?)null);
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: ManageBody);
+        await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
+        var yesterday = await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromDays(1));
+        await using var services = BuildServices(templates: templates);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal("TemplateMissing", (await OnlyRecipientAsync(sendId)).SkipReason);
+        Assert.Empty(_mailer.ReceivedCalls());
+        Assert.True(await PreferencesLinkWorksAsync(yesterday));
+    }
+
+    // Notify took the email, but the claim ran out before the row could be marked sent, so another
+    // worker holds the row. This worker ends no link. A second drain does not send the email again.
+    [Fact]
+    public async Task AnEmailWhoseClaimWasLost_EndsNoLink_AndIsNotSentAgain()
+    {
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: ManageBody);
+        await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
+        var yesterday = await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromDays(1));
+        await using var services = BuildServices(markSentLost: true);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Single(_mailer.ReceivedCalls(),
+            c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync));
+        Assert.True(await PreferencesLinkWorksAsync(yesterday));
+    }
 }

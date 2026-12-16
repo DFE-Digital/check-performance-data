@@ -125,7 +125,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null,
         int markSentFailures = 0, NotifyChannel? notifyChannel = null, IEmailLog? emailLog = null,
         TimeProvider? clock = null, bool releaseFails = false, Func<bool>? sendingOn = null,
-        INotificationMailer? mailer = null)
+        INotificationMailer? mailer = null, bool markSentLost = false)
     {
         var services = new ServiceCollection();
         if (clock is not null) services.AddSingleton(clock);
@@ -136,7 +136,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         services.AddScoped<NotificationOutbox>();
         var failuresLeft = new[] { markSentFailures };
         services.AddScoped<INotificationOutbox>(sp =>
-            new MarkSentFailsOutbox(sp.GetRequiredService<NotificationOutbox>(), failuresLeft, releaseFails));
+            new MarkSentFailsOutbox(sp.GetRequiredService<NotificationOutbox>(), failuresLeft, releaseFails, markSentLost));
         if (templates is null) services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         else services.AddSingleton(templates);
         services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
@@ -3127,7 +3127,8 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
     }
 
     // Delegates to the real outbox, except that MarkSentAsync throws while failures are left.
-    private sealed class MarkSentFailsOutbox(NotificationOutbox inner, int[] failuresLeft, bool releaseFails = false)
+    private sealed class MarkSentFailsOutbox(NotificationOutbox inner, int[] failuresLeft, bool releaseFails = false,
+        bool markSentLost = false)
         : INotificationOutbox
     {
         public Task<Guid?> EnqueuePageChangeAsync(
@@ -3151,6 +3152,9 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
                 failuresLeft[0]--;
                 throw new InvalidOperationException("database unavailable");
             }
+
+            // The claim ran out while the email was in flight: another worker holds the row.
+            if (markSentLost) return Task.FromResult(false);
 
             return inner.MarkSentAsync(recipient, notifyMessageId, mocked, cancellationToken);
         }

@@ -21,7 +21,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
 // The controller's two standing rules: every action resolves the subscriber from the caller's OWN
 // subject claim and never from the request, and every mutation redirects rather than rendering.
-public class NotificationsControllerTests
+public sealed class NotificationsControllerTests
 {
     private const string UserSub = "dsi-caller";
 

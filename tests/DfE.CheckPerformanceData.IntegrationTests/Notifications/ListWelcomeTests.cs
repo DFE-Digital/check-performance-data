@@ -225,6 +225,19 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
         Assert.Single(await SendsAsync());
     }
 
+    // A double click fires the same POST twice. Each reads the link as live and the membership as
+    // new, and only one insert wins the unique index. The others must queue no second welcome.
+    [Fact]
+    public async Task AnonymousConfirm_SubmittedAtOnce_QueuesOneWelcome()
+    {
+        await TurnRuleOnAsync();
+        var token = await PendingConfirmLinkAsync(NewAddress());
+
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => ConfirmAsync(token)));
+
+        Assert.Single(await SendsAsync());
+    }
+
     [Fact]
     public async Task Join_SuppressedAddress_QueuesNothing()
     {

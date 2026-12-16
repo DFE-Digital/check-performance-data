@@ -2713,6 +2713,83 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         Assert.Equal("notify-accepted", logged.NotifyMessageId);
     }
 
+    // A 5xx can arrive after Notify accepted the email. The mailer reports it as retryable and not
+    // "never sent", so the next drain asks Notify by reference first. It finds the email, so the
+    // person gets it once.
+    [Fact]
+    public async Task AServerErrorAfterNotifyAcceptedTheEmail_IsFoundByReference_AndSentExactlyOnce()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var email = await EmailOfAsync(sendId);
+
+        var notify = Substitute.For<INotifyEmailClient>();
+        notify.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>?>(), Arg.Any<string?>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>?>())
+            .Returns<NotifySendResult>(_ => throw new global::Notify.Exceptions.NotifyClientException(
+                "Status code 500. Exception: Internal server error"));
+        var status = Substitute.For<INotifyDeliveryStatusClient>();
+        status.GetEmailStatusesByReferenceAsync(sendId.ToString(), null, Arg.Any<CancellationToken>())
+            .Returns(new NotifyStatusPage(
+                [new NotifyMessageStatus("notify-accepted", "sending", null, email)], HasMore: false));
+        var channel = new NotifyChannel(notify, status, false, null, Guid.NewGuid().ToString(), null);
+        await using var services = BuildServices(notifyChannel: channel);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var afterTheError = await RowAsync(sendId);
+        Assert.Equal("Pending", afterTheError.Status);
+        Assert.Equal(sendId.ToString(), afterTheError.UnconfirmedClientReference);
+
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await notify.Received(1).SendEmailAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>?>(), Arg.Any<string?>(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>?>());
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-accepted", row.NotifyMessageId);
+    }
+
+    // Same 5xx, but Notify has no email under the reference, so it never took it. The row is sent
+    // once more, under the same reference, so a later lookup still finds that one email.
+    [Fact]
+    public async Task AServerErrorNotifyDidNotAccept_IsSentOnceMore_WithTheSameReference()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+
+        var notify = Substitute.For<INotifyEmailClient>();
+        notify.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>?>(), Arg.Any<string?>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>?>())
+            .Returns(
+                _ => Task.FromException<NotifySendResult>(new global::Notify.Exceptions.NotifyClientException(
+                    "Status code 503. Exception: Service unavailable")),
+                _ => Task.FromResult(new NotifySendResult { Id = "notify-second" }));
+        var status = Substitute.For<INotifyDeliveryStatusClient>();
+        status.GetEmailStatusesByReferenceAsync(sendId.ToString(), null, Arg.Any<CancellationToken>())
+            .Returns(new NotifyStatusPage([], HasMore: false));
+        var channel = new NotifyChannel(notify, status, false, null, Guid.NewGuid().ToString(), null);
+        await using var services = BuildServices(notifyChannel: channel);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        Assert.Equal("Pending", (await RowAsync(sendId)).Status);
+
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await notify.Received(2).SendEmailAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>?>(), sendId.ToString(),
+            Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>?>());
+        await status.Received().GetEmailStatusesByReferenceAsync(sendId.ToString(), null, Arg.Any<CancellationToken>());
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-second", row.NotifyMessageId);
+    }
+
     // ── GOV.UK Notify unavailable, or the key refused ─────────────────────
 
     private static NotifySendOutcome RateLimited() =>

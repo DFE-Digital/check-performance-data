@@ -608,8 +608,12 @@ public sealed class NotificationOutboxJob : BackgroundService
 
         if (outcome.Succeeded)
         {
-            await RecordSentAsync(recipient, outbox, outcome, logger);
-            await RevokeEarlierPreferencesLinksAsync(recipient, tokens, minted, logger);
+            // A lost claim means another worker holds the row, so this worker ends no link.
+            if (await RecordSentAsync(recipient, outbox, outcome, logger))
+            {
+                await RevokeEarlierPreferencesLinksAsync(recipient, tokens, minted, logger);
+            }
+
             return RowResult.Delivered;
         }
 
@@ -658,22 +662,24 @@ public sealed class NotificationOutboxJob : BackgroundService
     // would email the person again. A failure to record it is tried once more, and then the row is
     // left Sending. When the lease expires, the claim takes it back and Notify is asked for the
     // email before any new send. Not cancellable, because the email has already gone.
-    private static async Task RecordSentAsync(
+    private static async Task<bool> RecordSentAsync(
         ClaimedRecipient recipient, INotificationOutbox outbox, NotifySendOutcome outcome, ILogger logger)
     {
         for (var attempt = 1; attempt <= 2; attempt++)
         {
             try
             {
-                if (!await outbox.MarkSentAsync(
-                        recipient, outcome.MessageId ?? string.Empty, outcome.Mocked, CancellationToken.None))
+                var recorded = await outbox.MarkSentAsync(
+                    recipient, outcome.MessageId ?? string.Empty, outcome.Mocked, CancellationToken.None);
+
+                if (!recorded)
                 {
                     logger.LogWarning(
                         "Notification recipient {RecipientId} was sent, but its claim had expired, so another " +
                         "worker holds the row", recipient.RecipientId);
                 }
 
-                return;
+                return recorded;
             }
             catch (Exception ex) when (attempt == 1)
             {
@@ -688,5 +694,8 @@ public sealed class NotificationOutboxJob : BackgroundService
                     "until its lease expires, and then GOV.UK Notify is asked for the email", recipient.RecipientId);
             }
         }
+
+        // The email went and this worker still holds the row, so its earlier links end.
+        return true;
     }
 }

@@ -47,6 +47,7 @@ services:
       # AB#294553 review B1: the code/appsettings default is now the real Zendesk client (matching
       # the worker), so the local/E2E stack must opt in to the dev outbox fake explicitly here.
       # This flag drives the WORKER's ticket write: true = worker writes DevZendeskTickets.
+      # It also drives the web's Contact us form: true = its tickets go to DevZendeskTickets.
       - Zendesk__UseFake=${ZENDESK_USE_FAKE:-true}
       # Decoupled from Zendesk__UseFake: this keeps the WEB's egress ticket reads on the
       # outbox (DevOutboxEgressTicketSource) even if the worker is switched to the real

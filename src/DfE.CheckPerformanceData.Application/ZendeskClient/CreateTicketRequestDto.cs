@@ -14,14 +14,18 @@ namespace DfE.CheckPerformanceData.Application.ZendeskClient
         [JsonPropertyName("subject")]
         public string Subject { get; set; } = string.Empty;
 
+        /// <summary>Null is left out of the request, so Zendesk uses its default.</summary>
         [JsonPropertyName("status")]
-        public string Status { get; set; } = string.Empty;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Status { get; set; } = string.Empty;
 
         [JsonPropertyName("group_id")]
         public long? GroupId { get; set; }
 
+        /// <summary>Null is left out of the request, so the ticket has no type.</summary>
         [JsonPropertyName("type")]
-        public string Type { get; set; } = string.Empty;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Type { get; set; } = string.Empty;
 
         /// <summary>The first comment. The ticket builders send it as an internal note, so
         /// Zendesk does not add the agent signature to it.</summary>
@@ -31,8 +35,16 @@ namespace DfE.CheckPerformanceData.Application.ZendeskClient
         [JsonPropertyName("requester_id")]
         public long? RequesterId { get; set; }
 
+        /// <summary>The requester by name and email. Zendesk finds the end user with this email,
+        /// or creates one. Only a Contact us ticket sets it. Null is left out of the request.</summary>
+        [JsonPropertyName("requester")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public CreateTicketRequesterDto? Requester { get; set; }
+
+        /// <summary>Null is left out of the request, so the ticket has no priority.</summary>
         [JsonPropertyName("priority")]
-        public string Priority { get; set; } = string.Empty;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Priority { get; set; } = string.Empty;
 
         [JsonPropertyName("custom_fields")]
         public List<CustomFieldDto> CustomFields { get; set; } = new();
@@ -66,7 +78,22 @@ namespace DfE.CheckPerformanceData.Application.ZendeskClient
         [JsonPropertyName("public")]
         public bool Public { get; set; }
 
+        /// <summary>Upload tokens of the files to attach to the comment. Null is left out of the request.</summary>
+        [JsonPropertyName("uploads")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? Uploads { get; set; }
+
         /// <summary>An internal note with the given text.</summary>
         public static CreateTicketCommentDto InternalNote(string body) => new() { Body = body, Public = false };
+    }
+
+    /// <summary>The requester of a new ticket, by name and email.</summary>
+    public sealed class CreateTicketRequesterDto
+    {
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("email")]
+        public string Email { get; set; } = string.Empty;
     }
 }

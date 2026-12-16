@@ -249,6 +249,32 @@ public sealed class AccessibilityAuditViewTests
 			view);
 	}
 
+	// ── Admin Contact us messages pages ───────────────────────────────────────────────
+
+	[Fact]
+	public void ContactMessages_ZendeskLink_OpensSafelyInANewTab_AndNamesItsMessage()
+	{
+		var view = ReadView("Views", "Admin", "ContactMessages", "Index.cshtml");
+
+		Assert.Contains("target=\"_blank\" rel=\"noopener noreferrer\"", view);
+		Assert.Contains(
+			"<span class=\"govuk-visually-hidden\">, Zendesk ticket for the message @row.Subject</span>",
+			view);
+	}
+
+	[Fact]
+	public void ContactMessageDetails_TitleMatchesItsHeading_AndEachFileLinkNamesItsMessage()
+	{
+		var view = ReadView("Views", "Admin", "ContactMessages", "Details.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = message.Subject;", view);
+		Assert.Contains("<h1 class=\"govuk-heading-xl\">@message.Subject</h1>", view);
+		Assert.Contains("@message.ZendeskTicketId (opens in new tab)</a>", view);
+		Assert.Contains(
+			"<span class=\"govuk-visually-hidden\">, attached to the message @message.Subject</span>",
+			view);
+	}
+
 	// ── #882 Admin request details page ─────────────────────────────────────────────
 
 	[Fact]
@@ -1471,5 +1497,43 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Contains("<strong class=\"govuk-tag", view);
 		Assert.Contains("@NotifyFakeLabel.Text", view);
 		Assert.DoesNotContain("aria-hidden", view);
+	}
+
+	// ── Contact us form honeypot ──────────────────────────────────────────────────────
+
+	[Fact]
+	public void ContactForm_HidesTheHoneypot_FromAssistiveTechnologyKeyboardsAndAutofill()
+	{
+		var view = ReadView("Views", "Contact", "Index.cshtml");
+
+		// The wrapper is hidden by a stylesheet class (no inline style: the CSP blocks it) and
+		// from the accessibility tree.
+		Assert.Contains("<div class=\"app-contact-website\" aria-hidden=\"true\">", view);
+		Assert.Matches(@"\.app-contact-website\s*\{\s*display:\s*none;", ReadCss());
+
+		var input = view[view.IndexOf("name=\"@ContactFormViewModel.HoneypotField\"", StringComparison.Ordinal)..];
+		input = input[..input.IndexOf("/>", StringComparison.Ordinal)];
+		Assert.Contains("tabindex=\"-1\"", input);
+		Assert.Contains("autocomplete=\"off\"", input);
+		Assert.Contains("aria-hidden=\"true\"", input);
+	}
+
+	[Fact]
+	public void ContactForm_TitleMatchesItsHeading()
+	{
+		var view = ReadView("Views", "Contact", "Index.cshtml");
+
+		Assert.Contains("ViewBag.Title = \"Contact us\";", view);
+		Assert.Contains("<h1 class=\"govuk-heading-xl\">Contact us</h1>", view);
+	}
+
+	[Fact]
+	public void ContactForm_WrapsItsFileInput_InTheEnhancedGovUkFileUpload()
+	{
+		var view = ReadView("Views", "Contact", "Index.cshtml");
+
+		var wrapper = view.IndexOf("<div class=\"govuk-file-upload-wrapper\" data-module=\"govuk-file-upload\">", StringComparison.Ordinal);
+		var input = view.IndexOf("type=\"file\"", StringComparison.Ordinal);
+		Assert.True(wrapper >= 0 && wrapper < input);
 	}
 }

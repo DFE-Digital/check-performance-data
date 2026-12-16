@@ -37,6 +37,7 @@ public sealed class PortalDbContext(
     public DbSet<QueueMessageEntity> QueueMessages => Set<QueueMessageEntity>();
     public DbSet<DeadLetterEntity> DeadLetters => Set<DeadLetterEntity>();
     public DbSet<DevZendeskTicket> DevZendeskTickets => Set<DevZendeskTicket>();
+    public DbSet<ContactMessage> ContactMessages => Set<ContactMessage>();
     public DbSet<EgressRun> EgressRuns => Set<EgressRun>();
     public DbSet<EgressRunOutput> EgressRunOutputs => Set<EgressRunOutput>();
     public DbSet<EgressNewLearner> EgressNewLearners => Set<EgressNewLearner>();
@@ -98,6 +99,7 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new QueueMessageConfiguration());
         modelBuilder.ApplyConfiguration(new DeadLetterConfiguration());
         modelBuilder.ApplyConfiguration(new DevZendeskTicketConfiguration());
+        modelBuilder.ApplyConfiguration(new ContactMessageConfiguration());
         modelBuilder.ApplyConfiguration(new EgressRunConfiguration());
         modelBuilder.ApplyConfiguration(new EgressRunOutputConfiguration());
         modelBuilder.ApplyConfiguration(new EgressNewLearnerConfiguration());
@@ -256,6 +258,10 @@ public sealed class PortalDbContext(
             // rows that say nothing new. Image uploads, replaces and edits (MediaAsset and
             // MediaAssetVersion) ARE audited.
             if (entry.Entity is MediaUsage) continue;
+            // A Contact us message holds personal data, often about a child. The audit would copy
+            // every value into audit_entries, a second copy with no reason to exist. The message
+            // row records who sent it and when.
+            if (entry.Entity is ContactMessage) continue;
             if (entry.State is EntityState.Detached or EntityState.Unchanged) continue;
 
             var audit = new AuditEntry

@@ -10,12 +10,19 @@ namespace DfE.CheckPerformanceData.Infrastructure.ZendeskClient
     {
         [Post("/api/v2/tickets.json")]
         Task<CreateTicketResponse> CreateTicket([Body] CreateTicketRequest request);
+
+        // The Contact us form sends an idempotency key. Zendesk creates one ticket for one key,
+        // so a retry of a request that did arrive does not make a second ticket.
+        [Post("/api/v2/tickets.json")]
+        Task<CreateTicketResponse> CreateTicketIdempotent(
+            [Body] CreateTicketRequest request,
+            [Header("Idempotency-Key")] string idempotencyKey);
        
         [Get("/api/v2/views.json")]
         Task<ListViewsResponse> GetViews([Query] int? per_page = null);
 
         [Get("/api/v2/views/{view_id}/tickets")]
-        Task<ListViewTicketsResponse> GetTicketsForView(long view_id, [Query] Dictionary<string, object>? query = null);
+        Task<ListViewTicketsResponse> GetTicketsForView(long view_id, [Query, QueryConverter(typeof(DictionaryQueryConverter))] Dictionary<string, object>? query = null);
 
         [Get("/api/v2/tickets/{ticket_id}")]
         Task<GetTicketResponse> GetTicket(long ticket_id);

@@ -11,6 +11,11 @@ machine it can use one of two clients:
 `Zendesk:UseFake` selects the client. The worker's `appsettings.json` sets it to `false`, so the
 worker uses the real client when nothing else sets it.
 
+The web app's Contact us form reads the same setting. The web app's `appsettings.Development.json`
+and `docker-compose.yaml` set it to `true`, so a local Contact us ticket goes to the
+`DevZendeskTickets` table with the reference `contact-us`. See
+[contact-us.md](../journeys/contact-us.md).
+
 ## Use the fake client
 
 Set `Zendesk__UseFake=true` on the worker.

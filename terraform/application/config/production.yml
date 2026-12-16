@@ -127,3 +127,46 @@ ZendeskTicketFields__NcnCypmdId: 0
 ZendeskTicketFields__CurrentGradeCypmdId: 0
 ZendeskTicketFields__RevisedGradeCypmdId: 0
 ZendeskTicketFields__PopulateDecisionReasonForAutoRejected: true
+
+# Contact us form (Zendesk ticket form "CYPMD dynamic form v1"). appsettings.json holds the
+# preprod ids. The production ids are not known yet: 0 stops a ticket going to the wrong field.
+# While an id is 0 the form shows an error page and sends no ticket. Set them before release.
+ContactForm__BrandId: 0
+ContactForm__TicketFormId: 0
+ContactForm__ZendeskFieldIds__queryType: 0
+ContactForm__ZendeskFieldIds__yourName: 0
+ContactForm__ZendeskFieldIds__queryDetail: 0
+ContactForm__ZendeskFieldIds__signUpKeyStages: 0
+ContactForm__ZendeskFieldIds__technicalIssue: 0
+ContactForm__ZendeskFieldIds__dateOfError: 0
+ContactForm__ZendeskFieldIds__timeOfError: 0
+ContactForm__ZendeskFieldIds__dfeSignInEmail: 0
+ContactForm__ZendeskFieldIds__enquiryPhase: 0
+ContactForm__ZendeskFieldIds__schoolName: 0
+ContactForm__ZendeskFieldIds__schoolType: 0
+ContactForm__ZendeskFieldIds__schoolUrn: 0
+ContactForm__ZendeskFieldIds__dfeNumber: 0
+ContactForm__ZendeskFieldIds__queryPhase: 0
+ContactForm__ZendeskFieldIds__ks2EnquiryType: 0
+ContactForm__ZendeskFieldIds__ks4EnquiryType: 0
+ContactForm__ZendeskFieldIds__post16EnquiryType: 0
+ContactForm__ZendeskFieldIds__pupilForename: 0
+ContactForm__ZendeskFieldIds__pupilMiddleName: 0
+ContactForm__ZendeskFieldIds__pupilSurname: 0
+ContactForm__ZendeskFieldIds__pupilSex: 0
+ContactForm__ZendeskFieldIds__pupilPostcode: 0
+ContactForm__ZendeskFieldIds__pupilAdmissionDate: 0
+ContactForm__ZendeskFieldIds__pupilDateOfBirth: 0
+ContactForm__ZendeskFieldIds__upn: 0
+ContactForm__ZendeskFieldIds__cypmdId: 0
+ContactForm__ZendeskFieldIds__uln: 0
+ContactForm__ZendeskFieldIds__usePortalRequest: 0
+ContactForm__ZendeskFieldIds__ks4UsePortalAdd: 0
+ContactForm__ZendeskFieldIds__ks4UsePortalInclude: 0
+ContactForm__ZendeskFieldIds__ks4PupilVisible: 0
+ContactForm__ZendeskFieldIds__customerRole: 0
+ContactForm__ZendeskFieldIds__queryInformation: 0
+ContactForm__ZendeskFieldIds__previousRequestReference: 0
+ContactForm__ZendeskFieldIds__fullReturnSummaryId: 0
+ContactForm__ZendeskFieldIds__enquiryAboutPupil: 0
+ContactForm__ZendeskFieldIds__typeOfOrganisation: 0

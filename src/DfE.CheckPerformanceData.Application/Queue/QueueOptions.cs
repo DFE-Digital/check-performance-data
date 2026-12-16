@@ -5,6 +5,9 @@ public sealed class QueueOptions
     public const string RulesEngineQueue = "rules-engine";
     public const string ZendeskQueue = "zendesk";
 
+    // Contact us tickets that Zendesk did not accept at submit time. The worker retries them.
+    public const string ContactQueue = "contact";
+
     public TimeSpan VisibilityTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     // Counts CLAIMS, not failures: every dequeue increments a message's attempt count, including

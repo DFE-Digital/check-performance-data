@@ -35,6 +35,7 @@ public interface IPortalDbContext
     DbSet<QueueMessageEntity> QueueMessages { get; }
     DbSet<DeadLetterEntity> DeadLetters { get; }
     DbSet<DevZendeskTicket> DevZendeskTickets { get; }
+    DbSet<ContactMessage> ContactMessages { get; }
     DbSet<EgressRun> EgressRuns { get; }
     DbSet<EgressRunOutput> EgressRunOutputs { get; }
     DbSet<EgressNewLearner> EgressNewLearners { get; }

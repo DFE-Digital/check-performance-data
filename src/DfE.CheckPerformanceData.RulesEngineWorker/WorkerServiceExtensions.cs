@@ -77,6 +77,9 @@ public static class WorkerServiceExtensions
             configuration,
             requireRealClient: !ZendeskServiceRegistration.ShouldUseFake(configuration));
         services.AddInfrastructureDependencies(configuration);
+        // Contact us tickets that Zendesk did not accept at submit time. Zendesk:UseFake selects
+        // the dev outbox or the real Zendesk, as for the change request tickets.
+        services.AddContactTicketSending(configuration);
         services.AddNotifyService(configuration);
 
         // The same PostgreSQL cache table the web host uses for its session store. Only the
@@ -152,6 +155,7 @@ public static class WorkerServiceExtensions
 
         services.AddHostedService<RulesConsumer>();
         services.AddHostedService<ZendeskConsumer>();
+        services.AddHostedService<ContactConsumer>();
         services.AddHostedService(sp =>
             new DlqRetentionJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),

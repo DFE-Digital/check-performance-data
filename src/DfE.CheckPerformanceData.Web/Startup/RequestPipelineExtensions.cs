@@ -99,6 +99,10 @@ public static class RequestPipelineExtensions
         // page middleware.
         app.UseStatusCodePagesWithReExecute("/Home/NotFound");
 
+        // After UseRouting, so it can read the [EnableRateLimiting] policy of the endpoint. After
+        // the status code pages, so its 429 re-executes to the "too many messages" page.
+        app.UseRateLimiter();
+
         app.UseAuthentication();
         app.UseMiddleware<DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNoticeMiddleware>();
         app.UseAuthorization();

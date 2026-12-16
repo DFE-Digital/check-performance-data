@@ -99,7 +99,7 @@ The journey is data-driven from JSON flow configs:
 
 ### 4.6 Contact, content, and other public surfaces
 
-- **`/contact`** (`ContactController`, `[AllowAnonymous]`) is a **placeholder wayfinder**: validates only the enquiry type, **persists nothing**, emits `ContactUsSubmittedEvent` + one audit line, and redirects with a "we haven't recorded any details" banner. No email, no ticket.
+- **`/contact`** (`ContactController`, `[AllowAnonymous]`) is the Contact us form. It has the questions of the Zendesk help centre form, from `Data/ContactForm/contact-form.json`. A valid submission creates a Zendesk ticket at once. If Zendesk fails, the message goes on the `contact` queue and the worker sends it. A honeypot and a rate limit protect it. See [contact-us.md](../journeys/contact-us.md).
 - **CMS catch-all**: `PageController.Show` binds `/{*path}` at `Order = int.MaxValue`, `[AllowAnonymous]`. Resolves the unified `PageNode` tree (page types: folder / content / wiki), renders widget-tree content pages, breadcrumbs and side nav. Unpublished pages preview only for editors; everyone else gets a CMS-authored 404 (`help/not-found`). Seeded roots: `support`, `wiki`, `help`, `guidance` (stable GUIDs for content-staging).
 - **`/search`** (`SearchController`, anonymous) unifies page and content-block search.
 - **`/cookies`** sets a `cookies_policy` consent cookie (365-day, Lax, Secure).
@@ -381,7 +381,6 @@ Notes: **xUnit, not NUnit**; mock with NSubstitute, not Moq. CI runs E2E against
 
 **Functional gaps**
 - Not every window type has every journey. KS2 has Remove only. KS4 Autumn has Add (a copy of the KS4 June Add flow), Include, Merge and Remove. 16-19 has Include, Merge and Remove, and no Add. The flow list above is the source of truth.
-- `/contact` is a persist-nothing placeholder pending a triage decision.
 - Evidence page-count limit disabled (`maxEvidencePages = 0`).
 - The home page's "get email notifications" link is an `href="#"` placeholder.
 - `Views/Shared/Error.cshtml` is the unstyled default MVC scaffold (not GDS-styled).

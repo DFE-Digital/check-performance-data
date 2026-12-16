@@ -29,8 +29,8 @@ public sealed class AdminNavRegistryTests
 		// tile, its Email log tile and its Email settings tile. The Create new window tile went: a new window starts
 		// from the button on Manage windows. That left Manage windows alone in Window
 		// administration, so the group went as well. Plus the View as an establishment tile.
-		// Plus the Media library tile.
-		Assert.Equal(46, entries.Count);
+		// Plus the Media library tile and the Contact us messages tile.
+		Assert.Equal(47, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -274,14 +274,14 @@ public sealed class AdminNavRegistryTests
 			.ToArray();
 		Assert.Equal(new[] { 10, 20 }, queueOrders);
 
-		// Messages group has exactly two children: Search feedback (10) and the dead-letter
-		// queue (20). Same ordering the admin nav service registers them in.
+		// Messages group has three children: Contact us messages (5), Search feedback (10) and
+		// the dead-letter queue (20).
 		var messagesOrders = entries
 			.Where(e => e.ParentKey == "messages-group")
 			.Select(e => e.Order)
 			.OrderBy(o => o)
 			.ToArray();
-		Assert.Equal(new[] { 10, 20 }, messagesOrders);
+		Assert.Equal(new[] { 5, 10, 20 }, messagesOrders);
 
 		// Notifications group has nine children: Statistics (10), Mailing lists (20), Subscribers (30),
 		// Pages (40), Send history (50), Email log (60), Email templates (70), Email rules (80) and

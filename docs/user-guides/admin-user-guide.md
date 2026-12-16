@@ -665,7 +665,28 @@ The *Test data* group has 2 tools for filling an environment with sample content
 
 ## 6. Messages
 
-This group holds what the service sends to you: feedback from people who used the search, and requests that could not be processed.
+This group holds what the service sends to you: Contact us messages, feedback from people who used the search, and requests that could not be processed.
+
+### Contact us messages
+
+*Contact us messages* lists every message that people sent with the Contact us form. You see it only if your role has the *Contact us messages* section. The messages can hold personal data about children, so open them only when you need to.
+
+The list shows 20 messages a page, newest first. Each row shows when the message was sent, the subject, the name and email address of the person, the query type, the status and the Zendesk ticket number.
+
+- To find messages, choose a **Query type** or a **Status**, then select **Apply filter**.
+- Select a Zendesk ticket number to open the ticket in Zendesk. It opens in a new tab.
+
+The status tells you where the message is:
+
+- *Sent*: Zendesk has the ticket.
+- *Queued*: Zendesk did not answer when the person sent the message. The service tries again.
+- *Failed*: the service tried several times and stopped. The message is in the Dead Letter Queue.
+- *Sending*: the service is sending the message now. If a message stays *Sending*, tell the development team.
+
+Select a subject to open the message. The message screen shows the status, the Zendesk ticket, when the message was sent, when the ticket was made, the query type and whether the person was signed in. Under *Answers* it shows each question and answer, as the person saw them.
+
+- Select **Download** and the file name to download a file that the person attached.
+- Select **Download this message as JSON** to download the whole message as one file.
 
 ### Search feedback
 

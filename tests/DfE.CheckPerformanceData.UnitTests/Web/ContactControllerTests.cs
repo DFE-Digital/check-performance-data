@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Analytics;
+using DfE.CheckPerformanceData.Application.ContactForm;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Web.Controllers;
@@ -9,13 +10,15 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using NSubstitute;
-using NSubstitute.Core;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Web;
 
 public sealed class ContactControllerTests
 {
+    private readonly IContactFormDefinitionSource _definitions = Substitute.For<IContactFormDefinitionSource>();
+    private readonly IContactSubmissionService _submissions = Substitute.For<IContactSubmissionService>();
     private readonly IAnalyticsService _analytics = Substitute.For<IAnalyticsService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly IContentBlockService _contentBlocks = Substitute.For<IContentBlockService>();
@@ -26,39 +29,69 @@ public sealed class ContactControllerTests
     private readonly IOptions<FeedbackSurveySettings> _feedbackSurvey =
         Options.Create(new FeedbackSurveySettings { Url = SurveyUrl });
 
+    public ContactControllerTests()
+    {
+        _definitions.Get().Returns(ContactFormTestDefinitions.Simple());
+    }
+
     private ContactController CreateSut(bool authenticated, out DefaultHttpContext httpContext)
     {
         httpContext = new DefaultHttpContext();
         httpContext.Request.Host = new HostString("localhost");
         var identity = authenticated ? new ClaimsIdentity("TestAuth") : new ClaimsIdentity();
         httpContext.User = new ClaimsPrincipal(identity);
-        return new ContactController(_analytics, _currentUser, _contentBlocks, _feedbackSurvey, _logger)
+        return new ContactController(
+            _definitions,
+            _submissions,
+            Options.Create(new ContactFormSettings()),
+            _analytics,
+            _currentUser,
+            _contentBlocks,
+            _feedbackSurvey,
+            _logger)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
             TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>()),
         };
     }
 
-    [Fact]
-    public async Task Index_anonymous_shows_reduced_enquiry_list()
+    private static void PostForm(DefaultHttpContext context, Dictionary<string, StringValues> values, FormFileCollection? files = null) =>
+        context.Request.Form = new FormCollection(values, files ?? new FormFileCollection());
+
+    private static Dictionary<string, StringValues> ValidValues() => new()
     {
-        var sut = CreateSut(authenticated: false, out _);
-        var vm = Assert.IsType<ContactViewModel>(Assert.IsType<ViewResult>(await sut.Index(null)).Model);
-        Assert.False(vm.IsAuthenticated);
-        Assert.Equal(3, vm.EnquiryOptions.Count);
+        ["email"] = "name@example.com",
+        ["your-name"] = "Sam Example",
+        ["query-type"] = "other_enquiry",
+        ["query-detail"] = "Some detail",
+        ["subject"] = "A subject",
+        ["description"] = "A description",
+    };
+
+    [Fact]
+    public async Task Index_signed_out_shows_an_empty_form()
+    {
+        var sut = CreateSut(authenticated: false, out var ctx);
+
+        var vm = Model(await sut.Index(null));
+
+        Assert.False(vm.IsSignedIn);
+        Assert.Empty(vm.Values);
+        Assert.Equal("no-store", ctx.Response.Headers.CacheControl.ToString());
     }
 
     [Fact]
-    public async Task Index_signed_in_shows_full_list_and_establishment_context()
+    public async Task Index_signed_in_prefills_the_fields_from_DfE_Sign_in()
     {
-        _currentUser.OrganisationName.Returns("Kingsmead School");
-        _currentUser.OrganisationLaestab.Returns("860/4070");
+        _currentUser.Email.Returns("user@school.example");
+        _currentUser.DisplayName.Returns("Sam Example");
         var sut = CreateSut(authenticated: true, out _);
-        var vm = Assert.IsType<ContactViewModel>(Assert.IsType<ViewResult>(await sut.Index(null)).Model);
-        Assert.True(vm.IsAuthenticated);
-        Assert.Equal(4, vm.EnquiryOptions.Count);
-        Assert.Equal("Kingsmead School", vm.OrganisationName);
-        Assert.Equal("860/4070", vm.OrganisationLaestab);
+
+        var vm = Model(await sut.Index(null));
+
+        Assert.True(vm.IsSignedIn);
+        Assert.Equal("user@school.example", vm.Value("email"));
+        Assert.Equal("Sam Example", vm.Value("your-name"));
     }
 
     [Fact]
@@ -71,96 +104,107 @@ public sealed class ContactControllerTests
     }
 
     [Fact]
-    public async Task Index_falls_back_to_same_origin_get_referer_excluding_contact()
+    public async Task Submit_with_a_honeypot_value_creates_no_ticket_and_shows_the_sent_page()
     {
         var sut = CreateSut(authenticated: false, out var ctx);
-        ctx.Request.Headers.Referer = "http://localhost/guidance/ks4";
-        Assert.Equal("/guidance/ks4", Model(await sut.Index(null)).ReturnUrl);
+        var values = ValidValues();
+        values[ContactFormViewModel.HoneypotField] = "https://spam.example";
+        PostForm(ctx, values);
 
-        var sut2 = CreateSut(authenticated: false, out var ctx2);
-        ctx2.Request.Headers.Referer = "http://evil.example/x";
-        Assert.Null(Model(await sut2.Index(null)).ReturnUrl);
+        var result = await sut.Submit(CancellationToken.None);
 
-        var sut3 = CreateSut(authenticated: false, out var ctx3);
-        ctx3.Request.Headers.Referer = "http://localhost/contact";
-        Assert.Null(Model(await sut3.Index(null)).ReturnUrl);
+        Assert.Equal("/contact/sent", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Null(sut.TempData["ContactTicketId"]);
+        await _submissions.DidNotReceiveWithAnyArgs().SendAsync(default!, default!, default);
     }
 
     [Fact]
-    public async Task Submit_no_selection_reshows_form_and_tracks_validation_error()
+    public async Task Submit_invalid_reshows_the_form_with_errors_and_the_typed_values()
     {
-        var sut = CreateSut(authenticated: false, out _);
-        var view = Assert.IsType<ViewResult>(await sut.Submit(new ContactViewModel { EnquiryType = null }));
+        var sut = CreateSut(authenticated: false, out var ctx);
+        var values = ValidValues();
+        values.Remove("subject");
+        PostForm(ctx, values);
+
+        var result = await sut.Submit(CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
         Assert.Equal("Index", view.ViewName);
+        var vm = Assert.IsType<ContactFormViewModel>(view.Model);
+        Assert.Equal("subject", Assert.Single(vm.Errors).FieldId);
+        Assert.Equal("Sam Example", vm.Value("your-name"));
         Assert.False(sut.ModelState.IsValid);
-        await _analytics.Received(1).TrackAsync(
-            Arg.Is<ValidationErrorEvent>(e => e.ErrorCount == 1 && e.ErrorCodes.Contains("no_selection")),
-            Arg.Any<CancellationToken>());
-        await _analytics.DidNotReceive().TrackAsync(Arg.Any<ContactUsSubmittedEvent>(), Arg.Any<CancellationToken>());
+        await _submissions.DidNotReceiveWithAnyArgs().SendAsync(default!, default!, default);
     }
 
     [Fact]
-    public async Task Submit_out_of_audience_value_is_rejected()
+    public async Task Submit_with_a_file_of_the_wrong_type_shows_a_file_error()
     {
-        var sut = CreateSut(authenticated: false, out _);
-        Assert.IsType<ViewResult>(await sut.Submit(new ContactViewModel { EnquiryType = "pupil-data-query" }));
-        await _analytics.DidNotReceive().TrackAsync(Arg.Any<ContactUsSubmittedEvent>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Submit_valid_tracks_event_logs_and_redirects_to_returnUrl()
-    {
-        var sut = CreateSut(authenticated: false, out _);
-        var result = await sut.Submit(new ContactViewModel { EnquiryType = "technical-problem", ReturnUrl = "/guidance/ks4" });
-        Assert.Equal("/guidance/ks4", Assert.IsType<RedirectResult>(result).Url);
-        Assert.Equal(true, sut.TempData["ContactUsSubmitted"]);
-        await _analytics.Received(1).TrackAsync(
-            Arg.Is<ContactUsSubmittedEvent>(e => e.EnquiryType == "technical-problem" && !e.IsAuthenticated),
-            Arg.Any<CancellationToken>());
-        Assert.Contains(_logger.ReceivedCalls(), (ICall c) => c.GetMethodInfo().Name == "Log");
-    }
-
-    [Fact]
-    public async Task Submit_valid_with_no_returnUrl_redirects_to_guidance()
-    {
-        var sut = CreateSut(authenticated: false, out _);
-        var result = await sut.Submit(new ContactViewModel { EnquiryType = "general-query", ReturnUrl = null });
-        Assert.Equal("/guidance", Assert.IsType<RedirectResult>(result).Url);
-    }
-
-    [Fact]
-    public async Task Submit_valid_with_contact_returnUrl_redirects_to_guidance()
-    {
-        var sut = CreateSut(authenticated: false, out _);
-        var result = await sut.Submit(new ContactViewModel { EnquiryType = "general-query", ReturnUrl = "/contact" });
-        Assert.Equal("/guidance", Assert.IsType<RedirectResult>(result).Url);
-    }
-
-    [Fact]
-    public async Task Submit_no_selection_echoes_back_typed_contact_fields()
-    {
-        var sut = CreateSut(authenticated: false, out _);
-        var result = await sut.Submit(new ContactViewModel
+        var sut = CreateSut(authenticated: false, out var ctx);
+        var bytes = "MZ not allowed"u8.ToArray();
+        var files = new FormFileCollection
         {
-            EnquiryType = null,
-            Name = "Ada",
-            Email = "ada@example.com",
-            School = "Kingsmead",
-            Details = "some details",
-        });
-        var vm = Assert.IsType<ContactViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Equal("Ada", vm.Name);
-        Assert.Equal("ada@example.com", vm.Email);
-        Assert.Equal("Kingsmead", vm.School);
-        Assert.Equal("some details", vm.Details);
+            new FormFile(new MemoryStream(bytes), 0, bytes.Length, ContactFormViewModel.AttachmentsField, "run.exe"),
+        };
+        PostForm(ctx, ValidValues(), files);
+
+        var result = await sut.Submit(CancellationToken.None);
+
+        var vm = Assert.IsType<ContactFormViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(ContactFormViewModel.AttachmentsField, Assert.Single(vm.Errors).FieldId);
     }
 
     [Fact]
-    public async Task Submit_valid_with_unsafe_returnUrl_redirects_to_guidance()
+    public async Task Submit_valid_sends_the_ticket_and_shows_the_reference()
+    {
+        _submissions.SendAsync(default!, default!, default).ReturnsForAnyArgs(new ContactSendResult(12345));
+        var sut = CreateSut(authenticated: false, out var ctx);
+        PostForm(ctx, ValidValues());
+
+        var result = await sut.Submit(CancellationToken.None);
+
+        Assert.Equal("/contact/sent", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("12345", sut.TempData["ContactTicketId"]);
+        await _submissions.Received(1).SendAsync(
+            Arg.Is<ContactSubmission>(s => s.RequesterEmail == "name@example.com" && !s.IsSignedIn),
+            Arg.Is<IReadOnlyList<ContactAttachment>>(a => a.Count == 0),
+            Arg.Any<CancellationToken>());
+        await _analytics.Received(1).TrackAsync(
+            Arg.Is<ContactUsSubmittedEvent>(e => e.EnquiryType == "other_enquiry" && !e.IsAuthenticated),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Submit_valid_but_queued_shows_the_sent_page_with_no_reference()
+    {
+        _submissions.SendAsync(default!, default!, default).ReturnsForAnyArgs(new ContactSendResult(null));
+        var sut = CreateSut(authenticated: false, out var ctx);
+        PostForm(ctx, ValidValues());
+
+        var result = await sut.Submit(CancellationToken.None);
+
+        Assert.Equal("/contact/sent", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Null(sut.TempData["ContactTicketId"]);
+    }
+
+    [Fact]
+    public void Sent_without_a_submission_goes_back_to_the_form()
     {
         var sut = CreateSut(authenticated: false, out _);
-        var result = await sut.Submit(new ContactViewModel { EnquiryType = "general-query", ReturnUrl = "https://evil.example/x" });
-        Assert.Equal("/guidance", Assert.IsType<RedirectResult>(result).Url);
+
+        Assert.Equal("/contact", Assert.IsType<RedirectResult>(sut.Sent()).Url);
+    }
+
+    [Fact]
+    public void Sent_after_a_submission_shows_the_reference()
+    {
+        var sut = CreateSut(authenticated: false, out _);
+        sut.TempData["ContactSent"] = true;
+        sut.TempData["ContactTicketId"] = "12345";
+
+        var view = Assert.IsType<ViewResult>(sut.Sent());
+
+        Assert.Equal("12345", view.ViewData["ContactTicketId"]);
     }
 
     [Fact]
@@ -223,6 +267,6 @@ public sealed class ContactControllerTests
             Arg.Any<CancellationToken>());
     }
 
-    private static ContactViewModel Model(IActionResult result) =>
-        Assert.IsType<ContactViewModel>(Assert.IsType<ViewResult>(result).Model);
+    private static ContactFormViewModel Model(IActionResult result) =>
+        Assert.IsType<ContactFormViewModel>(Assert.IsType<ViewResult>(result).Model);
 }

@@ -2916,3 +2916,12 @@ dialog.seed-progress-modal {
   height: 1px;
   overflow: hidden;
 }
+
+/* Contact us form honeypot. People cannot see this input; bots fill it in. A class, not an
+   inline style, because the Content-Security-Policy blocks inline styles. */
+.app-contact-website {
+  display: none;
+}
+
+/* The description of a Contact us message keeps its line breaks on the admin page. */
+.app-contact-answer { white-space: pre-wrap; }

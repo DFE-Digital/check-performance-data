@@ -167,4 +167,25 @@ public sealed class PayloadRedactorTests
         // A non-parseable payload must not surface raw content verbatim.
         Assert.DoesNotContain("X999", result);
     }
+
+    [Fact]
+    public void Redact_Masks_A_Contact_Us_Ticket_And_Its_File_Names()
+    {
+        const string contactPayload = """
+            {
+              "SubmissionId": "22222222-2222-2222-2222-222222222222",
+              "QueryType": "other_enquiry",
+              "Ticket": { "ticket": { "subject": "About Ann Pupilson", "requester": { "name": "Jane Teacher", "email": "jane@school.example" } } },
+              "Attachments": [ { "FileName": "Ann Pupilson results.xlsx", "BlobName": "22222222-2222-2222-2222-222222222222/abc" } ]
+            }
+            """;
+
+        var redacted = new PayloadRedactor().Redact(contactPayload);
+
+        Assert.DoesNotContain("Pupilson", redacted);
+        Assert.DoesNotContain("Jane Teacher", redacted);
+        Assert.DoesNotContain("jane@school.example", redacted);
+        Assert.Contains("other_enquiry", redacted);
+        Assert.Contains("22222222-2222-2222-2222-222222222222/abc", redacted);
+    }
 }

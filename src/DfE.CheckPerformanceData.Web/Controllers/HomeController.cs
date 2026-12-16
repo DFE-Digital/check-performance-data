@@ -33,6 +33,12 @@ public sealed class HomeController() : Controller
     {
         Response.StatusCode = HttpContext.Features.Get<IStatusCodeReExecuteFeature>()?.OriginalStatusCode
             ?? StatusCodes.Status404NotFound;
+
+        // The rate limiter refused the request (the Contact us form). Show what to do next, and
+        // none of the user's answers.
+        if (Response.StatusCode == StatusCodes.Status429TooManyRequests)
+            return View("TooManyRequests");
+
         return View();
     }
 }

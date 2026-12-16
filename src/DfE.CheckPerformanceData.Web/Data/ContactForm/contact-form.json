@@ -1,0 +1,596 @@
+{
+  "fixedAnswers": [
+    { "zendeskField": "typeOfOrganisation", "value": "training_provider" }
+  ],
+  "fields": [
+    {
+      "id": "email",
+      "type": "Email",
+      "role": "RequesterEmail",
+      "prefill": "UserEmail",
+      "label": "Your email address",
+      "errorLabel": "your email address",
+      "required": true,
+      "maxLength": 254
+    },
+    {
+      "id": "your-name",
+      "type": "Text",
+      "role": "RequesterName",
+      "prefill": "UserName",
+      "zendeskField": "yourName",
+      "label": "Your name",
+      "errorLabel": "your name",
+      "required": true,
+      "maxLength": 200
+    },
+    {
+      "id": "query-type",
+      "type": "Radios",
+      "role": "QueryType",
+      "zendeskField": "queryType",
+      "label": "Query type",
+      "errorLabel": "a query type",
+      "required": true,
+      "options": [
+        {
+          "value": "sign_up",
+          "label": "I want to sign up to receive CYPMD email updates",
+          "fields": [
+            {
+              "id": "sign-up-key-stages",
+              "type": "Checkboxes",
+              "zendeskField": "signUpKeyStages",
+              "label": "Which key stage do you want to be notified about?",
+              "hint": "Select one or more.",
+              "errorLabel": "at least one key stage",
+              "required": true,
+              "options": [
+                { "value": "ks2_cypmd", "label": "KS2" },
+                { "value": "ks4_cypmd", "label": "KS4" },
+                { "value": "16-18_cypmd", "label": "16 to 19" }
+              ]
+            }
+          ]
+        },
+        {
+          "value": "technical_issue_cypmd",
+          "label": "Technical issue",
+          "fields": [
+            {
+              "id": "technical-issue",
+              "type": "Radios",
+              "zendeskField": "technicalIssue",
+              "label": "Technical issue",
+              "errorLabel": "the technical issue",
+              "required": false,
+              "options": [
+                {
+                  "value": "_i_have_logged_into_the_cypmd_portal_and_have_a_technical_issue_e.g._csv_download_is_empty__missing_or_unable_to_access_the_csv_download.",
+                  "label": "I have logged into the CYPMD Portal and have a technical issue e.g. csv download is empty, missing or unable to access the csv download.",
+                  "fields": [
+                    {
+                      "id": "date-of-error",
+                      "type": "Date",
+                      "zendeskField": "dateOfError",
+                      "label": "Date of error",
+                      "hint": "For example, 27 3 2026",
+                      "errorLabel": "the date of the error",
+                      "required": true
+                    },
+                    {
+                      "id": "time-of-error",
+                      "type": "Text",
+                      "zendeskField": "timeOfError",
+                      "label": "Time of error",
+                      "hint": "e.g. 13:25",
+                      "errorLabel": "the time of the error",
+                      "required": true,
+                      "maxLength": 20
+                    },
+                    {
+                      "id": "dfe-sign-in-email",
+                      "type": "Email",
+                      "zendeskField": "dfeSignInEmail",
+                      "prefill": "UserEmail",
+                      "label": "DfE Sign-in email address",
+                      "hint": "The email address you use to sign in to the service",
+                      "errorLabel": "your DfE Sign-in email address",
+                      "required": true,
+                      "maxLength": 254
+                    },
+                    {
+                      "id": "technical-phase",
+                      "type": "Radios",
+                      "zendeskField": "enquiryPhase",
+                      "label": "What is the phase of education your enquiry relates to?",
+                      "errorLabel": "the phase of education",
+                      "required": true,
+                      "options": [
+                        { "value": "ks2_enquiry", "label": "KS2" },
+                        { "value": "ks4_enquiry", "label": "KS4" },
+                        { "value": "16_to_18_enquiry", "label": "16 to 19" },
+                        { "value": "other_enquiry_ks", "label": "Other" }
+                      ]
+                    },
+                    {
+                      "id": "technical-description-message",
+                      "type": "Message",
+                      "text": "In the description below, give a summary of the issue. Attach screenshots of the error message and of the full page."
+                    }
+                  ]
+                },
+                {
+                  "value": "i_am_unable_to_create_a_dfe_sign-in_account__or_have_forgotten_my_login_details_",
+                  "label": "I am unable to create a DfE Sign-in account, or have forgotten my login details",
+                  "fields": [
+                    {
+                      "id": "dfe-sign-in-message",
+                      "type": "Message",
+                      "text": "Please do not submit this form.",
+                      "linkText": "Use the DfE Sign-in contact form",
+                      "linkHref": "https://help.signin.education.gov.uk/contact-us",
+                      "blocksSubmission": true,
+                      "blockedError": "You cannot send this form about a DfE Sign-in account. Use the DfE Sign-in contact form"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "technical-school-name",
+              "type": "Text",
+              "zendeskField": "schoolName",
+              "prefill": "OrganisationName",
+              "label": "School/College Name",
+              "errorLabel": "the school or college name",
+              "required": true,
+              "maxLength": 200
+            },
+            {
+              "id": "technical-school-type",
+              "type": "Radios",
+              "zendeskField": "schoolType",
+              "label": "School/college type",
+              "errorLabel": "the school or college type",
+              "required": false,
+              "options": [
+                { "value": "mainstream", "label": "Mainstream" },
+                { "value": "alternative_provision_cypmd", "label": "Alternative Provision" },
+                { "value": "independent", "label": "Independent" },
+                { "value": "special", "label": "Special" },
+                { "value": "fe/sixth_form", "label": "FE/Sixth form" },
+                { "value": "other_schoolcollegetype", "label": "Other" }
+              ]
+            },
+            {
+              "id": "technical-school-urn",
+              "type": "Integer",
+              "zendeskField": "schoolUrn",
+              "prefill": "OrganisationUrn",
+              "label": "School/college URN",
+              "hint": "School/college unique reference number - six characters. This can be found on GIAS (https://get-information-schools.service.gov.uk) if not known.",
+              "errorLabel": "the school or college URN",
+              "required": false,
+              "maxLength": 6
+            },
+            {
+              "id": "technical-dfe-number",
+              "type": "Integer",
+              "zendeskField": "dfeNumber",
+              "prefill": "OrganisationLaestab",
+              "label": "DfE Number",
+              "hint": "A 7-digit number e.g. 9085678",
+              "errorLabel": "the DfE number",
+              "required": true,
+              "maxLength": 7
+            }
+          ]
+        },
+        {
+          "value": "pupil/student_enquiry",
+          "label": "Pupil/Student enquiry",
+          "fields": [
+            {
+              "id": "pupil-phase",
+              "type": "Radios",
+              "zendeskField": "queryPhase",
+              "label": "What is the phase of education your query relates to?",
+              "errorLabel": "the phase of education",
+              "required": true,
+              "options": [
+                {
+                  "value": "ks2_cylpd",
+                  "label": "KS2",
+                  "fields": [
+                    {
+                      "id": "ks2-enquiry-type",
+                      "type": "Radios",
+                      "zendeskField": "ks2EnquiryType",
+                      "label": "Enquiry Type",
+                      "errorLabel": "the enquiry type",
+                      "required": true,
+                      "options": [
+                        {
+                          "value": "ks2_pupil_addition",
+                          "label": "KS2 pupil addition",
+                          "fields": [
+                            { "id": "ks2-add-forename", "type": "Text", "zendeskField": "pupilForename", "label": "Pupil/Student Forename", "errorLabel": "the pupil's forename", "required": true, "maxLength": 100 },
+                            { "id": "ks2-add-middle-name", "type": "Text", "zendeskField": "pupilMiddleName", "label": "Pupil/Student Middle Name", "errorLabel": "the pupil's middle name", "required": false, "maxLength": 100 },
+                            { "id": "ks2-add-surname", "type": "Text", "zendeskField": "pupilSurname", "label": "Pupil/Student Surname", "errorLabel": "the pupil's surname", "required": true, "maxLength": 100 },
+                            {
+                              "id": "ks2-add-sex",
+                              "type": "Radios",
+                              "zendeskField": "pupilSex",
+                              "label": "Pupil/Student sex",
+                              "hint": "Legal sex, as documented on a birth certificate or gender recognition certificate.",
+                              "errorLabel": "the pupil's sex",
+                              "required": true,
+                              "options": [
+                                { "value": "male_student", "label": "Male" },
+                                { "value": "female_student", "label": "Female" },
+                                { "value": "prefer_not_to_say_student", "label": "Prefer not to say" }
+                              ]
+                            },
+                            { "id": "ks2-add-postcode", "type": "Text", "zendeskField": "pupilPostcode", "label": "Postcode of the pupil/student's registered home address", "errorLabel": "the postcode of the pupil's home address", "required": true, "maxLength": 10 },
+                            { "id": "ks2-add-admission-date", "type": "Text", "zendeskField": "pupilAdmissionDate", "label": "Pupil/Student admission date", "hint": "e.g. 01/09/2021", "errorLabel": "the pupil's admission date", "required": true, "maxLength": 20 },
+                            { "id": "ks2-add-date-of-birth", "type": "Text", "zendeskField": "pupilDateOfBirth", "label": "Pupil/Student Date of Birth", "hint": "e.g. 01/04/2011", "errorLabel": "the pupil's date of birth", "required": true, "maxLength": 20 },
+                            { "id": "ks2-add-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": false, "maxLength": 13 }
+                          ]
+                        },
+                        {
+                          "value": "ks2_pupil/student_characteristics_enquiry",
+                          "label": "KS2 pupil characteristics enquiry",
+                          "fields": [
+                            { "id": "ks2-characteristics-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 },
+                            { "id": "ks2-characteristics-cypmd-id", "type": "Integer", "zendeskField": "cypmdId", "label": "CYPMD ID", "hint": "This ID can be found in your csv files, if the pupil is listed", "errorLabel": "the CYPMD ID", "required": false, "maxLength": 18 },
+                            { "id": "ks2-characteristics-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": true, "maxLength": 13 }
+                          ]
+                        },
+                        {
+                          "value": "remove_ks2_pupil",
+                          "label": "Remove KS2 pupil",
+                          "fields": [
+                            { "id": "ks2-remove-use-portal", "type": "Checkbox", "zendeskField": "usePortalRequest", "label": "Use the CYPMD portal and raise a request during the checking exercise", "errorLabel": "the checkbox", "required": false }
+                          ]
+                        },
+                        {
+                          "value": "ks2_performance_measure_calculation_enquiry__e.g._querying_why_a_pupil/student_is_excluded_from_a_performance_measure__-_provide_details_in_the__query_detail__field.",
+                          "label": "KS2 performance measure calculation enquiry (e.g. Querying why a pupil is excluded from a performance measure) - provide details in the 'Query detail' field.",
+                          "fields": [
+                            { "id": "ks2-measure-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 },
+                            { "id": "ks2-measure-cypmd-id", "type": "Integer", "zendeskField": "cypmdId", "label": "CYPMD ID", "hint": "This ID can be found in your csv files, if the pupil is listed", "errorLabel": "the CYPMD ID", "required": false, "maxLength": 18 },
+                            { "id": "ks2-measure-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": false, "maxLength": 13 }
+                          ]
+                        },
+                        {
+                          "value": "",
+                          "label": "KS2 results do not belong to the pupil/student - provide the details of these results and, if known, the establishment where these should be reported, in the 'Query detail' field below",
+                          "fields": [
+                            { "id": "ks2-not-theirs-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "value": "ks4_cylpd",
+                  "label": "KS4",
+                  "fields": [
+                    {
+                      "id": "ks4-enquiry-type",
+                      "type": "Radios",
+                      "zendeskField": "ks4EnquiryType",
+                      "label": "Enquiry Type",
+                      "errorLabel": "the enquiry type",
+                      "required": true,
+                      "options": [
+                        {
+                          "value": "ks4_pupil_addition_clone",
+                          "label": "KS4 pupil addition",
+                          "fields": [
+                            {
+                              "id": "ks4-add-visible",
+                              "type": "Radios",
+                              "zendeskField": "ks4PupilVisible",
+                              "label": "Is the pupil visible in the csv downloads?",
+                              "errorLabel": "if the pupil is visible in the csv downloads",
+                              "required": false,
+                              "options": [
+                                {
+                                  "value": "ks4pupil_not_visible_in_the_csv_download/pupil_needs_to_be_added_to_cohort",
+                                  "label": "no",
+                                  "fields": [
+                                    { "id": "ks4-add-use-portal", "type": "Checkbox", "zendeskField": "ks4UsePortalAdd", "label": "Use the CYPMD portal and raise an add pupil request during the KS4 checking exercise", "errorLabel": "the checkbox", "required": false }
+                                  ]
+                                },
+                                {
+                                  "value": "ks4pupil_visible_in_the_csv_download.__do_not_use_this_form_if_the_student_is_visible_in_your_csv_files.",
+                                  "label": "yes",
+                                  "fields": [
+                                    { "id": "ks4-include-use-portal", "type": "Checkbox", "zendeskField": "ks4UsePortalInclude", "label": "Use the CYPMD portal and raise an inclusion request during the KS4 checking exercise", "errorLabel": "the checkbox", "required": false }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "value": "ks4_pupil/student_characteristics_enquiry",
+                          "label": "KS4 pupil characteristics enquiry",
+                          "fields": [
+                            { "id": "ks4-characteristics-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 },
+                            { "id": "ks4-characteristics-cypmd-id", "type": "Integer", "zendeskField": "cypmdId", "label": "CYPMD ID", "hint": "This ID can be found in your csv files, if the pupil is listed", "errorLabel": "the CYPMD ID", "required": false, "maxLength": 18 },
+                            { "id": "ks4-characteristics-uln", "type": "Integer", "zendeskField": "uln", "label": "Unique Learner Number (ULN)", "hint": "10-digit unique identifier assigned to 14-to-19-year olds", "errorLabel": "the ULN", "required": false, "maxLength": 10 },
+                            { "id": "ks4-characteristics-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": false, "maxLength": 13 }
+                          ]
+                        },
+                        {
+                          "value": "remove/merge_a_ks4_pupil",
+                          "label": "Remove or merge a KS4 pupil",
+                          "fields": [
+                            { "id": "ks4-remove-use-portal", "type": "Checkbox", "zendeskField": "usePortalRequest", "label": "Use the CYPMD portal and raise a request during the checking exercise", "errorLabel": "the checkbox", "required": false }
+                          ]
+                        },
+                        {
+                          "value": "ks4_performance_measure_calculation_enquiry__e.g._querying_why_a_pupil/student_is_excluded_from_a_performance_measure__-_provide_details_in_the__query_detail__field.",
+                          "label": "KS4 performance measure calculation enquiry (e.g. Querying why a pupil is excluded from a performance measure) - provide details in the 'Query detail' field.",
+                          "fields": [
+                            { "id": "ks4-measure-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 },
+                            { "id": "ks4-measure-cypmd-id", "type": "Integer", "zendeskField": "cypmdId", "label": "CYPMD ID", "hint": "This ID can be found in your csv files, if the pupil is listed", "errorLabel": "the CYPMD ID", "required": false, "maxLength": 18 },
+                            { "id": "ks4-measure-uln", "type": "Integer", "zendeskField": "uln", "label": "Unique Learner Number (ULN)", "hint": "10-digit unique identifier assigned to 14-to-19-year olds", "errorLabel": "the ULN", "required": false, "maxLength": 10 },
+                            { "id": "ks4-measure-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": false, "maxLength": 13 }
+                          ]
+                        },
+                        {
+                          "value": "",
+                          "label": "KS4 results do not belong to the pupil/student - provide the details of these results and, if known, the establishment where these should be reported, in the 'Query detail' field below",
+                          "fields": [
+                            { "id": "ks4-not-theirs-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "value": "16_to_18_cylpd",
+                  "label": "16 to 19",
+                  "fields": [
+                    {
+                      "id": "post16-enquiry-type",
+                      "type": "Radios",
+                      "zendeskField": "post16EnquiryType",
+                      "label": "Enquiry Type",
+                      "errorLabel": "the enquiry type",
+                      "required": true,
+                      "options": [
+                        {
+                          "value": "1618_pupil_addition_clone",
+                          "label": "16 to 19 student addition",
+                          "fields": [
+                            { "id": "post16-add-message", "type": "Message", "text": "Use the CYPMD portal to raise an add/include student request during the 16 to 19 checking exercise" }
+                          ]
+                        },
+                        {
+                          "value": "16_to_18_pupil/student_characteristics_enquiry",
+                          "label": "16 to 19 student characteristics enquiry",
+                          "fields": [
+                            { "id": "post16-characteristics-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 },
+                            { "id": "post16-characteristics-cypmd-id", "type": "Integer", "zendeskField": "cypmdId", "label": "CYPMD ID", "hint": "This ID can be found in your csv files, if the pupil is listed", "errorLabel": "the CYPMD ID", "required": false, "maxLength": 18 },
+                            { "id": "post16-characteristics-uln", "type": "Integer", "zendeskField": "uln", "label": "Unique Learner Number (ULN)", "hint": "10-digit unique identifier assigned to 14-to-19-year olds", "errorLabel": "the ULN", "required": false, "maxLength": 10 },
+                            { "id": "post16-characteristics-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": false, "maxLength": 13 }
+                          ]
+                        },
+                        {
+                          "value": "remove/merge_a_16_to_18_student",
+                          "label": "Remove or merge a 16 to 19 student",
+                          "fields": [
+                            { "id": "post16-remove-use-portal", "type": "Checkbox", "zendeskField": "usePortalRequest", "label": "Use the CYPMD portal and raise a request during the checking exercise", "errorLabel": "the checkbox", "required": false }
+                          ]
+                        },
+                        {
+                          "value": "16_to_18_performance_measure_calculation_enquiry__e.g._querying_why_a_pupil/student_is_excluded_from_a_performance_measure__-_provide_details_in_the__query_detail__field.",
+                          "label": "16 to 19 performance measure calculation enquiry (e.g. Querying why a student is excluded from a performance measure) - provide details in the 'Query detail' field.",
+                          "fields": [
+                            { "id": "post16-measure-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 },
+                            { "id": "post16-measure-cypmd-id", "type": "Integer", "zendeskField": "cypmdId", "label": "CYPMD ID", "hint": "This ID can be found in your csv files, if the pupil is listed", "errorLabel": "the CYPMD ID", "required": false, "maxLength": 18 },
+                            { "id": "post16-measure-uln", "type": "Integer", "zendeskField": "uln", "label": "Unique Learner Number (ULN)", "hint": "10-digit unique identifier assigned to 14-to-19-year olds", "errorLabel": "the ULN", "required": false, "maxLength": 10 },
+                            { "id": "post16-measure-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": false, "maxLength": 13 }
+                          ]
+                        },
+                        {
+                          "value": "",
+                          "label": "16 to 19 results do not belong to the pupil/student - provide the details of these results and, if known, the establishment where these should be reported, in the 'Query detail' field below",
+                          "fields": [
+                            { "id": "post16-not-theirs-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                { "value": "other_cylpd", "label": "Other" }
+              ]
+            },
+            {
+              "id": "pupil-customer-role",
+              "type": "Radios",
+              "zendeskField": "customerRole",
+              "label": "Customer Role",
+              "errorLabel": "your role",
+              "required": false,
+              "options": [
+                { "value": "data_manager_cylpd", "label": "Data Manager" },
+                { "value": "exams_officer_cylpd", "label": "Exams Officer" },
+                { "value": "headteacher_/_principal_cylpd", "label": "Headteacher / Principal" },
+                { "value": "school_manager_/_adminstrator_cylpd", "label": "School Manager / Adminstrator" },
+                { "value": "teacher_cylpd", "label": "Teacher" },
+                { "value": "other_cylpd_/", "label": "Other" }
+              ]
+            },
+            { "id": "pupil-school-name", "type": "Text", "zendeskField": "schoolName", "prefill": "OrganisationName", "label": "School/College Name", "errorLabel": "the school or college name", "required": true, "maxLength": 200 },
+            {
+              "id": "pupil-school-type",
+              "type": "Radios",
+              "zendeskField": "schoolType",
+              "label": "School/college type",
+              "errorLabel": "the school or college type",
+              "required": false,
+              "options": [
+                { "value": "mainstream", "label": "Mainstream" },
+                { "value": "alternative_provision_cypmd", "label": "Alternative Provision" },
+                { "value": "independent", "label": "Independent" },
+                { "value": "special", "label": "Special" },
+                { "value": "fe/sixth_form", "label": "FE/Sixth form" },
+                { "value": "other_schoolcollegetype", "label": "Other" }
+              ]
+            },
+            { "id": "pupil-dfe-number", "type": "Integer", "zendeskField": "dfeNumber", "prefill": "OrganisationLaestab", "label": "DfE Number", "hint": "A 7-digit number e.g. 9085678", "errorLabel": "the DfE number", "required": true, "maxLength": 7 }
+          ]
+        },
+        {
+          "value": "other_enquiry",
+          "label": "Other enquiry",
+          "fields": [
+            {
+              "id": "other-customer-role",
+              "type": "Radios",
+              "zendeskField": "customerRole",
+              "label": "Customer Role",
+              "errorLabel": "your role",
+              "required": false,
+              "options": [
+                { "value": "data_manager_cylpd", "label": "Data Manager" },
+                { "value": "exams_officer_cylpd", "label": "Exams Officer" },
+                { "value": "headteacher_/_principal_cylpd", "label": "Headteacher / Principal" },
+                { "value": "school_manager_/_adminstrator_cylpd", "label": "School Manager / Adminstrator" },
+                { "value": "teacher_cylpd", "label": "Teacher" },
+                { "value": "other_cylpd_/", "label": "Other" }
+              ]
+            },
+            { "id": "other-query-detail", "type": "TextArea", "zendeskField": "queryDetail", "label": "Query Detail", "errorLabel": "the query detail", "required": true, "maxLength": 2000 },
+            { "id": "other-school-name", "type": "Text", "zendeskField": "schoolName", "prefill": "OrganisationName", "label": "School/College Name", "errorLabel": "the school or college name", "required": true, "maxLength": 200 },
+            {
+              "id": "other-school-type",
+              "type": "Radios",
+              "zendeskField": "schoolType",
+              "label": "School/college type",
+              "errorLabel": "the school or college type",
+              "required": false,
+              "options": [
+                { "value": "mainstream", "label": "Mainstream" },
+                { "value": "alternative_provision_cypmd", "label": "Alternative Provision" },
+                { "value": "independent", "label": "Independent" },
+                { "value": "special", "label": "Special" },
+                { "value": "fe/sixth_form", "label": "FE/Sixth form" },
+                { "value": "other_schoolcollegetype", "label": "Other" }
+              ]
+            },
+            {
+              "id": "other-phase",
+              "type": "Radios",
+              "zendeskField": "enquiryPhase",
+              "label": "What is the phase of education your enquiry relates to?",
+              "errorLabel": "the phase of education",
+              "required": true,
+              "options": [
+                { "value": "ks2_enquiry", "label": "KS2" },
+                { "value": "ks4_enquiry", "label": "KS4" },
+                { "value": "16_to_18_enquiry", "label": "16 to 19" },
+                { "value": "other_enquiry_ks", "label": "Other" }
+              ]
+            },
+            { "id": "other-dfe-number", "type": "Integer", "zendeskField": "dfeNumber", "prefill": "OrganisationLaestab", "label": "DfE Number", "hint": "A 7-digit number e.g. 9085678", "errorLabel": "the DfE number", "required": true, "maxLength": 7 },
+            {
+              "id": "other-query-information",
+              "type": "Radios",
+              "zendeskField": "queryInformation",
+              "label": "Query Information",
+              "errorLabel": "the query information",
+              "required": true,
+              "options": [
+                {
+                  "value": "query_on_previously_raised_enquiry",
+                  "label": "Query on previously raised enquiry",
+                  "fields": [
+                    { "id": "other-previous-enquiry-reference", "type": "Text", "zendeskField": "previousRequestReference", "label": "Previous request reference number", "hint": "This will be the ticket number noted on the correspondence when you previously contacted us.", "errorLabel": "the previous request reference number", "required": false, "maxLength": 50 }
+                  ]
+                },
+                { "value": "query_on_calculations_in_the_summary_data_csv_file", "label": "Query on calculations in the summary data CSV file" },
+                {
+                  "value": "query_previous_pupil/student_amendment_request",
+                  "label": "Query previous pupil/student amendment request",
+                  "fields": [
+                    { "id": "other-amendment-reference", "type": "Text", "zendeskField": "previousRequestReference", "label": "Previous request reference number", "hint": "This will be the ticket number noted on the correspondence when you previously contacted us.", "errorLabel": "the previous request reference number", "required": false, "maxLength": 50 },
+                    { "id": "other-amendment-cypmd-id", "type": "Integer", "zendeskField": "cypmdId", "label": "CYPMD ID", "hint": "This ID can be found in your csv files, if the pupil is listed", "errorLabel": "the CYPMD ID", "required": false, "maxLength": 18 },
+                    { "id": "other-amendment-uln", "type": "Integer", "zendeskField": "uln", "label": "Unique Learner Number (ULN)", "hint": "10-digit unique identifier assigned to 14-to-19-year olds", "errorLabel": "the ULN", "required": false, "maxLength": 10, "hiddenWhen": { "field": "other-phase", "value": "ks2_enquiry" } },
+                    { "id": "other-amendment-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": false, "maxLength": 13 },
+                    { "id": "other-amendment-summary-id", "type": "Text", "zendeskField": "fullReturnSummaryId", "label": "Full return summary ID - Provide further detail in the 'Query detail' field below", "errorLabel": "the full return summary ID", "required": false, "maxLength": 50 }
+                  ]
+                },
+                {
+                  "value": "query_decision_outcome",
+                  "label": "Query decision outcome",
+                  "fields": [
+                    { "id": "other-decision-reference", "type": "Text", "zendeskField": "previousRequestReference", "label": "Previous request reference number", "hint": "This will be the ticket number noted on the correspondence when you previously contacted us.", "errorLabel": "the previous request reference number", "required": false, "maxLength": 50 },
+                    { "id": "other-decision-cypmd-id", "type": "Integer", "zendeskField": "cypmdId", "label": "CYPMD ID", "hint": "This ID can be found in your csv files, if the pupil is listed", "errorLabel": "the CYPMD ID", "required": false, "maxLength": 18 },
+                    { "id": "other-decision-uln", "type": "Integer", "zendeskField": "uln", "label": "Unique Learner Number (ULN)", "hint": "10-digit unique identifier assigned to 14-to-19-year olds", "errorLabel": "the ULN", "required": false, "maxLength": 10, "hiddenWhen": { "field": "other-phase", "value": "ks2_enquiry" } },
+                    { "id": "other-decision-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": false, "maxLength": 13 },
+                    { "id": "other-decision-summary-id", "type": "Text", "zendeskField": "fullReturnSummaryId", "label": "Full return summary ID - Provide further detail in the 'Query detail' field below", "errorLabel": "the full return summary ID", "required": false, "maxLength": 50 }
+                  ]
+                },
+                {
+                  "value": "other_query_info",
+                  "label": "Other",
+                  "fields": [
+                    {
+                      "id": "other-about-pupil",
+                      "type": "Radios",
+                      "zendeskField": "enquiryAboutPupil",
+                      "label": "Is your enquiry regarding a pupil/student?",
+                      "errorLabel": "if your enquiry is about a pupil or student",
+                      "required": false,
+                      "options": [
+                        {
+                          "value": "yes_pipil",
+                          "label": "yes",
+                          "fields": [
+                            { "id": "other-pupil-cypmd-id", "type": "Integer", "zendeskField": "cypmdId", "label": "CYPMD ID", "hint": "This ID can be found in your csv files, if the pupil is listed", "errorLabel": "the CYPMD ID", "required": false, "maxLength": 18 },
+                            { "id": "other-pupil-uln", "type": "Integer", "zendeskField": "uln", "label": "Unique Learner Number (ULN)", "hint": "10-digit unique identifier assigned to 14-to-19-year olds", "errorLabel": "the ULN", "required": false, "maxLength": 10 },
+                            { "id": "other-pupil-upn", "type": "Text", "zendeskField": "upn", "label": "UPN", "hint": "A 13-digit unique identifier comprised of numbers and letters", "errorLabel": "the UPN", "required": false, "maxLength": 13 }
+                          ]
+                        },
+                        { "value": "no_pupil", "label": "no" }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "subject",
+      "type": "Text",
+      "role": "Subject",
+      "label": "Subject",
+      "errorLabel": "a subject",
+      "required": true,
+      "maxLength": 150
+    },
+    {
+      "id": "description",
+      "type": "TextArea",
+      "role": "Description",
+      "label": "Description",
+      "hint": "Please enter the details of your request. A member of our support staff will respond as soon as possible.",
+      "errorLabel": "a description",
+      "required": true,
+      "maxLength": 5000
+    }
+  ]
+}

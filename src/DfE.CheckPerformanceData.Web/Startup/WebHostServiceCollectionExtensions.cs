@@ -44,6 +44,8 @@ public static class WebHostServiceCollectionExtensions
             .AddCpdExerciseHandOver(configuration)
             .AddCpdBigQueryAnalytics(configuration);
 
+        builder.AddCpdContactForm();
+
         builder.AddCpdDevImpersonation();
         builder.AddCpdDataProtection();
         builder.AddCpdSessionStore();

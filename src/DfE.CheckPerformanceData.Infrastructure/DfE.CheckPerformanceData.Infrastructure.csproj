@@ -40,11 +40,7 @@
       <PackageReference Include="Polly" />
       <PackageReference Include="Refit" />
       <PackageReference Include="Refit.Newtonsoft.Json" />
-      <!-- Refit generates request builders at compile time. IZendeskApi.GetTicketsForView takes a
-           Dictionary query that it cannot flatten then (RF006), so the method needs the runtime
-           builder. This package gives AddRefitClient, which uses that builder. It also brings in
-           Refit.HttpClientFactory and Refit.Reflection. -->
-      <PackageReference Include="Refit.HttpClientFactory.Reflection" />
+      <PackageReference Include="Refit.HttpClientFactory" />
       <PackageReference Include="Riok.Mapperly" />
       <PackageReference Include="SkiaSharp" />
       <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />

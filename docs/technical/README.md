@@ -53,7 +53,7 @@ The Lucidchart sources of the diagrams are `architecture/HLD.json` and `architec
 | [add-pupil-journey.md](journeys/add-pupil-journey.md) | The Add a pupil journey |
 | [ks2-journeys.md](journeys/ks2-journeys.md) | The decisions and assumptions behind the KS2 journeys |
 | [results-enquiry.md](journeys/results-enquiry.md) | The results enquiry journeys |
-| [contact-us.md](journeys/contact-us.md) | The Contact us page |
+| [contact-us.md](journeys/contact-us.md) | The Contact us form and its Zendesk tickets |
 | [rules-engine.md](journeys/rules-engine.md) | How the rules engine decides a request, and how it becomes a Zendesk ticket |
 
 ## admin/

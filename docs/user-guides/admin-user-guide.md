@@ -1591,7 +1591,7 @@ These settings decide when the health strip on the Pipeline dashboard changes co
 | Setting | What it does | Default |
 |---|---|---|
 | `AppLogs:RetentionDays` | How many days the service keeps an entry in *View logs* before it deletes it. The most it can be set to is 90. | 14 |
-| `AppLogs:RetentionIntervalMinutes` | How often, in minutes, the service deletes old entries from *View logs*. | 60 |
+| `AppLogs:RetentionIntervalMinutes` | How often, in minutes, the service deletes old entries from *View logs*. The most it can be set to is 1440 (one day). | 60 |
 
 ### Notifications
 

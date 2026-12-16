@@ -93,8 +93,9 @@ and the [OWASP Top 10 (2025)](https://owasp.org/Top10/). Each rule below applies
 - Record admin actions that change data in the audit log (`docs/technical/admin/audit-log.md`).
 - Log security events with enough to investigate (who, what, where), but no personal data and
   no secrets or tokens.
-- Logit, read from the console, is the log store. Do not add a log sink that writes to the
-  database. Add a new high-volume or derived entity to the skip list in
+- Logit, read from the console, is the log store. The `AppLogs` table keeps Warning and above
+  for the View logs page only. Do not add another log sink that writes to the database. Add a
+  new high-volume or derived entity to the skip list in
   `PortalDbContext.CollectAuditEntries`. A table that grows without limit needs a retention job.
 
 ### Secure by Design in each change

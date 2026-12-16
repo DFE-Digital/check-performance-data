@@ -134,7 +134,9 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
 
         var outcomes = await _batchRunner.RunAsync(
             recipients.Addresses, sender.UserId,
-            (address, ct) => SendOneAsync(row, rendered, sender, address, ct), cancellationToken);
+            (address, ct) => SendOneAsync(row, rendered, sender, address, ct),
+            (address, ct) => AnswerIfSuppressedAsync(row, sender, address, ct),
+            cancellationToken);
 
         var results = outcomes
             .Select(o => o.WasAttempted
@@ -147,19 +149,27 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         return new TemplateTestSendBatchResult { Status = TemplateTestSendStatus.Sent, Results = results };
     }
 
+    // A bounced or blocked address is never mailed again, test sends included. Asked by the batch
+    // runner before it takes any allowance, so a blocked address costs none.
+    private async Task<TemplateTestRecipientResult?> AnswerIfSuppressedAsync(
+        EmailTemplateVersion row, TemplateTestSender sender, string normalisedAddress,
+        CancellationToken cancellationToken)
+    {
+        if (!await AddressSuppression.IsSuppressedAsync(_dbContext, normalisedAddress, cancellationToken))
+            return null;
+
+        var masked = RecipientMask.Mask(normalisedAddress);
+        var hash = await _hasher.HashAsync(normalisedAddress, cancellationToken);
+        await AuditAsync(row, sender, isSelf: false, hash, masked, TemplateTestSendStatus.Suppressed, cancellationToken);
+        return new TemplateTestRecipientResult(masked, TemplateTestSendStatus.Suppressed, null, null, null);
+    }
+
     private async Task<TemplateTestRecipientResult> SendOneAsync(
         EmailTemplateVersion row, RenderedTemplate rendered, TemplateTestSender sender, string normalisedAddress,
         CancellationToken cancellationToken)
     {
         var masked = RecipientMask.Mask(normalisedAddress);
         var hash = await _hasher.HashAsync(normalisedAddress, cancellationToken);
-
-        // A bounced or blocked address is never mailed again, test sends included.
-        if (await AddressSuppression.IsSuppressedAsync(_dbContext, normalisedAddress, cancellationToken))
-        {
-            await AuditAsync(row, sender, isSelf: false, hash, masked, TemplateTestSendStatus.Suppressed, cancellationToken);
-            return new TemplateTestRecipientResult(masked, TemplateTestSendStatus.Suppressed, null, null, null);
-        }
 
         var state = await _runtime.GetStateAsync(cancellationToken);
         var composed = TestEmailComposer.Compose(
@@ -260,7 +270,10 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
 
         // Checked before anything is rendered or counted: a blocked address costs no allowance.
         if (await AddressSuppression.IsSuppressedAsync(_dbContext, normalised, cancellationToken))
+        {
+            await AuditAsync(row, sender, isSelf, hash, masked, TemplateTestSendStatus.Suppressed, cancellationToken);
             return new TemplateTestSendResult { Status = TemplateTestSendStatus.Suppressed, MaskedRecipient = masked };
+        }
 
         // Rendered — and its link guard checked — before the limits are touched: a misconfigured
         // link address would otherwise reject every attempt while still spending the caller's

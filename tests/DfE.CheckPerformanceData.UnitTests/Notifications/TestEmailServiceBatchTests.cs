@@ -36,7 +36,7 @@ public sealed class TestEmailServiceBatchTests
         var env = new NotificationHostEnvironment("test-env", false);
         var runner = new TestSendBatchRunner(new TestSendRateLimits(_rateLimiter, _abuse, env), _hasher);
         return new TestEmailService(
-            Substitute.For<IPortalDbContext>(), Substitute.For<INotificationMailer>(), _hasher,
+            NoSuppressedSubscribers.Context(), Substitute.For<INotificationMailer>(), _hasher,
             Substitute.For<INotifyRuntime>(), env, runner, Options.Create(_abuse), TimeProvider.System,
             NullLogger<TestEmailService>.Instance);
     }
@@ -46,6 +46,20 @@ public sealed class TestEmailServiceBatchTests
             .Returns(new RateLimitDecision(false, 0, DateTime.UtcNow, new DateTime(2030, 1, 1, 12, 0, 0, DateTimeKind.Utc)));
 
     // ── Validation: refused before any limiter slot is spent ──────────────
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task BlankUserId_IsRefusedUpFront_WithoutSpendingAnyAllowance(string userId)
+    {
+        var result = await Sut().SendToAddressesAsync(
+            "a@example.com", "Subject", "Body", new TemplateTestSender(userId, "Jane Admin", "jane@example.com"));
+
+        Assert.False(result.IsValid);
+        Assert.Equal("You must be signed in to send a test.", result.ToError);
+        Assert.Empty(result.Outcomes);
+        await _rateLimiter.DidNotReceiveWithAnyArgs().AcquireAsync(default!, default, default, default);
+    }
 
     [Theory]
     [InlineData(null)]

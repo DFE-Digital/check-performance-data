@@ -161,6 +161,40 @@ public sealed class TestEmailServiceTests : IAsyncLifetime
         await cleanup.Subscribers.Where(s => s.Id == id).ExecuteDeleteAsync();
     }
 
+    [Fact]
+    public async Task SendToAddressesAsync_SuppressedAddress_SpendsNoAllowance_AndIsAudited()
+    {
+        var id = Guid.NewGuid();
+        var email = $"{id:N}@bounced.test";
+        await using (var seed = _fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = id, UserSub = null, EmailNormalised = email, Origin = "Anonymous",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+                SuppressedAtUtc = DateTime.UtcNow, SuppressionReason = "permanent-failure"
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = _fixture.CreateContext();
+        var limiter = AllowingLimiter();
+        var sender = Sender();
+
+        var result = await BuildSut(ctx, null, null, null, new NotificationAbuseSettings(), limiter)
+            .SendToAddressesAsync(email, "Subject", "Body", sender);
+
+        var outcome = Assert.Single(result.Outcomes);
+        Assert.True(outcome.WasAttempted);
+        Assert.Equal(TestEmailStatus.Suppressed, outcome.Result!.Status);
+        await limiter.DidNotReceiveWithAnyArgs().AcquireAsync(default!, default, default, default);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
+            default!, default!, default!, default, default, default);
+        Assert.True(await ctx.AuditEntries.AnyAsync(a =>
+            a.EntityType == "NotifyTestEmail" && a.UserId == sender.UserId && a.NewValues!.Contains("Suppressed")));
+        await using var cleanup = _fixture.CreateContext();
+        await cleanup.Subscribers.Where(s => s.Id == id).ExecuteDeleteAsync();
+    }
+
     // Notify's error body can quote the address it refused. The warning goes to the shared log
     // sinks, so the address in it is masked.
     [Fact]

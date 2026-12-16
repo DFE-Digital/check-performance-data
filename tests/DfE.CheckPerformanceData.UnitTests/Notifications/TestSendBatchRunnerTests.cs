@@ -122,4 +122,41 @@ public sealed class TestSendBatchRunnerTests
 
         Assert.Empty(results);
     }
+
+    [Fact]
+    public async Task SuppressedAddress_IsAnsweredBeforeAnyAllowanceIsSpent()
+    {
+        var sent = new List<string>();
+
+        var results = await Sut().RunAsync(
+            ["a@example.com", "blocked@example.com", "c@example.com"], "u1",
+            (address, ct) => { sent.Add(address); return Task.FromResult($"sent:{address}"); },
+            (address, ct) => Task.FromResult(address.StartsWith("blocked") ? "suppressed" : null),
+            CancellationToken.None);
+
+        Assert.Equal(["a@example.com", "c@example.com"], sent);
+        Assert.All(results, r => Assert.True(r.WasAttempted));
+        Assert.Equal("suppressed", results[1].Result);
+        // Each sent address spends four slots (user hour, user day, address, environment); the
+        // suppressed one spends none.
+        await _rateLimiter.DidNotReceive().AcquireAsync(
+            Arg.Is<string>(k => k.Contains("hash-of-blocked@example.com")),
+            Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
+        await _rateLimiter.Received(8).AcquireAsync(
+            Arg.Any<string>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UserLimitRefusal_StillStopsTheRun_WhenTheSuppressionCheckAllowsEveryAddress()
+    {
+        Refuse("test-send:user-hour:", DateTime.UtcNow.AddMinutes(45));
+
+        var results = await Sut().RunAsync(
+            ["a@example.com", "b@example.com"], "u1",
+            (address, ct) => Task.FromResult($"sent:{address}"),
+            (address, ct) => Task.FromResult<string?>(null),
+            CancellationToken.None);
+
+        Assert.All(results, r => Assert.False(r.WasAttempted));
+    }
 }

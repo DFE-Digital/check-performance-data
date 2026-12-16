@@ -11,20 +11,42 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// — every other address still gets its own turn. A user- or environment-level refusal would
 /// refuse every remaining address identically, so the run stops there and marks the rest refused
 /// without attempting them — spending no more of that limit's allowance for no purpose.
+///
+/// An address the caller can answer without sending (a suppressed one) is answered by the
+/// <c>answerWithoutSending</c> delegate before any allowance is taken, so a blocked address costs
+/// nothing, as it does on the single-address path.
 /// </summary>
 public sealed class TestSendBatchRunner(TestSendRateLimits rateLimits, IRecipientHasher hasher)
 {
+    public Task<IReadOnlyList<TestSendBatchOutcome<TResult>>> RunAsync<TResult>(
+        IReadOnlyList<string> addresses,
+        string userId,
+        Func<string, CancellationToken, Task<TResult>> sendOne,
+        CancellationToken cancellationToken = default) where TResult : class =>
+        RunAsync(addresses, userId, sendOne, (_, _) => Task.FromResult<TResult?>(null), cancellationToken);
+
+    /// <param name="answerWithoutSending">Returns the result for an address that must not be sent
+    /// to or counted, or null to carry on to the limits and the send.</param>
     public async Task<IReadOnlyList<TestSendBatchOutcome<TResult>>> RunAsync<TResult>(
         IReadOnlyList<string> addresses,
         string userId,
         Func<string, CancellationToken, Task<TResult>> sendOne,
-        CancellationToken cancellationToken = default)
+        Func<string, CancellationToken, Task<TResult?>> answerWithoutSending,
+        CancellationToken cancellationToken = default) where TResult : class
     {
         var outcomes = new List<TestSendBatchOutcome<TResult>>(addresses.Count);
 
         for (var i = 0; i < addresses.Count; i++)
         {
             var address = addresses[i];
+
+            var answered = await answerWithoutSending(address, cancellationToken);
+            if (answered is not null)
+            {
+                outcomes.Add(new TestSendBatchOutcome<TResult>(address, answered, null));
+                continue;
+            }
+
             var hash = await hasher.HashAsync(address, cancellationToken);
             var refusal = await rateLimits.CheckAsync(userId, isSelf: false, hash, cancellationToken);
 

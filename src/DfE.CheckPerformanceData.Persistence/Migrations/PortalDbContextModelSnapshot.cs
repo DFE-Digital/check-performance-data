@@ -20,7 +20,7 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasAnnotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn)
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             modelBuilder.Entity("DfE.CheckPerformance.Persistence.Entities.AuditEntry", b =>
@@ -1835,9 +1835,15 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ClientReference")
+                        .HasDatabaseName("ix_email_log_entries_client_reference");
+
                     b.HasIndex("CreatedAtUtc")
                         .IsDescending()
                         .HasDatabaseName("ix_email_log_entries_created_at_utc");
+
+                    b.HasIndex("NotifyMessageId")
+                        .HasDatabaseName("ix_email_log_entries_notify_message_id");
 
                     b.HasIndex("Recipient")
                         .HasDatabaseName("ix_email_log_entries_recipient");
@@ -2665,8 +2671,8 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Property<string>("ScopeListKey")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
                         .HasDefaultValue("")
                         .HasColumnName("scope_list_key");
 
@@ -2917,6 +2923,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasDatabaseName("ix_notification_send_recipients_subscriber_sent");
 
                     b.HasIndex(new[] { "ClaimedAtUtc" }, "ix_notification_send_recipients_claimed_at_utc");
+
+                    b.HasIndex(new[] { "CreatedAtUtc" }, "ix_notification_send_recipients_pending_created_at")
+                        .HasFilter("status = 'Pending'");
 
                     b.HasIndex(new[] { "ClaimedAtUtc" }, "ix_notification_send_recipients_sending")
                         .HasFilter("status = 'Sending'");

@@ -78,5 +78,10 @@ internal sealed class EmailLogEntryConfiguration : IEntityTypeConfiguration<Emai
 
         // Erasure deletes every row for one address.
         builder.HasIndex(x => x.Recipient).HasDatabaseName("ix_email_log_entries_recipient");
+
+        // The delivery status reconciler updates rows by Notify's message id, and ends the rows of
+        // one send by its client reference (the send id). Without these, each pass reads the log.
+        builder.HasIndex(x => x.NotifyMessageId).HasDatabaseName("ix_email_log_entries_notify_message_id");
+        builder.HasIndex(x => x.ClientReference).HasDatabaseName("ix_email_log_entries_client_reference");
     }
 }

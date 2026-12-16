@@ -95,7 +95,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             PageNodeVersionId = pageNodeVersionId,
             EmailTemplateVersionId = templateVersionId,
             RuleKey = ruleKey,
-            Subject = subject,
+            Subject = NotificationSubject.Fit(subject),
             CreatedAtUtc = now,
             CreatedBy = userId,
             // The number of inboxes reached, not the number of rows: this is the figure the editor

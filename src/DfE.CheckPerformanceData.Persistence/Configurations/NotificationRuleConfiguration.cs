@@ -21,8 +21,10 @@ internal sealed class NotificationRuleConfiguration : IEntityTypeConfiguration<N
         builder.Property(x => x.ScopePathPrefix).HasColumnName("scope_path_prefix")
             .IsRequired().HasMaxLength(2048).HasDefaultValue(string.Empty);
 
+        // As long as the list key it names, or a rule for a list with a long key cannot be saved.
         builder.Property(x => x.ScopeListKey).HasColumnName("scope_list_key")
-            .IsRequired().HasMaxLength(64).HasDefaultValue(string.Empty);
+            .IsRequired().HasMaxLength(Application.Notifications.MailingListKey.MaxLength)
+            .HasDefaultValue(string.Empty);
 
         builder.Property(x => x.EmailTemplateKey).HasColumnName("email_template_key")
             .IsRequired().HasMaxLength(64);

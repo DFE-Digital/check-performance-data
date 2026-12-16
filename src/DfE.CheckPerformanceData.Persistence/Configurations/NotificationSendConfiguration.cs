@@ -18,7 +18,7 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
         builder.Property(x => x.PageNodeVersionId).HasColumnName("page_node_version_id");
         builder.Property(x => x.EmailTemplateVersionId).HasColumnName("email_template_version_id");
         builder.Property(x => x.RuleKey).HasColumnName("rule_key").HasMaxLength(64);
-        builder.Property(x => x.Subject).HasColumnName("subject").IsRequired().HasMaxLength(500);
+        builder.Property(x => x.Subject).HasColumnName("subject").IsRequired().HasMaxLength(Application.Notifications.NotificationSubject.MaxLength);
         builder.Property(x => x.CreatedAtUtc)
             .HasColumnName("created_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(200);
@@ -122,6 +122,12 @@ internal sealed class NotificationSendRecipientConfiguration
         // table fills with completed sends.
         builder.HasIndex(x => new { x.Status, x.NextAttemptAtUtc })
             .HasDatabaseName("ix_notification_send_recipients_claimable")
+            .HasFilter("status = 'Pending'");
+
+        // The claim takes the oldest rows first (ORDER BY created_at_utc). Pending rows in that
+        // order, so a large backlog is read in order instead of sorted inside the claim's lock.
+        // Named, so EF keeps it apart from any other index on the column.
+        builder.HasIndex(x => x.CreatedAtUtc, "ix_notification_send_recipients_pending_created_at")
             .HasFilter("status = 'Pending'");
 
         builder.HasIndex(x => x.NotifyMessageId)

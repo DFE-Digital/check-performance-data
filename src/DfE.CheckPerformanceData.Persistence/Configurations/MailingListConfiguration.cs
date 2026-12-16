@@ -12,7 +12,7 @@ internal sealed class MailingListConfiguration : IEntityTypeConfiguration<Mailin
 
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
-        builder.Property(x => x.Key).HasColumnName("key").IsRequired().HasMaxLength(100);
+        builder.Property(x => x.Key).HasColumnName("key").IsRequired().HasMaxLength(Application.Notifications.MailingListKey.MaxLength);
         builder.Property(x => x.Name).HasColumnName("name").IsRequired().HasMaxLength(200);
         builder.Property(x => x.Description).HasColumnName("description").HasMaxLength(1000);
         builder.Property(x => x.IsActive).HasColumnName("is_active").HasDefaultValue(true);

@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -8,6 +9,7 @@ using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Authentication;
 using DfE.CheckPerformanceData.Web.Models.NotifySettings;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
 
@@ -23,8 +25,12 @@ public sealed class NotifySettingsController(
     INotifyKeyVerifier keyVerifier,
     IConfiguration configuration,
     IHostEnvironment environment,
-    ISettingService settings) : Controller
+    ISettingService settings,
+    IOptions<NotificationAbuseSettings> abuse) : Controller
 {
+    // The life of a confirm link sets the shortest wait before an unconfirmed sign-up is deleted.
+    private TimeSpan ConfirmationLifetime => abuse.Value.ConfirmationLifetime;
+
     // Internal so the impersonation email page, which returns here, reports through the same banner.
     internal const string BannerHeadingKey = "NotifySettingsBannerHeading";
     internal const string BannerBodyKey = "NotifySettingsBannerBody";
@@ -51,7 +57,7 @@ public sealed class NotifySettingsController(
             SendingEnabled = snapshot.SendingEnabled,
             UnconfirmedDeleteEnabled = await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
             UnconfirmedDeleteDays = UnconfirmedSignupPurgeRules.ClampDays(
-                await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays)),
+                await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays), ConfirmationLifetime),
             Version = snapshot.Version,
             HasApiKey = snapshot.HasApiKey,
             ApiKeyName = state.KeyName,
@@ -280,7 +286,8 @@ public sealed class NotifySettingsController(
         {
             DeleteEnabled = await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
             Days = UnconfirmedSignupPurgeRules.ClampDays(
-                await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays)).ToString()
+                await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays), ConfirmationLifetime).ToString(),
+            MinDays = UnconfirmedSignupPurgeRules.MinDays(ConfirmationLifetime)
         });
 
     // The two values save together or not at all. SettingService writes them through the audited
@@ -290,12 +297,13 @@ public sealed class NotifySettingsController(
     public async Task<IActionResult> UnconfirmedSignups(string? deleteEnabled, string? days)
     {
         var enabled = string.Equals(deleteEnabled, "true", StringComparison.OrdinalIgnoreCase);
-        var validation = UnconfirmedSignupPurgeRules.ValidateDays(days);
+        var validation = UnconfirmedSignupPurgeRules.ValidateDays(days, ConfirmationLifetime);
         if (!validation.IsValid)
         {
             return View(new NotifyUnconfirmedSignupsFormModel
             {
-                DeleteEnabled = enabled, Days = days, DaysError = validation.Error
+                DeleteEnabled = enabled, Days = days, DaysError = validation.Error,
+                MinDays = UnconfirmedSignupPurgeRules.MinDays(ConfirmationLifetime)
             });
         }
 

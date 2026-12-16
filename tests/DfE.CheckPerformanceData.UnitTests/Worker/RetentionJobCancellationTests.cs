@@ -73,7 +73,7 @@ public class RetentionJobCancellationTests
         var job = new UnconfirmedSignupPurgeJob(Scopes, new TestLogger<UnconfirmedSignupPurgeJob>(_logger));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => job.RunOnceAsync(_settings, purge, _clock, _cts.Token));
+            () => job.RunOnceAsync(_settings, purge, _clock, new NotificationAbuseSettings().ConfirmationLifetime, _cts.Token));
 
         AssertStoppedBetweenBatches(rows);
     }

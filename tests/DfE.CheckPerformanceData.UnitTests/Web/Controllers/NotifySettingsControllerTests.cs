@@ -27,6 +27,7 @@ public sealed class NotifySettingsControllerTests
         Substitute.For<DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy>();
     private readonly INotifyKeyVerifier _keyVerifier = Substitute.For<INotifyKeyVerifier>();
     private readonly ISettingService _settings = Substitute.For<ISettingService>();
+    private readonly DfE.CheckPerformanceData.Application.Notifications.NotificationAbuseSettings _abuse = new();
 
     private NotifySettingsController Sut(
         bool devToolsEnabled = false, string environmentName = "Development", string? impersonationEmailCookie = null)
@@ -54,7 +55,7 @@ public sealed class NotifySettingsControllerTests
         var controller = new NotifySettingsController(
             _store, _runtime, _currentUser,
             _adminAccess,
-            _keyVerifier, config, env, _settings)
+            _keyVerifier, config, env, _settings, Options.Create(_abuse))
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -206,7 +207,7 @@ public sealed class NotifySettingsControllerTests
 
         var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(await Sut().Index()).Model);
 
-        Assert.Equal(UnconfirmedSignupPurgeRules.MinDays, model.UnconfirmedDeleteDays);
+        Assert.Equal(DfE.CheckPerformanceData.Application.Notifications.NotificationAbuseSettings.ConfirmationLifetimeDays, model.UnconfirmedDeleteDays);
     }
 
     // ── API key ────────────────────────────────────────────────────────────
@@ -673,5 +674,37 @@ public sealed class NotifySettingsControllerTests
         Assert.NotNull(model.DaysError);
         Assert.Equal(days, model.Days);
         await _settings.DidNotReceiveWithAnyArgs().SaveManyAsync(default!);
+    }
+
+    // The shortest wait follows the confirm link's configured life, not the default.
+    [Fact]
+    public async Task UnconfirmedSignups_WithALongerConfiguredLinkLife_UseItAsTheMinimum()
+    {
+        _abuse.ConfirmationLifetime = TimeSpan.FromDays(14);
+        _settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns(7);
+
+        var shown = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(
+            Assert.IsType<ViewResult>(await Sut().UnconfirmedSignups()).Model);
+        var refused = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(
+            Assert.IsType<ViewResult>(await Sut().UnconfirmedSignups("true", "10")).Model);
+
+        Assert.Equal("14", shown.Days);
+        Assert.Equal(14, shown.MinDays);
+        Assert.Equal("The number of days must be between 14 and 365", refused.DaysError);
+        Assert.Equal(14, refused.MinDays);
+        await _settings.DidNotReceiveWithAnyArgs().SaveManyAsync(default!);
+    }
+
+    [Fact]
+    public async Task Index_WithALongerConfiguredLinkLife_ShowsASavedWaitBelowItAsIt()
+    {
+        _abuse.ConfirmationLifetime = TimeSpan.FromDays(14);
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot());
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State(NotifyMode.Live, ValueSource.Admin));
+        _settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns(7);
+
+        var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(await Sut().Index()).Model);
+
+        Assert.Equal(14, model.UnconfirmedDeleteDays);
     }
 }

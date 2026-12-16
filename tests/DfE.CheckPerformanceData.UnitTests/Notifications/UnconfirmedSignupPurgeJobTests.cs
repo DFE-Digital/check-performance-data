@@ -22,6 +22,8 @@ public class UnconfirmedSignupPurgeJobTests
     private UnconfirmedSignupPurgeJob NewJob() =>
         new(Substitute.For<IServiceScopeFactory>(), _logger);
 
+    private static readonly TimeSpan Lifetime = new NotificationAbuseSettings().ConfirmationLifetime;
+
     private void Configure(bool enabled, int days)
     {
         _settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled).Returns(enabled);
@@ -37,7 +39,7 @@ public class UnconfirmedSignupPurgeJobTests
         _purge.PurgeAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
             .Returns(new UnconfirmedSignupPurgeResult(0, 0, 0));
 
-        await NewJob().RunOnceAsync(_settings, _purge, _clock, CancellationToken.None);
+        await NewJob().RunOnceAsync(_settings, _purge, _clock, Lifetime, CancellationToken.None);
 
         await _purge.Received(1).PurgeAsync(Now.UtcDateTime.AddDays(-days), Arg.Any<CancellationToken>());
     }
@@ -47,7 +49,7 @@ public class UnconfirmedSignupPurgeJobTests
     {
         Configure(false, 7);
 
-        await NewJob().RunOnceAsync(_settings, _purge, _clock, CancellationToken.None);
+        await NewJob().RunOnceAsync(_settings, _purge, _clock, Lifetime, CancellationToken.None);
 
         await _purge.DidNotReceiveWithAnyArgs().PurgeAsync(default, default);
     }
@@ -65,10 +67,10 @@ public class UnconfirmedSignupPurgeJobTests
         _purge.PurgeAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
             .Returns(new UnconfirmedSignupPurgeResult(0, 0, 0));
 
-        await NewJob().RunOnceAsync(_settings, _purge, _clock, CancellationToken.None);
+        await NewJob().RunOnceAsync(_settings, _purge, _clock, Lifetime, CancellationToken.None);
 
         await _purge.Received(1).PurgeAsync(
-            Now.UtcDateTime.AddDays(-UnconfirmedSignupPurgeRules.MinDays), Arg.Any<CancellationToken>());
+            Now.UtcDateTime.AddDays(-NotificationAbuseSettings.ConfirmationLifetimeDays), Arg.Any<CancellationToken>());
     }
 
     // A stored value that is out of range must never put the cutoff at now or later.
@@ -80,7 +82,7 @@ public class UnconfirmedSignupPurgeJobTests
         _purge.PurgeAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
             .Returns(new UnconfirmedSignupPurgeResult(0, 0, 0));
 
-        await NewJob().RunOnceAsync(_settings, _purge, _clock, CancellationToken.None);
+        await NewJob().RunOnceAsync(_settings, _purge, _clock, Lifetime, CancellationToken.None);
 
         await _purge.DidNotReceiveWithAnyArgs().PurgeAsync(default, default);
     }
@@ -92,7 +94,7 @@ public class UnconfirmedSignupPurgeJobTests
         _purge.PurgeAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
             .Returns(new UnconfirmedSignupPurgeResult(3, 1, 4));
 
-        await NewJob().RunOnceAsync(_settings, _purge, _clock, CancellationToken.None);
+        await NewJob().RunOnceAsync(_settings, _purge, _clock, Lifetime, CancellationToken.None);
 
         var line = Assert.Single(_logger.Messages);
         Assert.Contains("3", line);
@@ -115,6 +117,38 @@ public class UnconfirmedSignupPurgeJobTests
         await NewJob().RunOnceAsync(services, CancellationToken.None);
 
         await _purge.Received(1).PurgeAsync(Now.UtcDateTime.AddDays(-7), Arg.Any<CancellationToken>());
+    }
+
+    // A configured link life longer than the default raises the shortest wait with it, so the purge
+    // never deletes a request whose link still works.
+    [Fact]
+    public async Task RunOnce_WithALongerConfiguredLinkLife_WaitsAtLeastThatLong()
+    {
+        Configure(true, 7);
+        _purge.PurgeAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(new UnconfirmedSignupPurgeResult(0, 0, 0));
+
+        await NewJob().RunOnceAsync(_settings, _purge, _clock, TimeSpan.FromDays(14), CancellationToken.None);
+
+        await _purge.Received(1).PurgeAsync(Now.UtcDateTime.AddDays(-14), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RunOnce_ThroughTheServiceProvider_ReadsTheConfiguredLinkLife()
+    {
+        Configure(true, 7);
+        _purge.PurgeAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(new UnconfirmedSignupPurgeResult(0, 0, 0));
+        var services = new ServiceCollection()
+            .AddSingleton(_settings)
+            .AddSingleton(_purge)
+            .AddSingleton<TimeProvider>(_clock)
+            .Configure<NotificationAbuseSettings>(o => o.ConfirmationLifetime = TimeSpan.FromDays(10))
+            .BuildServiceProvider();
+
+        await NewJob().RunOnceAsync(services, CancellationToken.None);
+
+        await _purge.Received(1).PurgeAsync(Now.UtcDateTime.AddDays(-10), Arg.Any<CancellationToken>());
     }
 
     private sealed class CapturingLogger : ILogger<UnconfirmedSignupPurgeJob>

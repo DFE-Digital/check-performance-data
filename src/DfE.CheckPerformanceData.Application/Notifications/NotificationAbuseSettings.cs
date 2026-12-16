@@ -42,7 +42,8 @@ public sealed class NotificationAbuseSettings
     public TimeSpan ConfirmationLifetime { get; set; } = TimeSpan.FromDays(ConfirmationLifetimeDays);
 
     /// <summary>The default life of a confirmation link, in days. The unconfirmed sign-up purge
-    /// never waits fewer days than this, so it cannot delete a request whose link still works.</summary>
+    /// never waits fewer days than the configured <see cref="ConfirmationLifetime"/>, so it cannot
+    /// delete a request whose link still works.</summary>
     public const int ConfirmationLifetimeDays = 7;
 
     /// <summary>How many test sends one administrator may trigger in the fixed hourly window.</summary>

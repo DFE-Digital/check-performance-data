@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 
@@ -65,12 +66,15 @@ public sealed class UnconfirmedSignupPurgeJob : BackgroundService
             services.GetRequiredService<ISettingService>(),
             services.GetRequiredService<IUnconfirmedSignupPurgeService>(),
             services.GetService<TimeProvider>() ?? TimeProvider.System,
+            (services.GetService<IOptions<NotificationAbuseSettings>>()?.Value ?? new NotificationAbuseSettings())
+                .ConfirmationLifetime,
             cancellationToken);
 
     public async Task RunOnceAsync(
         ISettingService settings,
         IUnconfirmedSignupPurgeService purge,
         TimeProvider clock,
+        TimeSpan confirmationLifetime,
         CancellationToken cancellationToken)
     {
         if (!await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled))
@@ -79,14 +83,14 @@ public sealed class UnconfirmedSignupPurgeJob : BackgroundService
         }
 
         // A value saved before the minimum was raised is treated as the minimum, so the cutoff is
-        // never later than the life of a confirm link.
+        // never later than the configured life of a confirm link.
         var days = UnconfirmedSignupPurgeRules.ClampDays(
-            await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays));
+            await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays), confirmationLifetime);
         if (days > UnconfirmedSignupPurgeRules.MaxDays)
         {
             _logger.LogWarning(
                 "Unconfirmed sign-up deletion is set to wait {Days} days; skipping the purge. Choose a number from {Min} to {Max}.",
-                days, UnconfirmedSignupPurgeRules.MinDays, UnconfirmedSignupPurgeRules.MaxDays);
+                days, UnconfirmedSignupPurgeRules.MinDays(confirmationLifetime), UnconfirmedSignupPurgeRules.MaxDays);
             return;
         }
 

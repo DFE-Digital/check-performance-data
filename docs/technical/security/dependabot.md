@@ -50,9 +50,10 @@ Each run shows in **Actions** as **Dependabot Updates**, with its log.
 
 | Dependency | Not proposed | Why |
 |------------|--------------|-----|
-| `Microsoft.AspNetCore.*`, `Microsoft.EntityFrameworkCore*`, `Microsoft.Extensions.*`, `System.Security.Cryptography.Xml`, `Npgsql*`, `Serilog.AspNetCore` | Major versions | They move with the .NET version. Moving to .NET 11 is an upgrade of its own. Patches still come. |
+| `Microsoft.AspNetCore.*`, `Microsoft.EntityFrameworkCore*`, `Microsoft.Extensions.*`, `System.Security.Cryptography.Xml`, `System.Security.Cryptography.Pkcs`, `Npgsql*`, `Serilog.AspNetCore` | Major versions | They move with the .NET version. Moving to .NET 11 is an upgrade of its own. Patches still come. |
 | `mcr.microsoft.com/dotnet/aspnet`, `mcr.microsoft.com/dotnet/sdk` | Major versions | Moving to .NET 11 is an upgrade of its own. Each new digest of the `10.0` tag is still proposed. |
 | `dotnet-sdk` (`global.json`) | Major versions | Moving to .NET 11 is an upgrade of its own. Each new 10.0 SDK is still proposed. |
+| `dotnet-ef` (`.config/dotnet-tools.json`) | Major versions | The tool does not roll forward, so a new major version needs that .NET runtime. Moving to .NET 11 is an upgrade of its own. |
 | `Deque.AxeCore.Playwright` | 4.14.0 and later | It bundles axe-core 4.14, which turns on the `label-content-name-mismatch` rule (WCAG 2.5.3). The rule fails the admin accessibility sweep on the GOV.UK Frontend File upload button. Held on 4.13 until that is dealt with. |
 | `CsvHelper` | 34.0.0 and later | 34.0.0 is a rewrite with a new API, so the build fails. Its defaults also recover malformed data and guess the separator, where 33 threw. Ingress would then accept broken pupil files. Held on 33.x until the port is done, with tests for the ingress CSV rules. |
 | `System.IdentityModel.Tokens.Jwt` | 8.25.0 and later | 8.25.0 would put part of the IdentityModel family on 8.25.0 and part on 8.23.0 in the web app, because `Microsoft.Identity.Web` 4.18.0 (the version we use) and 4.19.0 both depend on 8.23.0. Held on 8.23.x until `Microsoft.Identity.Web` moves. |

@@ -29,6 +29,22 @@ public sealed class AppLogRetentionJobTests
     private Task Run(AppLogRetentionOptions options) =>
         CreateSut(_time).RunOnceAsync(_settings, _repository, options, CancellationToken.None);
 
+    [Theory]
+    [InlineData(0, 60)]
+    [InlineData(-1, 60)]
+    [InlineData(60, 60)]
+    [InlineData(1440, 1440)]
+    [InlineData(1441, 1440)]
+    [InlineData(100_000, 1440)]
+    public async Task ResolveIntervalAsync_AppliesTheLimitToTheSetting(int configured, int expectedMinutes)
+    {
+        _settings.GetIntAsync(SettingKeys.AppLogsRetentionIntervalMinutes).Returns(configured);
+
+        var interval = await AppLogRetentionJob.ResolveIntervalAsync(_settings);
+
+        Assert.Equal(TimeSpan.FromMinutes(expectedMinutes), interval);
+    }
+
     [Fact]
     public async Task ShortBatch_StopsTheRun()
     {

@@ -1,4 +1,3 @@
-using System.Globalization;
 using DfE.CheckPerformanceData.Application.Logging;
 using DfE.CheckPerformanceData.Application.Settings;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,9 +13,7 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// </summary>
 public sealed class AppLogRetentionJob : BackgroundService
 {
-    private static readonly TimeSpan DefaultInterval = TimeSpan.FromMinutes(int.Parse(
-        SettingDefinitions.Find(SettingKeys.AppLogsRetentionIntervalMinutes)!.DefaultValue,
-        CultureInfo.InvariantCulture));
+    private static readonly TimeSpan DefaultInterval = TimeSpan.FromMinutes(AppLogRetention.DefaultIntervalMinutes);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<AppLogRetentionJob> _logger;
@@ -48,7 +45,7 @@ public sealed class AppLogRetentionJob : BackgroundService
 
                 if (_intervalOverride is null)
                 {
-                    interval = await ResolveIntervalAsync(scope.ServiceProvider);
+                    interval = await ResolveIntervalAsync(scope.ServiceProvider.GetRequiredService<ISettingService>());
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -71,12 +68,9 @@ public sealed class AppLogRetentionJob : BackgroundService
         }
     }
 
-    private static async Task<TimeSpan> ResolveIntervalAsync(IServiceProvider services)
-    {
-        var settings = services.GetRequiredService<ISettingService>();
-        var minutes = await settings.GetIntAsync(SettingKeys.AppLogsRetentionIntervalMinutes);
-        return minutes > 0 ? TimeSpan.FromMinutes(minutes) : DefaultInterval;
-    }
+    public static async Task<TimeSpan> ResolveIntervalAsync(ISettingService settings) =>
+        TimeSpan.FromMinutes(AppLogRetention.ResolveIntervalMinutes(
+            await settings.GetIntAsync(SettingKeys.AppLogsRetentionIntervalMinutes)));
 
     public Task RunOnceAsync(IServiceProvider services, CancellationToken cancellationToken) =>
         RunOnceAsync(

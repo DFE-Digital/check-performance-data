@@ -113,7 +113,7 @@ public static class SettingDefinitions
             "14",
             SettingKind.Int),
         new(SettingKeys.AppLogsRetentionIntervalMinutes,
-            "How often, in minutes, the application log retention job runs to purge expired entries.",
+            "How often, in minutes, the application log retention job runs to purge expired entries. A value above 1440 (one day) is treated as 1440.",
             "60",
             SettingKind.Int),
         new(SettingKeys.HealthDepthAmber,

@@ -14,4 +14,16 @@ public sealed class AppLogRetentionTests
     {
         Assert.Equal(expected, AppLogRetention.ClampDays(configured));
     }
+
+    [Theory]
+    [InlineData(0, 60)]
+    [InlineData(-1, 60)]
+    [InlineData(60, 60)]
+    [InlineData(1440, 1440)]
+    [InlineData(1441, 1440)]
+    [InlineData(100_000, 1440)]
+    public void ResolveIntervalMinutes_UsesTheDefaultForZeroAndNegative_AndCapsTheMaximum(int configured, int expected)
+    {
+        Assert.Equal(expected, AppLogRetention.ResolveIntervalMinutes(configured));
+    }
 }

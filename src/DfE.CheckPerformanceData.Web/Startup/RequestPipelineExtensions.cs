@@ -4,6 +4,8 @@ using DfE.CheckPerformanceData.Web.Middleware;
 using GovUk.Frontend.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Serilog;
 using Serilog.Events;
 
@@ -70,11 +72,17 @@ public static class RequestPipelineExtensions
     {
         app.UseForwardedHeaders();
 
-        app.UseSerilogRequestLogging(ConfigureRequestLogging);
+        // The level comes from RequestLogOptions, so health checks and static files log quietly.
+        var requestLog = app.Services.GetRequiredService<IOptions<RequestLogOptions>>().Value;
+        app.UseSerilogRequestLogging(options =>
+        {
+            ConfigureRequestLogging(options);
+            options.GetLevel = (httpContext, _, exception) => RequestLogLevel.For(httpContext, exception, requestLog);
+        });
 
         app.UseGovUkFrontend();
 
-        app.MapHealthChecks("/healthcheck").AllowAnonymous();
+        app.MapHealthChecks(HealthCheckEndpoint.Path).AllowAnonymous();
 
         // Configure the HTTP request pipeline.
         if (!app.Environment.IsDevelopment())

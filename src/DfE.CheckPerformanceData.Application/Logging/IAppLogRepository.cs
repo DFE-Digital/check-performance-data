@@ -20,4 +20,13 @@ public interface IAppLogRepository
 
     // TRUNCATE the AppLogs table. Powers the "Clear all logs" admin button.
     Task TruncateAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes the oldest rows whose timestamp is before <paramref name="cutoffUtc"/>.
+    /// </summary>
+    /// <param name="cutoffUtc">Rows with a timestamp before this UTC time are eligible.</param>
+    /// <param name="batchSize">The most rows to delete in this call.</param>
+    /// <param name="cancellationToken">Cancels the delete.</param>
+    /// <returns>The number of rows deleted. A value below <paramref name="batchSize"/> means no eligible rows remain.</returns>
+    Task<int> DeleteOlderThanAsync(DateTime cutoffUtc, int batchSize, CancellationToken cancellationToken);
 }

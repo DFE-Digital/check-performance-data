@@ -238,6 +238,55 @@ public class NotificationsControllerTests
 
     // ── Redirect behaviour ──────────────────────────────────────────────────
 
+
+    // Every POST answers 303, so the browser fetches the target with GET whatever the method was.
+    [Fact]
+    public async Task StopAll_Redirects303ToTheNotificationsPage()
+    {
+        var result = await Sut().StopAll(CancellationToken.None);
+
+        Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task LeaveList_RedirectsWith303_ToALocalReturnPath()
+    {
+        var result = await Sut().LeaveList("a-list", "/guidance/ks4", CancellationToken.None);
+
+        Assert.Equal("/guidance/ks4", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    [Theory]
+    [InlineData("https://evil.example/")]
+    [InlineData("//evil.example/")]
+    [InlineData("/\evil.example/")]
+    public async Task LeaveList_RefusesAnOffsiteReturnPath_AndFallsBackWith303(string hostile)
+    {
+        var result = await Sut().LeaveList("a-list", hostile, CancellationToken.None);
+
+        Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task RequestFollowPage_WhenSignedIn_Redirects303ToTheSignedInRoute()
+    {
+        var page = Guid.NewGuid();
+
+        var result = await Sut().RequestFollowPage(page, null, null, null, CancellationToken.None);
+
+        Assert.Equal("/notifications/sign-in?page=" + page, Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task UnfollowPage_Redirects303()
+    {
+        var pageId = Guid.NewGuid();
+        _pageNodes.GetNodeByIdAsync(pageId).Returns((PageNodeDto?)null);
+
+        var result = await Sut().UnfollowPage(pageId, CancellationToken.None);
+
+        Assert.IsType<SeeOtherRedirectResult>(result);
+    }
     [Fact]
     public async Task FollowPage_RedirectsBackToThePagesOwnPath()
     {
@@ -297,8 +346,7 @@ public class NotificationsControllerTests
 
         var result = await Sut().FollowPage(pageId, CancellationToken.None);
 
-        Assert.Equal(nameof(NotificationsController.Index),
-            Assert.IsType<RedirectToActionResult>(result).ActionName);
+        Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 
     [Fact]
@@ -492,8 +540,7 @@ public class NotificationsControllerTests
 
         var result = await Sut().JoinList("a-list", hostile, CancellationToken.None, SourcePage);
 
-        Assert.Equal(nameof(NotificationsController.Index),
-            Assert.IsType<RedirectToActionResult>(result).ActionName);
+        Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 
     // The join page posts no return path, only the page that offers the list. The visitor goes back
@@ -510,7 +557,7 @@ public class NotificationsControllerTests
 
         var result = await sut.JoinList("a-list", null, CancellationToken.None, SourcePage);
 
-        Assert.Equal("/guidance/ks4", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("/guidance/ks4", Assert.IsType<SeeOtherRedirectResult>(result).Url);
         Assert.False(string.IsNullOrEmpty(sut.TempData["NotificationBanner"] as string));
     }
 
@@ -522,8 +569,7 @@ public class NotificationsControllerTests
 
         var result = await Sut().JoinList("a-list", null, CancellationToken.None, SourcePage);
 
-        Assert.Equal(nameof(NotificationsController.Index),
-            Assert.IsType<RedirectToActionResult>(result).ActionName);
+        Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 
     [Fact]
@@ -533,7 +579,7 @@ public class NotificationsControllerTests
 
         var result = await Sut().JoinList("a-list", "/guidance/ks4", CancellationToken.None, SourcePage);
 
-        Assert.Equal("/guidance/ks4", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("/guidance/ks4", Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 
 
@@ -1150,7 +1196,7 @@ public class NotificationsControllerTests
         await _subscriptions.Received(1).JoinListAsync(
             Arg.Is<SubscriberIdentity>(i => i.UserSub == UserSub), "ks4",
             Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
-        Assert.Equal(nameof(NotificationsController.Index), Assert.IsType<RedirectToActionResult>(first).ActionName);
+        Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(first).Url);
         Assert.Equal("You have been added to the mailing list.", sut.TempData["NotificationBanner"]);
         Assert.True(Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(second).Model).ConfirmJoin);
     }
@@ -1344,7 +1390,7 @@ public class NotificationsControllerTests
             Arg.Any<SubscriberIdentity>(), "ks4",
             Arg.Is<SubscriberNames?>(n => n!.First == "Zebedee" && n.Last == "Quennell"),
             Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
-        Assert.IsType<RedirectToActionResult>(result);
+        Assert.IsType<SeeOtherRedirectResult>(result);
     }
 
     [Fact]
@@ -1507,8 +1553,8 @@ public class NotificationsControllerTests
 
         var result = await sut.DoConfirmSignup("tok", "Florence", "Nightingale", CancellationToken.None);
 
-        var redirect = Assert.IsType<RedirectToActionResult>(result);
-        Assert.Equal(nameof(NotificationsController.SignupConfirmed), redirect.ActionName);
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(result);
+        Assert.Equal("/notifications/confirmed", redirect.Url);
         Assert.Equal("KS4 updates", sut.TempData["ConfirmedListName"]);
         Assert.Equal(true, sut.TempData["ConfirmedSuccess"]);
     }
@@ -1566,8 +1612,8 @@ public class NotificationsControllerTests
 
         var result = await sut.DoConfirmSignup("tok", null, null, CancellationToken.None);
 
-        var redirect = Assert.IsType<RedirectToActionResult>(result);
-        Assert.Equal(nameof(NotificationsController.SignupConfirmed), redirect.ActionName);
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(result);
+        Assert.Equal("/notifications/confirmed", redirect.Url);
         Assert.Equal(false, sut.TempData["ConfirmedSuccess"]);
     }
 
@@ -1801,9 +1847,8 @@ public class NotificationsControllerTests
 
         var result = await sut.StopPageFromPreferences("tok", pageId, CancellationToken.None);
 
-        var redirect = Assert.IsType<RedirectToActionResult>(result);
-        Assert.Equal(nameof(NotificationsController.TokenPreferences), redirect.ActionName);
-        Assert.Equal("tok", redirect.RouteValues!["token"]);
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(result);
+        Assert.Equal("/notifications/preferences/tok", redirect.Url);
         Assert.Equal("You will no longer get emails about this page.", sut.TempData["NotificationBanner"]);
         await _tokenPreferences.Received(1).StopPageAsync("tok", pageId, Arg.Any<CancellationToken>());
     }
@@ -1815,7 +1860,7 @@ public class NotificationsControllerTests
 
         var result = await sut.LeaveListFromPreferences("tok", Guid.NewGuid(), CancellationToken.None);
 
-        Assert.IsType<RedirectToActionResult>(result);
+        Assert.IsType<SeeOtherRedirectResult>(result);
         Assert.Null(sut.TempData["NotificationBanner"]);
     }
 

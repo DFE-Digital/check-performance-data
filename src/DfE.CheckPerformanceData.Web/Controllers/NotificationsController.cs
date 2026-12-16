@@ -104,7 +104,7 @@ public sealed class NotificationsController : Controller
 
         if (await _subscriptions.SetCadenceAsync(userSub, cadence, cancellationToken))
             TempData["NotificationBanner"] = CadenceSavedBanner;
-        return new SeeOtherRedirectResult("/notifications");
+        return SeeOtherToPreferences();
     }
 
     // ── Page watching ───────────────────────────────────────────────────────
@@ -210,7 +210,7 @@ public sealed class NotificationsController : Controller
         // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
         Response.NoStore();
 
-        if (UserSub() is not null) return RedirectToAction(nameof(SignInToFollow), new { page });
+        if (UserSub() is not null) return new SeeOtherRedirectResult("/notifications/sign-in?page=" + page);
 
         // Checked again on the POST: the form can be posted without the GET. The answer depends
         // only on the page, never on the address, so it tells nobody who follows the page.
@@ -293,7 +293,8 @@ public sealed class NotificationsController : Controller
         if (!await _sourceCheck.OffersListAsync(from, listKey, cancellationToken)) return NotOfferedView(listKey);
 
         // The join page posts no return path, only the page that offers the list. Back to that page,
-        // from its stored path, so no value in the request can become a redirect target.
+        // from its stored path. A return path in the request is honoured only when it is local
+        // (see RedirectToLocal); the page id never becomes a URL by itself.
         if (string.IsNullOrWhiteSpace(returnPath) && from is { } sourcePage)
         {
             var node = await _pageNodes.GetNodeByIdAsync(sourcePage);
@@ -393,7 +394,7 @@ public sealed class NotificationsController : Controller
         TempData["NotificationBanner"] = removed == 0
             ? "You were not signed up to anything."
             : "You have been unsubscribed from everything.";
-        return RedirectToAction(nameof(Index));
+        return SeeOtherToPreferences();
     }
 
 
@@ -498,7 +499,7 @@ public sealed class NotificationsController : Controller
     {
         if (await _tokenPreferences.StopPageAsync(token, pageId, cancellationToken))
             TempData["NotificationBanner"] = "You will no longer get emails about this page.";
-        return RedirectToAction(nameof(TokenPreferences), new { token });
+        return SeeOtherToTokenPreferences(token);
     }
 
     [HttpPost("preferences/{token}/lists/{listId:guid}/leave")]
@@ -508,7 +509,7 @@ public sealed class NotificationsController : Controller
     {
         if (await _tokenPreferences.LeaveListAsync(token, listId, cancellationToken))
             TempData["NotificationBanner"] = "You have left the mailing list.";
-        return RedirectToAction(nameof(TokenPreferences), new { token });
+        return SeeOtherToTokenPreferences(token);
     }
 
     [HttpPost("preferences/{token}/how-often")]
@@ -518,7 +519,7 @@ public sealed class NotificationsController : Controller
     {
         if (await _tokenPreferences.SetCadenceAsync(token, cadence, cancellationToken))
             TempData["NotificationBanner"] = CadenceSavedBanner;
-        return new SeeOtherRedirectResult("/notifications/preferences/" + Uri.EscapeDataString(token));
+        return SeeOtherToTokenPreferences(token);
     }
 
     // ── Open mailing-list signup ────────────────────────────────────────────
@@ -699,7 +700,7 @@ public sealed class NotificationsController : Controller
         if (userSub is null) return Challenge();
 
         var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
-        if (list is not { IsActive: true }) return RedirectToAction(nameof(Index));
+        if (list is not { IsActive: true }) return SeeOtherToPreferences();
 
         if (!await _sourceCheck.OffersListAsync(from, list.Key, cancellationToken)) return NotOfferedView(listKey);
 
@@ -719,7 +720,7 @@ public sealed class NotificationsController : Controller
         if (joined == JoinListResult.NotJoined) return await NotJoinedViewAsync(listKey, cancellationToken);
 
         TempData["NotificationBanner"] = "You have been added to the mailing list.";
-        return RedirectToAction(nameof(Index));
+        return SeeOtherToPreferences();
     }
 
     /// <summary>
@@ -788,7 +789,7 @@ public sealed class NotificationsController : Controller
         // credential, so it goes there only in protected form.
         TempData[ConfirmedManageTokenKey] = outcome.ManageToken is { } manage ? _manageTokenProtector.Protect(manage) : null;
         TempData["ConfirmedSuccess"] = outcome.Result == ConfirmSignupResult.Confirmed;
-        return RedirectToAction(nameof(SignupConfirmed));
+        return new SeeOtherRedirectResult("/notifications/confirmed");
     }
 
     [HttpGet("preview-link")]
@@ -907,16 +908,24 @@ public sealed class NotificationsController : Controller
     {
         var node = await _pageNodes.GetNodeByIdAsync(pageNodeId);
         return node is null
-            ? RedirectToAction(nameof(Index))
+            ? SeeOtherToPreferences()
             : new SeeOtherRedirectResult("/" + node.Path.TrimStart('/'));
     }
 
-    // A caller-supplied return path is only ever honoured when it is a local, rooted path. Anything
-    // else — an absolute URL, a protocol-relative one, a path traversal — falls back to the
-    // preferences page rather than becoming an open redirect.
+    // A caller-supplied return path is only honoured when it is a local, rooted path. The rule is
+    // Url.IsLocalUrl: it accepts a path on this site and refuses an absolute URL, a protocol-relative
+    // one and a path traversal. Anything refused falls back to the preferences page, so the value
+    // cannot become an open redirect.
     private IActionResult RedirectToLocal(string? returnPath) =>
         !string.IsNullOrWhiteSpace(returnPath)
         && Url.IsLocalUrl(returnPath)
-            ? Redirect(returnPath)
-            : RedirectToAction(nameof(Index));
+        && LocalUrl.SafeOrNull(returnPath) is { } local
+            ? new SeeOtherRedirectResult(local)
+            : SeeOtherToPreferences();
+
+    // Every POST redirects with 303, so the browser fetches the target with GET.
+    private static SeeOtherRedirectResult SeeOtherToPreferences() => new("/notifications");
+
+    private static SeeOtherRedirectResult SeeOtherToTokenPreferences(string token) =>
+        new("/notifications/preferences/" + Uri.EscapeDataString(token));
 }

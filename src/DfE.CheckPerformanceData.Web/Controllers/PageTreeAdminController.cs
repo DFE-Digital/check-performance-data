@@ -289,7 +289,8 @@ public sealed class PageTreeAdminController(
     [RequiresNoStore]
     public async Task<IActionResult> PublishAndNotify(
         Guid id, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        int? approvedTargetVersion, bool overrideCeiling, CancellationToken cancellationToken)
+        int? approvedTargetVersion, int? approvedTargetMinorVersion, bool overrideCeiling,
+        CancellationToken cancellationToken)
     {
         // A refusal re-renders the interstitial with the editor's address and the live figures.
         Response.NoStore();
@@ -298,7 +299,8 @@ public sealed class PageTreeAdminController(
         var result = await publishNotifier.PublishAndNotifyAsync(
             id,
             new PublishAndNotifyApproval(
-                approvedCount, approvedRuleKey, approvedTemplateVersionId, approvedTargetVersion, overrideCeiling),
+                approvedCount, approvedRuleKey, approvedTemplateVersionId, approvedTargetVersion, overrideCeiling,
+                approvedTargetMinorVersion),
             user?.Identity?.Name, cancellationToken);
 
         if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
@@ -312,6 +314,13 @@ public sealed class PageTreeAdminController(
                 "This version of the page is already published and announced. Nothing was sent again.";
             TempData["PublishNotifyShowHistory"] = user is not null
                 && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSends);
+            return Redirect($"/admin/pages/{id}/edit");
+        }
+
+        if (result is PublishAndNotifyResult.PublishedNobodyToNotify)
+        {
+            // The page went live, but nobody follows it now, so nothing was queued.
+            TempData["PublishNotifyResult"] = "Page published. Nobody follows this page now, so no email was sent.";
             return Redirect($"/admin/pages/{id}/edit");
         }
 
@@ -363,6 +372,8 @@ public sealed class PageTreeAdminController(
         TempData[PreviewCopyBannerKey] = result switch
         {
             PreviewCopyResult.Sent => $"A preview has been sent to {currentUser.Email}. Nothing has been published.",
+            PreviewCopyResult.Mocked =>
+                "The preview was not sent. GOV.UK Notify is not sending emails, so it was written to the application log instead. Nothing has been published.",
             PreviewCopyResult.Suppressed =>
                 $"The preview was not sent. {currentUser.Email} is blocked because earlier emails to it bounced or an administrator blocked it. Nothing has been published.",
             _ => "The preview could not be sent. Nothing has been published."

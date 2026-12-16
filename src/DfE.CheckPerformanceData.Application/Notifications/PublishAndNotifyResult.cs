@@ -40,7 +40,13 @@ public enum PublishAndNotifyResult
 
     /// <summary>
     /// The page version that "publish draft" makes live is not the version the confirmation screen
-    /// showed. For example, an editor saved a newer version. Nothing published, nothing queued.
+    /// showed. For example, an editor saved a newer version, or saved new words in the same
+    /// version. Nothing published, nothing queued.
     /// </summary>
-    PageVersionChanged
+    PageVersionChanged,
+
+    /// <summary>
+    /// The page is published, but nobody follows it now, so no email is queued.
+    /// </summary>
+    PublishedNobodyToNotify
 }

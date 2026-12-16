@@ -9,5 +9,8 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// <param name="TemplateVersionId">The template version the screen rendered.</param>
 /// <param name="TargetVersion">The page version the screen named. Null when it named none.</param>
 /// <param name="OverrideCeiling">True when the editor confirmed a send above the ceiling.</param>
+/// <param name="TargetMinorVersion">The minor version of that page version. A working-draft save
+/// changes it, so a changed value means changed words. Null when the screen named no version.</param>
 public sealed record PublishAndNotifyApproval(
-    int Count, string? RuleKey, Guid? TemplateVersionId, int? TargetVersion, bool OverrideCeiling = false);
+    int Count, string? RuleKey, Guid? TemplateVersionId, int? TargetVersion, bool OverrideCeiling = false,
+    int? TargetMinorVersion = null);

@@ -83,6 +83,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
 
         var count = await CountWatchersAsync(pageNodeId, cancellationToken);
         var rule = await _rules.ResolveForPagePublishAsync(node.Path, cancellationToken);
+        var target = await _pageNodes.GetPublishTargetAsync(pageNodeId);
 
         var rendered = rule is null
             ? null
@@ -100,7 +101,8 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
             PageNodeId = pageNodeId,
             PageTitle = node.Title,
             PagePath = node.Path,
-            TargetVersion = await _pageNodes.GetPublishTargetVersionAsync(pageNodeId),
+            TargetVersion = target?.VersionId,
+            TargetMinorVersion = target?.MinorVersion,
             WatcherCount = count,
             Subject = rendered?.Subject,
             Body = rendered?.Body,
@@ -120,11 +122,11 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         CancellationToken cancellationToken = default) =>
         PublishAndNotifyCoreAsync(
             pageNodeId, approval.Count, approval.RuleKey, approval.TemplateVersionId, userId,
-            approval.OverrideCeiling, approval.TargetVersion, cancellationToken);
+            approval.OverrideCeiling, approval.TargetVersion, approval.TargetMinorVersion, cancellationToken);
 
     private async Task<PublishAndNotifyResult> PublishAndNotifyCoreAsync(
         Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
-        string? userId, bool overrideCeiling, int? approvedTargetVersion,
+        string? userId, bool overrideCeiling, int? approvedTargetVersion, int? approvedTargetMinorVersion,
         CancellationToken cancellationToken)
     {
         var preview = await PreviewAsync(pageNodeId, cancellationToken);
@@ -157,9 +159,11 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
             return PublishAndNotifyResult.NoTemplate;
 
         // The confirmation screen names the page version that goes live, and the editor approves
-        // that version. A newer version saved while the screen was open is a different decision.
-        // A missing value is refused too, unless the screen named no version either.
-        if (approvedTargetVersion != preview.TargetVersion)
+        // that version and its words. A newer version, or a working-draft save of the same version
+        // (which changes its minor version), saved while the screen was open is a different
+        // decision. A missing value is refused too, unless the screen named no version either.
+        if (approvedTargetVersion != preview.TargetVersion
+            || (preview.TargetVersion is not null && approvedTargetMinorVersion != preview.TargetMinorVersion))
             return PublishAndNotifyResult.PageVersionChanged;
 
         // The editor approved a number, not a button. A page that went from forty watchers to nine
@@ -211,6 +215,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // delete that is mid-flight on the same version can never race this enqueue: whichever
         // commits first is the one the other sees.
         var versionStillUsable = true;
+        Guid? sendId = null;
         try
         {
             await _dbContext.ExecuteInTransactionAsync(async () =>
@@ -239,14 +244,55 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                     return;
                 }
 
-                var publishedVersionId = await _pageNodes.PublishDraftAsync(pageNodeId, userId);
+                // The checks above ran before this transaction. The approved version row is locked
+                // here, so a working-draft save waits until this commits, and its words are checked
+                // again. Then exactly that row must be the one that goes live.
+                Guid? approvedVersionRowId = null;
+                if (preview.TargetVersion is { } targetVersion)
+                {
+                    var locked = await _dbContext.Database
+                        .SqlQuery<LockedPageVersion>($"""
+                            SELECT "Id", "MinorVersion" FROM "PageNodeVersions"
+                            WHERE "PageNodeId" = {pageNodeId} AND "VersionId" = {targetVersion}
+                            FOR UPDATE
+                            """)
+                        .SingleOrDefaultAsync(cancellationToken);
+                    if (locked is null || locked.MinorVersion != approvedTargetMinorVersion)
+                        throw new ApprovalNoLongerHolds(PublishAndNotifyResult.PageVersionChanged);
+                    approvedVersionRowId = locked.Id;
+                }
 
-                await _outbox.EnqueuePageChangeAsync(
+                var publishedVersionId = await _pageNodes.PublishDraftAsync(pageNodeId, userId);
+                if (approvedVersionRowId is not null && publishedVersionId != approvedVersionRowId)
+                    throw new ApprovalNoLongerHolds(PublishAndNotifyResult.PageVersionChanged);
+
+                sendId = await _outbox.EnqueuePageChangeAsync(
                     pageNodeId, preview.Subject, preview.TemplateVersionId, userId, preview.RuleKey,
                     recipientCeilingConfirmed: verdict.ExceedsCeiling && overrideCeiling,
                     pageNodeVersionId: publishedVersionId,
                     cancellationToken: cancellationToken);
+
+                // The audience is read again inside the transaction. The number the outbox wrote is
+                // the number of inboxes, and it must still agree with what the editor approved.
+                var queued = sendId is { } id
+                    ? await _dbContext.NotificationSends.Where(s => s.Id == id)
+                        .Select(s => s.RecipientCount).SingleAsync(cancellationToken)
+                    : 0;
+                if (HasDrifted(approvedCount, queued))
+                    throw new ApprovalNoLongerHolds(PublishAndNotifyResult.CountDrifted);
+                if (SendVolumeGuard.Evaluate(queued, preview.RecipientCeiling, trailing).ExceedsCeiling
+                    && !overrideCeiling)
+                    throw new ApprovalNoLongerHolds(PublishAndNotifyResult.RecipientCeilingExceeded);
             }, cancellationToken);
+        }
+        catch (ApprovalNoLongerHolds refused)
+        {
+            // The transaction rolled back: nothing published, nothing queued.
+            _dbContext.ChangeTracker.Clear();
+            _logger.LogWarning(
+                "Refused to publish and notify page {PageNodeId}: {Result} inside the transaction",
+                pageNodeId, refused.Result);
+            return refused.Result;
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
         {
@@ -265,7 +311,8 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
 
         if (!versionStillUsable) return PublishAndNotifyResult.NoTemplate;
 
-        return PublishAndNotifyResult.Published;
+        // The outbox queues nothing for an empty audience. The page is live, but nobody was told.
+        return sendId is null ? PublishAndNotifyResult.PublishedNobodyToNotify : PublishAndNotifyResult.Published;
     }
 
     public async Task<PreviewCopyResult> SendMeACopyAsync(
@@ -312,10 +359,28 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                 cancellationToken);
         }
 
-        return outcome.Succeeded ? PreviewCopyResult.Sent : PreviewCopyResult.NotSent;
+        // A mocked send succeeded as far as the mailer is concerned, but nobody got an email.
+        return outcome switch
+        {
+            { Succeeded: true, Mocked: true } => PreviewCopyResult.Mocked,
+            { Succeeded: true } => PreviewCopyResult.Sent,
+            _ => PreviewCopyResult.NotSent
+        };
     }
 
     // ── Internals ───────────────────────────────────────────────────────────
+
+    // Thrown inside the transaction to roll it back when a check made before it no longer holds.
+    private sealed class ApprovalNoLongerHolds(PublishAndNotifyResult result) : Exception
+    {
+        public PublishAndNotifyResult Result { get; } = result;
+    }
+
+    private sealed class LockedPageVersion
+    {
+        public Guid Id { get; init; }
+        public int MinorVersion { get; init; }
+    }
 
     // The same audience query the outbox enqueues from, counted by distinct address rather than by
     // row — so the number the editor approves is the number of inboxes reached, which is what

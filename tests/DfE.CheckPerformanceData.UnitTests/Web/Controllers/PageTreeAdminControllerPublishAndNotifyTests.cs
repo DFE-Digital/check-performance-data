@@ -49,10 +49,10 @@ public sealed partial class PageTreeAdminControllerTests
         _publishNotifier.PublishAndNotifyAsync(id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(),
             Arg.Any<CancellationToken>()).Returns(PublishAndNotifyResult.Published);
 
-        await Sut().PublishAndNotify(id, 5, "page-change", versionId, 7, false, CancellationToken.None);
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, 7, 3, false, CancellationToken.None);
 
         await _publishNotifier.Received(1).PublishAndNotifyAsync(
-            id, new PublishAndNotifyApproval(5, "page-change", versionId, 7, false),
+            id, new PublishAndNotifyApproval(5, "page-change", versionId, 7, false, TargetMinorVersion: 3),
             Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
@@ -68,7 +68,7 @@ public sealed partial class PageTreeAdminControllerTests
             RecipientCeiling = 5000
         });
 
-        var result = await Sut().PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 3, false, CancellationToken.None);
+        var result = await Sut().PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 3, null, false, CancellationToken.None);
 
         var vm = Assert.IsType<Microsoft.AspNetCore.Mvc.ViewResult>(result).Model;
         Assert.Equal(PublishAndNotifyResult.PageVersionChanged,
@@ -105,7 +105,7 @@ public sealed partial class PageTreeAdminControllerTests
             Arg.Any<CancellationToken>()).Returns(PublishAndNotifyResult.Published);
         var sut = Sut();
 
-        await sut.PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 1, false, CancellationToken.None);
+        await sut.PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 1, null, false, CancellationToken.None);
 
         Assert.Equal(
             "Page published. 5 people follow this page. Each gets an email now or in their next summary email.",

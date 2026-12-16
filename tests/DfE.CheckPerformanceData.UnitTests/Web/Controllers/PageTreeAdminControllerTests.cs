@@ -1161,6 +1161,8 @@ public sealed partial class PageTreeAdminControllerTests
     [InlineData(PreviewCopyResult.Suppressed,
         "The preview was not sent. editor@example.com is blocked because earlier emails to it bounced or an administrator blocked it. Nothing has been published.")]
     [InlineData(PreviewCopyResult.NotSent, "The preview could not be sent. Nothing has been published.")]
+    [InlineData(PreviewCopyResult.Mocked,
+        "The preview was not sent. GOV.UK Notify is not sending emails, so it was written to the application log instead. Nothing has been published.")]
     public async Task SendMeACopy_BannerSaysWhatHappenedToThePreview(PreviewCopyResult outcome, string banner)
     {
         var id = Guid.NewGuid();
@@ -1241,7 +1243,7 @@ public sealed partial class PageTreeAdminControllerTests
                 Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.Published);
 
-        await Sut().PublishAndNotify(id, 5, "page-change", versionId, null, false, CancellationToken.None);
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, null, null, false, CancellationToken.None);
 
         await _publishNotifier.Received(1).PublishAndNotifyAsync(
             id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId && a.OverrideCeiling == false),
@@ -1258,7 +1260,7 @@ public sealed partial class PageTreeAdminControllerTests
                 Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(PublishAndNotifyResult.Published);
 
-        await Sut().PublishAndNotify(id, 5, "page-change", versionId, null, true, CancellationToken.None);
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, null, null, true, CancellationToken.None);
 
         await _publishNotifier.Received(1).PublishAndNotifyAsync(
             id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId && a.OverrideCeiling == true),
@@ -1279,7 +1281,7 @@ public sealed partial class PageTreeAdminControllerTests
             PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 5000, RecipientCeiling = 100
         });
 
-        var result = await Sut().PublishAndNotify(id, 5000, "page-change", versionId, null, false, CancellationToken.None);
+        var result = await Sut().PublishAndNotify(id, 5000, "page-change", versionId, null, null, false, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
@@ -1298,10 +1300,32 @@ public sealed partial class PageTreeAdminControllerTests
         _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSends).Returns(true);
 
         var controller = Sut();
-        await controller.PublishAndNotify(id, 5, "page-change", versionId, null, false, CancellationToken.None);
+        await controller.PublishAndNotify(id, 5, "page-change", versionId, null, null, false, CancellationToken.None);
 
         Assert.Contains("5 people", (string)controller.TempData["PublishNotifyResult"]!);
         Assert.True((bool)controller.TempData["PublishNotifyShowHistory"]!);
+    }
+
+    // The page is live but nobody follows it, so nothing was queued. That is a publish, not a
+    // refusal, and the banner does not claim anybody gets an email.
+    [Fact]
+    public async Task PublishAndNotify_PublishedNobodyToNotify_RedirectsToTheEditPageAndSaysNoEmailWasSent()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.PublishedNobodyToNotify);
+
+        var controller = Sut();
+        var result = await controller.PublishAndNotify(id, 0, "page-change", versionId, 3, 2, false, CancellationToken.None);
+
+        Assert.Equal($"/admin/pages/{id}/edit", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("Page published. Nobody follows this page now, so no email was sent.",
+            controller.TempData["PublishNotifyResult"]);
+        await _publishNotifier.Received(1).PublishAndNotifyAsync(
+            id, Arg.Is<PublishAndNotifyApproval>(a => a.TargetVersion == 3 && a.TargetMinorVersion == 2),
+            Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -1315,7 +1339,7 @@ public sealed partial class PageTreeAdminControllerTests
             .Returns(PublishAndNotifyResult.AlreadyAnnounced);
 
         var controller = Sut();
-        var result = await controller.PublishAndNotify(id, 5, "page-change", versionId, null, false, CancellationToken.None);
+        var result = await controller.PublishAndNotify(id, 5, "page-change", versionId, null, null, false, CancellationToken.None);
 
         Assert.Equal($"/admin/pages/{id}/edit", Assert.IsType<RedirectResult>(result).Url);
         Assert.Contains("Nothing was sent again", (string)controller.TempData["PublishNotifyResult"]!);
@@ -1332,7 +1356,7 @@ public sealed partial class PageTreeAdminControllerTests
             .Returns(PublishAndNotifyResult.Published);
 
         var controller = Sut();
-        await controller.PublishAndNotify(id, 1, "page-change", versionId, null, false, CancellationToken.None);
+        await controller.PublishAndNotify(id, 1, "page-change", versionId, null, null, false, CancellationToken.None);
 
         Assert.Null(controller.TempData["NotificationBanner"]);
     }
@@ -1352,7 +1376,7 @@ public sealed partial class PageTreeAdminControllerTests
             RuleKey = "new-key", RuleName = "New rule", RecipientCeiling = 5000
         });
 
-        var result = await Sut().PublishAndNotify(id, 5, "stale-key", versionId, null, false, CancellationToken.None);
+        var result = await Sut().PublishAndNotify(id, 5, "stale-key", versionId, null, null, false, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
@@ -2642,7 +2666,7 @@ public sealed partial class PageTreeAdminControllerTests
         });
         var sut = Sut();
 
-        await sut.PublishAndNotify(id, 5000, "page-change", versionId, null, false, CancellationToken.None);
+        await sut.PublishAndNotify(id, 5000, "page-change", versionId, null, null, false, CancellationToken.None);
 
         Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
     }

@@ -89,6 +89,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         await ctx.EmailTemplates
             .Where(t => t.Id == _templateId || _scopedTemplateIds.Contains(t.Id))
             .ExecuteDeleteAsync();
+        await ctx.PageNodeVersions.Where(v => v.PageNodeId == _pageId).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
     }
 
@@ -131,7 +132,8 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         Guid? approvedTemplateVersionId, string? userId, bool overrideCeiling = false) =>
         await sut.PublishAndNotifyAsync(pageNodeId,
             new PublishAndNotifyApproval(approvedCount, approvedRuleKey, approvedTemplateVersionId,
-                await _pageNodes.GetPublishTargetVersionAsync(pageNodeId), overrideCeiling),
+                (await _pageNodes.GetPublishTargetAsync(pageNodeId))?.VersionId, overrideCeiling,
+                (await _pageNodes.GetPublishTargetAsync(pageNodeId))?.MinorVersion),
             userId);
 
     // Captures warning-level messages so the volume guard's logging can be asserted rather than
@@ -393,12 +395,16 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
     public async Task Preview_NamesTheVersionThatWillGoLive()
     {
         await PublishTemplateAsync();
-        _pageNodes.GetPublishTargetVersionAsync(_pageId).Returns(7);
+        _pageNodes.GetPublishTargetAsync(_pageId).Returns(new PageNodeVersionDto
+        {
+            Id = Guid.NewGuid(), VersionId = 7, MinorVersion = 2, Content = "{}"
+        });
         await using var ctx = fixture.CreateContext();
 
         var preview = await Sut(ctx).PreviewAsync(_pageId);
 
         Assert.Equal(7, preview!.TargetVersion);
+        Assert.Equal(2, preview.TargetMinorVersion);
     }
 
     // The whole decision is one transaction. A failure after the page went live and the send was
@@ -435,7 +441,8 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             sut.PublishAndNotifyAsync(_pageId,
-                new PublishAndNotifyApproval(2, preview!.RuleKey, preview.TemplateVersionId, preview.TargetVersion),
+                new PublishAndNotifyApproval(2, preview!.RuleKey, preview.TemplateVersionId, preview.TargetVersion,
+                    TargetMinorVersion: preview.TargetMinorVersion),
                 "editor"));
 
         // The outbox wrote a send and its rows inside the transaction. Look for that send by its id.

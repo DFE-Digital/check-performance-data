@@ -169,7 +169,8 @@ public sealed class DigestEndToEndTests(PostgresFixture fixture) : IAsyncLifetim
         var preview = await notifier.PreviewAsync(pageId);
         var result = await notifier.PublishAndNotifyAsync(pageId,
             new PublishAndNotifyApproval(
-                preview!.WatcherCount, preview.RuleKey, preview.TemplateVersionId, preview.TargetVersion),
+                preview!.WatcherCount, preview.RuleKey, preview.TemplateVersionId, preview.TargetVersion,
+                TargetMinorVersion: preview.TargetMinorVersion),
             "editor");
         Assert.Equal(PublishAndNotifyResult.Published, result);
     }

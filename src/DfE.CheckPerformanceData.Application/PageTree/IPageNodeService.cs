@@ -96,8 +96,12 @@ public interface IPageNodeService
     /// </summary>
     Task<Guid?> PublishDraftAsync(Guid nodeId, string? userId);
 
-    /// <summary>The version number that "publish draft" would make live now, or null when the node has no versions.</summary>
-    Task<int?> GetPublishTargetVersionAsync(Guid nodeId);
+    /// <summary>
+    /// The version that "publish draft" would make live now, or null when the node has no versions.
+    /// Its <see cref="PageNodeVersionDto.MinorVersion"/> changes with each working-draft save, so
+    /// an approval of the version and its minor version is an approval of its exact words.
+    /// </summary>
+    Task<PageNodeVersionDto?> GetPublishTargetAsync(Guid nodeId);
 
     /// <summary>
     /// Unpublishes the currently-live version by clearing its publish window so it becomes

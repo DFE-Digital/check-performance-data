@@ -218,11 +218,8 @@ public sealed class PageNodeService(IPageNodeRepository repository) : IPageNodeS
         await repository.SetSiblingOrderAsync(orders);
     }
 
-    public async Task<int?> GetPublishTargetVersionAsync(Guid nodeId)
-    {
-        var versions = await GetVersionsAsync(nodeId);
-        return PublishTarget(versions)?.VersionId;
-    }
+    public async Task<PageNodeVersionDto?> GetPublishTargetAsync(Guid nodeId) =>
+        PublishTarget(await GetVersionsAsync(nodeId));
 
     // The version "publish draft" makes live: the working draft, else the latest version, which
     // covers a page whose only versions are scheduled or expired.

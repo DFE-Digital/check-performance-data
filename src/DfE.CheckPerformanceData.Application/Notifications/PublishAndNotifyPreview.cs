@@ -10,6 +10,9 @@ public sealed record PublishAndNotifyPreview
     /// <summary>The page version number that publishing now would make live. Null when the page has no version.</summary>
     public int? TargetVersion { get; init; }
 
+    /// <summary>The minor version of <see cref="TargetVersion"/>. Each working-draft save changes it.</summary>
+    public int? TargetMinorVersion { get; init; }
+
     /// <summary>How many people would be emailed. The figure the editor is asked to approve.</summary>
     public required int WatcherCount { get; init; }
 

@@ -1,8 +1,9 @@
 namespace DfE.CheckPerformanceData.Application.UnitTests.Web;
 
 // The privacy notice is an editable content block seeded once per key, so changed default text
-// only reaches a database that already has the block when the key changes. These tests read the
-// view source, the same hostless pattern as AccessibilityAuditViewTests.
+// only reaches a database that has no block yet. A migration clears the blocks no admin edited (see
+// UsesThePrivacyContentBlockKey). These tests read the view source, the same hostless pattern as
+// AccessibilityAuditViewTests.
 public sealed class PrivacyNoticeViewTests
 {
 	private static string ThisFilePath([System.Runtime.CompilerServices.CallerFilePath] string path = "")
@@ -15,13 +16,42 @@ public sealed class PrivacyNoticeViewTests
 			repoRoot, "src", "DfE.CheckPerformanceData.Web", "Views", "Privacy", "Index.cshtml"));
 	}
 
+	// The seeded text from the defaultHtml verbatim string: everything in it is page text.
+	private static string SeededHtml()
+	{
+		var view = ReadPrivacyView();
+		const string start = "defaultHtml = @\"";
+		var from = view.IndexOf(start, StringComparison.Ordinal);
+		Assert.True(from >= 0, "The view has no defaultHtml verbatim string.");
+		from += start.Length;
+		// The string ends with the closing div and its quote, before the component call closes.
+		var to = view.LastIndexOf("</div>\"", StringComparison.Ordinal) + "</div>".Length;
+		Assert.True(to > from, "The defaultHtml string has no end.");
+		return view[from..to];
+	}
+
+	// The key stays "privacy". Re-keying would leave an admin's edited block behind unseen; the
+	// ReseedUneditedPrivacyNotice migration refreshes the blocks nobody edited instead.
 	[Fact]
-	public void UsesTheCurrentContentBlockKey()
+	public void UsesThePrivacyContentBlockKey()
 	{
 		var view = ReadPrivacyView();
 
-		Assert.Contains("key = \"privacy-v2\"", view);
-		Assert.DoesNotContain("key = \"privacy\"", view);
+		Assert.Contains("key = \"privacy\"", view);
+		Assert.DoesNotContain("key = \"privacy-v", view);
+	}
+
+	// A Razor comment inside the verbatim string is not a comment: it is seeded into the block and
+	// shown to every visitor. Internal review notes belong outside the string.
+	[Fact]
+	public void SeededHtml_HasNoInternalReviewNotesOrRazorComments()
+	{
+		var html = SeededHtml();
+
+		Assert.DoesNotContain("REVIEW BEFORE", html);
+		Assert.DoesNotContain("@*", html);
+		Assert.DoesNotContain("*@", html);
+		Assert.DoesNotContain("DPO sign-off", html);
 	}
 
 	[Fact]

@@ -1,8 +1,8 @@
 namespace DfE.CheckPerformanceData.Infrastructure.Ingress;
 
 /// <summary>
-/// One schema error in a supplier file. It names the place and the broken rule. It never holds the
-/// value of the cell, because a supplier file holds personal data.
+/// One schema error in a supplier file. It names the place and the broken rule. Apart from the
+/// LAESTAB, it never holds the value of a cell, because a supplier file holds personal data.
 /// </summary>
 /// <param name="DataFile">The name of the data file slot.</param>
 /// <param name="Row">The row in the CSV file, where the header is row 1. Null for a generated sample data row.</param>

@@ -1024,7 +1024,7 @@ Validation checks every record of every data file in use against its schema. Val
 
 Without JavaScript the page works differently. There is no live progress. The result appears once validation has finished.
 
-If records break the rules of the schema, the page shows a *Validation errors* table. Each line gives the LAESTAB, the data file, the row, the field and the problem. The row is the row of the CSV file, and the header is row 1. *Sample data* in place of a row number means that the service generated the row. The table never shows the value of a cell. When there are many errors, the page shows the first ones and the total. If the service cannot read a file or its schema, there is no table, and the message says what was wrong.
+If records break the rules of the schema, the page shows a *Validation errors* table. Each line gives the LAESTAB, the data file, the row, the field and the problem. The row is the row of the CSV file, and the header is row 1. *Sample data* in place of a row number means that the service generated the row. Apart from the LAESTAB, the table never shows the value of a cell. When there are many errors, the page shows the first ones and the total. If the service cannot read a file or its schema, there is no table, and the message says what was wrong.
 
 If validation fails, schools keep the data they saw before. Fix the data at source, put the corrected file in the ingress storage area, choose it again with **Choose CSV**, and validate again.
 

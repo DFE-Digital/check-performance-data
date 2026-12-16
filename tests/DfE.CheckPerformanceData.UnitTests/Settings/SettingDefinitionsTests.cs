@@ -83,4 +83,26 @@ public sealed class SettingDefinitionsTests
         Assert.Equal(SettingKind.Bool, definition.Kind);
         Assert.Equal("false", definition.DefaultValue);
     }
+
+    [Theory]
+    [InlineData("AppLogs:RetentionDays", "14")]
+    [InlineData("AppLogs:RetentionIntervalMinutes", "60")]
+    public void AppLogRetentionSettings_AreIntSettings_WithTheExpectedDefault(string key, string expectedDefault)
+    {
+        var definition = SettingDefinitions.Find(key);
+
+        Assert.NotNull(definition);
+        Assert.Equal(SettingKind.Int, definition!.Kind);
+        Assert.Equal(expectedDefault, definition.DefaultValue);
+    }
+
+    [Fact]
+    public void AppLogRetentionDays_DescriptionNamesTheHardLimit()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.AppLogsRetentionDays);
+
+        Assert.NotNull(definition);
+        Assert.Contains("90", definition!.Description);
+    }
 }
+

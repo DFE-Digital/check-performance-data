@@ -23,6 +23,27 @@ public class NotifyService : INotifyService
 
     private const string DlqThresholdSubject = "Dead-letter queue alert";
 
+    // The personalisation keys the email log keeps. Every admin with the email log grant can search
+    // and read a row, so a key goes on this list only when its value holds no personal data about
+    // anyone but the recipient. A new key stays out of the log until it is added here.
+    // "references" is not on the list: it holds the pupil names of a bulk confirmation.
+    private static readonly HashSet<string> KeysTheLogKeeps = new(StringComparer.Ordinal)
+    {
+        "email address", "ref number", "deadline", "submit others url", "ce name", "learner noun",
+        "turnaround commitment", "number of requests", "dlq_depth", "threshold"
+    };
+
+    /// <summary>
+    /// The journey emails that the log cannot rebuild, because a value the template needs is not
+    /// kept in the log. The bulk confirmation lists pupil names.
+    /// </summary>
+    public static bool LogCannotRebuild(string templateKey) =>
+        templateKey == nameof(NotificationType.BulkSubmissionConfirmed);
+
+    /// <summary>The copy of the personalisation that goes into the email log.</summary>
+    public static Dictionary<string, object> ForTheLog(IReadOnlyDictionary<string, object> personalisation) =>
+        personalisation.Where(kv => KeysTheLogKeeps.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+
     private readonly INotifyEmailClient _client;
     private readonly NotifySettings _settings;
     private readonly ILogger<NotifyService> _logger;
@@ -360,7 +381,7 @@ public class NotifyService : INotifyService
             new EmailLogRecord(
                 EmailLogSource.Journey, templateKey, email, subject,
                 string.IsNullOrWhiteSpace(templateId) ? null : templateId,
-                EmailLogRecording.Snapshot(personalisation), ClientReference: null, UnsubscribeUrl: null,
+                EmailLogRecording.Snapshot(ForTheLog(personalisation)), ClientReference: null, UnsubscribeUrl: null,
                 outcome, detail, messageId),
             _logger);
 }

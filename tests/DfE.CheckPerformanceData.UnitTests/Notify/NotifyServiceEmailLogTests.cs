@@ -73,6 +73,57 @@ public sealed class NotifyServiceEmailLogTests
         Assert.Equal("bob@school.edu", _rows[1].Recipient);
     }
 
+    // Every admin with the email log grant can search and read its rows. The bulk confirmation
+    // lists pupils by name, and those names are about children, not the recipient, so the email
+    // goes out with them and the log keeps none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABulkConfirmation_SendsThePupilNames_ButTheLogKeepsNone(bool fails)
+    {
+        if (fails)
+        {
+            _client.SendEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
+                .Returns<NotifySendResult>(_ => throw new HttpRequestException("Status code 500"));
+        }
+
+        var sent = new List<Dictionary<string, object>>();
+        _client.When(c => c.SendEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>()))
+            .Do(ci => sent.Add(ci.Arg<Dictionary<string, object>>()));
+        BulkSubmissionReference[] references =
+        [
+            new() { ReferenceNumber = "REF001", PupilName = "Ada Lovelace", RequestType = "Data change request" },
+            new() { ReferenceNumber = "REF002", PupilName = "Alan Turing", RequestType = "Data change request" }
+        ];
+
+        await Sut().SendNotificationsAsync(
+            "BULK01", Deadline, ["alice@school.edu"], NotificationType.BulkSubmissionConfirmed, Substitutions,
+            references: references);
+
+        Assert.Contains("Ada Lovelace", (string)sent[0]["references"]);
+        var row = Assert.Single(_rows);
+        Assert.DoesNotContain("references", row.Personalisation.Keys);
+        Assert.DoesNotContain(row.Personalisation.Values,
+            v => v is string text && (text.Contains("Ada Lovelace") || text.Contains("Alan Turing")));
+        Assert.Equal("2", row.Personalisation["number of requests"]);
+        Assert.Equal("BULK01", row.Personalisation["ref number"]);
+    }
+
+    // The log keeps only keys known to hold no personal data about anyone but the recipient. A key
+    // added to an email later stays out of the log until someone decides it is safe there.
+    [Fact]
+    public void TheLog_KeepsOnlyTheKeysOnItsList()
+    {
+        var kept = NotifyService.ForTheLog(new Dictionary<string, object>
+        {
+            ["ref number"] = "REF001",
+            ["references"] = "REF001 – Ada Lovelace – Data change request",
+            ["some new key"] = "anything"
+        });
+
+        Assert.Equal(new[] { "ref number" }, kept.Keys);
+    }
+
     [Theory]
     [InlineData(NotificationType.SubmissionConfirmed, "Submission confirmed")]
     [InlineData(NotificationType.BulkSubmissionConfirmed, "Bulk submission confirmed")]

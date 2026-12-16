@@ -168,6 +168,13 @@ link and the outcome detail. The rest of the link stays, so the detail page show
 Every sender builds these links with the path builders in `EmailLinkRedaction`, so each link
 matches the prefix that the redaction looks for.
 
+The log keeps no personal data about anyone but the recipient. A journey confirmation email goes
+to Notify with all its values, but its log row keeps only the keys on the list in `NotifyService`.
+A new key stays out of the log until it is added to that list. The bulk submission confirmation
+lists pupil names in `references`, so its row keeps the reference number and the number of
+requests, but not the list. That email cannot be resent from the log, because the log cannot
+rebuild the list.
+
 | Outcome | Meaning |
 |---|---|
 | Sent | GOV.UK Notify accepted the email. |

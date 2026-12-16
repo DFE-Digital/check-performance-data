@@ -537,6 +537,22 @@ public sealed class EmailLogResenderTests
         await _log.Received(1).TryClaimResendAsync(entry.Id, ResentBy, Arg.Any<CancellationToken>());
     }
 
+    // The log keeps no pupil names, so it cannot rebuild a bulk confirmation's list. Sending it
+    // anyway would fail at Notify on the missing placeholder, or go out without the list.
+    [Fact]
+    public async Task ABulkConfirmation_IsNotResendable_BecauseTheLogKeepsNoPupilNames()
+    {
+        var values = new Dictionary<string, string?> { ["ref number"] = "BULK01", ["number of requests"] = "2" };
+        var entry = Stored(EmailLogSource.Journey, "BulkSubmissionConfirmed", values);
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Contains("pupil names", result.Detail);
+        Assert.Empty(_journey.ReceivedCalls());
+        await _log.DidNotReceive().TryClaimResendAsync(entry.Id, Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
     // --- The original row ---
 
     [Theory]

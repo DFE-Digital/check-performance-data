@@ -38,6 +38,13 @@ public sealed class EmailLogResender : IEmailLogResender
             return new EmailLogResendResult(EmailLogResendStatus.NotFound, "There is no such email in the log.");
         }
 
+        if (entry.Source == EmailLogSource.Journey && NotifyService.LogCannotRebuild(entry.TemplateKey))
+        {
+            return new EmailLogResendResult(
+                EmailLogResendStatus.NotResendable,
+                "This email listed pupil names, which the email log does not keep, so it cannot be sent again.");
+        }
+
         if (!CanRebuild(entry))
         {
             return new EmailLogResendResult(

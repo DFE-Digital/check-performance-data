@@ -2798,10 +2798,6 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex("CreatedAtUtc")
                         .HasDatabaseName("ix_notification_sends_created_at_utc");
 
-                    b.HasIndex("DeliveryNextCheckAtUtc")
-                        .HasDatabaseName("ix_notification_sends_delivery_due")
-                        .HasFilter("delivery_reconciled_at_utc IS NULL");
-
                     b.HasIndex("EmailTemplateVersionId")
                         .HasDatabaseName("ix_notification_sends_email_template_version_id");
 
@@ -2812,6 +2808,11 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ux_notification_sends_page_node_version_announced")
                         .HasFilter("page_node_version_id IS NOT NULL AND cancelled_at_utc IS NULL");
+
+                    b.HasIndex("DeliveryNextCheckAtUtc", "CreatedAtUtc")
+                        .HasDatabaseName("ix_notification_sends_delivery_due")
+                        .HasFilter("delivery_reconciled_at_utc IS NULL")
+                        .HasAnnotation("Npgsql:IndexNullSortOrder", new[] { NullSortOrder.NullsFirst, NullSortOrder.NullsLast });
 
                     b.HasIndex(new[] { "CreatedAtUtc" }, "ix_notification_sends_open")
                         .HasFilter("completed_at_utc IS NULL AND cancelled_at_utc IS NULL");

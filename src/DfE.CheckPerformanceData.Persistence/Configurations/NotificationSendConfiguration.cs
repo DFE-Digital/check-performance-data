@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 namespace DfE.CheckPerformanceData.Persistence.Configurations;
 
@@ -54,10 +55,12 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
             .IsUnique()
             .HasFilter("page_node_version_id IS NOT NULL AND cancelled_at_utc IS NULL");
 
-        // The reconcile claim's index: sends still due a poll, oldest first. Partial, so it stays
-        // small as reconciled history accumulates.
-        builder.HasIndex(x => x.DeliveryNextCheckAtUtc)
+        // The reconcile claim's index: sends still due a poll, in the claim's own order (never
+        // checked first, then by due time, then oldest), so the claim reads only the rows it takes.
+        // Partial, so it stays small as reconciled history accumulates.
+        builder.HasIndex(x => new { x.DeliveryNextCheckAtUtc, x.CreatedAtUtc })
             .HasDatabaseName("ix_notification_sends_delivery_due")
+            .HasNullSortOrder(NullSortOrder.NullsFirst, NullSortOrder.NullsLast)
             .HasFilter("delivery_reconciled_at_utc IS NULL");
 
         builder.HasMany(x => x.Recipients)

@@ -106,6 +106,23 @@ public sealed class EmailLogSearchCapTests(PostgresFixture fixture) : IAsyncLife
         Assert.Contains(index, await PlanAsync(fixture, statement));
     }
 
+    // The reconciler's claim reads unreconciled sends never-checked first, then by due time and
+    // age. The index must give that order itself, so the claim reads only the rows it takes.
+    [Fact]
+    public async Task ReconcileClaim_ReadsTheDueIndexInOrder_WithoutASort()
+    {
+        var plan = await PlanAsync(fixture, """
+            SELECT id FROM notification_sends
+            WHERE delivery_reconciled_at_utc IS NULL
+              AND (delivery_next_check_at_utc IS NULL OR delivery_next_check_at_utc <= now())
+            ORDER BY delivery_next_check_at_utc NULLS FIRST, created_at_utc
+            LIMIT 50
+            """);
+
+        Assert.Contains("ix_notification_sends_delivery_due", plan);
+        Assert.DoesNotContain("Sort", plan);
+    }
+
     internal static async Task<string> PlanAsync(PostgresFixture fixture, string statement)
     {
         await using var ctx = fixture.CreateContext();

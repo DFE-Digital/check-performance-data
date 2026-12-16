@@ -104,6 +104,8 @@ const ZIP_CENTRAL_HEADER_SIGNATURE = 0x02014b50;
 const ZIP_END_SIGNATURE = 0x06054b50;
 const ZIP_END_RECORD_LENGTH = 22;
 const ZIP_CENTRAL_HEADER_LENGTH = 46;
+const ZIP32_SENTINEL_16 = 0xffff;
+const ZIP32_SENTINEL_32 = 0xffffffff;
 
 const ALL_WINDOWS = Object.keys(WINDOW_PROFILES) as WindowKey[];
 
@@ -298,15 +300,445 @@ export function selectedDownloadKinds(
     return [...new Set(targets.map((target) => target.kind))];
 }
 
+/* Expected size, rows and header of one single-file CSV. */
+export interface CsvBaseline {
+    bytes: number;
+    rows: number;
+    header: string;
+}
+
+/*
+ * Expected contents of one window's downloads. csv is keyed by
+ * link label, zipEntries by ZIP entry file name. Holds counts,
+ * sizes and column names only, never pupil data.
+ */
+export interface WindowBaseline {
+    zipEntries: Record<string, number>;
+    csv: Record<string, CsvBaseline>;
+}
+
+export interface DownloadBaseline {
+    host: string;
+    windows: Partial<Record<WindowKey, WindowBaseline>>;
+}
+
+export function validateBaselinePageCoverage(
+    baseline: DownloadBaseline,
+    windows: WindowKey[]
+): void {
+    authenticate(BASE_URL, "editor");
+
+    for (const window of windows) {
+        const windowBaseline = baseline.windows[window];
+
+        if (windowBaseline === undefined) {
+            throw new Error(
+                `The download baseline has no entry for ${window}. ` +
+                "Record a new baseline"
+            );
+        }
+
+        const windowId = WINDOW_PROFILES[window].windowId;
+        const links = downloadLinks(openDownloadPage(window, "validate-download-baseline"), windowId);
+        const csvLinks = links.filter(isCsvLink);
+        const pageLabels = csvLinks.map((href) => baselineLinkLabel(href, windowId));
+        const duplicatePageLabels = duplicateValues(pageLabels);
+
+        if (duplicatePageLabels.length > 0) {
+            throw new Error(
+                `Download baseline coverage failed for ${window}: ` +
+                `${duplicatePageLabels.length} duplicate CSV link labels. ` +
+                "The baseline cannot tell the files apart"
+            );
+        }
+
+        const baselineLabels = Object.keys(windowBaseline.csv);
+
+        const missing = pageLabels.filter((label) => windowBaseline.csv[label] === undefined);
+        const extra = baselineLabels.filter((label) => !pageLabels.includes(label));
+
+        if (missing.length > 0 || extra.length > 0) {
+            throw new Error(
+                `Download baseline coverage failed for ${window}. ` +
+                `Missing labels: ${missing.join(", ") || "none"}. ` +
+                `Extra labels: ${extra.join(", ") || "none"}`
+            );
+        }
+
+        if (Object.keys(windowBaseline.zipEntries).length !== csvLinks.length) {
+            throw new Error(
+                `Download baseline coverage failed for ${window}: ` +
+                `ZIP baseline has ${Object.keys(windowBaseline.zipEntries).length} entries, ` +
+                `but the page has ${csvLinks.length} CSV links`
+            );
+        }
+
+        console.log(
+            `Download baseline coverage passed for ${window}: ` +
+            `${csvLinks.length} CSV links, ` +
+            `${Object.keys(windowBaseline.zipEntries).length} ZIP entries`
+        );
+    }
+}
+
+/* Variables read by downloadBaselineMode(). */
+export const DOWNLOAD_BASELINE_VARIABLES = [
+    "DOWNLOAD_BASELINE",
+    "DOWNLOAD_BASELINE_RECORD",
+];
+
+export type DownloadBaselineMode =
+    | { mode: "none" }
+    | { mode: "record" }
+    | { mode: "compare"; path: string; baseline: DownloadBaseline };
+
+function hostOf(baseUrl: string): string {
+    return (/^https?:\/\/([^/?#]+)/i.exec(baseUrl)?.[1] ?? "").toLowerCase();
+}
+
+function isCount(value: unknown): value is number {
+    return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isPositiveCount(value: unknown): value is number {
+    return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
+function isZipSize(value: unknown): value is number {
+    return isPositiveCount(value) && value < ZIP32_SENTINEL_32;
+}
+
+function parseBaseline(path: string, text: string): DownloadBaseline {
+    let parsed: unknown;
+
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        throw new Error(`DOWNLOAD_BASELINE ${path} is not valid JSON`);
+    }
+
+    const invalid = (reason: string): Error =>
+        new Error(`DOWNLOAD_BASELINE ${path} is not a download baseline: ${reason}`);
+
+    if (typeof parsed !== "object" || parsed === null) {
+        throw invalid("expected an object");
+    }
+
+    const { host, windows } = parsed as { host?: unknown; windows?: unknown };
+
+    if (typeof host !== "string" || host === "") {
+        throw invalid("host is missing");
+    }
+
+    if (typeof windows !== "object" || windows === null) {
+        throw invalid("windows is missing");
+    }
+
+    for (const [key, value] of Object.entries(windows)) {
+        if (!(ALL_WINDOWS as string[]).includes(key)) {
+            throw invalid(`unknown window "${key}"`);
+        }
+
+        const window = value as Partial<WindowBaseline> | null;
+
+        if (
+            window === null ||
+            typeof window.zipEntries !== "object" ||
+            window.zipEntries === null
+        ) {
+            throw invalid(`window "${key}" has no zipEntries object`);
+        }
+
+        const invalidZipSize = Object.values(window.zipEntries)
+            .find((size) => !isZipSize(size));
+
+        if (invalidZipSize !== undefined) {
+            throw invalid(
+                `window "${key}" has a ZIP size that is not from 1 to 4294967294 bytes`
+            );
+        }
+
+        if (
+            typeof window.csv !== "object" ||
+            window.csv === null
+        ) {
+            throw invalid(`window "${key}" has no csv object`);
+        }
+
+        for (const [label, csv] of Object.entries(window.csv)) {
+            if (
+                typeof csv !== "object" ||
+                csv === null ||
+                !isPositiveCount(csv.bytes) ||
+                !isPositiveCount(csv.rows) ||
+                typeof csv.header !== "string" ||
+                csv.header.trim() === ""
+            ) {
+                throw invalid(
+                    `window "${key}" CSV "${label}" needs bytes and rows of at least 1 ` +
+                    "and a non-empty header"
+                );
+            }
+        }
+    }
+
+    return parsed as DownloadBaseline;
+}
+
+/**
+ * Reads DOWNLOAD_BASELINE and DOWNLOAD_BASELINE_RECORD. Call at
+ * init: open() is not available after it. A relative path
+ * resolves from the tests/ folder, so use ../reports/<file>.
+ */
+export function downloadBaselineMode(): DownloadBaselineMode {
+    const path = env("DOWNLOAD_BASELINE");
+    const record = env("DOWNLOAD_BASELINE_RECORD");
+
+    if (record !== undefined && record !== "true") {
+        throw new Error(
+            `DOWNLOAD_BASELINE_RECORD must be "true" when set, got "${record}"`
+        );
+    }
+
+    if (record !== undefined && path !== undefined) {
+        throw new Error(
+            "Set DOWNLOAD_BASELINE or DOWNLOAD_BASELINE_RECORD, not both"
+        );
+    }
+
+    if (record !== undefined) {
+        return { mode: "record" };
+    }
+
+    if (path === undefined) {
+        return { mode: "none" };
+    }
+
+    const baseline = parseBaseline(path, open(path));
+
+    if (baseline.host !== hostOf(BASE_URL)) {
+        throw new Error(
+            `DOWNLOAD_BASELINE ${path} was recorded for ${baseline.host}, ` +
+            `not ${hostOf(BASE_URL)}. Record a baseline for this environment`
+        );
+    }
+
+    const targets = resolveDownloadTargets();
+
+    for (const target of targets) {
+        const window = baseline.windows[target.window];
+
+        if (window === undefined) {
+            throw new Error(
+                `DOWNLOAD_BASELINE ${path} has no entry for ${target.window}. ` +
+                "Record a baseline that contains this window"
+            );
+        }
+
+        if (target.kind === "zip" && Object.keys(window.zipEntries).length === 0) {
+            throw new Error(
+                `DOWNLOAD_BASELINE ${path} has no ZIP entries for ${target.window}. ` +
+                "Record a new baseline"
+            );
+        }
+
+        if (target.kind === "csv" && Object.keys(window.csv).length === 0) {
+            throw new Error(
+                `DOWNLOAD_BASELINE ${path} has no CSV files for ${target.window}. ` +
+                "Record a new baseline"
+            );
+        }
+    }
+
+    return { mode: "compare", path, baseline };
+}
+
+/* Opens the window's Check your pupil data page and fails unless it is the right page. */
+function openDownloadPage(
+    window: WindowKey,
+    transaction: string = "download-check-data-page"
+): Response {
+    const profile = WINDOW_PROFILES[window];
+
+    const page = getPage(
+        BASE_URL,
+        `/CheckYourPupilData/${profile.windowId}`,
+        { transaction }
+    );
+
+    const heading = page
+        .html()
+        .find("h1")
+        .text()
+        .trim();
+
+    const pagePassed = check(page, {
+        "Download page returned 200":
+            (r) => r.status === 200,
+        "Download page heading is correct": () =>
+            heading.includes(profile.checkPupilDataHeading),
+    });
+
+    if (!pagePassed) {
+        const location =
+            page.headers.Location ??
+            page.headers.location ??
+            "";
+
+        const reason = page.status >= 500
+            ? "the target application or dependency failed"
+            : page.status === 404
+              ? "the page or window was not found"
+              : page.status === 302 || page.status === 303
+                ? "authentication was redirected"
+                : "the download page or access check failed";
+
+        fail(
+            `Download page check failed: ` +
+            `status=${page.status}, ` +
+            `location=${safeRedirectLocation(location)}. ${reason}`
+        );
+    }
+
+    return page;
+}
+
+/**
+ * Downloads every file of each window once, from setup(). Fails
+ * unless each ZIP entry has the same size as its single CSV.
+ * Returns counts, sizes and headers only.
+ */
+export function recordDownloadBaseline(
+    windows: WindowKey[]
+): DownloadBaseline {
+    const baseline: DownloadBaseline = {
+        host: hostOf(BASE_URL),
+        windows: {},
+    };
+
+    authenticate(BASE_URL, "editor");
+
+    for (const window of windows) {
+        const windowId = WINDOW_PROFILES[window].windowId;
+        const links = downloadLinks(openDownloadPage(window), windowId);
+        const zipHref = links.find(isZipLink);
+
+        if (zipHref === undefined) {
+            throw new Error(`Baseline: ${window} has no ZIP link`);
+        }
+
+        const zip = getFile(zipHref, "zip", "record-download-baseline");
+        const zipRead = zip.status === 200
+            ? zipEntries(bodyBytes(zip))
+            : { entries: undefined, zip64: false };
+
+        if (zipRead.entries === undefined) {
+            throw new Error(
+                zipRead.zip64
+                    ? `Baseline: ${window} ZIP64 or unsupported ZIP64 metadata is not readable`
+                    : `Baseline: ${window} ZIP is not readable, status=${zip.status}`
+            );
+        }
+
+        const entries = zipRead.entries;
+
+        const duplicateEntryNames = duplicateValues(entries.map((entry) => entry.name));
+
+        if (duplicateEntryNames.length > 0) {
+            throw new Error(
+                `Baseline: ${window} ZIP has ${duplicateEntryNames.length} duplicate entry names`
+            );
+        }
+
+        const zipSizes = new Map(entries.map((entry) => [entry.name, entry.size]));
+        const csv: Record<string, CsvBaseline> = {};
+        const matched = new Map<string, string>();
+
+        for (const href of links.filter(isCsvLink)) {
+            const label = baselineLinkLabel(href, windowId);
+
+            if (csv[label] !== undefined) {
+                throw new Error(
+                    `Baseline: ${window} has duplicate CSV link labels. ` +
+                    "The baseline cannot tell the files apart"
+                );
+            }
+            const response = getFile(href, "csv", "record-download-baseline");
+            const body = bodyBytes(response);
+            const shape = csvShape(body);
+
+            if (shape.unterminatedQuote) {
+                throw new Error(
+                    `Baseline: ${window} ${label} has an unterminated quote`
+                );
+            }
+
+            if (response.status !== 200 || shape.rows < 1) {
+                throw new Error(
+                    `Baseline: ${window} ${label} has no data rows, status=${response.status}`
+                );
+            }
+
+            const rawFileName = rawFileNameOf(response);
+
+            if (rawFileName === undefined) {
+                throw new Error(
+                    `Baseline: ${window} ${label} has no file name in Content-Disposition`
+                );
+            }
+
+            if (zipSizes.get(rawFileName) !== body.byteLength) {
+                throw new Error(
+                    `Baseline: ${window} ${label} (${safeForLog(rawFileName)}) is ` +
+                    `${body.byteLength} bytes, but its ZIP entry is ` +
+                    `${zipSizes.get(rawFileName) ?? "missing"}`
+                );
+            }
+
+            const firstLabel = matched.get(rawFileName);
+
+            if (firstLabel !== undefined) {
+                throw new Error(
+                    `Baseline: ${window} ${label} has the same file name as ${firstLabel}`
+                );
+            }
+
+            matched.set(rawFileName, label);
+            csv[label] = { bytes: body.byteLength, rows: shape.rows, header: shape.header };
+        }
+
+        if (matched.size !== entries.length) {
+            throw new Error(
+                `Baseline: ${window} ZIP has ${entries.length} entries, ` +
+                `but only ${matched.size} match CSV links on the page`
+            );
+        }
+
+        baseline.windows[window] = {
+            zipEntries: Object.fromEntries(zipSizes),
+            csv,
+        };
+
+        console.log(
+            `Baseline: ${window} recorded ${entries.length} ZIP entries and ` +
+            `${Object.keys(csv).length} CSV files`
+        );
+    }
+
+    return baseline;
+}
+
 /**
  * Signs in as the dev editor, opens Check your pupil data
  * and downloads the target file from a link on that page.
+ * With a baseline, the file must match it exactly.
  *
  * Never log a response body or ZIP entry names: the files hold pupil data.
  */
 export function runDownload(
     target: DownloadTarget,
-    fileIndex: number
+    fileIndex: number,
+    baseline?: DownloadBaseline
 ): void {
     const profile = WINDOW_PROFILES[target.window];
 
@@ -319,48 +751,13 @@ export function runDownload(
         /* k6 clears the cookie jar between iterations. */
         authenticate(BASE_URL, "editor");
 
-        const page = getPage(
-            BASE_URL,
-            `/CheckYourPupilData/${profile.windowId}`,
-            { transaction: "download-check-data-page" }
+        const links = downloadLinks(
+            openDownloadPage(target.window),
+            profile.windowId
         );
 
-        const heading = page
-            .html()
-            .find("h1")
-            .text()
-            .trim();
-
-        const pagePassed = check(page, {
-            "Download page returned 200":
-                (r) => r.status === 200,
-            "Download page heading is correct": () =>
-                heading.includes(profile.checkPupilDataHeading),
-        });
-
-        if (!pagePassed) {
-            const location =
-                page.headers.Location ??
-                page.headers.location ??
-                "";
-
-            const reason = page.status >= 500
-                ? "the target application or dependency failed"
-                : page.status === 404
-                  ? "the page or window was not found"
-                  : page.status === 302 || page.status === 303
-                    ? "authentication was redirected"
-                    : "the download page or access check failed";
-
-            fail(
-                `Download page check failed: ` +
-                `status=${page.status}, ` +
-                `location=${safeRedirectLocation(location)}. ${reason}`
-            );
-        }
-
         const href = chooseLink(
-            downloadLinks(page, profile.windowId),
+            links,
             target.kind,
             fileIndex
         );
@@ -371,9 +768,33 @@ export function runDownload(
             `Download: ${target.window} ${target.kind} - ${link}`
         );
 
+        let windowBaseline: WindowBaseline | undefined;
+
+        if (baseline !== undefined) {
+            windowBaseline = baseline.windows[target.window];
+
+            if (windowBaseline === undefined) {
+                fail(`The download baseline has no entry for ${target.window}`);
+            }
+        }
+
+        let csvBaseline: CsvBaseline | undefined;
+
+        if (windowBaseline !== undefined && target.kind === "csv") {
+            csvBaseline = windowBaseline.csv[baselineLinkLabel(href, profile.windowId)];
+
+            if (csvBaseline === undefined) {
+                fail(`The download baseline has no entry for ${target.window} ${link}`);
+            }
+        }
+
         const result = target.kind === "zip"
-            ? downloadZip(href)
-            : downloadCsv(href);
+            ? downloadZip(
+                href,
+                links.filter(isCsvLink).length,
+                windowBaseline?.zipEntries
+            )
+            : downloadCsv(href, csvBaseline);
 
         console.log(
             `Downloaded (${target.kind}): ${result.fileName}, ` +
@@ -494,10 +915,55 @@ function linkLabel(
         : safeForLog(`${path}?tab=${tab}`);
 }
 
-function downloadZip(href: string): DownloadResult {
+/* Baseline identity is stable across reseeding. Exercise UUIDs become one placeholder. */
+function baselineLinkLabel(
+    href: string,
+    windowId: string
+): string {
+    const label = linkLabel(href, windowId);
+
+    return label.replace(
+        /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
+        "<uuid>"
+    );
+}
+
+/* Values that appear more than once. */
+function duplicateValues(values: string[]): string[] {
+    const counts = new Map<string, number>();
+
+    for (const value of values) {
+        counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+
+    return [...counts.entries()]
+        .filter(([, count]) => count > 1)
+        .map(([value]) => value);
+}
+
+/* Count ZIP entries that are missing, extra or a different size. */
+function zipBaselineDifferences(
+    entries: ZipEntry[],
+    expected: Record<string, number>
+): number {
+    const actual = new Map(entries.map((entry) => [entry.name, entry.size]));
+    const names = new Set([...actual.keys(), ...Object.keys(expected)]);
+
+    return [...names].filter((name) => actual.get(name) !== expected[name]).length;
+}
+
+function downloadZip(
+    href: string,
+    csvLinkCount: number,
+    baseline?: Record<string, number>
+): DownloadResult {
     const response = getFile(href, "zip");
     const body = bodyBytes(response);
-    const entries = zipEntryNames(body);
+    const zipRead = zipEntries(body);
+    const entries = zipRead.entries;
+    const differences = entries === undefined || baseline === undefined
+        ? undefined
+        : zipBaselineDifferences(entries, baseline);
 
     const passed = check(response, {
         "ZIP download returned 200":
@@ -520,14 +986,34 @@ function downloadZip(href: string): DownloadResult {
             () => entries !== undefined && entries.length > 0,
 
         "ZIP entries are CSV files":
-            () => entries !== undefined && entries.every((name) => name.endsWith(".csv")),
+            () => entries !== undefined && entries.every((entry) => entry.name.endsWith(".csv")),
+
+        "ZIP has one entry for each CSV link on the page":
+            () => entries !== undefined && entries.length === csvLinkCount,
+
+        "ZIP entries are not empty":
+            () => entries !== undefined && entries.every((entry) => entry.size > 0),
+
+        "ZIP entry names are unique":
+            () => entries !== undefined &&
+                duplicateValues(entries.map((entry) => entry.name)).length === 0,
+
+        "ZIP uses supported 32-bit entry metadata":
+            () => !zipRead.zip64,
     });
 
-    if (!passed) {
+    const baselinePassed = baseline === undefined || check(response, {
+        "ZIP entries match the baseline":
+            () => differences === 0,
+    });
+
+    if (!passed || !baselinePassed) {
         fail(
             "ZIP download check failed: " +
             `status=${response.status}, bytes=${body.byteLength}, ` +
-            `entries=${entries?.length ?? "unreadable"}`
+            `entries=${entries?.length ?? "unreadable"}, csvLinks=${csvLinkCount}, ` +
+            `zip64=${zipRead.zip64}` +
+            (differences === undefined ? "" : `, entriesDifferentFromBaseline=${differences}`)
         );
     }
 
@@ -542,10 +1028,13 @@ function downloadZip(href: string): DownloadResult {
     };
 }
 
-function downloadCsv(href: string): DownloadResult {
+function downloadCsv(
+    href: string,
+    baseline?: CsvBaseline
+): DownloadResult {
     const response = getFile(href, "csv");
     const body = bodyBytes(response);
-    const hasHeaderAndData = csvHasHeaderAndData(body);
+    const shape = csvShape(body);
 
     const passed = check(response, {
         "CSV download returned 200":
@@ -561,13 +1050,30 @@ function downloadCsv(href: string): DownloadResult {
             (r: Response) => header(r, "Cache-Control").includes("no-store"),
 
         "CSV download has a header and data row":
-            () => hasHeaderAndData,
+            () => shape.header !== "" && shape.rows >= 1,
+
+        "CSV quotes are balanced":
+            () => !shape.unterminatedQuote,
     });
 
-    if (!passed) {
+    const baselinePassed = baseline === undefined || check(response, {
+        "CSV rows match the baseline":
+            () => shape.rows === baseline.rows,
+        "CSV header matches the baseline":
+            () => shape.header === baseline.header,
+        "CSV size matches the baseline":
+            () => body.byteLength === baseline.bytes,
+    });
+
+    if (!passed || !baselinePassed) {
         fail(
             "CSV download check failed: " +
-            `status=${response.status}, bytes=${body.byteLength}`
+            `status=${response.status}, bytes=${body.byteLength}, rows=${shape.rows}, ` +
+            `unterminatedQuote=${shape.unterminatedQuote}` +
+            (baseline === undefined
+                ? ""
+                : `, baselineBytes=${baseline.bytes}, baselineRows=${baseline.rows}, ` +
+                  `headerMatches=${shape.header === baseline.header}`)
         );
     }
 
@@ -581,25 +1087,26 @@ function downloadCsv(href: string): DownloadResult {
     };
 }
 
-/* The file name from Content-Disposition. The RFC 5987 form wins when present. */
-function fileNameOf(response: Response): string {
+/* The raw file name from Content-Disposition. The RFC 5987 form wins when present. */
+function rawFileNameOf(response: Response): string | undefined {
     const disposition = header(response, "Content-Disposition");
     const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
     const plain = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
 
-    let name = plain;
-
     if (encoded !== undefined) {
         try {
-            name = decodeURIComponent(encoded);
+            return decodeURIComponent(encoded);
         } catch {
-            name = plain ?? encoded;
+            return plain ?? encoded;
         }
     }
 
-    return name === undefined
-        ? "(no file name)"
-        : safeForLog(name);
+    return plain;
+}
+
+/* A safe display name for logs and reports. */
+function fileNameOf(response: Response): string {
+    return safeForLog(rawFileNameOf(response) ?? "(no file name)");
 }
 
 /* Decodes a tab key when the URL contains valid percent encoding. */
@@ -618,26 +1125,46 @@ function safeForLog(text: string): string {
 
 function getFile(
     href: string,
-    kind: DownloadKind
+    kind: DownloadKind,
+    transaction: string = DOWNLOAD_TRANSACTIONS[kind]
 ): Response {
     return http.get(
         absoluteUrl(BASE_URL, href),
         {
             redirects: 0,
             responseType: "binary",
-            tags: { transaction: DOWNLOAD_TRANSACTIONS[kind] },
+            tags: { transaction },
         }
     );
 }
 
-function csvHasHeaderAndData(body: ArrayBuffer): boolean {
-    const bytes = new Uint8Array(body);
+/* Decodes UTF-8 bytes. k6 has no TextDecoder. */
+function utf8(bytes: Uint8Array): string {
+    let encoded = "";
 
-    if (bytes.length === 0) {
-        return false;
+    for (const byte of bytes) {
+        encoded += `%${byte.toString(16).padStart(2, "0")}`;
     }
 
-    let index =
+    try {
+        return decodeURIComponent(encoded);
+    } catch {
+        return String.fromCharCode(...bytes);
+    }
+}
+
+/*
+ * The header line and the number of non-blank data records.
+ * A line break inside a quoted field does not end a record.
+ */
+function csvShape(body: ArrayBuffer): {
+    header: string;
+    rows: number;
+    unterminatedQuote: boolean;
+} {
+    const bytes = new Uint8Array(body);
+
+    const start =
         bytes.length >= 3 &&
         bytes[0] === 0xef &&
         bytes[1] === 0xbb &&
@@ -645,36 +1172,51 @@ function csvHasHeaderAndData(body: ArrayBuffer): boolean {
             ? 3
             : 0;
 
-    let nonBlankLines = 0;
-    let lineHasContent = false;
+    let records = 0;
+    let headerEnd = start;
+    let inQuotes = false;
+    let recordHasContent = false;
 
-    for (; index < bytes.length; index++) {
+    for (let index = start; index < bytes.length; index++) {
         const byte = bytes[index]!;
 
-        if (byte === 0x0a || byte === 0x0d) {
-            if (lineHasContent) {
-                nonBlankLines++;
+        if (byte === 0x22) {
+            inQuotes = !inQuotes;
+            recordHasContent = true;
+            continue;
+        }
 
-                if (nonBlankLines >= 2) {
-                    return true;
+        if (!inQuotes && (byte === 0x0a || byte === 0x0d)) {
+            if (recordHasContent) {
+                if (records === 0) {
+                    headerEnd = index;
                 }
 
-                lineHasContent = false;
+                records++;
+                recordHasContent = false;
             }
 
             continue;
         }
 
         if (byte !== 0x20 && byte !== 0x09) {
-            lineHasContent = true;
+            recordHasContent = true;
         }
     }
 
-    if (lineHasContent) {
-        nonBlankLines++;
+    if (recordHasContent) {
+        if (records === 0) {
+            headerEnd = bytes.length;
+        }
+
+        records++;
     }
 
-    return nonBlankLines >= 2;
+    return {
+        header: utf8(bytes.subarray(start, headerEnd)).trim(),
+        rows: Math.max(0, records - 1),
+        unterminatedQuote: inQuotes,
+    };
 }
 
 function bodyBytes(response: Response): ArrayBuffer {
@@ -692,11 +1234,22 @@ function header(
         "";
 }
 
+interface ZipEntry {
+    name: string;
+    size: number;
+}
+
+interface ZipReadResult {
+    entries: ZipEntry[] | undefined;
+    zip64: boolean;
+}
+
 /**
- * Reads the entry names from the ZIP central directory.
- * Returns undefined when the archive is not readable.
+ * Reads the entry names and uncompressed sizes from the ZIP
+ * central directory. Returns undefined when the archive is
+ * not readable.
  */
-function zipEntryNames(buffer: ArrayBuffer): string[] | undefined {
+function zipEntries(buffer: ArrayBuffer): ZipReadResult {
     const view = new DataView(buffer);
 
     /* The end record can be followed by a comment of up to 65,535 bytes. */
@@ -708,34 +1261,58 @@ function zipEntryNames(buffer: ArrayBuffer): string[] | undefined {
         }
 
         const count = view.getUint16(end + 10, true);
-        let offset = view.getUint32(end + 16, true);
-        const names: string[] = [];
+        const centralDirectorySize = view.getUint32(end + 12, true);
+        const offset = view.getUint32(end + 16, true);
+
+        if (
+            count === ZIP32_SENTINEL_16 ||
+            centralDirectorySize === ZIP32_SENTINEL_32 ||
+            offset === ZIP32_SENTINEL_32
+        ) {
+            return { entries: undefined, zip64: true };
+        }
+
+        let entryOffset = offset;
+        const names: ZipEntry[] = [];
 
         for (let index = 0; index < count; index++) {
             if (
-                offset + ZIP_CENTRAL_HEADER_LENGTH > buffer.byteLength ||
-                view.getUint32(offset, true) !== ZIP_CENTRAL_HEADER_SIGNATURE
+                entryOffset + ZIP_CENTRAL_HEADER_LENGTH > buffer.byteLength ||
+                view.getUint32(entryOffset, true) !== ZIP_CENTRAL_HEADER_SIGNATURE
             ) {
-                return undefined;
+                return { entries: undefined, zip64: false };
             }
 
-            const nameLength = view.getUint16(offset + 28, true);
-            const extraLength = view.getUint16(offset + 30, true);
-            const commentLength = view.getUint16(offset + 32, true);
+            const compressedSize = view.getUint32(entryOffset + 20, true);
+            const uncompressedSize = view.getUint32(entryOffset + 24, true);
+            const localHeaderOffset = view.getUint32(entryOffset + 42, true);
 
-            if (offset + ZIP_CENTRAL_HEADER_LENGTH + nameLength > buffer.byteLength) {
-                return undefined;
+            if (
+                compressedSize === ZIP32_SENTINEL_32 ||
+                uncompressedSize === ZIP32_SENTINEL_32 ||
+                localHeaderOffset === ZIP32_SENTINEL_32
+            ) {
+                return { entries: undefined, zip64: true };
             }
 
-            names.push(String.fromCharCode(
-                ...new Uint8Array(buffer, offset + ZIP_CENTRAL_HEADER_LENGTH, nameLength)
-            ));
+            const nameLength = view.getUint16(entryOffset + 28, true);
+            const extraLength = view.getUint16(entryOffset + 30, true);
+            const commentLength = view.getUint16(entryOffset + 32, true);
 
-            offset += ZIP_CENTRAL_HEADER_LENGTH + nameLength + extraLength + commentLength;
+            if (entryOffset + ZIP_CENTRAL_HEADER_LENGTH + nameLength > buffer.byteLength) {
+                return { entries: undefined, zip64: false };
+            }
+
+            names.push({
+                name: utf8(new Uint8Array(buffer, entryOffset + ZIP_CENTRAL_HEADER_LENGTH, nameLength)),
+                size: uncompressedSize,
+            });
+
+            entryOffset += ZIP_CENTRAL_HEADER_LENGTH + nameLength + extraLength + commentLength;
         }
 
-        return names;
+        return { entries: names, zip64: false };
     }
 
-    return undefined;
+    return { entries: undefined, zip64: false };
 }

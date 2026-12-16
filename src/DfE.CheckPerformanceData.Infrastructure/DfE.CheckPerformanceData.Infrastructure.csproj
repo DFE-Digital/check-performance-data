@@ -36,6 +36,8 @@
       <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
       <PackageReference Include="Microsoft.Extensions.Http" />
       <PackageReference Include="Newtonsoft.Json" />
+      <!-- Lifts a vulnerable transitive version. See src/Directory.Packages.props. -->
+      <PackageReference Include="Microsoft.Bcl.Cryptography" />
       <PackageReference Include="Newtonsoft.Json.Schema" />
       <PackageReference Include="Polly" />
       <PackageReference Include="Refit" />

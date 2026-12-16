@@ -18,6 +18,9 @@
     <PackageVersion Include="GovukNotify" Version="8.2.0" />
     <PackageVersion Include="HtmlSanitizer" Version="11.0.88" />
     <PackageVersion Include="Markdig" Version="1.6.0" />
+    <!-- A direct reference lifts the 10.0.2 that System.IdentityModel.Tokens.Jwt brings in, which
+         has a known vulnerability (CVE-2026-128145). Remove it when that package needs 10.0.16 or later. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication" Version="2.3.15" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.Cookies" Version="2.3.15" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.Core" Version="2.3.15" />

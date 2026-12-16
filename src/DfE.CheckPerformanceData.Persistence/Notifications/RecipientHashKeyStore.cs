@@ -18,7 +18,9 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 ///
 /// Both hosts resolve this from the shared Data Protection key ring (see
 /// DataProtectionRegistration), so whichever process generates the row first, every other
-/// process — and every other replica — can read it straight back.
+/// process — and every other replica — can read it straight back. A process that cannot read it
+/// has the wrong key ring: it throws <see cref="RecipientHashKeyUnreadableException"/> and never
+/// replaces the row.
 /// </summary>
 public sealed class RecipientHashKeyStore : IRecipientHashKeyStore
 {
@@ -33,9 +35,9 @@ public sealed class RecipientHashKeyStore : IRecipientHashKeyStore
     private readonly string _purpose;
 
     // Serialises the first read in this process: without it, N concurrent callers on a cold
-    // process would each attempt their own insert-or-replace round trip at once. The database
-    // itself still converges correctly either way (ON CONFLICT DO NOTHING / a compare-and-swap),
-    // this just keeps one process from doing the work more than once.
+    // process would each attempt their own insert round trip at once. The database itself still
+    // converges correctly either way (ON CONFLICT DO NOTHING), this just keeps one process from
+    // doing the work more than once.
     private readonly SemaphoreSlim _firstUseLock = new(1, 1);
     private byte[]? _cached;
 
@@ -48,7 +50,7 @@ public sealed class RecipientHashKeyStore : IRecipientHashKeyStore
     {
     }
 
-    // Internal: lets each concurrency/replacement test in RecipientHashKeyStoreTests use its own
+    // Internal: lets each concurrency/unreadable-row test in RecipientHashKeyStoreTests use its own
     // row, rather than every test in the suite converging on the one production purpose and
     // racing each other for it.
     internal RecipientHashKeyStore(
@@ -92,13 +94,17 @@ public sealed class RecipientHashKeyStore : IRecipientHashKeyStore
                 return _cached;
             }
             // FormatException means the stored text isn't even valid Base64 (row-level
-            // corruption); CryptographicException means it decoded but won't decrypt. Both mean
-            // the same thing to a caller: generate a replacement rather than fail every send.
+            // corruption); CryptographicException means it decoded but won't decrypt. Either way
+            // this process cannot read the key that the other processes use. Fail closed: a
+            // replacement written from here would split the key between processes (rate-limit
+            // windows restart, audit hashes stop matching). An operator replaces it on purpose.
             catch (Exception ex) when (ex is CryptographicException or FormatException)
             {
-                row = await ReplaceUnreadableAsync(db, protector, row.ProtectedValue, ex, cancellationToken);
-                _cached = protector.Unprotect(Convert.FromBase64String(row.ProtectedValue));
-                return _cached;
+                _logger.LogError(ex,
+                    "The recipient-hash key in protected_keys ({Purpose}) cannot be read with this process's Data Protection key ring. " +
+                    "Check that every host uses the shared key ring. To replace the key, delete the row and restart every host.",
+                    _purpose);
+                throw new RecipientHashKeyUnreadableException(_purpose, ex);
             }
         }
         finally
@@ -126,7 +132,7 @@ public sealed class RecipientHashKeyStore : IRecipientHashKeyStore
 
         if (affected > 0)
         {
-            await AuditAsync(db, "Created", reason: null, cancellationToken);
+            await AuditCreatedAsync(db, cancellationToken);
         }
 
         // Whichever row won — this process's own insert or a concurrent one that landed first —
@@ -134,44 +140,14 @@ public sealed class RecipientHashKeyStore : IRecipientHashKeyStore
         return await db.ProtectedKeys.AsNoTracking().SingleAsync(x => x.Purpose == _purpose, cancellationToken);
     }
 
-    private async Task<ProtectedKey> ReplaceUnreadableAsync(
-        IPortalDbContext db, IDataProtector protector, string unreadableValue, Exception cause,
-        CancellationToken cancellationToken)
-    {
-        _logger.LogError(cause,
-            "The recipient-hash key in protected_keys could not be decrypted; generating a replacement. " +
-            "Earlier audit hashes will no longer correlate and per-address daily windows restart.");
-
-        var generated = RandomNumberGenerator.GetBytes(32);
-        var replacement = Convert.ToBase64String(protector.Protect(generated));
-        var replacedAt = _clock.GetUtcNow().UtcDateTime;
-
-        // Compare-and-swap on the unreadable value: whichever replica's UPDATE matches first wins,
-        // and every other replica's UPDATE then affects nothing, so only the winner audits.
-        var affected = await db.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-             UPDATE protected_keys
-             SET protected_value = {replacement}, created_at_utc = {replacedAt}
-             WHERE purpose = {_purpose} AND protected_value = {unreadableValue}
-             """,
-            cancellationToken);
-
-        if (affected > 0)
-        {
-            await AuditAsync(db, "Replaced", reason: "unreadable", cancellationToken);
-        }
-
-        return await db.ProtectedKeys.AsNoTracking().SingleAsync(x => x.Purpose == _purpose, cancellationToken);
-    }
-
-    private async Task AuditAsync(IPortalDbContext db, string action, string? reason, CancellationToken cancellationToken)
+    private async Task AuditCreatedAsync(IPortalDbContext db, CancellationToken cancellationToken)
     {
         db.AuditEntries.Add(new AuditEntry
         {
             EntityType = AuditEntityType,
             EntityId = _purpose,
-            Action = action,
-            NewValues = reason is null ? "{}" : $$"""{"reason":"{{reason}}"}""",
+            Action = "Created",
+            NewValues = "{}",
             Timestamp = _clock.GetUtcNow().UtcDateTime,
             UserId = "system"
         });
@@ -179,3 +155,9 @@ public sealed class RecipientHashKeyStore : IRecipientHashKeyStore
         await db.SaveChangesAsync(cancellationToken);
     }
 }
+
+/// <summary>The stored recipient-hash key cannot be read with this process's Data Protection key
+/// ring. Nothing that hashes a recipient can run until the key ring is fixed or the key is
+/// replaced.</summary>
+public sealed class RecipientHashKeyUnreadableException(string purpose, Exception inner)
+    : InvalidOperationException($"The recipient-hash key '{purpose}' cannot be read with this key ring.", inner);

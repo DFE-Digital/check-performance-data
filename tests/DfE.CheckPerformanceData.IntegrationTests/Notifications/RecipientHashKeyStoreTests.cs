@@ -118,11 +118,51 @@ public sealed class RecipientHashKeyStoreTests(PostgresFixture fixture)
         }
     }
 
-    [Fact]
-    public async Task UnreadableRow_IsReplacedOnce_AndAuditedReplaced()
+    // Fail closed: a key that will not decrypt means this process has the wrong Data Protection key
+    // ring (a worker started against another ring, say). Replacing it would split the key between
+    // processes: rate-limit windows would restart and audit hashes stop matching. So the store
+    // refuses, and leaves the row for the processes that can read it. An operator replaces the key
+    // on purpose (see docs/adrs/0007-notification-outbox.md, "Replacing the recipient-hash key").
+    [Theory]
+    [InlineData("undecryptable")]
+    [InlineData("not-base64")]
+    public async Task UnreadableRow_Throws_AndLeavesTheRowAsItWas(string kind)
     {
         var purpose = FreshPurpose();
+        var stored = kind == "not-base64"
+            ? "not-base64-at-all!!!"
+            : Convert.ToBase64String("not-a-real-protected-payload"u8.ToArray());
 
+        await using (var seedCtx = fixture.CreateContext())
+        {
+            seedCtx.ProtectedKeys.Add(new DfE.CheckPerformanceData.Persistence.Entities.ProtectedKey
+            {
+                Purpose = purpose,
+                ProtectedValue = stored,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await seedCtx.SaveChangesAsync();
+        }
+
+        using var provider = BuildProvider();
+        var store = Store(provider, purpose);
+
+        await Assert.ThrowsAsync<RecipientHashKeyUnreadableException>(() => store.GetAsync(CancellationToken.None));
+        // Not cached: the next call asks again rather than reusing a failure or a key.
+        await Assert.ThrowsAsync<RecipientHashKeyUnreadableException>(() => store.GetAsync(CancellationToken.None));
+
+        await using var ctx = fixture.CreateContext();
+        var row = await ctx.ProtectedKeys.SingleAsync(x => x.Purpose == purpose);
+        Assert.Equal(stored, row.ProtectedValue);
+        Assert.False(await ctx.AuditEntries.AnyAsync(
+            a => a.EntityType == "RecipientHashKey" && a.EntityId == purpose && a.Action == "Replaced"));
+    }
+
+    // The operator's replacement: delete the row. The next process to ask generates a new key.
+    [Fact]
+    public async Task AfterTheUnreadableRowIsDeleted_TheNextReadCreatesANewKey()
+    {
+        var purpose = FreshPurpose();
         await using (var seedCtx = fixture.CreateContext())
         {
             seedCtx.ProtectedKeys.Add(new DfE.CheckPerformanceData.Persistence.Entities.ProtectedKey
@@ -136,93 +176,14 @@ public sealed class RecipientHashKeyStoreTests(PostgresFixture fixture)
 
         using var provider = BuildProvider();
         var store = Store(provider, purpose);
+        await Assert.ThrowsAsync<RecipientHashKeyUnreadableException>(() => store.GetAsync(CancellationToken.None));
 
-        var key = await store.GetAsync(CancellationToken.None);
-        Assert.Equal(32, key.Length);
-
-        await using var ctx = fixture.CreateContext();
-        var rows = await ctx.ProtectedKeys.Where(x => x.Purpose == purpose).ToListAsync();
-        Assert.Single(rows);
-
-        var audits = await ctx.AuditEntries
-            .Where(a => a.EntityType == "RecipientHashKey" && a.EntityId == purpose && a.Action == "Replaced")
-            .ToListAsync();
-        Assert.Single(audits);
-        Assert.Contains("unreadable", audits[0].NewValues, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task NonBase64Row_IsReplacedJustLikeAnUndecryptableOne()
-    {
-        // Convert.FromBase64String throws FormatException, not CryptographicException — a
-        // different failure from a value that decodes fine but won't decrypt, and one this store
-        // must recover from the same way (DB corruption, not attacker input).
-        var purpose = FreshPurpose();
-
-        await using (var seedCtx = fixture.CreateContext())
+        await using (var ctx = fixture.CreateContext())
         {
-            seedCtx.ProtectedKeys.Add(new DfE.CheckPerformanceData.Persistence.Entities.ProtectedKey
-            {
-                Purpose = purpose,
-                ProtectedValue = "not-base64-at-all!!!",
-                CreatedAtUtc = DateTime.UtcNow
-            });
-            await seedCtx.SaveChangesAsync();
+            await ctx.ProtectedKeys.Where(x => x.Purpose == purpose).ExecuteDeleteAsync();
         }
 
-        using var provider = BuildProvider();
-        var store = Store(provider, purpose);
-
-        var key = await store.GetAsync(CancellationToken.None);
-        Assert.Equal(32, key.Length);
-
-        await using var ctx = fixture.CreateContext();
-        var audits = await ctx.AuditEntries
-            .Where(a => a.EntityType == "RecipientHashKey" && a.EntityId == purpose && a.Action == "Replaced")
-            .ToListAsync();
-        Assert.Single(audits);
-    }
-
-    [Fact]
-    public async Task ConcurrentReplacementOfAnUnreadableRow_Converges()
-    {
-        var purpose = FreshPurpose();
-
-        await using (var seedCtx = fixture.CreateContext())
-        {
-            seedCtx.ProtectedKeys.Add(new DfE.CheckPerformanceData.Persistence.Entities.ProtectedKey
-            {
-                Purpose = purpose,
-                ProtectedValue = Convert.ToBase64String("not-a-real-protected-payload"u8.ToArray()),
-                CreatedAtUtc = DateTime.UtcNow
-            });
-            await seedCtx.SaveChangesAsync();
-        }
-
-        var providers = Enumerable.Range(0, 8).Select(_ => BuildProvider()).ToList();
-        try
-        {
-            var stores = providers.Select(p => Store(p, purpose)).ToList();
-
-            var keys = await Task.WhenAll(stores.Select(s => s.GetAsync(CancellationToken.None)));
-
-            Assert.All(keys, k => Assert.Equal(keys[0], k));
-
-            await using var ctx = fixture.CreateContext();
-            var rows = await ctx.ProtectedKeys.Where(x => x.Purpose == purpose).ToListAsync();
-            Assert.Single(rows);
-
-            // Only the replica whose CAS actually matched the original value audits the change —
-            // every other racer's UPDATE affects nothing once the first has landed.
-            var audits = await ctx.AuditEntries
-                .Where(a => a.EntityType == "RecipientHashKey" && a.EntityId == purpose && a.Action == "Replaced")
-                .ToListAsync();
-            Assert.Single(audits);
-        }
-        finally
-        {
-            foreach (var p in providers) p.Dispose();
-        }
+        Assert.Equal(32, (await store.GetAsync(CancellationToken.None)).Length);
     }
 
     [Fact]

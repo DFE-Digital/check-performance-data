@@ -617,6 +617,124 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal("V1", live!.Subject);
     }
 
+    // ── Saves from a page another editor saved over ─────────────────────────
+
+    private async Task<TemplateRevision> RevisionShownAsync()
+    {
+        await using var ctx = fixture.CreateContext();
+        var detail = (await Sut(ctx).GetDetailAsync(_templateId))!;
+        var shown = detail.Draft ?? detail.Published!;
+        return new TemplateRevision(shown.VersionId, shown.MinorVersion);
+    }
+
+    private async Task PublishFirstVersionAsync()
+    {
+        await using var setup = fixture.CreateContext();
+        var sut = Sut(setup);
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        await sut.PublishDraftAsync(_templateId, "admin");
+    }
+
+    // A and B open the same draft. A saves. B's save from the page A saved over is refused, so A's
+    // words are not lost to a last-writer-wins save.
+    [Fact]
+    public async Task SaveAtRevision_FromADraftAnotherEditorSavedOver_IsStale_AndKeepsTheirWords()
+    {
+        await PublishFirstVersionAsync();
+        await using (var start = fixture.CreateContext())
+        {
+            await Sut(start).GetOrCreateDraftAsync(_templateId, "admin");
+            await Sut(start).SaveDraftAsync(_templateId, "Draft", "Draft body" + UnsubscribeSuffix, "admin");
+        }
+        var shown = await RevisionShownAsync();
+
+        TemplateSaveStatus a, b;
+        await using (var ctxA = fixture.CreateContext())
+            a = await Sut(ctxA).SaveDraftAtRevisionAsync(_templateId, "A", "A body" + UnsubscribeSuffix, "editor-a", shown);
+        await using (var ctxB = fixture.CreateContext())
+            b = await Sut(ctxB).SaveDraftAtRevisionAsync(_templateId, "B", "B body" + UnsubscribeSuffix, "editor-b", shown);
+
+        Assert.Equal(TemplateSaveStatus.Saved, a);
+        Assert.Equal(TemplateSaveStatus.Stale, b);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal("A", (await Sut(verify).GetDetailAsync(_templateId))!.Draft!.Subject);
+    }
+
+    // There is no draft yet: both pages showed the live version. The first save starts the draft,
+    // and the second is refused rather than writing over it.
+    [Fact]
+    public async Task SaveAtRevision_FromTheLiveVersion_AfterAnotherEditorStartedAndSavedTheDraft_IsStale()
+    {
+        await PublishFirstVersionAsync();
+        var shown = await RevisionShownAsync();
+
+        TemplateSaveStatus a, b;
+        await using (var ctxA = fixture.CreateContext())
+            a = await Sut(ctxA).SaveDraftAtRevisionAsync(_templateId, "A", "A body" + UnsubscribeSuffix, "editor-a", shown);
+        await using (var ctxB = fixture.CreateContext())
+            b = await Sut(ctxB).SaveDraftAtRevisionAsync(_templateId, "B", "B body" + UnsubscribeSuffix, "editor-b", shown);
+
+        Assert.Equal(TemplateSaveStatus.Saved, a);
+        Assert.Equal(TemplateSaveStatus.Stale, b);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal("A", (await Sut(verify).GetDetailAsync(_templateId))!.Draft!.Subject);
+    }
+
+    // One editor saving twice: each save comes from the page the previous save led to.
+    [Fact]
+    public async Task SaveAtRevision_TwiceInARow_FromTheRevisionEachSaveLeft_BothSave()
+    {
+        await PublishFirstVersionAsync();
+
+        await using var ctx = fixture.CreateContext();
+        var first = await Sut(ctx).SaveDraftAtRevisionAsync(
+            _templateId, "One", "One body" + UnsubscribeSuffix, "admin", await RevisionShownAsync());
+        var second = await Sut(ctx).SaveDraftAtRevisionAsync(
+            _templateId, "Two", "Two body" + UnsubscribeSuffix, "admin", await RevisionShownAsync());
+
+        Assert.Equal(TemplateSaveStatus.Saved, first);
+        Assert.Equal(TemplateSaveStatus.Saved, second);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal("Two", (await Sut(verify).GetDetailAsync(_templateId))!.Draft!.Subject);
+    }
+
+    [Fact]
+    public async Task SaveAtRevision_WithNoRevision_Saves()
+    {
+        await PublishFirstVersionAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var status = await Sut(ctx).SaveDraftAtRevisionAsync(
+            _templateId, "Plain", "Plain body" + UnsubscribeSuffix, "admin", expectedRevision: null);
+
+        Assert.Equal(TemplateSaveStatus.Saved, status);
+    }
+
+    // Publish posts the same revision. Publishing from a page another editor saved over is refused
+    // before anything is saved or published.
+    [Fact]
+    public async Task SaveAndPublishAtRevision_FromAPageAnotherEditorSavedOver_IsRefused()
+    {
+        await PublishFirstVersionAsync();
+        var shown = await RevisionShownAsync();
+        await using (var other = fixture.CreateContext())
+        {
+            await Sut(other).SaveDraftAtRevisionAsync(_templateId, "B", "B body" + UnsubscribeSuffix, "editor-b", shown);
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var outcome = await Sut(ctx).SaveAndPublishAsync(
+            _templateId, "A", "A body" + UnsubscribeSuffix, "editor-a", shown);
+
+        Assert.Equal(TemplatePublishStatus.Invalid, outcome.Status);
+        Assert.Contains(outcome.Errors, e => e.Message == TemplateRevisionMessages.StaleSave);
+        await using var verify = fixture.CreateContext();
+        var detail = (await Sut(verify).GetDetailAsync(_templateId))!;
+        Assert.Equal("V1", detail.Published!.Subject);
+        Assert.Equal("B", detail.Draft!.Subject);
+    }
+
     [Fact]
     public async Task SaveAndPublish_PublishesThePostedWords()
     {

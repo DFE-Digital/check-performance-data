@@ -18,6 +18,11 @@ public sealed record EmailTemplateEditViewModel
     public int? NextScheduledVersion { get; init; }
     public DateTime? NextScheduledFromUtc { get; init; }
     public int? DraftVersion { get; init; }
+
+    /// <summary>The revision of the words in the form (see <see cref="EmailTemplateEditForm"/>).
+    /// Null when the template has no version yet.</summary>
+    public int? RevisionVersion { get; init; }
+    public int? RevisionMinor { get; init; }
     public DateTime? DraftSavedAtUtc { get; init; }
     public string? DraftSavedBy { get; init; }
     public required bool CanPublish { get; init; }

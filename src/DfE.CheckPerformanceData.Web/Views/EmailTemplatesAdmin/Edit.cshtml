@@ -165,6 +165,13 @@
     @if (!Model.IsArchived)
     {
         @Html.AntiForgeryToken()
+        @* The revision the words below were read at. Rendered from the model, not from posted
+           values, so a page shown again after an error keeps the revision it was opened at. *@
+        @if (Model.RevisionVersion is { } revisionVersion && Model.RevisionMinor is { } revisionMinor)
+        {
+            <input type="hidden" name="RevisionVersion" value="@revisionVersion" />
+            <input type="hidden" name="RevisionMinor" value="@revisionMinor" />
+        }
     }
 <fieldset class="govuk-fieldset" disabled="@Model.IsArchived">
 

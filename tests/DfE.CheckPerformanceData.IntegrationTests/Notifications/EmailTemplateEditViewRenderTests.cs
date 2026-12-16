@@ -55,6 +55,16 @@ public sealed class EmailTemplateEditViewRenderTests
         return html;
     }
 
+    // The form posts back the revision it showed, so a save from a stale page can be refused.
+    [Fact]
+    public async Task TheFormCarriesTheRevisionOfTheWordsItShows()
+    {
+        var html = await RenderAsync(Model(draft: 3) with { RevisionVersion = 3, RevisionMinor = 7 });
+
+        Assert.Contains("<input type=\"hidden\" name=\"RevisionVersion\" value=\"3\" />", html);
+        Assert.Contains("<input type=\"hidden\" name=\"RevisionMinor\" value=\"7\" />", html);
+    }
+
     [Fact]
     public async Task NothingPublishedOrScheduled_ShowsNotInUse()
     {

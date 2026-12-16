@@ -254,17 +254,48 @@ public sealed class EmailTemplateService : IEmailTemplateService
     // moves on by one and a publish sets back to zero.
     private sealed record DraftRevision(int VersionId, int MinorVersion);
 
+    // What one save attempt did: wrote a revision, found the draft saved over since the page was
+    // opened, or found nothing to write to.
+    private sealed record DraftSave(DraftRevision? Saved, bool Stale = false);
+
     public Task<TemplatePublishOutcome> SaveAndPublishAsync(
         Guid templateId, string subject, string body, string? userId,
         CancellationToken cancellationToken = default) =>
         SaveAndPublishAsync(templateId, subject, body, userId, cancellationToken, beforePublish: null);
 
+    public Task<TemplatePublishOutcome> SaveAndPublishAsync(
+        Guid templateId, string subject, string body, string? userId, TemplateRevision? expectedRevision,
+        CancellationToken cancellationToken = default) =>
+        SaveAndPublishAsync(templateId, subject, body, userId, cancellationToken, beforePublish: null, expectedRevision);
+
+    public async Task<TemplateSaveStatus> SaveDraftAtRevisionAsync(
+        Guid templateId, string subject, string body, string? userId, TemplateRevision? expectedRevision,
+        CancellationToken cancellationToken = default)
+    {
+        var save = await SaveDraftRevisionAsync(
+            templateId, subject, body, userId, cancellationToken, beforeLock: null, expectedRevision);
+        return save.Stale ? TemplateSaveStatus.Stale
+            : save.Saved is null ? TemplateSaveStatus.NotFound
+            : TemplateSaveStatus.Saved;
+    }
+
     // Internal overload so a test can let another editor save between this save and this publish.
     internal async Task<TemplatePublishOutcome> SaveAndPublishAsync(
         Guid templateId, string subject, string body, string? userId,
-        CancellationToken cancellationToken, Func<Task>? beforePublish)
+        CancellationToken cancellationToken, Func<Task>? beforePublish, TemplateRevision? expectedRevision = null)
     {
-        var saved = await SaveDraftRevisionAsync(templateId, subject, body, userId, cancellationToken, beforeLock: null);
+        var save = await SaveDraftRevisionAsync(
+            templateId, subject, body, userId, cancellationToken, beforeLock: null, expectedRevision);
+        if (save.Stale)
+        {
+            return new TemplatePublishOutcome
+            {
+                Status = TemplatePublishStatus.Invalid,
+                Errors = [new TemplateValidationError("Body", TemplateRevisionMessages.StaleSave)]
+            };
+        }
+
+        var saved = save.Saved;
         if (saved is null) return new TemplatePublishOutcome { Status = TemplatePublishStatus.NothingToPublish };
 
         if (beforePublish is not null) await beforePublish();
@@ -293,14 +324,23 @@ public sealed class EmailTemplateService : IEmailTemplateService
         CancellationToken cancellationToken, Func<Task>? beforeLock) =>
         await SaveDraftRevisionAsync(templateId, subject, body, userId, cancellationToken, beforeLock);
 
-    private async Task<DraftRevision?> SaveDraftRevisionAsync(
+    // True when the locked draft is still the revision the edit page showed. A page that showed
+    // the draft needs the same version at the same minor version. A page that showed an older
+    // version (the live one, when there was no draft) accepts only a newer draft nobody has saved
+    // into yet: the copy this save started, or one started from a later publish.
+    private static bool IsAtRevision(EmailTemplateVersion locked, TemplateRevision expected) =>
+        locked.VersionId == expected.VersionId
+            ? locked.MinorVersion == expected.MinorVersion
+            : locked.VersionId > expected.VersionId && locked.MinorVersion == 0;
+
+    private async Task<DraftSave> SaveDraftRevisionAsync(
         Guid templateId, string subject, string body, string? userId,
-        CancellationToken cancellationToken, Func<Task>? beforeLock)
+        CancellationToken cancellationToken, Func<Task>? beforeLock, TemplateRevision? expectedRevision = null)
     {
         while (true)
         {
             var draft = await GetOrCreateDraftAsync(templateId, userId, cancellationToken, beforeSave: null);
-            if (draft is null) return null;
+            if (draft is null) return new DraftSave(null);
 
             if (beforeLock is not null)
             {
@@ -320,7 +360,12 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 // rolled-back update is made again.
                 if (ownsTransaction) _dbContext.ChangeTracker.Clear();
                 var locked = await LockVersionAsync(templateId, draft.VersionId, cancellationToken);
-                if (locked is not { PublishFromUtc: null, DeletedAtUtc: null }) return (DraftRevision?)null;
+                if (locked is not { PublishFromUtc: null, DeletedAtUtc: null }) return (DraftSave?)null;
+
+                // Checked under the version's row lock, so two saves from the same revision take
+                // turns and the second sees the first one's minor version.
+                if (expectedRevision is { } expected && !IsAtRevision(locked, expected))
+                    return new DraftSave(null, Stale: true);
 
                 locked.Subject = subject ?? string.Empty;
                 locked.Body = body ?? string.Empty;
@@ -334,7 +379,7 @@ public sealed class EmailTemplateService : IEmailTemplateService
                 template.UpdatedBy = userId;
 
                 await _dbContext.SaveChangesAsync(cancellationToken);
-                return new DraftRevision(locked.VersionId, locked.MinorVersion);
+                return new DraftSave(new DraftRevision(locked.VersionId, locked.MinorVersion));
             }, cancellationToken);
 
             if (saved is not null) return saved;

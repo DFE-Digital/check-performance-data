@@ -116,7 +116,8 @@ public sealed class EmailTemplatesAdminController(
         // saves in between, the service refuses and the edit page shows why.
         var replaced = detail.Summary.PublishedVersion;
         var outcome = await templates.SaveAndPublishAsync(
-            id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
+            id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, form.Revision,
+            cancellationToken);
 
         switch (outcome.Status)
         {
@@ -153,7 +154,10 @@ public sealed class EmailTemplatesAdminController(
 
         if (detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body))
         {
-            await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
+            var status = await templates.SaveDraftAtRevisionAsync(
+                id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, form.Revision,
+                cancellationToken);
+            if (status == TemplateSaveStatus.Stale) return await StaleSaveViewAsync(id, form, cancellationToken);
         }
 
         var reloaded = await templates.GetDetailAsync(id, cancellationToken);
@@ -534,7 +538,10 @@ public sealed class EmailTemplatesAdminController(
         var saved = detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body);
         if (saved)
         {
-            await templates.SaveDraftAsync(id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, cancellationToken);
+            var status = await templates.SaveDraftAtRevisionAsync(
+                id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, form.Revision,
+                cancellationToken);
+            if (status == TemplateSaveStatus.Stale) return await StaleSaveViewAsync(id, form, cancellationToken);
         }
 
         if (andThen is not null) return await andThen();
@@ -543,6 +550,18 @@ public sealed class EmailTemplatesAdminController(
         // from sends an administrator to look for a draft that was never created.
         TempData[ResultBannerKey] = saved ? "Draft saved." : "There are no changes to save.";
         return Redirect($"/admin/notifications/templates/{id}");
+    }
+
+    // Another editor saved since this page was opened. The page is shown again with the words this
+    // editor typed and the revision it was opened at, so a second press of Save is refused too
+    // until the page is reloaded.
+    private async Task<IActionResult> StaleSaveViewAsync(
+        Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken)
+    {
+        var detail = await templates.GetDetailAsync(id, cancellationToken);
+        if (detail is null) return NotFound();
+        return View("Edit", await BuildEditViewModelAsync(
+            detail, cancellationToken, form, [new TemplateValidationError("Body", TemplateRevisionMessages.StaleSave)]));
     }
 
     private async Task<EmailTemplateEditViewModel> BuildEditViewModelAsync(
@@ -571,6 +590,10 @@ public sealed class EmailTemplatesAdminController(
             NextScheduledVersion = detail.Summary.NextScheduledVersion,
             NextScheduledFromUtc = detail.Summary.NextScheduledFromUtc,
             DraftVersion = draft?.VersionId,
+            // A page shown again after an error keeps the revision it was first opened at, so a
+            // stale page stays stale until it is reloaded.
+            RevisionVersion = overrideForm?.Revision is { } posted ? posted.VersionId : current?.VersionId,
+            RevisionMinor = overrideForm?.Revision is { } postedMinor ? postedMinor.MinorVersion : current?.MinorVersion,
             DraftSavedAtUtc = draft?.UpdatedAtUtc ?? draft?.CreatedAtUtc,
             DraftSavedBy = draft?.UpdatedBy ?? draft?.CreatedBy,
             CanPublish = canPublish,

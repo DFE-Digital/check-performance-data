@@ -53,6 +53,27 @@ public interface IEmailTemplateService
     Task<TemplatePublishOutcome> SaveAndPublishAsync(
         Guid templateId, string subject, string body, string? userId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// As <see cref="SaveAndPublishAsync(Guid, string, string, string?, CancellationToken)"/>, but the
+    /// save is refused (Invalid, with an error) when the draft is no longer at
+    /// <paramref name="expectedRevision"/>, the revision the edit page showed. Null skips that check.
+    /// </summary>
+    Task<TemplatePublishOutcome> SaveAndPublishAsync(
+        Guid templateId, string subject, string body, string? userId, TemplateRevision? expectedRevision,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Saves the posted words into the draft, only when the draft is still at
+    /// <paramref name="expectedRevision"/>, the revision the edit page showed. Returns Stale, and
+    /// saves nothing, when another editor saved since. Two plain saves are then not last writer
+    /// wins. When the page showed the live version (no draft yet), a draft this call has to start
+    /// counts as current, but one another editor started and saved into does not. Null skips the
+    /// check.
+    /// </summary>
+    Task<TemplateSaveStatus> SaveDraftAtRevisionAsync(
+        Guid templateId, string subject, string body, string? userId, TemplateRevision? expectedRevision,
+        CancellationToken cancellationToken = default);
+
     Task<TemplatePublishOutcome> PublishDraftAsync(
         Guid templateId, string? userId, CancellationToken cancellationToken = default);
 

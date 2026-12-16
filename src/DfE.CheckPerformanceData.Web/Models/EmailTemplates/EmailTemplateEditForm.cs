@@ -8,4 +8,12 @@ public sealed record EmailTemplateEditForm
 {
     public string? Subject { get; init; }
     public string? Body { get; init; }
+
+    /// <summary>The version number and minor version of the words the page showed, from hidden
+    /// fields. A save from a page another editor has since saved over is refused.</summary>
+    public int? RevisionVersion { get; init; }
+    public int? RevisionMinor { get; init; }
+
+    public TemplateRevision? Revision =>
+        RevisionVersion is { } version && RevisionMinor is { } minor ? new TemplateRevision(version, minor) : null;
 }

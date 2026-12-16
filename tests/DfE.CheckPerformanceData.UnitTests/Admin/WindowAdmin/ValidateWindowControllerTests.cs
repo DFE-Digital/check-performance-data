@@ -5,9 +5,12 @@ using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.Infrastructure.Ingress;
 using DfE.CheckPerformanceData.Web.Controllers.ViewModels.WindowAdmin;
 using DfE.CheckPerformanceData.Web.Controllers.WindowAdmin;
+using System.Text.Json;
+using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Admin.WindowAdmin;
@@ -252,5 +255,116 @@ public class ValidateWindowControllerTests
         await Controller().Run(WindowId, exerciseId, CancellationToken.None);
 
         _ingress.Received(1).ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), "admin@example.gov.uk");
+    }
+
+    private static ValidationProgress Failed(string dataFile) => new("Failed", "failed", 3, 3, 0, 1, true, true, null,
+        [new IngressRowError("8604071", dataFile, 4, "URN", "The cell is empty. Expected a whole number.")]);
+
+    private static async Task<string> DataFileOfTheStreamedErrorAsync(IResult result)
+    {
+        var context = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider()
+        };
+        context.Response.Body = new MemoryStream();
+
+        await result.ExecuteAsync(context);
+
+        context.Response.Body.Position = 0;
+        var data = (await new StreamReader(context.Response.Body).ReadToEndAsync())
+            .Split('\n').Single(line => line.StartsWith("data:", StringComparison.Ordinal));
+        using var json = JsonDocument.Parse(data["data:".Length..]);
+        return json.RootElement.GetProperty("rowErrors")[0].GetProperty("dataFile").GetString()!;
+    }
+
+    [Theory]
+    [InlineData("pupils", "Pupils")]
+    [InlineData(ResultsFileTags.Ks4Main, "Main results (KS4_MAIN)")]
+    public async Task Run_ShowsTheDisplayNameOfTheDataFileInTheRowErrors(string slot, string label)
+    {
+        var exerciseId = Guid.NewGuid();
+        _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>())
+            .Returns(Window(Exercise(exerciseId)));
+        _ingress.ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), Arg.Any<string>())
+            .Returns(Progress(Failed(slot)));
+
+        var result = await Controller().Run(WindowId, exerciseId, CancellationToken.None);
+
+        var model = Assert.IsType<ValidationViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(label, Assert.Single(model.ProcessingResult!.RowErrors!).DataFile);
+    }
+
+    [Fact]
+    public async Task Run_KeepsTheOtherFieldsOfTheRowErrors()
+    {
+        var exerciseId = Guid.NewGuid();
+        _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>())
+            .Returns(Window(Exercise(exerciseId)));
+        _ingress.ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), Arg.Any<string>())
+            .Returns(Progress(Failed("pupils")));
+
+        var result = await Controller().Run(WindowId, exerciseId, CancellationToken.None);
+
+        var model = Assert.IsType<ValidationViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(new IngressRowError("8604071", "Pupils", 4, "URN", "The cell is empty. Expected a whole number."),
+            Assert.Single(model.ProcessingResult!.RowErrors!));
+    }
+
+    [Fact]
+    public async Task Run_LeavesAnEventWithNoRowErrorsAsItIs()
+    {
+        var exerciseId = Guid.NewGuid();
+        _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>())
+            .Returns(Window(Exercise(exerciseId)));
+        _ingress.ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), Arg.Any<string>())
+            .Returns(Progress(new ValidationProgress("Done", "ok", 1, 1, 1, 0, true, false)));
+
+        var result = await Controller().Run(WindowId, exerciseId, CancellationToken.None);
+
+        var model = Assert.IsType<ValidationViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Null(model.ProcessingResult!.RowErrors);
+    }
+
+    [Fact]
+    public async Task Validate_ByKind_OnAnExerciseStorageRow_ShowsTheDisplayNameOfTheDataFile()
+    {
+        var exerciseId = Guid.NewGuid();
+        _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>())
+            .Returns(Window(Exercise(exerciseId, CheckingExerciseType.PupilData)));
+        _ingress.ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), Arg.Any<string>())
+            .Returns(Progress(Failed("pupils")));
+
+        var result = await Controller().Validate(WindowId, CheckingExerciseType.PupilData, CancellationToken.None);
+
+        var model = Assert.IsType<ValidationViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("Pupils", Assert.Single(model.ProcessingResult!.RowErrors!).DataFile);
+    }
+
+    [Fact]
+    public async Task StreamForExercise_ShowsTheDisplayNameOfTheDataFile()
+    {
+        var exerciseId = Guid.NewGuid();
+        _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>())
+            .Returns(Window(Exercise(exerciseId)));
+        _ingress.ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), Arg.Any<string>())
+            .Returns(Progress(Failed("pupils")));
+
+        var result = await Controller().StreamForExercise(WindowId, exerciseId, CancellationToken.None);
+
+        Assert.Equal("Pupils", await DataFileOfTheStreamedErrorAsync(result));
+    }
+
+    [Fact]
+    public async Task Stream_ByKind_ShowsTheDisplayNameOfTheDataFile()
+    {
+        var exerciseId = Guid.NewGuid();
+        _windowService.GetByIdAsync(WindowId, Arg.Any<CancellationToken>())
+            .Returns(Window(Exercise(exerciseId, CheckingExerciseType.PupilData)));
+        _ingress.ProcessAsync(exerciseId, Arg.Any<CancellationToken>(), Arg.Any<string>())
+            .Returns(Progress(Failed("pupils")));
+
+        var result = Controller().Stream(WindowId, CheckingExerciseType.PupilData, CancellationToken.None);
+
+        Assert.Equal("Pupils", await DataFileOfTheStreamedErrorAsync(result));
     }
 }

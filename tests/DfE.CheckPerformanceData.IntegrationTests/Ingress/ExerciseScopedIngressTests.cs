@@ -6,6 +6,7 @@ using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.Infrastructure.Ingress;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
 
@@ -58,7 +59,7 @@ public sealed class ExerciseScopedIngressTests(AzuriteFixture fixture)
 
     private CsvSchemaFileProcessor Processor() => new(
         NullLogger<CsvSchemaFileProcessor>.Instance,
-        new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData.SampleDataGenerators([]));
+        new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData.SampleDataGenerators([]), Options.Create(new IngressValidationOptions()));
 
     private async Task RunAsync(Guid windowId, CheckingExerciseType exercise)
     {

@@ -21,6 +21,7 @@
         var statusWrapper = root.querySelector('[data-validate-status-wrapper]');
         var statusLine = root.querySelector('[data-validate-status]');
         var summary = root.querySelector('[data-validate-summary]');
+        var detail = root.querySelector('[data-validate-detail]');
         var done = root.querySelector('[data-validate-done]');
 
         var fields = {
@@ -96,14 +97,79 @@
             summary.innerHTML = '';
             summary.appendChild(panel);
 
+            summary.classList.remove('govuk-!-display-none');
+            showDetail(data);
+            showDone();
+        }
+
+        // Outside the live region, so a screen reader does not read whole tables aloud.
+        function showDetail(data) {
+            if (!detail) { return; }
+
+            detail.textContent = '';
+            if (data.rowErrors && data.rowErrors.length) {
+                if (data.errorCount > data.rowErrors.length) {
+                    detail.appendChild(paragraph('Showing the first ' + data.rowErrors.length + ' of ' + data.errorCount +
+                        ' errors. Correct these, then validate again to see the rest.'));
+                }
+                detail.appendChild(paragraph('Row 1 is the header row of the CSV file.'));
+                detail.appendChild(buildRowErrorsTable(data.rowErrors));
+            }
             if (data.schoolSummary && data.schoolSummary.length) {
                 var note = buildSampleNote(data.schoolSummary);
-                if (note) { summary.appendChild(note); }
-                summary.appendChild(buildSummaryTable(data.schoolSummary));
+                if (note) { detail.appendChild(note); }
+                detail.appendChild(buildSummaryTable(data.schoolSummary));
             }
+            detail.classList.remove('govuk-!-display-none');
+        }
 
-            summary.classList.remove('govuk-!-display-none');
-            showDone();
+        function paragraph(text) {
+            var p = document.createElement('p');
+            p.className = 'govuk-body';
+            p.textContent = text;
+            return p;
+        }
+
+        function buildRowErrorsTable(rowErrors) {
+            var headings = ['LAESTAB', 'Data file', 'Row', 'Field', 'Problem'];
+            var pane = document.createElement('div');
+            pane.className = 'moj-scrollable-pane';
+            pane.setAttribute('role', 'region');
+            pane.setAttribute('tabindex', '0');
+            pane.setAttribute('aria-label', 'Validation errors');
+
+            var table = document.createElement('table');
+            table.className = 'govuk-table';
+
+            var caption = document.createElement('caption');
+            caption.className = 'govuk-table__caption govuk-table__caption--m';
+            caption.textContent = 'Validation errors';
+            table.appendChild(caption);
+
+            var thead = document.createElement('thead');
+            thead.className = 'govuk-table__head';
+            var headingRow = row('th', headings.map(function (heading) {
+                return { text: heading, className: 'govuk-table__header' };
+            }));
+            for (var h = 0; h < headingRow.children.length; h++) {
+                headingRow.children[h].setAttribute('scope', 'col');
+            }
+            thead.appendChild(headingRow);
+            table.appendChild(thead);
+
+            var tbody = document.createElement('tbody');
+            tbody.className = 'govuk-table__body';
+            for (var i = 0; i < rowErrors.length; i++) {
+                var error = rowErrors[i];
+                var rowNumber = typeof error.row === 'number' ? error.row : 'Sample data';
+                var cells = [error.laestab, error.dataFile, rowNumber, error.field, error.problem];
+                tbody.appendChild(row('td', cells.map(function (text) {
+                    return { text: text, className: 'govuk-table__cell' };
+                })));
+            }
+            table.appendChild(tbody);
+            pane.appendChild(table);
+            return pane;
         }
 
         // The link back to the window. Shown only when the run has stopped, so an admin does not

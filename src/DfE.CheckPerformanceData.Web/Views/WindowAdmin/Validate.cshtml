@@ -33,6 +33,41 @@
         </div>
     </dl>
 
+    @if (Model.ProcessingResult.RowErrors is { Count: > 0 } rowErrors)
+    {
+        if (Model.ProcessingResult.ErrorCount > rowErrors.Count)
+        {
+            <p class="govuk-body">Showing the first @rowErrors.Count of @Model.ProcessingResult.ErrorCount errors. Correct these, then validate again to see the rest.</p>
+        }
+        <p class="govuk-body">Row 1 is the header row of the CSV file.</p>
+        <div class="moj-scrollable-pane" role="region" tabindex="0" aria-label="Validation errors">
+            <table class="govuk-table">
+                <caption class="govuk-table__caption govuk-table__caption--m">Validation errors</caption>
+                <thead class="govuk-table__head">
+                    <tr class="govuk-table__row">
+                        <th scope="col" class="govuk-table__header">LAESTAB</th>
+                        <th scope="col" class="govuk-table__header">Data file</th>
+                        <th scope="col" class="govuk-table__header">Row</th>
+                        <th scope="col" class="govuk-table__header">Field</th>
+                        <th scope="col" class="govuk-table__header">Problem</th>
+                    </tr>
+                </thead>
+                <tbody class="govuk-table__body">
+                    @foreach (var error in rowErrors)
+                    {
+                        <tr class="govuk-table__row">
+                            <td class="govuk-table__cell">@error.Laestab</td>
+                            <td class="govuk-table__cell">@error.DataFile</td>
+                            <td class="govuk-table__cell">@(error.Row?.ToString() ?? "Sample data")</td>
+                            <td class="govuk-table__cell">@error.Field</td>
+                            <td class="govuk-table__cell">@error.Problem</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
     @if (Model.ProcessingResult.SchoolSummary is { Count: > 0 } schoolSummary)
     {
         var sampleCount = schoolSummary.Count(s => s.UsesSampleData);
@@ -112,6 +147,9 @@
     </div>
 
     <div class="govuk-!-display-none" data-validate-summary aria-live="polite"></div>
+
+    @* Outside the live region, so a screen reader does not read whole tables aloud. *@
+    <div class="govuk-!-display-none" data-validate-detail></div>
 
     @* Shown by the script when the run finishes, whatever the result. *@
     <p class="govuk-body govuk-!-display-none" data-validate-done>

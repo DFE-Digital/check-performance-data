@@ -1018,11 +1018,13 @@ Validation checks every record of every data file in use against its schema. Val
 1. Select **Validate** on the exercise's card on the window summary, or **Validate data** on its **Data** tab.
 2. On the page headed *Validate* and the exercise type, such as *Validate Pupil data checking*, select **Run validation**.
 3. Watch the progress. The page counts *Records read*, *Records processed*, *Files written* and *Errors* as it goes.
-4. When it finishes, read the result. *Validation complete* means no errors. *Validation failed* means at least one error, and the page describes what was wrong.
+4. When it finishes, read the result. *Validation complete* means no errors. *Validation failed* means at least one error.
 5. The page lists *Records processed per LAESTAB*: one row for each school, with the number of records checked, and a total.
 6. Select **Return to the checking window** to go back to the window summary.
 
 Without JavaScript the page works differently. There is no live progress. The result appears once validation has finished.
+
+If records break the rules of the schema, the page shows a *Validation errors* table. Each line gives the LAESTAB, the data file, the row, the field and the problem. The row is the row of the CSV file, and the header is row 1. *Sample data* in place of a row number means that the service generated the row. Apart from the LAESTAB, the table never shows the value of a cell. When there are many errors, the page shows the first ones and the total. If the service cannot read a file or its schema, there is no table, and the message says what was wrong.
 
 If validation fails, schools keep the data they saw before. Fix the data at source, put the corrected file in the ingress storage area, choose it again with **Choose CSV**, and validate again.
 

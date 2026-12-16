@@ -111,6 +111,10 @@ public static class BlobStorageExtensions
         services.AddSingleton<Infrastructure.Ingress.SampleData.ISampleDataGenerators>(
             new Infrastructure.Ingress.SampleData.SampleDataGenerators(
                 Infrastructure.Ingress.SampleData.SampleDataGeneratorCatalogue.All));
+        services.AddOptions<IngressValidationOptions>()
+            .Bind(configuration.GetSection(IngressValidationOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
         services.AddScoped<ICsvSchemaFileProcessor, CsvSchemaFileProcessor>();
         services.AddScoped<IIngressSummaryStore, IngressSummaryStore>();
         // ICheckingDataReader is also registered in the Infrastructure DependencyManager (the

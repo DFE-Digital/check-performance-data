@@ -51,9 +51,16 @@ public sealed class NotificationRuleService : INotificationRuleService
             };
         }
 
+        return await InTemplateTransactionAsync(() => CreateUnderLockAsync(input, trigger, userId, ct), ct);
+    }
+
+    private async Task<NotificationRuleSaveResult> CreateUnderLockAsync(
+        NotificationRuleInput input, string trigger, string? userId, CancellationToken ct)
+    {
         var (errors, normalisedScope, listKey, template) =
             await ValidateAsync(input, trigger, existingId: null, ct);
         if (errors.Count > 0) return new NotificationRuleSaveResult { Errors = errors };
+        if (await TemplateArchivedErrorAsync(template!.Key, ct) is { } archived) return archived;
 
         var now = DateTime.UtcNow;
         var baseSlug = Slugify(input.Name!);
@@ -83,8 +90,12 @@ public sealed class NotificationRuleService : INotificationRuleService
             : new NotificationRuleSaveResult { Id = rule.Id };
     }
 
-    public async Task<NotificationRuleSaveResult> UpdateAsync(
-        Guid id, NotificationRuleInput input, string? userId, CancellationToken ct = default)
+    public Task<NotificationRuleSaveResult> UpdateAsync(
+        Guid id, NotificationRuleInput input, string? userId, CancellationToken ct = default) =>
+        InTemplateTransactionAsync(() => UpdateUnderLockAsync(id, input, userId, ct), ct);
+
+    private async Task<NotificationRuleSaveResult> UpdateUnderLockAsync(
+        Guid id, NotificationRuleInput input, string? userId, CancellationToken ct)
     {
         var rule = await _dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
         if (rule is null) return new NotificationRuleSaveResult();
@@ -92,6 +103,7 @@ public sealed class NotificationRuleService : INotificationRuleService
         var (errors, normalisedScope, listKey, template) =
             await ValidateAsync(input, rule.Trigger, existingId: id, ct);
         if (errors.Count > 0) return new NotificationRuleSaveResult { Errors = errors };
+        if (await TemplateArchivedErrorAsync(template!.Key, ct) is { } archived) return archived;
 
         // Key, Trigger and Audience are immutable: the key is what the send history and any
         // in-flight sends refer to, and the trigger decides what the scope and audience mean.
@@ -107,6 +119,41 @@ public sealed class NotificationRuleService : INotificationRuleService
         return saveErrors.Count > 0
             ? new NotificationRuleSaveResult { Errors = saveErrors }
             : new NotificationRuleSaveResult { Id = rule.Id };
+    }
+
+    // A rule save and a template archive each check the other: the archive refuses a template a
+    // rule uses, and the save refuses an archived template. Run in one transaction, so the lock
+    // the save takes on the template row lasts until the rule is committed.
+    private async Task<NotificationRuleSaveResult> InTemplateTransactionAsync(
+        Func<Task<NotificationRuleSaveResult>> save, CancellationToken ct)
+    {
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            // Cleared inside the delegate, so a retried transaction starts clean.
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+            return await save();
+        }, ct);
+    }
+
+    // FOR SHARE on the template row conflicts with the lock an archive takes on it
+    // (EmailTemplateService.LockTemplateAsync), so an archive in flight is waited for and its result
+    // seen, and an archive that starts later waits for this rule and then refuses. Null when the
+    // template is still live.
+    private async Task<NotificationRuleSaveResult?> TemplateArchivedErrorAsync(string templateKey, CancellationToken ct)
+    {
+        var live = await _dbContext.Database.SqlQuery<int>($"""
+            SELECT 1 AS "Value" FROM email_templates
+            WHERE key = {templateKey} AND archived_at_utc IS NULL
+            FOR SHARE
+            """).ToListAsync(ct);
+        return live.Count > 0
+            ? null
+            : new NotificationRuleSaveResult
+            {
+                Errors = [new(nameof(NotificationRuleInput.EmailTemplateKey),
+                    "This email template has just been archived. Select another email template")]
+            };
     }
 
     public async Task<NotificationRuleSaveResult> SetEnabledAsync(

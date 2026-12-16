@@ -141,6 +141,55 @@ public sealed partial class NotificationRuleServiceTests(PostgresFixture fixture
             IsEnabled = enabled
         };
 
+    // ── Rule save versus template archive ───────────────────────────────────
+
+    // An archive checks that no rule uses the template, and a rule save checks that the template
+    // is not archived. Each check ran before the other committed, so a rule could point at an
+    // archived template. The save now waits for an archive in flight and checks again.
+    [Fact]
+    public async Task Create_RacingAnArchiveOfItsTemplate_IsRefused()
+    {
+        var templateKey = UniqueKey("arc");
+        var templateId = await PublishTemplateAsync(templateKey);
+        await using var archive = await UncommittedChange.ArchiveTemplateAsync(fixture.ConnectionString, templateId);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await archive.CommitWhileRunningAsync(() => Sut(ctx).CreateAsync(
+            ValidInput(scope: UniqueScope("arc"), templateKey: templateKey), "admin"));
+
+        if (result.Id is { } id) _ruleIds.Add(id);
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Errors, e => e.Key == nameof(NotificationRuleInput.EmailTemplateKey));
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.NotificationRules.AnyAsync(r => r.EmailTemplateKey == templateKey));
+    }
+
+    [Fact]
+    public async Task Update_RacingAnArchiveOfItsNewTemplate_IsRefused()
+    {
+        var firstKey = UniqueKey("one");
+        await PublishTemplateAsync(firstKey);
+        var secondKey = UniqueKey("two");
+        var secondId = await PublishTemplateAsync(secondKey);
+        var scope = UniqueScope("arcu");
+        Guid ruleId;
+        await using (var create = fixture.CreateContext())
+        {
+            ruleId = (await Sut(create).CreateAsync(ValidInput(scope: scope, templateKey: firstKey), "admin")).Id!.Value;
+            _ruleIds.Add(ruleId);
+        }
+
+        await using var archive = await UncommittedChange.ArchiveTemplateAsync(fixture.ConnectionString, secondId);
+        await using var ctx = fixture.CreateContext();
+
+        var result = await archive.CommitWhileRunningAsync(() => Sut(ctx).UpdateAsync(
+            ruleId, ValidInput(scope: scope, templateKey: secondKey), "admin"));
+
+        Assert.False(result.Succeeded);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(firstKey, (await verify.NotificationRules.SingleAsync(r => r.Id == ruleId)).EmailTemplateKey);
+    }
+
     // ── Create ──────────────────────────────────────────────────────────────
 
     [Fact]

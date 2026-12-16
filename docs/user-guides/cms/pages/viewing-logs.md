@@ -46,9 +46,11 @@ Go to **Admin**, **System administration**, then **View logs**.
 
 This is a technical record, mostly of use to the development team. You are most likely to open it because they have asked you to, or to look for errors around the time something went wrong.
 
+The log holds warnings and errors only. The service deletes entries that are older than 14 days. An administrator can change this period with the `AppLogs:RetentionDays` system setting.
+
 | Filter | What it does |
 |---|---|
-| Level | How serious the entry is. Choose *Warning* or *Error* to see only problems. |
+| Level | How serious the entry is: *Warning* or *Error*. |
 | Category | Which part of the service wrote the entry. |
 | From and To | The period to look at. Times are in UTC. |
 | Search | Words to look for in the entries. |

@@ -22,11 +22,24 @@ public sealed class MailingListMembershipAdminService : IMailingListMembershipAd
         var ids = subscriberIds.Distinct().ToList();
         if (ids.Count == 0) return 0;
 
+        // A retried transaction runs the delegate again on this context. The tracker is cleared
+        // first, so an audit entry added by the failed attempt is not saved twice. Only when this
+        // call starts the transaction: a caller's own unsaved work must not be detached.
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
         return await _dbContext.ExecuteInTransactionAsync(async () =>
         {
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+
             await _dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT set_config('cpd.subscription_change_source', {SubscriptionEventSources.Admin}, true)",
                 cancellationToken);
+
+            // The audit names the people taken off this list, not every id the form posted.
+            var memberIds = await _dbContext.ListSubscriptions.IgnoreQueryFilters()
+                .Where(s => s.MailingListId == mailingListId && ids.Contains(s.SubscriberId))
+                .Select(s => s.SubscriberId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
 
             var removed = await SubscriptionRemoval.RemoveAsync(
                 _dbContext, s => ids.Contains(s.Id), null, mailingListId, cancellationToken);
@@ -38,7 +51,7 @@ public sealed class MailingListMembershipAdminService : IMailingListMembershipAd
                     EntityType = "MailingList",
                     EntityId = mailingListId.ToString(),
                     Action = "RemoveMember",
-                    NewValues = JsonSerializer.Serialize(new { requested = ids.Count, removed, subscriberIds = ids }),
+                    NewValues = JsonSerializer.Serialize(new { requested = ids.Count, removed, subscriberIds = memberIds }),
                     Timestamp = DateTime.UtcNow,
                     UserId = actor
                 });

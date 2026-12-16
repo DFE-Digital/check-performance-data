@@ -117,6 +117,47 @@ public sealed class MailingListMembershipAdminServiceTests(PostgresFixture fixtu
         Assert.False(await check.AuditEntries.AnyAsync(a => a.EntityId == list.ToString() && a.Action == "RemoveMember"));
     }
 
+    // EnableRetryOnFailure runs the delegate again on the same context. The audit entry the failed
+    // attempt added must not be saved a second time.
+    [Fact]
+    public async Task Remove_WhenTheFirstCommitIsRetried_WritesOneAuditEntry()
+    {
+        var list = await SeedListAsync();
+        var person = await SeedMemberAsync(list);
+        var interceptor = new FailFirstCommitInterceptor();
+
+        await using (var ctx = fixture.CreateRetryingContext(interceptor))
+        {
+            await new MailingListMembershipAdminService(ctx).RemoveAsync(list, [person], "admin-sub");
+        }
+
+        Assert.Equal(2, interceptor.Commits);
+        await using var check = fixture.CreateContext();
+        Assert.Equal(1, await check.AuditEntries.CountAsync(a =>
+            a.EntityType == "MailingList" && a.EntityId == list.ToString() && a.Action == "RemoveMember"));
+        Assert.False(await check.ListSubscriptions.AnyAsync(s => s.SubscriberId == person && s.MailingListId == list));
+    }
+
+    // The audit says who was taken off, not who was asked for: an id with no membership on the list
+    // was not removed and does not belong in the record.
+    [Fact]
+    public async Task Remove_AuditsOnlyTheIdsThatWereOnTheList()
+    {
+        var list = await SeedListAsync();
+        var member = await SeedMemberAsync(list);
+        var notAMember = await SeedMemberAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var removed = await new MailingListMembershipAdminService(ctx).RemoveAsync(list, [member, notAMember], "admin-sub");
+
+        Assert.Equal(1, removed);
+        await using var check = fixture.CreateContext();
+        var audit = Assert.Single(await check.AuditEntries
+            .Where(a => a.EntityType == "MailingList" && a.EntityId == list.ToString() && a.Action == "RemoveMember").ToListAsync());
+        Assert.Contains(member.ToString(), audit.NewValues);
+        Assert.DoesNotContain(notAMember.ToString(), audit.NewValues);
+    }
+
     private async Task<Guid> ConfirmLinkAsync(Guid subscriberId, Guid? pageNodeId = null, Guid? mailingListId = null)
     {
         await using var ctx = fixture.CreateContext();

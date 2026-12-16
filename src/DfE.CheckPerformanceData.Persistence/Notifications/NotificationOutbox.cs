@@ -934,10 +934,11 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                 """)
             .ToListAsync(cancellationToken);
 
-        foreach (var sendId in strandedSendIds.Concat(erasedSendIds).Distinct())
-        {
-            await CompleteSendIfDrainedAsync(sendId, cancellationToken);
-        }
+        // Every open send with nothing left to do is stamped, not only the sends settled above. The
+        // last row's outcome and the send's completion are two statements, so a worker that stops
+        // between them leaves a finished send that nothing else would stamp. Open sends are few.
+        await SendCompletion.CompleteDrainedAsync(
+            dbContext, dbContext.NotificationSends, _clock.GetUtcNow().UtcDateTime, cancellationToken);
 
         return strandedSendIds.Count + erasedSendIds.Count;
     }

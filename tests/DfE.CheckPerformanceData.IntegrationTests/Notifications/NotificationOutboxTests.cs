@@ -2096,6 +2096,22 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
             r => r.NotificationSendId == sendId && r.Status == "Pending"));
     }
 
+    // The worker stopped between the last row's outcome and the send's completion stamp. Nothing
+    // else would stamp the send, so it would say "sending" for ever.
+    [Fact]
+    public async Task Settle_CompletesASendWhoseRowsAreAllDoneButWasNeverStamped()
+    {
+        var sendId = await SeedStoppableSendAsync(2);
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, "Sent"));
+
+        await Sut(ctx).SettleAsync();
+
+        await using var verify = Fresh();
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).CompletedAtUtc);
+    }
+
     [Fact]
     public async Task Settle_LeavesSendsThatWereNotStoppedAlone()
     {

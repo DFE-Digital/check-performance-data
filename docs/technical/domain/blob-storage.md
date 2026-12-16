@@ -33,6 +33,8 @@ There are two layouts. `CheckingExercise.UsesExerciseStorage` chooses the layout
 | Run logs | `exercises/{exerciseId}/logs/` |
 | Ingress summary | `exercises/{exerciseId}/logs/ingress_summary.json`, earlier attempts under `logs/summaryHistory/` |
 
+The run logs include `error_log.txt`. It holds every schema error of the last failed run, with the school, row, field and problem, and never a cell value.
+
 `{type}` comes from the data type: `pupils`, `results`, `previously-published`, `value-added` or `data`. The release layout and its rules are in [checking-exercise-releases.md](checking-exercise-releases.md). Deleting an exercise deletes everything under `CheckingExerciseBlobPaths.OwnedPrefixes`: `ingress/{exerciseId}/` and `exercises/{exerciseId}/`.
 
 ### Kind layout (rows with `UsesExerciseStorage = false`)

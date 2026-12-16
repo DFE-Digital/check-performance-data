@@ -21,4 +21,11 @@ public interface IEmailLinkRenewer
     /// Call it only after the row is claimed: it writes the new tokens.
     /// </summary>
     Task<EmailLogEntryView?> RenewAsync(EmailLogEntryView entry, CancellationToken ct = default);
+
+    /// <summary>
+    /// Records on the confirm token in <paramref name="renewed"/> whether the resent email went, as
+    /// a first confirmation does. A repeat sign-up request reads it to decide whether to send a
+    /// fresh link. Does nothing for a row that holds no confirm link.
+    /// </summary>
+    Task RecordResendOutcomeAsync(EmailLogEntryView renewed, EmailLogOutcome outcome, CancellationToken ct = default);
 }

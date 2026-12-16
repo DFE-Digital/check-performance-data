@@ -1,5 +1,7 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 
@@ -18,11 +20,13 @@ public sealed class EmailLogResender : IEmailLogResender
     private readonly INotifyService _journey;
     private readonly IEmailResendGuard _guard;
     private readonly IEmailLinkRenewer _links;
+    private readonly ILogger<EmailLogResender> _logger;
 
     public EmailLogResender(
         IEmailLog log, INotificationMailer mailer, INotifyService journey, IEmailResendGuard guard,
-        IEmailLinkRenewer links)
+        IEmailLinkRenewer links, ILogger<EmailLogResender>? logger = null)
     {
+        _logger = logger ?? NullLogger<EmailLogResender>.Instance;
         _log = log;
         _mailer = mailer;
         _journey = journey;
@@ -93,6 +97,28 @@ public sealed class EmailLogResender : IEmailLogResender
         using (EmailLogSentByScope.Begin(resentBy))
         {
             attempt = (await AttemptAsync(renewed, ct))!;
+        }
+
+        // The outcome is known now, so it is recorded whatever the caller's token says. A failure
+        // here must not turn an email that went into an error for the admin.
+        try
+        {
+            // A confirm link that went is kept by a repeat sign-up request; one that did not is
+            // replaced.
+            await _links.RecordResendOutcomeAsync(renewed, attempt.Outcome, CancellationToken.None);
+
+            // An email that went takes over a failed row of the send it came from, so "Retry
+            // failed" does not deliver it a second time.
+            if (attempt.Outcome == EmailLogOutcome.Sent && attempt.NotifyMessageId is { } messageId)
+            {
+                await _guard.RecordResentAsync(entry, messageId, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Email log entry {EntryId} was resent, but its outcome could not be recorded: {ExceptionType}",
+                entry.Id, ex.GetType().Name);
         }
 
         return EmailLogResendResult.From(attempt);

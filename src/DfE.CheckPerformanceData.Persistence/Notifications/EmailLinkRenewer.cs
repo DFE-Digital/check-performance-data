@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
@@ -23,7 +24,7 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// does. A masked unsubscribe link gets a new page token, and a masked preferences link gets a new
 /// preferences token, as the outbox mints them. A row with no masked link goes as it is.
 /// </summary>
-public sealed class EmailLinkRenewer(
+public sealed partial class EmailLinkRenewer(
     IPortalDbContext dbContext, ISubscriberTokenService tokens, IOptions<NotificationAbuseSettings> abuse,
     IOpenSignupSourceCheck sourceCheck, TimeProvider? clock = null)
     : IEmailLinkRenewer
@@ -330,29 +331,64 @@ public sealed class EmailLinkRenewer(
 
     // As a repeated sign-up request: the new token takes over the names typed with the request, and
     // the earlier tokens for this sign-up keep none. They stay live. The names can be on a token that
-    // an earlier resend minted, so every confirm token for the sign-up is read.
-    private async Task<string> MintConfirmAsync(Signup signup, CancellationToken ct)
-    {
-        var earlier = await dbContext.SubscriberTokens
-            .Where(t => t.SubscriberId == signup.SubscriberId && t.Scope == ConfirmScope
-                && t.MailingListId == signup.MailingListId && t.PageNodeId == signup.PageNodeId
-                && (t.PendingFirstName != null || t.PendingLastName != null))
-            .OrderByDescending(t => t.CreatedAtUtc)
-            .ToListAsync(ct);
-
-        var names = earlier.Count == 0
-            ? SubscriberNames.None
-            : new SubscriberNames(earlier[0].PendingFirstName, earlier[0].PendingLastName);
-        foreach (var token in earlier)
+    // an earlier resend minted, so every confirm token for the sign-up is read. One transaction, so
+    // a failure between the two saves cannot leave the names on no token.
+    private Task<string> MintConfirmAsync(Signup signup, CancellationToken ct) =>
+        dbContext.ExecuteInTransactionAsync(async () =>
         {
-            token.PendingFirstName = null;
-            token.PendingLastName = null;
-        }
+            dbContext.ChangeTracker.Clear();
+            var earlier = await dbContext.SubscriberTokens
+                .Where(t => t.SubscriberId == signup.SubscriberId && t.Scope == ConfirmScope
+                    && t.MailingListId == signup.MailingListId && t.PageNodeId == signup.PageNodeId
+                    && (t.PendingFirstName != null || t.PendingLastName != null))
+                .OrderByDescending(t => t.CreatedAtUtc)
+                .ToListAsync(ct);
 
-        return await ConfirmAddressToken.MintAsync(
-            dbContext, tokens, _clock.GetUtcNow().UtcDateTime, abuse.Value.ConfirmationLifetime, signup.SubscriberId,
-            signup.MailingListId, signup.PageNodeId, names, ct, signup.SourcePageNodeId);
+            var newest = earlier.FirstOrDefault();
+            var names = newest is null
+                ? SubscriberNames.None
+                : new SubscriberNames(newest.PendingFirstName, newest.PendingLastName);
+            foreach (var token in earlier)
+            {
+                token.PendingFirstName = null;
+                token.PendingLastName = null;
+            }
+
+            return await ConfirmAddressToken.MintAsync(
+                dbContext, tokens, _clock.GetUtcNow().UtcDateTime, abuse.Value.ConfirmationLifetime,
+                signup.SubscriberId, signup.MailingListId, signup.PageNodeId, names, ct,
+                signup.SourcePageNodeId);
+        }, ct);
+
+    // Stamps the confirm token in a resent confirmation as the sender of a first confirmation
+    // does (SignupConfirmationGate): emailed when it went, failed when it did not. A repeat sign-up
+    // request then keeps a link that went, and sends a fresh one for a link that did not.
+    public async Task RecordResendOutcomeAsync(
+        EmailLogEntryView renewed, EmailLogOutcome outcome, CancellationToken ct = default)
+    {
+        var hashes = TextsOf(renewed)
+            .Where(t => t is not null)
+            .SelectMany(t => ConfirmToken().Matches(t!).Select(m => m.Groups["token"].Value))
+            .Select(SubscriberTokenService.HashForLookup)
+            .OfType<string>()
+            .Distinct()
+            .ToList();
+        if (hashes.Count == 0) return;
+
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var query = dbContext.SubscriberTokens.Where(t => hashes.Contains(t.TokenHash) && t.Scope == ConfirmScope);
+        if (outcome == EmailLogOutcome.Sent)
+        {
+            await query.ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailedAtUtc, now), ct);
+        }
+        else
+        {
+            await query.ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailFailedAtUtc, now), ct);
+        }
     }
+
+    [GeneratedRegex("/notifications/confirm/(?<token>[A-Za-z0-9_-]{32,})", RegexOptions.CultureInvariant)]
+    private static partial Regex ConfirmToken();
 
     private static IEnumerable<string?> TextsOf(EmailLogEntryView entry) =>
         entry.Personalisation.Values.Append(entry.Subject).Append(entry.UnsubscribeUrl);

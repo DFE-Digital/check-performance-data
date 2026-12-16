@@ -14,4 +14,12 @@ public interface IEmailResendGuard
     /// use. A request with no user id is refused, so it never shares one allowance with others.
     /// </summary>
     Task<string?> RefuseAsync(EmailLogEntryView entry, CancellationToken ct = default);
+
+    /// <summary>
+    /// Records a resend that GOV.UK Notify accepted. When the row came from a send, and that send's
+    /// row for this address failed, the send's row becomes sent with the new message id. "Retry
+    /// failed" then does not send the email a second time, and the delivery status of the resend
+    /// is checked with the rest of the send. True when a send's row changed.
+    /// </summary>
+    Task<bool> RecordResentAsync(EmailLogEntryView entry, string notifyMessageId, CancellationToken ct = default);
 }

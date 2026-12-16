@@ -154,6 +154,60 @@ public sealed class EmailLogResenderTests
         await _log.DidNotReceiveWithAnyArgs().ReleaseResendClaimAsync(default, default!, default, default, default, default);
     }
 
+    // --- A send's failed row ---
+
+    [Fact]
+    public async Task AResendThatWent_TakesOverTheSendsFailedRow()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "new-message" });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _guard.Received(1).RecordResentAsync(entry, "new-message", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task TheOutcome_IsRecordedOnTheFreshLinks_SentOrFailed()
+    {
+        var sent = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "m" });
+        await _sut.ResendAsync(sent.Id, ResentBy);
+        await _links.Received(1).RecordResendOutcomeAsync(sent, EmailLogOutcome.Sent, Arg.Any<CancellationToken>());
+
+        var failed = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = false });
+        await _sut.ResendAsync(failed.Id, ResentBy);
+        await _links.Received(1).RecordResendOutcomeAsync(failed, EmailLogOutcome.Failed, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AResendThatFailedOrWasMocked_LeavesTheSendsRowAlone()
+    {
+        var failed = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = false });
+        await _sut.ResendAsync(failed.Id, ResentBy);
+
+        var mocked = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, Mocked = true, MessageId = "fake" });
+        await _sut.ResendAsync(mocked.Id, ResentBy);
+
+        await _guard.DidNotReceiveWithAnyArgs().RecordResentAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task WhenTheSendsRowCannotBeMarked_TheResendStillReportsSent()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "new-message" });
+        _guard.RecordResentAsync(entry, "new-message", Arg.Any<CancellationToken>())
+            .Returns<bool>(_ => throw new InvalidOperationException("database down"));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+    }
+
     // --- Fresh links: the log keeps no live token ---
 
     private const string MaskedBody = "[Stop](https://x.test/notifications/unsubscribe/[redacted])";

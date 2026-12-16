@@ -14,8 +14,10 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// </summary>
 public sealed class EmailResendGuard(
     IPortalDbContext dbContext, TestSendRateLimits rateLimits, IRecipientHasher hasher,
-    ICurrentUserService currentUser) : IEmailResendGuard
+    ICurrentUserService currentUser, TimeProvider? timeProvider = null) : IEmailResendGuard
 {
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+
     public async Task<string?> RefuseAsync(EmailLogEntryView entry, CancellationToken ct = default)
     {
         var address = EmailAddressNormaliser.Normalise(entry.Recipient);
@@ -51,6 +53,39 @@ public sealed class EmailResendGuard(
         }
 
         return null;
+    }
+
+    // The send's row is changed only while it is still Failed. A retry that queued it again since
+    // the guard ran wins, and the outbox asks Notify before it sends a row with a stored reference.
+    public async Task<bool> RecordResentAsync(
+        EmailLogEntryView entry, string notifyMessageId, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(entry.ClientReference, out var sendId)) return false;
+        var address = EmailAddressNormaliser.Normalise(entry.Recipient);
+
+        return await dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            var changed = await dbContext.NotificationSendRecipients
+                .Where(r => r.NotificationSendId == sendId && r.Status == "Failed"
+                            && r.Subscriber != null && r.Subscriber.EmailNormalised == address)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Sent")
+                    .SetProperty(r => r.NotifyMessageId, notifyMessageId)
+                    .SetProperty(r => r.SentAtUtc, clock.GetUtcNow().UtcDateTime)
+                    .SetProperty(r => r.LastError, (string?)null)
+                    .SetProperty(r => r.UnconfirmedClientReference, (string?)null)
+                    .SetProperty(r => r.Mocked, false), ct);
+            if (changed == 0) return false;
+
+            // The delivery reconciler may have finished with the send. It is due again, so the
+            // resend's bounce is recorded and suppresses the address like any other.
+            await dbContext.NotificationSends
+                .Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(s => s.DeliveryReconciledAtUtc, (DateTime?)null)
+                    .SetProperty(s => s.DeliveryNextCheckAtUtc, (DateTime?)null), ct);
+            return true;
+        }, ct);
     }
 
     // The page a row is about: the send it came from (a page-change email carries the send id as

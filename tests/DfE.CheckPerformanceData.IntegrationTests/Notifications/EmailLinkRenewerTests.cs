@@ -441,6 +441,36 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Equal("Lovelace", preview.LastName);
     }
 
+    // A resent confirmation records whether it went on its own token, as a first one does. A
+    // repeat sign-up request then keeps a link that went, long after the short queue allowance.
+    [Theory]
+    [InlineData(EmailLogOutcome.Sent)]
+    [InlineData(EmailLogOutcome.Failed)]
+    public async Task TheOutcomeOfAResentConfirmation_IsStampedOnItsFreshToken(EmailLogOutcome outcome)
+    {
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        var entry = ListConfirmationRow(email, original, fallback: false);
+
+        await using var ctx = fixture.CreateContext();
+        var renewed = (await Sut(ctx).RenewAsync(entry))!;
+        await Sut(ctx).RecordResendOutcomeAsync(renewed, outcome);
+
+        await using var verify = fixture.CreateContext();
+        var freshHash = SubscriberTokenService.HashForLookup(ConfirmTokenOf(renewed))!;
+        var token = await verify.SubscriberTokens.SingleAsync(t => t.TokenHash == freshHash);
+        if (outcome == EmailLogOutcome.Sent)
+        {
+            Assert.NotNull(token.EmailedAtUtc);
+            Assert.Null(token.EmailFailedAtUtc);
+        }
+        else
+        {
+            Assert.Null(token.EmailedAtUtc);
+            Assert.NotNull(token.EmailFailedAtUtc);
+        }
+    }
+
     [Fact]
     public async Task ASecondResendOfTheSameRow_StillCarriesTheTypedName()
     {

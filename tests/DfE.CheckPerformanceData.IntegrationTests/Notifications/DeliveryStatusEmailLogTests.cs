@@ -54,7 +54,7 @@ public sealed class DeliveryStatusEmailLogTests(PostgresFixture fixture) : IAsyn
 
     private async Task<Guid> SeedLogAsync(
         string? messageId, string? clientReference, DateTime createdAtUtc,
-        string outcome = "Sent", string? deliveryStatus = null)
+        string outcome = "Sent", string? deliveryStatus = null, Guid? resendOfId = null)
     {
         await using var ctx = fixture.CreateContext();
         var id = Guid.NewGuid();
@@ -65,7 +65,8 @@ public sealed class DeliveryStatusEmailLogTests(PostgresFixture fixture) : IAsyn
             Recipient = $"{id:N}@school.test", Subject = "Subject", Outcome = outcome,
             NotifyMessageId = messageId, ClientReference = clientReference,
             DeliveryStatus = deliveryStatus,
-            DeliveryStatusAtUtc = deliveryStatus is null ? null : createdAtUtc
+            DeliveryStatusAtUtc = deliveryStatus is null ? null : createdAtUtc,
+            ResendOfId = resendOfId
         });
         await ctx.SaveChangesAsync();
         return id;
@@ -229,6 +230,30 @@ public sealed class DeliveryStatusEmailLogTests(PostgresFixture fixture) : IAsyn
         Assert.DoesNotContain(notSent, client.ByIdCalls);
         Assert.DoesNotContain(sendRef, client.ByIdCalls);
         Assert.True(summary.EmailLogRecorded >= 2);
+    }
+
+    // A resend from the email log keeps its send's id as the reference. The send can be finished
+    // with before the resend goes, so the resend is looked up by id.
+    [Fact]
+    public async Task ByIdPass_LooksUpAResendThatCarriesASendId()
+    {
+        var now = DateTime.UtcNow;
+        var (sendId, _) = await SeedSendAsync(now.AddHours(-2));
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSends.Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, now.AddHours(-1)));
+        }
+        var original = await SeedLogAsync(Guid.NewGuid().ToString(), sendId.ToString(), now.AddHours(-2));
+        var resent = Guid.NewGuid().ToString();
+        var resendLog = await SeedLogAsync(resent, sendId.ToString(), now.AddMinutes(-30), resendOfId: original);
+        var client = new StatusClient();
+        client.ById[resent] = new(resent, NotifyDeliveryStatus.PermanentFailure, now);
+
+        await using (var ctx = fixture.CreateContext()) await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.Contains(resent, client.ByIdCalls);
+        Assert.Equal(NotifyDeliveryStatus.PermanentFailure, (await LoadAsync(resendLog)).DeliveryStatus);
     }
 
     [Fact]

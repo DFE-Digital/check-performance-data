@@ -503,9 +503,14 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
 
             if (retried == 0) return new SendRetryOutcome(SendRetryResult.NothingToRetry, 0);
 
+            // The delivery reconciler may have finished with the send. Cleared, so it polls the
+            // retried emails too and records their bounces.
             await dbContext.NotificationSends
                 .Where(s => s.Id == sendId)
-                .ExecuteUpdateAsync(set => set.SetProperty(s => s.CompletedAtUtc, (DateTime?)null), cancellationToken);
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(s => s.CompletedAtUtc, (DateTime?)null)
+                    .SetProperty(s => s.DeliveryReconciledAtUtc, (DateTime?)null)
+                    .SetProperty(s => s.DeliveryNextCheckAtUtc, (DateTime?)null), cancellationToken);
 
             dbContext.AuditEntries.Add(new AuditEntry
             {

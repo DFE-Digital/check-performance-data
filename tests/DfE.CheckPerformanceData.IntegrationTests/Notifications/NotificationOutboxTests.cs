@@ -522,6 +522,26 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal(failedId, claimed.RecipientId);
     }
 
+    // A send whose rows all failed is finished with by the delivery reconciler. A retry must make
+    // it due again, or the retried emails' bounces are never recorded.
+    [Fact]
+    public async Task RetryFailed_MakesTheSendDueForDeliveryStatusChecksAgain()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sendId, _) = await SeedSendWithAFailedRowAsync(ctx);
+        await ctx.NotificationSends.Where(s => s.Id == sendId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(s => s.DeliveryReconciledAtUtc, DateTime.UtcNow.AddDays(-1))
+                .SetProperty(s => s.DeliveryNextCheckAtUtc, DateTime.UtcNow.AddDays(1)));
+
+        await Sut(ctx).RetryFailedAsync(sendId, "admin");
+
+        await using var verify = Fresh();
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Null(send.DeliveryReconciledAtUtc);
+        Assert.Null(send.DeliveryNextCheckAtUtc);
+    }
+
     [Fact]
     public async Task RetryFailed_WritesAnAuditEntry_WithTheCountAndNoAddress()
     {

@@ -178,6 +178,64 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString())));
     }
 
+    // A resend that went takes over the send's failed row. "Retry failed" then leaves the row
+    // alone, so the person does not get the email twice, and the send is due for status checks.
+    [Fact]
+    public async Task RecordResent_MarksTheSendsFailedRowSent_SoARetryLeavesItAlone()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        var sendId = await AddSendAsync();
+        await AddRecipientAsync(sendId, subscriberId, "Failed");
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSends.Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, DateTime.UtcNow));
+        }
+
+        bool changed;
+        await using (var ctx = fixture.CreateContext())
+        {
+            changed = await Sut(ctx).RecordResentAsync(Entry(email, clientReference: sendId.ToString()), "resent-message");
+        }
+
+        Assert.True(changed);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("resent-message", row.NotifyMessageId);
+        Assert.NotNull(row.SentAtUtc);
+        Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
+        var retry = await new NotificationOutbox(verify).RetryFailedAsync(sendId, "admin");
+        Assert.Equal(SendRetryResult.NothingToRetry, retry.Result);
+    }
+
+    [Theory]
+    [InlineData("Pending")]
+    [InlineData("Skipped")]
+    public async Task RecordResent_LeavesARowThatIsNotFailed(string status)
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        var sendId = await AddSendAsync();
+        await AddRecipientAsync(sendId, subscriberId, status);
+
+        await using var ctx = fixture.CreateContext();
+        Assert.False(await Sut(ctx).RecordResentAsync(Entry(email, clientReference: sendId.ToString()), "m"));
+        Assert.Equal(status, (await ctx.NotificationSendRecipients.AsNoTracking()
+            .SingleAsync(r => r.NotificationSendId == sendId)).Status);
+    }
+
+    [Fact]
+    public async Task RecordResent_ForAnEmailAboutNoSend_ChangesNothing()
+    {
+        var email = NewAddress();
+        await AddSubscriberAsync(email, follows: true);
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).RecordResentAsync(Entry(email, clientReference: "list-signup-confirmation"), "m"));
+    }
+
     [Fact]
     public async Task APageChangeEmail_WhenOnlyAnotherAddressIsPending_IsAllowed()
     {

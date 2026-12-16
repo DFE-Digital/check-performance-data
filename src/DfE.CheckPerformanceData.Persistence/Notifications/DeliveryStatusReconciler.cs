@@ -173,7 +173,9 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     // Looked up one by one per run, oldest first. Small on purpose: this is display only.
     private const int MaxEmailLogLookupsPerPass = 50;
 
-    // A client reference that is a send id. Those rows are written from the send's own page loop.
+    // A client reference that is a send id. Those rows are written from the send's own page loop,
+    // except a resend from the email log: it keeps the send id as its reference, but it can go
+    // after the send is finished with, so it is looked up by id like any other email.
     private const string SendIdPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 
     // Copies terminal statuses onto the email log rows that carry the same Notify message id. One
@@ -211,7 +213,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             SET delivery_status = {NotifyDeliveryStatus.UnknownAfterRetention}, delivery_status_at_utc = {nowUtc}
             WHERE outcome = 'Sent' AND notify_message_id IS NOT NULL AND delivery_status IS NULL
               AND created_at_utc < {cutoff}
-              AND (client_reference IS NULL OR client_reference !~* {SendIdPattern})
+              AND (client_reference IS NULL OR client_reference !~* {SendIdPattern} OR resend_of_id IS NOT NULL)
             """, cancellationToken);
 
         var due = await _dbContext.Database.SqlQuery<EmailLogLookupRow>($"""
@@ -219,7 +221,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             FROM email_log_entries
             WHERE outcome = 'Sent' AND notify_message_id IS NOT NULL AND delivery_status IS NULL
               AND created_at_utc >= {cutoff}
-              AND (client_reference IS NULL OR client_reference !~* {SendIdPattern})
+              AND (client_reference IS NULL OR client_reference !~* {SendIdPattern} OR resend_of_id IS NOT NULL)
             ORDER BY created_at_utc, id
             LIMIT {MaxEmailLogLookupsPerPass}
             """).ToListAsync(cancellationToken);
@@ -402,7 +404,11 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
         if (!stillDraining || pastFinaliseWindowSince is not null)
         {
-            await _dbContext.NotificationSends.Where(s => s.Id == sendId)
+            // Conditional, not only on the reads above: "Retry failed" can put rows back in the
+            // queue after they were made. A send that holds queued rows again stays due.
+            await _dbContext.NotificationSends
+                .Where(s => s.Id == sendId && !_dbContext.NotificationSendRecipients.Any(
+                    r => r.NotificationSendId == sendId && (r.Status == "Pending" || r.Status == "Sending")))
                 .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, nowUtc), cancellationToken);
         }
         else if (isHeld && live.Count == 0)

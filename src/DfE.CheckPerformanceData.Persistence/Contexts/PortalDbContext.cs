@@ -172,6 +172,8 @@ public sealed class PortalDbContext(
             // message writes one, so auditing them would double write volume on the hottest path
             // and retain reference numbers in audit_entries beyond the metrics retention purge.
             if (entry.Entity is QueueMetricEvent) continue;
+            // Log rows are telemetry: auditing each one copies every log event into AuditEntries.
+            if (entry.Entity is AppLog) continue;
             // Search-analytics events + hit rows are the same shape of high-volume telemetry:
             // every visitor search writes one parent + N children, so auditing them would
             // dominate the audit table and retain session ids past the events-retention purge.

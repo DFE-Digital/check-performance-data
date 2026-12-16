@@ -183,7 +183,7 @@ export function setup(): TestData {
         authentication
     );
 
-    // The contact page shows the signed-in LAESTAB from claims; the landing page needs the DfE Sign-in API.
+    // The contact page prefills the DfE number from the signed-in LAESTAB claim; the landing page needs the DfE Sign-in API.
     const contactPage = getPage(
         BASE_URL,
         "/contact",
@@ -196,21 +196,8 @@ export function setup(): TestData {
         );
     }
 
-    // The editable contact-highlight block is also an inset, so match the organisation inset by its fixed wording.
-    const insets = contactPage.html().find(".govuk-inset-text");
-    let laestab = "";
-
-    for (let index = 0; index < insets.size(); index++) {
-        const inset = insets.eq(index);
-
-        if (!/^You're contacting us about\b/.test(inset.text().trim())) {
-            continue;
-        }
-
-        const organisation = inset.find("strong").first().text().trim();
-        laestab = /\(([^()]*)\)\s*$/.exec(organisation)?.[1]?.trim() ?? "";
-        break;
-    }
+    // Each query type has its own DfE number input. All of them have the same prefilled value.
+    const laestab = (contactPage.html().find("input[name$='dfe-number']").first().attr("value") ?? "").trim();
 
     if (laestab.replace(/[\s/]/g, "") !== "8604070") {
         throw new Error(

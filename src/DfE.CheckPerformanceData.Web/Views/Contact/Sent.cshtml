@@ -1,0 +1,30 @@
+@{
+    ViewBag.Title = "Message sent";
+    Layout = "_Layout";
+    var ticketId = ViewData["ContactTicketId"] as string;
+}
+
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        <div class="govuk-panel govuk-panel--confirmation">
+            <h1 class="govuk-panel__title">Message sent</h1>
+            @if (ticketId is not null)
+            {
+                <div class="govuk-panel__body">Your reference number<br><strong>@ticketId</strong></div>
+            }
+        </div>
+
+        <h2 class="govuk-heading-m">What happens next</h2>
+        @if (ticketId is not null)
+        {
+            <p class="govuk-body">You will get an email to confirm that we have your message. Use your reference number if you contact us about it again.</p>
+        }
+        else
+        {
+            <p class="govuk-body">We have your message. When it reaches our team, we will send you an email with your reference number. This can take a few minutes.</p>
+        }
+        <p class="govuk-body">A member of our team will reply as soon as possible.</p>
+
+        <p class="govuk-body"><a class="govuk-link" href="/">Go to the home page</a></p>
+    </div>
+</div>

@@ -23,8 +23,8 @@ public sealed class AdminNavRegistryTests
 		// zone group and that browser are registered unconditionally, Reset seed data is not
 		// (includeResetSeedData defaults to false) — plus the Data egress group and its
 		// Start a new egress tile (AB#294553) and its Egress runs tile (AB#294590) — plus the
-		// The Media library tile adds one more, giving 36.
-		Assert.Equal(36, entries.Count);
+		// The Media library tile adds one more, giving 36. The Contact us messages tile gives 37.
+		Assert.Equal(37, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -119,14 +119,14 @@ public sealed class AdminNavRegistryTests
 			.ToArray();
 		Assert.Equal(new[] { 10, 20 }, queueOrders);
 
-		// Messages group has exactly two children: Search feedback (10) and the dead-letter
-		// queue (20). Same ordering the admin nav service registers them in.
+		// Messages group has three children: Contact us messages (5), Search feedback (10) and
+		// the dead-letter queue (20).
 		var messagesOrders = entries
 			.Where(e => e.ParentKey == "messages-group")
 			.Select(e => e.Order)
 			.OrderBy(o => o)
 			.ToArray();
-		Assert.Equal(new[] { 10, 20 }, messagesOrders);
+		Assert.Equal(new[] { 5, 10, 20 }, messagesOrders);
 	}
 
 	// --- DeletedPages_Tile_Links_To_Admin_Route ---

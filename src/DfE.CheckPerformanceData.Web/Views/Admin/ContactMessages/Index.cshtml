@@ -1,0 +1,125 @@
+@using System.Globalization
+@using DfE.CheckPerformanceData.Application.ContactForm
+@using DfE.CheckPerformanceData.Web.Common
+@model ContactMessageList
+@{
+    ViewData["Title"] = "Contact us messages";
+
+    // Admin pages show UTC (AGENTS.md: Time).
+    string Utc(DateTime value) => value.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture) + " UTC";
+
+    string PageUrl(int page)
+    {
+        var query = $"?page={page}";
+        if (Model.SelectedQueryType is { } queryType)
+            query += "&queryType=" + Uri.EscapeDataString(queryType);
+        if (Model.SelectedStatus is { } status)
+            query += "&status=" + status;
+        return "/admin/contact-messages" + query;
+    }
+}
+
+<h1 class="govuk-heading-xl">Contact us messages</h1>
+
+<p class="govuk-body">
+    The messages that people sent with the Contact us form, newest first. Each message links to its
+    Zendesk ticket when Zendesk has it.
+</p>
+
+<form method="get" action="/admin/contact-messages" class="govuk-!-margin-bottom-6">
+    <div class="govuk-form-group govuk-!-margin-bottom-3">
+        <label class="govuk-label" for="queryType">Query type</label>
+        <select class="govuk-select" id="queryType" name="queryType">
+            <option value="" selected="@(Model.SelectedQueryType is null)">All query types</option>
+            @foreach (var option in Model.QueryTypes)
+            {
+                <option value="@option.Value" selected="@(Model.SelectedQueryType == option.Value)">@option.Label</option>
+            }
+        </select>
+    </div>
+    <div class="govuk-form-group govuk-!-margin-bottom-3">
+        <label class="govuk-label" for="status">Status</label>
+        <select class="govuk-select" id="status" name="status">
+            <option value="" selected="@(Model.SelectedStatus is null)">All statuses</option>
+            @foreach (var status in Enum.GetValues<ContactMessageStatus>())
+            {
+                <option value="@status" selected="@(Model.SelectedStatus == status)">@status</option>
+            }
+        </select>
+    </div>
+    <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">
+        Apply filter
+    </button>
+</form>
+
+@if (Model.Rows.Count == 0)
+{
+    <p class="govuk-body">There are no messages.</p>
+}
+else
+{
+    <p class="govuk-body">@Model.TotalCount @(Model.TotalCount == 1 ? "message" : "messages")</p>
+
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-visually-hidden">Contact us messages</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">Sent</th>
+                <th scope="col" class="govuk-table__header">Subject</th>
+                <th scope="col" class="govuk-table__header">From</th>
+                <th scope="col" class="govuk-table__header">Query type</th>
+                <th scope="col" class="govuk-table__header">Status</th>
+                <th scope="col" class="govuk-table__header">Zendesk Id</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var row in Model.Rows)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">@Utc(row.SubmittedAtUtc)</td>
+                    <td class="govuk-table__cell">
+                        <a class="govuk-link" href="/admin/contact-messages/@row.Id">@row.Subject</a>
+                    </td>
+                    <td class="govuk-table__cell">@row.RequesterName<br /><span class="govuk-hint govuk-!-margin-0">@row.RequesterEmail</span></td>
+                    <td class="govuk-table__cell">@row.QueryTypeLabel</td>
+                    <td class="govuk-table__cell"><partial name="~/Views/Admin/ContactMessages/_StatusTag.cshtml" model="row.Status" /></td>
+                    <td class="govuk-table__cell">
+                        @if (row.ZendeskTicketUrl is { } ticketUrl)
+                        {
+                            <a href="@ticketUrl" class="govuk-link" target="_blank" rel="noopener noreferrer">@row.ZendeskTicketId<span class="govuk-visually-hidden">, Zendesk ticket for the message @row.Subject</span></a>
+                        }
+                        else
+                        {
+                            @(row.ZendeskTicketId?.ToString(CultureInfo.InvariantCulture) ?? "—")
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    @if (Model.TotalPages > 1)
+    {
+        <govuk-pagination>
+            @if (Model.Page > 1)
+            {
+                <govuk-pagination-previous href="@PageUrl(Model.Page - 1)" />
+            }
+            @foreach (var index in PaginationWindow.Build(Model.Page - 1, Model.TotalPages))
+            {
+                if (index is null)
+                {
+                    <govuk-pagination-ellipsis />
+                }
+                else
+                {
+                    <govuk-pagination-item href="@PageUrl(index.Value + 1)" current="@(index.Value + 1 == Model.Page)">@(index.Value + 1)</govuk-pagination-item>
+                }
+            }
+            @if (Model.Page < Model.TotalPages)
+            {
+                <govuk-pagination-next href="@PageUrl(Model.Page + 1)" />
+            }
+        </govuk-pagination>
+    }
+}

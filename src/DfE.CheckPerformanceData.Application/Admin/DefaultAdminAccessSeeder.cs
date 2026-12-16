@@ -57,6 +57,8 @@ public sealed class DefaultAdminAccessSeeder(IAdminSectionAccessRepository repos
         "share-admin",
         "search-analytics",
         "messages-inbox",
+        // The stored Contact us messages. Admin only by default: they hold personal data.
+        "contact-messages",
         // Exception to the "container-only groups are omitted" rule above. The Test data
         // sub-group's controller uses this key as its [RequireAdminSection] gate so a single
         // admin grant covers every seeder page in the group. Without it a fresh-DB admin

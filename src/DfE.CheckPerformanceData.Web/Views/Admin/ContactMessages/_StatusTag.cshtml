@@ -1,0 +1,11 @@
+@using DfE.CheckPerformanceData.Application.ContactForm
+@model ContactMessageStatus
+@{
+    var css = Model switch
+    {
+        ContactMessageStatus.Sent => "govuk-tag--green",
+        ContactMessageStatus.Failed => "govuk-tag--red",
+        _ => "govuk-tag--yellow",
+    };
+}
+<strong class="govuk-tag @css">@Model</strong>

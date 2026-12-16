@@ -1,21 +1,31 @@
 using DfE.CheckPerformanceData.Application.Analytics;
+using DfE.CheckPerformanceData.Application.ContactForm;
 using DfE.CheckPerformanceData.Application.ContentBlocks;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Web.Analytics;
 using DfE.CheckPerformanceData.Web.Common;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Settings;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
 
-// The Contact Us wayfinder is a placeholder entry point: it validates only the enquiry type, saves
-// nothing, and emits a custom analytics event + an activity log line. [AllowAnonymous] because the
-// app's global fallback policy requires authentication; anonymous users need this channel too.
+/// <summary>
+/// The Contact us form. A valid submission creates a Zendesk ticket at once. The form is public:
+/// <c>[AllowAnonymous]</c> because the fallback policy requires a signed-in user, and a user who
+/// cannot sign in needs this form too. The form definition, the rules and the sending are in
+/// Application (<see cref="ContactFormEvaluator"/>, <see cref="IContactSubmissionService"/>).
+/// </summary>
 [AllowAnonymous]
 public sealed class ContactController(
+    IContactFormDefinitionSource definitionSource,
+    IContactSubmissionService submissionService,
+    IOptions<ContactFormSettings> contactSettings,
     IAnalyticsService analytics,
     ICurrentUserService currentUser,
     IContentBlockService contentBlocks,
@@ -23,14 +33,96 @@ public sealed class ContactController(
     ILogger<ContactController> logger) : Controller
 {
     private const string HighlightBlockKey = "contact-highlight";
-    private const string GuidanceLanding = "/guidance";
+    private const string SentKey = "ContactSent";
+    private const string TicketIdKey = "ContactTicketId";
+    private const string ReturnUrlField = "ReturnUrl";
+
+    // The files and the fields together. ContactFormSettings limits the files to less than this.
+    private const long MaxRequestBytes = 60L * 1024 * 1024;
 
     [HttpGet("/contact")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(string? returnUrl)
     {
-        var vm = await BuildViewModelAsync();
+        Response.NoStore();
+
+        var isSignedIn = IsSignedIn;
+        var definition = definitionSource.Get();
+        var values = isSignedIn
+            ? ContactFormPrefill.Values(definition, PrefillSource())
+            : new Dictionary<string, string[]>();
+
+        var vm = await BuildViewModelAsync(definition, values, [], isSignedIn);
         vm.ReturnUrl = ResolveOpenerReturnUrl(returnUrl);
         return View(vm);
+    }
+
+    [HttpPost("/contact")]
+    [ValidateAntiForgeryToken]
+    [EnableRateLimiting(ContactFormSettings.RateLimitPolicy)]
+    [RequestSizeLimit(MaxRequestBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxRequestBytes)]
+    [RequiresNoStore]
+    public async Task<IActionResult> Submit(CancellationToken cancellationToken)
+    {
+        Response.NoStore();
+
+        var form = await Request.ReadFormAsync(cancellationToken);
+
+        if (!string.IsNullOrEmpty(form[ContactFormViewModel.HoneypotField]))
+        {
+            // A security event: who and where, never a field value.
+            logger.LogWarning(
+                "Security: Contact us honeypot rejected a submission. No ticket created. ClientIp={ClientIp}",
+                HttpContext.Connection.RemoteIpAddress?.ToString());
+            return SentRedirect(ticketId: null);
+        }
+
+        var isSignedIn = IsSignedIn;
+        var definition = definitionSource.Get();
+        var input = form.Keys.ToDictionary(
+            k => k, k => form[k].Select(v => v ?? string.Empty).ToArray(), StringComparer.Ordinal);
+
+        var result = ContactFormEvaluator.Evaluate(definition, input, isSignedIn);
+        var attachments = await ReadAttachmentsAsync(form.Files, cancellationToken);
+        var fileError = ContactAttachmentValidator.Validate(attachments, contactSettings.Value);
+
+        var errors = result.Errors.ToList();
+        if (fileError is not null)
+            errors.Add(new ContactFormError(ContactFormViewModel.AttachmentsField, fileError));
+
+        if (errors.Count > 0 || result.Submission is null)
+        {
+            foreach (var error in errors)
+                ModelState.AddModelError(error.FieldId, error.Message);
+
+            var redisplay = await BuildViewModelAsync(definition, input, errors, isSignedIn);
+            redisplay.ReturnUrl = LocalUrl.SafeOrNull(form[ReturnUrlField]);
+            return View("Index", redisplay);
+        }
+
+        var sent = await submissionService.SendAsync(result.Submission, attachments, cancellationToken);
+
+        await analytics.TrackSafeAsync(new ContactUsSubmittedEvent
+        {
+            EnquiryType = result.Submission.QueryType ?? string.Empty,
+            IsAuthenticated = isSignedIn,
+        });
+
+        return SentRedirect(sent.TicketId);
+    }
+
+    [HttpGet("/contact/sent")]
+    [RequiresNoStore]
+    public IActionResult Sent()
+    {
+        Response.NoStore();
+
+        if (TempData[SentKey] is not true)
+            return Redirect("/contact");
+
+        ViewData[TicketIdKey] = TempData[TicketIdKey] as string;
+        return View();
     }
 
     // The Beta phase-banner "feedback" link routes through here so we can record the
@@ -55,69 +147,67 @@ public sealed class ContactController(
         return Redirect(feedbackSurvey.Value.Url);
     }
 
-    [HttpPost("/contact")]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Submit(ContactViewModel form)
+    private bool IsSignedIn => User.Identity?.IsAuthenticated == true;
+
+    // The honeypot and a queued message both show the page with no reference number, so a bot
+    // cannot see that it failed.
+    private RedirectResult SentRedirect(long? ticketId)
     {
-        var isAuthenticated = User.Identity?.IsAuthenticated == true;
-
-        if (!ContactEnquiryTypes.IsValidFor(form.EnquiryType, isAuthenticated))
-        {
-            ModelState.AddModelError(nameof(ContactViewModel.EnquiryType), "Select what you need help with");
-            await analytics.TrackSafeAsync(new ValidationErrorEvent
-            {
-                ErrorCount = 1,
-                ErrorCodes = [ValidationErrorCoding.NoSelection],
-                ErrorFields = [nameof(ContactViewModel.EnquiryType)],
-            });
-
-            var redisplay = await BuildViewModelAsync();
-            redisplay.ReturnUrl = LocalUrl.SafeOrNull(form.ReturnUrl);
-            redisplay.EnquiryType = form.EnquiryType;
-            redisplay.Name = form.Name;
-            redisplay.Email = form.Email;
-            redisplay.School = form.School;
-            redisplay.Details = form.Details;
-            return View("Index", redisplay);
-        }
-
-        await analytics.TrackSafeAsync(new ContactUsSubmittedEvent
-        {
-            EnquiryType = form.EnquiryType!,
-            IsAuthenticated = isAuthenticated,
-        });
-
-        // Audit logging of the activity only — never the name/email/school/message inputs.
-        logger.LogInformation(
-            "Contact Us submitted. Authenticated={IsAuthenticated} Laestab={Laestab} EnquiryType={EnquiryType}",
-            isAuthenticated,
-            isAuthenticated ? currentUser.OrganisationLaestab : string.Empty,
-            form.EnquiryType);
-
-        TempData["ContactUsSubmitted"] = true;
-        return Redirect(ResolveExitTarget(form.ReturnUrl));
+        TempData[SentKey] = true;
+        if (ticketId is not null)
+            TempData[TicketIdKey] = ticketId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Redirect("/contact/sent");
     }
 
-    private async Task<ContactViewModel> BuildViewModelAsync()
+    private Dictionary<ContactPrefill, string?> PrefillSource() => new()
     {
-        var isAuthenticated = User.Identity?.IsAuthenticated == true;
-        var highlight = await contentBlocks.GetByKeyAsync(HighlightBlockKey);
-        var vm = new ContactViewModel
+        [ContactPrefill.UserEmail] = currentUser.Email,
+        [ContactPrefill.UserName] = currentUser.DisplayName,
+        [ContactPrefill.OrganisationName] = currentUser.OrganisationName,
+        [ContactPrefill.OrganisationUrn] = currentUser.OrganisationUrn,
+        [ContactPrefill.OrganisationLaestab] = currentUser.OrganisationLaestab,
+    };
+
+    private static async Task<List<ContactAttachment>> ReadAttachmentsAsync(
+        IFormFileCollection files, CancellationToken cancellationToken)
+    {
+        var attachments = new List<ContactAttachment>();
+        foreach (var file in files.GetFiles(ContactFormViewModel.AttachmentsField))
         {
-            IsAuthenticated = isAuthenticated,
-            EnquiryOptions = ContactEnquiryTypes.ForAudience(isAuthenticated),
-            HasHighlightContent = !string.IsNullOrWhiteSpace(highlight?.Value),
-        };
-        if (isAuthenticated)
-        {
-            vm.OrganisationName = currentUser.OrganisationName;
-            vm.OrganisationLaestab = currentUser.OrganisationLaestab;
+            // A file input with no file selected posts one empty part with no name.
+            if (file.Length == 0 && string.IsNullOrEmpty(file.FileName))
+                continue;
+
+            using var stream = new MemoryStream();
+            await file.CopyToAsync(stream, cancellationToken);
+            attachments.Add(new ContactAttachment(ContactAttachmentValidator.SafeFileName(file.FileName), stream.ToArray()));
         }
-        return vm;
+        return attachments;
+    }
+
+    private async Task<ContactFormViewModel> BuildViewModelAsync(
+        ContactFormDefinition definition,
+        IReadOnlyDictionary<string, string[]> values,
+        IReadOnlyList<ContactFormError> errors,
+        bool isSignedIn)
+    {
+        var highlight = await contentBlocks.GetByKeyAsync(HighlightBlockKey);
+        var settings = contactSettings.Value;
+        return new ContactFormViewModel
+        {
+            Definition = definition,
+            Values = values,
+            Errors = errors,
+            IsSignedIn = isSignedIn,
+            HasHighlightContent = !string.IsNullOrWhiteSpace(highlight?.Value),
+            MaxFiles = settings.MaxFiles,
+            MaxFileBytes = settings.MaxFileBytes,
+            AllowedExtensions = settings.AllowedExtensions,
+        };
     }
 
     // Capture the opener at GET time: the returnUrl param, else the same-origin GET Referer (the
-    // linking page). Any /contact* path is excluded so the exit never loops back to the form.
+    // linking page). Any /contact* path is excluded so the Back link never loops to the form.
     private string? ResolveOpenerReturnUrl(string? returnUrlParam)
     {
         var fromParam = LocalUrl.SafeOrNull(returnUrlParam);
@@ -132,12 +222,6 @@ public sealed class ContactController(
             if (local is not null && !IsContactPath(local)) return local;
         }
         return null;
-    }
-
-    private static string ResolveExitTarget(string? returnUrl)
-    {
-        var safe = LocalUrl.SafeOrNull(returnUrl);
-        return safe is not null && !IsContactPath(safe) ? safe : GuidanceLanding;
     }
 
     private static bool IsContactPath(string path) =>

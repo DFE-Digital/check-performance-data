@@ -108,6 +108,11 @@ public abstract class ConsumerBase : BackgroundService
     /// <summary>Queue this consumer claims messages from.</summary>
     protected abstract string QueueName { get; }
 
+    /// <summary>Runs after the base dead-letters a message. A consumer can record the failure
+    /// on its own data. A failure here is logged and does not stop the loop.</summary>
+    protected virtual Task OnDeadLetteredAsync(string payload, IServiceProvider? services, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
     /// <summary>
     /// Process a single message body. Throwing routes the message to retry/DLQ.
     /// </summary>
@@ -196,6 +201,15 @@ public abstract class ConsumerBase : BackgroundService
                 // worker's access controls.
                 await queueService.DeadLetterAsync(message.Id, SanitiseReason(ex), stoppingToken);
                 await RecordMetricSafelyAsync(message, deadLettered: true, stoppingToken);
+
+                try
+                {
+                    await OnDeadLetteredAsync(message.Payload, services, stoppingToken);
+                }
+                catch (Exception hookEx) when (hookEx is not OperationCanceledException)
+                {
+                    _logger.LogError(hookEx, "The dead-letter step for message {MessageId} on {Queue} failed", message.Id, QueueName);
+                }
             }
         }
     }

@@ -28,6 +28,14 @@ public sealed class DefaultAdminAccessSeederTests
         Assert.Contains("search-analytics", DefaultAdminAccessSeeder.AllSections);
     }
 
+    // The contact messages controller is gated on AdminNavKeys.ContactMessages. Without the grant
+    // an admin gets 404 on /admin/contact-messages.
+    [Fact]
+    public void AllSections_ContainsContactMessages()
+    {
+        Assert.Contains(AdminNavKeys.ContactMessages, DefaultAdminAccessSeeder.AllSections);
+    }
+
     [Fact]
     public void AllSections_ContainsMessagesInbox()
     {

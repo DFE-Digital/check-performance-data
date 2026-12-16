@@ -427,7 +427,8 @@ public sealed class NotificationOutboxJob(
         return LookupResult.Found;
     }
 
-    // The links minted for one attempt. Tokens never expire, and a retry mints new ones, so links
+    // The links minted for one attempt. A link lives for Notifications:LinkLifetimeMonths, and a
+    // retry mints new ones, so links that no email carries would stay usable for that long. They
     // are revoked when the email certainly did not go out: a skip before Notify is called, or a 4xx
     // rejection. After a 5xx, a timeout or a network error Notify may have sent it, so a dead link
     // in a delivered email is the worse outcome and the links stay live.

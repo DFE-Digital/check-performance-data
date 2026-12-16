@@ -71,8 +71,9 @@ public static class QueryRedaction
     }
 
     // Public pages whose path carries a live token. The confirm token completes a mailing-list
-    // sign-up on the address owner's behalf. The preferences and unsubscribe tokens do not expire
-    // and can change or stop every subscription that person has. Nothing third party should see
+    // sign-up on the address owner's behalf. The preferences and unsubscribe tokens live for
+    // months (Notifications:LinkLifetimeMonths) and can change or stop every subscription that
+    // person has. Nothing third party should see
     // them, even though these pages sit outside /admin entirely. The email log masks the same
     // links, so the prefixes come from the one rule in EmailLinkRedaction.
     private static readonly IReadOnlyList<string> TokenPathPrefixes = EmailLinkRedaction.TokenPathPrefixes;

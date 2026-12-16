@@ -400,6 +400,27 @@ public sealed class ZendeskConsumerIdempotencyTests
     }
 
     [Fact]
+    public async Task A_message_without_a_change_request_id_is_refused_before_the_claim()
+    {
+        await ResetChangeRequestsAsync();
+        await SeedChangeRequestAsync();
+        var zendesk = Substitute.For<IZendeskService>();
+
+        await using (var ctx = _fixture.CreateContext())
+        {
+            var consumer = new ZendeskConsumer(Substitute.For<IQueueService>(), zendesk, ctx);
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => consumer.ProcessMessageBodyAsync(
+                    Message.Replace(ChangeRequestId, Guid.Empty.ToString()), CancellationToken.None));
+            Assert.Contains(Reference, ex.Message);
+        }
+
+        Assert.Equal(ProcessingStatus.TicketQueued, (await SavedRequestAsync()).ProcessingStatus);
+        Assert.Empty(zendesk.ReceivedCalls());
+    }
+
+    [Fact]
     public async Task A_stop_during_the_call_still_adds_the_evidence_and_records_the_ticket()
     {
         var attachments = await RunHostedAfterStopDuringCreateAsync(

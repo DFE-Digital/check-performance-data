@@ -127,6 +127,12 @@ public sealed class ZendeskConsumer : ConsumerBase
         var message = RequestDocumentParser.Parse(messageBody)
             ?? throw new InvalidOperationException("Failed to parse message.");
 
+        if (message.ChangeRequestId == Guid.Empty)
+        {
+            throw new InvalidOperationException(
+                $"The message for Reference={message.ReferenceNumber} has no change request id.");
+        }
+
         var changeRequest = await LoadChangeRequestAsync(message.ReferenceNumber, cancellationToken);
 
         // Check-before-create: a redelivery of a request whose ticket already exists
@@ -147,7 +153,7 @@ public sealed class ZendeskConsumer : ConsumerBase
         // deliveries that both saw CrmId == null only one flips a row — the loser gets zero rows
         // affected and never calls Zendesk, so no duplicate ticket is created. A failed attempt
         // hands its claim back (see the catch below) so its own redelivery can claim afresh.
-        if (!await TryClaimTicketCreationAsync(message.ReferenceNumber, cancellationToken))
+        if (!await TryClaimTicketCreationAsync(message.ReferenceNumber))
         {
             // A lost claim is only benign when a ticket now exists (a concurrent delivery won and
             // finished). Otherwise the row is stuck in TicketCreating — an attempt that died
@@ -245,7 +251,8 @@ public sealed class ZendeskConsumer : ConsumerBase
     // in any other state was not handed over, and must surface on the DLQ rather than be ticketed.
     // TicketCreating is deliberately NOT claimable — that is what makes the claim exclusive under
     // concurrency — so a failed attempt hands its claim back (ReleaseTicketCreationClaimAsync).
-    private async Task<bool> TryClaimTicketCreationAsync(string referenceNumber, CancellationToken cancellationToken)
+    // It takes no token: a stop must not cut the commit short after the row changed, before the try.
+    private async Task<bool> TryClaimTicketCreationAsync(string referenceNumber)
     {
         var claimed = 0;
         await _dbContext.ExecuteInTransactionAsync(async () =>
@@ -255,9 +262,8 @@ public sealed class ZendeskConsumer : ConsumerBase
                     && r.CrmId == null
                     && r.ProcessingStatus == ProcessingStatus.TicketQueued)
                 .ExecuteUpdateAsync(s => s
-                    .SetProperty(r => r.ProcessingStatus, ProcessingStatus.TicketCreating),
-                    cancellationToken);
-        }, cancellationToken);
+                    .SetProperty(r => r.ProcessingStatus, ProcessingStatus.TicketCreating));
+        });
 
         return claimed == 1;
     }

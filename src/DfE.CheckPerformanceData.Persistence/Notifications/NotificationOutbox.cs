@@ -229,9 +229,11 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             await dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock({OutboxClaimLockKey})", cancellationToken);
 
-            // Every claim stamps claimed_at_utc, including a reclaim, so "claims in the last sixty
-            // seconds" is exactly "Notify attempts in the last sixty seconds" across both replicas,
-            // over any trailing window rather than a fixed clock-minute bucket.
+            // Counts the rows whose claimed_at_utc falls in the last sixty seconds, across both
+            // replicas, over a trailing window rather than a fixed clock-minute bucket. Every claim
+            // stamps the time, but a row handed back by ReleaseAsync keeps its stamp, and
+            // RenewClaimAsync moves it forward. So the count can be higher than the real Notify
+            // attempts. That errs on the safe side: the outbox sends fewer, never more.
             var used = await dbContext.NotificationSendRecipients
                 .CountAsync(r => r.ClaimedAtUtc != null && r.ClaimedAtUtc > windowStart, cancellationToken);
 

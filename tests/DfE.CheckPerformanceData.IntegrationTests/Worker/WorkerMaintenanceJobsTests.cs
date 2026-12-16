@@ -61,6 +61,7 @@ public sealed class WorkerMaintenanceJobsTests(PostgresFixture fixture)
         RateLimitPurgeJob j => j.RunOnceAsync,
         SubscriberTokenPurgeJob j => j.RunOnceAsync,
         SendRecipientPurgeJob j => j.RunOnceAsync,
+        LapsedSubscriberPurgeJob j => j.RunOnceAsync,
         NotificationOutboxJob => (services, ct) => NotificationOutboxJob.RunOnceAsync(services, ct),
         NotificationStatusReconcileJob => (services, ct) => NotificationStatusReconcileJob.RunOnceAsync(services, ct),
         NotificationDigestJob => async (services, ct) => await NotificationDigestJob.RunOnceAsync(services, ct),

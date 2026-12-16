@@ -265,6 +265,12 @@ public sealed class PortalDbContext(
             // row records who sent it and when.
             if (entry.Entity is ContactMessage) continue;
             if (entry.State is EntityState.Detached or EntityState.Unchanged) continue;
+            // Every sign-in of a subscriber refreshes its last-seen time (SubscriberReconciler). That
+            // alone changes nothing anyone needs to trace, and would write an audit row per sign-in
+            // into a table with no retention purge. Any other change to the row is still audited.
+            if (entry.Entity is Subscriber && entry.State == EntityState.Modified
+                && entry.Properties.Where(p => p.IsModified)
+                    .All(p => p.Metadata.Name == nameof(Subscriber.LastSeenAtUtc))) continue;
 
             var audit = new AuditEntry
             {

@@ -133,6 +133,7 @@ public static class WorkerServiceExtensions
         services.AddScoped<IRateLimitPurgeService, RateLimitPurgeService>();
         services.AddScoped<ISubscriberTokenPurgeService, SubscriberTokenPurgeService>();
         services.AddScoped<ISendRecipientPurgeService, SendRecipientPurgeService>();
+        services.AddScoped<ILapsedSubscriberPurgeService, LapsedSubscriberPurgeService>();
         services.Configure<NotificationAbuseSettings>(
             configuration.GetSection(NotificationAbuseSettings.SectionName));
         services.AddScoped<ISubscriptionReader, SubscriptionReader>();
@@ -202,6 +203,10 @@ public static class WorkerServiceExtensions
             new SendRecipientPurgeJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<ILogger<SendRecipientPurgeJob>>()));
+        services.AddHostedService(sp =>
+            new LapsedSubscriberPurgeJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<LapsedSubscriberPurgeJob>>()));
 
         // Drains the notification outbox. Lives here rather than in the web app: a fan-out in a
         // request-serving process competes with requests for threads and dies with the pod, whereas

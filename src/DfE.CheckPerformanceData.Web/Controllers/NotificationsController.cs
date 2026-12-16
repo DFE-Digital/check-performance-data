@@ -26,51 +26,23 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 //     a content page, and a rendered response would leave the browser able to replay the POST on
 //     refresh.
 [Route("/notifications")]
-public sealed class NotificationsController : Controller
+public sealed class NotificationsController(
+    ISubscriptionService subscriptions,
+    ISubscriberTokenService tokens,
+    IOpenSignupService openSignup,
+    ISubscriptionReader reader,
+    IPageNodeService pageNodes,
+    ICurrentUserService currentUser,
+    IOpenSignupSourceCheck sourceCheck,
+    ITokenPreferencesService tokenPreferences,
+    IPageFollowWelcomeService welcome,
+    ListJoinIntents joinIntents,
+    IDataProtectionProvider dataProtection,
+    ILogger<NotificationsController> logger,
+    IDigestSendTimeTextProvider sendTime) : Controller
 {
-    private readonly ISubscriptionService _subscriptions;
-    private readonly ISubscriberTokenService _tokens;
-    private readonly IOpenSignupService _openSignup;
-    private readonly ISubscriptionReader _reader;
-    private readonly IPageNodeService _pageNodes;
-    private readonly ICurrentUserService _currentUser;
-    private readonly IOpenSignupSourceCheck _sourceCheck;
-    private readonly ITokenPreferencesService _tokenPreferences;
-    private readonly IPageFollowWelcomeService _welcome;
-    private readonly ListJoinIntents _joinIntents;
-    private readonly IDataProtector _manageTokenProtector;
-    private readonly ILogger<NotificationsController> _logger;
-    private readonly IDigestSendTimeTextProvider _sendTime;
-
-    public NotificationsController(
-        ISubscriptionService subscriptions,
-        ISubscriberTokenService tokens,
-        IOpenSignupService openSignup,
-        ISubscriptionReader reader,
-        IPageNodeService pageNodes,
-        ICurrentUserService currentUser,
-        IOpenSignupSourceCheck sourceCheck,
-        ITokenPreferencesService tokenPreferences,
-        IPageFollowWelcomeService welcome,
-        ListJoinIntents joinIntents,
-        IDataProtectionProvider dataProtection,
-        ILogger<NotificationsController> logger,
-        IDigestSendTimeTextProvider sendTime)
-    {
-        _subscriptions = subscriptions;
-        _tokens = tokens;
-        _openSignup = openSignup;
-        _reader = reader;
-        _pageNodes = pageNodes;
-        _currentUser = currentUser;
-        _sourceCheck = sourceCheck;
-        _tokenPreferences = tokenPreferences;
-        _welcome = welcome;
-        _joinIntents = joinIntents;
-        _manageTokenProtector = dataProtection.CreateProtector(ManageTokenPurpose);
-        _logger = logger;
-        _sendTime = sendTime;
-    }
+    // The purpose string is a constant, so the protector is created once per controller instance.
+    private readonly IDataProtector _manageTokenProtector = dataProtection.CreateProtector(ManageTokenPurpose);
 
     // ── Preferences ─────────────────────────────────────────────────────────
 
@@ -84,12 +56,12 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        var preferences = await _subscriptions.GetPreferencesAsync(userSub, cancellationToken);
+        var preferences = await subscriptions.GetPreferencesAsync(userSub, cancellationToken);
         return View("~/Views/Notifications/Index.cshtml", new NotificationPreferencesViewModel
         {
             Preferences = preferences,
-            Email = _currentUser.Email,
-            SendTime = await _sendTime.GetAsync()
+            Email = currentUser.Email,
+            SendTime = await sendTime.GetAsync()
         });
     }
 
@@ -102,7 +74,7 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        if (await _subscriptions.SetCadenceAsync(userSub, cadence, cancellationToken))
+        if (await subscriptions.SetCadenceAsync(userSub, cadence, cancellationToken))
             TempData["NotificationBanner"] = CadenceSavedBanner;
         return SeeOtherToPreferences();
     }
@@ -114,7 +86,7 @@ public sealed class NotificationsController : Controller
     public async Task<IActionResult> FollowPage(Guid pageNodeId, CancellationToken cancellationToken)
     {
         // An unknown or unpublished page is a 404, before anything is stored.
-        if (!await _sourceCheck.IsPublishedPageAsync(pageNodeId, cancellationToken)) return NotFound();
+        if (!await sourceCheck.IsPublishedPageAsync(pageNodeId, cancellationToken)) return NotFound();
 
         var userSub = UserSub();
         if (userSub is null) return Challenge();
@@ -132,7 +104,7 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        await _subscriptions.UnfollowPageAsync(userSub, pageNodeId, cancellationToken);
+        await subscriptions.UnfollowPageAsync(userSub, pageNodeId, cancellationToken);
 
         TempData["NotificationBanner"] = "You will no longer get emails about this page.";
         return await RedirectToPageAsync(pageNodeId, cancellationToken);
@@ -153,9 +125,9 @@ public sealed class NotificationsController : Controller
 
         // Checked before anything is stored or any sign-in starts, so a page that is not there never
         // reaches the identity provider.
-        if (!await _sourceCheck.IsPublishedPageAsync(page, cancellationToken)) return NotFound();
+        if (!await sourceCheck.IsPublishedPageAsync(page, cancellationToken)) return NotFound();
 
-        var intent = _joinIntents.Issue(HttpContext.Session, ListJoinIntents.PageSubject(page));
+        var intent = joinIntents.Issue(HttpContext.Session, ListJoinIntents.PageSubject(page));
         var returnUrl = $"/notifications/sign-in?page={page}&intent={Uri.EscapeDataString(intent)}";
         if (UserSub() is not null) return new SeeOtherRedirectResult(returnUrl);
 
@@ -176,7 +148,7 @@ public sealed class NotificationsController : Controller
 
         // Checked before the sign-in bounce, so a link to a page that is not there never reaches the
         // identity provider.
-        if (!await _sourceCheck.IsPublishedPageAsync(page, cancellationToken)) return NotFound();
+        if (!await sourceCheck.IsPublishedPageAsync(page, cancellationToken)) return NotFound();
 
         var userSub = UserSub();
         if (userSub is null)
@@ -189,7 +161,7 @@ public sealed class NotificationsController : Controller
         }
 
         // Used up first, so a value never works twice, even when it is wrong.
-        if (!_joinIntents.TryConsume(HttpContext.Session, ListJoinIntents.PageSubject(page), intent))
+        if (!joinIntents.TryConsume(HttpContext.Session, ListJoinIntents.PageSubject(page), intent))
         {
             return View("~/Views/Notifications/ConfirmFollowPage.cshtml", new FollowPageViewModel { PageId = page });
         }
@@ -217,7 +189,7 @@ public sealed class NotificationsController : Controller
         // A signed-in visitor never needs the address form: the sign-in route follows the page.
         if (UserSub() is not null) return RedirectToAction(nameof(SignInToFollow), new { page });
 
-        var source = await _sourceCheck.GetOpenPageFollowAsync(page, cancellationToken);
+        var source = await sourceCheck.GetOpenPageFollowAsync(page, cancellationToken);
         return FollowPageView(page, WithNames(source, name));
     }
 
@@ -241,18 +213,18 @@ public sealed class NotificationsController : Controller
 
         // Checked again on the POST: the form can be posted without the GET. The answer depends
         // only on the page, never on the address, so it tells nobody who follows the page.
-        var source = WithNames(await _sourceCheck.GetOpenPageFollowAsync(page, cancellationToken), name);
+        var source = WithNames(await sourceCheck.GetOpenPageFollowAsync(page, cancellationToken), name);
         if (source is null) return FollowPageView(page, null);
 
         // The spam trap: a field people cannot see. A bot fills it in and gets the same page a real
         // request gets, with nothing created or sent.
         if (!string.IsNullOrEmpty(website))
         {
-            _logger.LogInformation("Spam trap filled on the follow-a-page form; request ignored");
+            logger.LogInformation("Spam trap filled on the follow-a-page form; request ignored");
             return CheckYourEmailForPage(source);
         }
 
-        var outcome = await _openSignup.RequestPageFollowAsync(
+        var outcome = await openSignup.RequestPageFollowAsync(
             email ?? string.Empty, source, ClientKey(), new SubscriberNames(firstName, lastName), cancellationToken);
 
         if (outcome != OpenSignupOutcome.Accepted)
@@ -317,14 +289,14 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        if (!await _sourceCheck.OffersListAsync(from, listKey, cancellationToken)) return NotOfferedView(listKey);
+        if (!await sourceCheck.OffersListAsync(from, listKey, cancellationToken)) return NotOfferedView(listKey);
 
         // The join page posts no return path, only the page that offers the list. Back to that page,
         // from its stored path. A return path in the request is honoured only when it is local
         // (see RedirectToLocal); the page id never becomes a URL by itself.
         if (string.IsNullOrWhiteSpace(returnPath) && from is { } sourcePage)
         {
-            var node = await _pageNodes.GetNodeByIdAsync(sourcePage);
+            var node = await pageNodes.GetNodeByIdAsync(sourcePage);
             if (node is not null) returnPath = "/" + node.Path.TrimStart('/');
         }
 
@@ -336,12 +308,12 @@ public sealed class NotificationsController : Controller
     private async Task<IActionResult> JoinSignedInAsync(
         string userSub, string listKey, Guid? from, string? returnPath, CancellationToken cancellationToken)
     {
-        var joined = await _subscriptions.JoinListAsync(
+        var joined = await subscriptions.JoinListAsync(
             await IdentityAsync(userSub), listKey, cancellationToken: cancellationToken, sourcePageNodeId: from);
 
         if (joined == JoinListResult.NamesNeeded)
         {
-            var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+            var list = await reader.GetListByKeyAsync(listKey, cancellationToken);
             return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
             {
                 ListKey = listKey, ListName = list?.Name, NameCollection = list?.NameCollection ?? NameCollection.Required,
@@ -359,7 +331,7 @@ public sealed class NotificationsController : Controller
     // sign-in with no email address, gets the not-available page.
     private async Task<ViewResult> NotJoinedViewAsync(string listKey, CancellationToken cancellationToken)
     {
-        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+        var list = await reader.GetListByKeyAsync(listKey, cancellationToken);
         return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
         {
             ListKey = listKey, IsClosed = list is { IsActive: false }, NotOffered = list is { IsActive: true }
@@ -377,7 +349,7 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        await _subscriptions.LeaveListAsync(userSub, listKey, cancellationToken);
+        await subscriptions.LeaveListAsync(userSub, listKey, cancellationToken);
 
         TempData["NotificationBanner"] = "You have been removed from the mailing list.";
         return RedirectToLocal(returnPath);
@@ -400,12 +372,12 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        var preferences = await _subscriptions.GetPreferencesAsync(userSub, cancellationToken);
+        var preferences = await subscriptions.GetPreferencesAsync(userSub, cancellationToken);
         return View("~/Views/Notifications/StopAll.cshtml", new NotificationPreferencesViewModel
         {
             Preferences = preferences,
-            Email = _currentUser.Email,
-            SendTime = await _sendTime.GetAsync()
+            Email = currentUser.Email,
+            SendTime = await sendTime.GetAsync()
         });
     }
 
@@ -416,7 +388,7 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        var removed = await _subscriptions.UnsubscribeFromEverythingAsync(userSub, cancellationToken);
+        var removed = await subscriptions.UnsubscribeFromEverythingAsync(userSub, cancellationToken);
 
         TempData["NotificationBanner"] = removed == 0
             ? "You were not signed up to anything."
@@ -450,7 +422,7 @@ public sealed class NotificationsController : Controller
         // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
         Response.NoStore();
 
-        var described = await _tokens.DescribeAsync(token, cancellationToken);
+        var described = await tokens.DescribeAsync(token, cancellationToken);
 
         // A used link counts as unknown too. The page says the link "has already been used or is no longer
         // valid", which is true for a used, unknown, revoked or expired one.
@@ -481,7 +453,7 @@ public sealed class NotificationsController : Controller
         // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
         Response.NoStore();
 
-        var succeeded = await _tokens.RedeemAsync(token, cancellationToken);
+        var succeeded = await tokens.RedeemAsync(token, cancellationToken);
 
         // A token that was already used is a success: the subscription is gone, which is what was
         // asked for. A mail provider reads a non-2xx as a failure, so a repeat POST gets 200.
@@ -517,8 +489,8 @@ public sealed class NotificationsController : Controller
         return View("~/Views/Notifications/TokenPreferences.cshtml", new TokenPreferencesViewModel
         {
             Token = token,
-            Preferences = await _tokenPreferences.GetAsync(token, cancellationToken),
-            SendTime = await _sendTime.GetAsync()
+            Preferences = await tokenPreferences.GetAsync(token, cancellationToken),
+            SendTime = await sendTime.GetAsync()
         });
     }
 
@@ -531,7 +503,7 @@ public sealed class NotificationsController : Controller
         // The address names the token, and so does the redirect, so neither may stay in a shared cache.
         Response.NoStore();
 
-        if (await _tokenPreferences.StopPageAsync(token, pageId, cancellationToken))
+        if (await tokenPreferences.StopPageAsync(token, pageId, cancellationToken))
             TempData["NotificationBanner"] = "You will no longer get emails about this page.";
         return SeeOtherToTokenPreferences(token);
     }
@@ -545,7 +517,7 @@ public sealed class NotificationsController : Controller
         // The address names the token, and so does the redirect, so neither may stay in a shared cache.
         Response.NoStore();
 
-        if (await _tokenPreferences.LeaveListAsync(token, listId, cancellationToken))
+        if (await tokenPreferences.LeaveListAsync(token, listId, cancellationToken))
             TempData["NotificationBanner"] = "You have left the mailing list.";
         return SeeOtherToTokenPreferences(token);
     }
@@ -559,7 +531,7 @@ public sealed class NotificationsController : Controller
         // The address names the token, and so does the redirect, so neither may stay in a shared cache.
         Response.NoStore();
 
-        if (await _tokenPreferences.SetCadenceAsync(token, cadence, cancellationToken))
+        if (await tokenPreferences.SetCadenceAsync(token, cadence, cancellationToken))
             TempData["NotificationBanner"] = CadenceSavedBanner;
         return SeeOtherToTokenPreferences(token);
     }
@@ -580,7 +552,7 @@ public sealed class NotificationsController : Controller
         // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
         Response.NoStore();
 
-        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+        var list = await reader.GetListByKeyAsync(listKey, cancellationToken);
 
         // A signed-in visitor never needs the address form: their address is already known and
         // already proven. A GET never joins on its own, because a link from another site can open
@@ -591,18 +563,18 @@ public sealed class NotificationsController : Controller
         if (UserSub() is { } userSub && list is { IsActive: true })
         {
             // Used up first, so a value never works twice, even when a check below refuses.
-            var asked = _joinIntents.TryConsume(HttpContext.Session, list.Key, intent);
+            var asked = joinIntents.TryConsume(HttpContext.Session, list.Key, intent);
 
-            if (!await _sourceCheck.OffersListAsync(from, list.Key, cancellationToken)) return NotOfferedView(listKey);
+            if (!await sourceCheck.OffersListAsync(from, list.Key, cancellationToken)) return NotOfferedView(listKey);
 
-            if (await _reader.IsOnListAsync(userSub, list.Id, cancellationToken)) return RedirectToAction(nameof(Index));
+            if (await reader.IsOnListAsync(userSub, list.Id, cancellationToken)) return RedirectToAction(nameof(Index));
 
             if (asked) return await JoinSignedInAsync(userSub, list.Key, from, null, cancellationToken);
 
             return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
             {
                 ListKey = list.Key, ListName = list.Name, NameCollection = list.NameCollection,
-                ConfirmJoin = true, From = from, Email = _currentUser.Email
+                ConfirmJoin = true, From = from, Email = currentUser.Email
             });
         }
 
@@ -635,11 +607,11 @@ public sealed class NotificationsController : Controller
     {
         Response.NoStore();
 
-        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+        var list = await reader.GetListByKeyAsync(listKey, cancellationToken);
         // A closed or missing list gets the page that says so, and nothing is stored.
         if (list is not { IsActive: true }) return new SeeOtherRedirectResult(JoinPageUrl(listKey, from, null));
 
-        var joinPage = JoinPageUrl(list.Key, from, _joinIntents.Issue(HttpContext.Session, list.Key));
+        var joinPage = JoinPageUrl(list.Key, from, joinIntents.Issue(HttpContext.Session, list.Key));
         if (UserSub() is not null) return new SeeOtherRedirectResult(joinPage);
 
         return Challenge(new Microsoft.AspNetCore.Authentication.AuthenticationProperties { RedirectUri = joinPage });
@@ -675,7 +647,7 @@ public sealed class NotificationsController : Controller
         // The invalid-name and invalid-address re-render shows the typed address back.
         Response.NoStore();
 
-        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+        var list = await reader.GetListByKeyAsync(listKey, cancellationToken);
 
         // Checked again on the POST: the form can be posted without the GET. The answer depends
         // only on the source page, never on the address, so it tells nobody who is on a list.
@@ -695,15 +667,15 @@ public sealed class NotificationsController : Controller
         // missing list the normal path answers, so the two cases look the same.
         if (!string.IsNullOrEmpty(website) && list is { IsActive: true })
         {
-            _logger.LogInformation("Spam trap filled on the join-a-list form; request ignored");
+            logger.LogInformation("Spam trap filled on the join-a-list form; request ignored");
             return CheckYourEmailForList(listKey, list, email);
         }
 
         var names = new SubscriberNames(firstName, lastName);
 
         // The source is a request value, so it is kept only for a page that offers this list.
-        var sourcePage = await _sourceCheck.OffersListAsync(from, listKey, cancellationToken) ? from : null;
-        var outcome = await _openSignup.RequestAsync(
+        var sourcePage = await sourceCheck.OffersListAsync(from, listKey, cancellationToken) ? from : null;
+        var outcome = await openSignup.RequestAsync(
             email ?? string.Empty, listKey, ClientKey(), names, cancellationToken, sourcePage);
 
         if (outcome is OpenSignupOutcome.InvalidAddress or OpenSignupOutcome.NoSuchList
@@ -759,10 +731,10 @@ public sealed class NotificationsController : Controller
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
-        var list = await _reader.GetListByKeyAsync(listKey, cancellationToken);
+        var list = await reader.GetListByKeyAsync(listKey, cancellationToken);
         if (list is not { IsActive: true }) return SeeOtherToPreferences();
 
-        if (!await _sourceCheck.OffersListAsync(from, list.Key, cancellationToken)) return NotOfferedView(listKey);
+        if (!await sourceCheck.OffersListAsync(from, list.Key, cancellationToken)) return NotOfferedView(listKey);
 
         var validation = SubscriberNameRules.Validate(list.NameCollection, firstName, lastName);
         if (!validation.IsValid)
@@ -775,7 +747,7 @@ public sealed class NotificationsController : Controller
             });
         }
 
-        var joined = await _subscriptions.JoinListAsync(
+        var joined = await subscriptions.JoinListAsync(
             await IdentityAsync(userSub), listKey, validation.Names, cancellationToken, sourcePageNodeId: from);
         if (joined == JoinListResult.NotJoined) return await NotJoinedViewAsync(listKey, cancellationToken);
 
@@ -796,7 +768,7 @@ public sealed class NotificationsController : Controller
         // The page carries the live sign-up token in its form and any names typed at signup.
         Response.NoStore();
 
-        var preview = await _openSignup.PreviewConfirmAsync(token, cancellationToken);
+        var preview = await openSignup.PreviewConfirmAsync(token, cancellationToken);
 
         return View("~/Views/Notifications/ConfirmSignup.cshtml", new ConfirmSignupViewModel
         {
@@ -820,13 +792,13 @@ public sealed class NotificationsController : Controller
         // The invalid-name re-render shows the token again with the names just typed.
         Response.NoStore();
 
-        var outcome = await _openSignup.ConfirmAsync(token, firstName, lastName, cancellationToken);
+        var outcome = await openSignup.ConfirmAsync(token, firstName, lastName, cancellationToken);
 
         if (outcome.Result == ConfirmSignupResult.InvalidName)
         {
             // The token is still live — re-show the same page with the entered values and the
             // field errors, rather than losing the link over a typo.
-            var preview = await _openSignup.PreviewConfirmAsync(token, cancellationToken);
+            var preview = await openSignup.PreviewConfirmAsync(token, cancellationToken);
             return View("~/Views/Notifications/ConfirmSignup.cshtml", new ConfirmSignupViewModel
             {
                 Token = token,
@@ -922,7 +894,7 @@ public sealed class NotificationsController : Controller
     private async Task<bool> SignInOnlyAsync(MailingListDto? list, Guid? from, CancellationToken cancellationToken) =>
         UserSub() is null
         && list is { IsActive: true }
-        && !await _sourceCheck.AllowsOpenListSignupAsync(from, list.Key, cancellationToken);
+        && !await sourceCheck.AllowsOpenListSignupAsync(from, list.Key, cancellationToken);
 
     // Identifies the caller for rate-limiting purposes only. See ClientNetworkKey. The per-client limit
     // is only as good as the address it reads: CoreWebExtensions trusts X-Forwarded-For from any peer, so
@@ -945,30 +917,30 @@ public sealed class NotificationsController : Controller
     // POST or a sign-in bounce for a page already followed sends nothing.
     private async Task FollowAndWelcomeAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken)
     {
-        var created = await _subscriptions.FollowPageAsync(await IdentityAsync(userSub), pageNodeId, cancellationToken);
-        if (created) await _welcome.SendAsync(userSub, pageNodeId, cancellationToken);
+        var created = await subscriptions.FollowPageAsync(await IdentityAsync(userSub), pageNodeId, cancellationToken);
+        if (created) await welcome.SendAsync(userSub, pageNodeId, cancellationToken);
     }
 
     private Task<SubscriberIdentity> IdentityAsync(string userSub) =>
         Task.FromResult(new SubscriberIdentity
         {
             UserSub = userSub,
-            Email = _currentUser.Email,
-            DisplayName = string.IsNullOrWhiteSpace(_currentUser.DisplayName) ? null : _currentUser.DisplayName,
+            Email = currentUser.Email,
+            DisplayName = string.IsNullOrWhiteSpace(currentUser.DisplayName) ? null : currentUser.DisplayName,
             FirstName = ClaimValue(ClaimTypes.GivenName, "given_name"),
             LastName = ClaimValue(ClaimTypes.Surname, "family_name"),
-            OrganisationName = string.IsNullOrWhiteSpace(_currentUser.OrganisationName) ? null : _currentUser.OrganisationName,
-            Ukprn = string.IsNullOrWhiteSpace(_currentUser.Ukprn) ? null : _currentUser.Ukprn,
-            OrganisationUrn = string.IsNullOrWhiteSpace(_currentUser.OrganisationUrn) ? null : _currentUser.OrganisationUrn,
-            OrganisationLaestab = string.IsNullOrWhiteSpace(_currentUser.OrganisationLaestab) ? null : _currentUser.OrganisationLaestab,
-            OrganisationTypeId = string.IsNullOrWhiteSpace(_currentUser.OrganisationTypeId) ? null : _currentUser.OrganisationTypeId
+            OrganisationName = string.IsNullOrWhiteSpace(currentUser.OrganisationName) ? null : currentUser.OrganisationName,
+            Ukprn = string.IsNullOrWhiteSpace(currentUser.Ukprn) ? null : currentUser.Ukprn,
+            OrganisationUrn = string.IsNullOrWhiteSpace(currentUser.OrganisationUrn) ? null : currentUser.OrganisationUrn,
+            OrganisationLaestab = string.IsNullOrWhiteSpace(currentUser.OrganisationLaestab) ? null : currentUser.OrganisationLaestab,
+            OrganisationTypeId = string.IsNullOrWhiteSpace(currentUser.OrganisationTypeId) ? null : currentUser.OrganisationTypeId
         });
 
     // Back to the page the control was on. Built from the stored path rather than a Referer header
     // or a supplied URL, so there is no value in the request that could redirect somebody offsite.
     private async Task<IActionResult> RedirectToPageAsync(Guid pageNodeId, CancellationToken cancellationToken)
     {
-        var node = await _pageNodes.GetNodeByIdAsync(pageNodeId);
+        var node = await pageNodes.GetNodeByIdAsync(pageNodeId);
         return node is null
             ? SeeOtherToPreferences()
             : new SeeOtherRedirectResult("/" + node.Path.TrimStart('/'));

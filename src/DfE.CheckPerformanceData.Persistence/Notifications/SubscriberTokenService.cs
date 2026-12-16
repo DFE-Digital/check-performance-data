@@ -33,10 +33,16 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
     private readonly ISettingService? _settings;
 
-    public SubscriberTokenService(IPortalDbContext dbContext, ISettingService? settings = null)
+    private readonly TimeProvider _clock;
+
+    private DateTime Now => _clock.GetUtcNow().UtcDateTime;
+
+    public SubscriberTokenService(
+        IPortalDbContext dbContext, ISettingService? settings = null, TimeProvider? clock = null)
     {
         _dbContext = dbContext;
         _settings = settings;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<string> MintAsync(
@@ -64,12 +70,12 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
             Scope = scope.ToString(),
             PageNodeId = pageNodeId,
             MailingListId = mailingListId,
-            CreatedAtUtc = DateTime.UtcNow,
+            CreatedAtUtc = Now,
             // A link in a sent email keeps working for the configured number of months. A confirm
             // link has its own short life, which whoever sends it sets.
             ExpiresAtUtc = scope == SubscriberTokenScope.ConfirmAddress
                 ? null
-                : DateTime.UtcNow.AddMonths(await LifetimeMonthsAsync())
+                : Now.AddMonths(await LifetimeMonthsAsync())
         });
 
         await _dbContext.SaveChangesAsync(cancellationToken);
@@ -88,7 +94,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
     public async Task RevokeAsync(string token, CancellationToken cancellationToken = default)
     {
         var hash = Hash(token);
-        var now = DateTime.UtcNow;
+        var now = Now;
 
         await _dbContext.SubscriberTokens
             .Where(t => t.TokenHash == hash && t.RevokedAtUtc == null)
@@ -115,7 +121,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
             .Select(s => (DateTime?)s.CreatedAtUtc)
             .SingleOrDefaultAsync(cancellationToken);
 
-        var now = DateTime.UtcNow;
+        var now = Now;
         var sentIds = sent.Select(t => t.Id).ToList();
         foreach (var group in sent.GroupBy(t => t.SubscriberId))
         {
@@ -180,7 +186,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
         // Stamped, not deleted. The row is what lets a second firing of the same List-Unsubscribe
         // request answer "already done" instead of "no longer valid".
-        row.UsedAtUtc ??= DateTime.UtcNow;
+        row.UsedAtUtc ??= Now;
         await _dbContext.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -218,7 +224,7 @@ public sealed class SubscriberTokenService : ISubscriberTokenService
 
         if (candidate is null || candidate.RevokedAtUtc is not null) return null;
 
-        if (candidate.ExpiresAtUtc is { } expiry && expiry <= DateTime.UtcNow) return null;
+        if (candidate.ExpiresAtUtc is { } expiry && expiry <= Now) return null;
 
         return CryptographicOperations.FixedTimeEquals(
             Encoding.UTF8.GetBytes(candidate.TokenHash), Encoding.UTF8.GetBytes(hash))

@@ -120,7 +120,7 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
         ctx.Subscribers.Add(subscriber);
         await ctx.SaveChangesAsync();
         return await ConfirmAddressToken.MintAsync(
-            ctx, new SubscriberTokenService(ctx), TimeSpan.FromDays(7), subscriber.Id, _listId, null,
+            ctx, new SubscriberTokenService(ctx), DateTime.UtcNow, TimeSpan.FromDays(7), subscriber.Id, _listId, null,
             SubscriberNames.None, CancellationToken.None);
     }
 

@@ -331,7 +331,7 @@ public sealed class EmailLinkRenewer(
         }
 
         return await ConfirmAddressToken.MintAsync(
-            dbContext, tokens, abuse.Value.ConfirmationLifetime, signup.SubscriberId,
+            dbContext, tokens, DateTime.UtcNow, abuse.Value.ConfirmationLifetime, signup.SubscriberId,
             signup.MailingListId, signup.PageNodeId, names, ct);
     }
 

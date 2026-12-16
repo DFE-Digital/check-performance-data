@@ -92,7 +92,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await using var ctx = fixture.CreateContext();
         var subscriberId = (await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
         return await ConfirmAddressToken.MintAsync(
-            ctx, new SubscriberTokenService(ctx), TimeSpan.FromDays(7), subscriberId, listId, null,
+            ctx, new SubscriberTokenService(ctx), DateTime.UtcNow, TimeSpan.FromDays(7), subscriberId, listId, null,
             SubscriberNames.None, CancellationToken.None);
     }
 

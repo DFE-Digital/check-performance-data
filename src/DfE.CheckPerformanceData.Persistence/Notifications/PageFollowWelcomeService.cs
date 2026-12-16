@@ -22,6 +22,7 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
     private readonly IPageNodeService _pages;
     private readonly INotifyRuntime _notify;
     private readonly ILogger<PageFollowWelcomeService> _logger;
+    private readonly TimeProvider _clock;
 
     public PageFollowWelcomeService(
         IPortalDbContext dbContext,
@@ -29,7 +30,8 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
         INotificationMailer mailer,
         IPageNodeService pages,
         INotifyRuntime notify,
-        ILogger<PageFollowWelcomeService> logger)
+        ILogger<PageFollowWelcomeService> logger,
+        TimeProvider? clock = null)
     {
         _dbContext = dbContext;
         _tokens = tokens;
@@ -37,6 +39,7 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
         _pages = pages;
         _notify = notify;
         _logger = logger;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task SendAsync(string userSub, Guid pageNodeId, CancellationToken cancellationToken = default)
@@ -68,7 +71,7 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
             // does not send a stream of emails. The mark is EmailedAtUtc on the welcome's own link,
             // set only after the send went. A link revoked after a failed send has no mark, so a
             // failed send does not start the wait. A page-change email's link has no mark either.
-            var since = DateTime.UtcNow - Cooldown;
+            var since = _clock.GetUtcNow().UtcDateTime - Cooldown;
             var unsubscribeScope = nameof(SubscriberTokenScope.UnsubscribePage);
             var recent = await _dbContext.SubscriberTokens.AnyAsync(
                 t => t.SubscriberId == subscriber.Id && t.PageNodeId == pageNodeId
@@ -88,7 +91,7 @@ public sealed class PageFollowWelcomeService : IPageFollowWelcomeService
             if (sent)
             {
                 var hash = SubscriberTokenService.HashForLookup(token);
-                var now = DateTime.UtcNow;
+                var now = _clock.GetUtcNow().UtcDateTime;
                 await _dbContext.SubscriberTokens
                     .Where(t => t.TokenHash == hash)
                     .ExecuteUpdateAsync(u => u.SetProperty(t => t.EmailedAtUtc, now), cancellationToken);

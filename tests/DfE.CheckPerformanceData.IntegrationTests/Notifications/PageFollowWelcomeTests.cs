@@ -72,6 +72,50 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
             .SendAsync(_userSub, _pageId);
     }
 
+    private sealed class TestClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private async Task SendWelcomeAtAsync(TimeProvider clock)
+    {
+        await using var ctx = fixture.CreateContext();
+        await new PageFollowWelcomeService(
+                ctx, new SubscriberTokenService(ctx, clock: clock), _mailer, _pages, _notify,
+                NullLogger<PageFollowWelcomeService>.Instance, clock)
+            .SendAsync(_userSub, _pageId);
+    }
+
+    // The 24-hour cooldown counts from the injected clock, so a welcome 25 hours later goes out and
+    // one an hour later does not. The clock sits years after the real time, so a system-clock cooldown
+    // would hold the second welcome back.
+    [Fact]
+    public async Task Cooldown_AndSentTime_FollowTheInjectedClock()
+    {
+        var start = new DateTimeOffset(2031, 3, 1, 9, 0, 0, TimeSpan.Zero);
+        var clock = new TestClock(start);
+        await FollowAsync();
+
+        await SendWelcomeAtAsync(clock);
+        clock.Now = start.AddHours(1);
+        await SendWelcomeAtAsync(clock);
+        await _mailer.Received(1).SendPageFollowWelcomeAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+
+        clock.Now = start.AddHours(25);
+        await SendWelcomeAtAsync(clock);
+        await _mailer.Received(2).SendPageFollowWelcomeAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+
+        await using var ctx = fixture.CreateContext();
+        var emailed = await ctx.SubscriberTokens.AsNoTracking()
+            .Where(t => t.Subscriber.EmailNormalised == _email).Select(t => t.EmailedAtUtc).ToListAsync();
+        Assert.Contains(start.UtcDateTime, emailed);
+        Assert.Contains(start.AddHours(25).UtcDateTime, emailed);
+    }
+
     [Fact]
     public async Task FollowPage_ReportsWhetherAFollowWasCreated()
     {

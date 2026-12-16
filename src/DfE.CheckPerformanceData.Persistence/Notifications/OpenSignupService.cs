@@ -33,6 +33,8 @@ public sealed class OpenSignupService : IOpenSignupService
     private readonly INotificationRuleService? _rules;
     private readonly TimeProvider _clock;
 
+    private DateTime Now => _clock.GetUtcNow().UtcDateTime;
+
     public OpenSignupService(
         IPortalDbContext dbContext,
         ISubscriberTokenService tokens,
@@ -146,7 +148,7 @@ public sealed class OpenSignupService : IOpenSignupService
         // the database refuses a page follow for an anonymous row that is not confirmed.
         if (subscriber.ConfirmedAtUtc is null)
         {
-            subscriber.ConfirmedAtUtc = DateTime.UtcNow;
+            subscriber.ConfirmedAtUtc = Now;
             await _dbContext.SaveChangesAsync(cancellationToken);
         }
 
@@ -160,7 +162,7 @@ public sealed class OpenSignupService : IOpenSignupService
                     Id = Guid.NewGuid(),
                     SubscriberId = subscriber.Id,
                     PageNodeId = page.Id,
-                    CreatedAtUtc = DateTime.UtcNow,
+                    CreatedAtUtc = Now,
                     FirstName = names.First,
                     LastName = names.Last
                 });
@@ -174,7 +176,7 @@ public sealed class OpenSignupService : IOpenSignupService
                 Id = Guid.NewGuid(),
                 SubscriberId = subscriber.Id,
                 MailingListId = found.List!.Id,
-                CreatedAtUtc = DateTime.UtcNow,
+                CreatedAtUtc = Now,
                 FirstName = names.First,
                 LastName = names.Last,
                 SourcePageNodeId = row.PendingSourcePageNodeId
@@ -185,7 +187,7 @@ public sealed class OpenSignupService : IOpenSignupService
 
         // Single-use, unlike the unsubscribe tokens. This one grants joining something, so a
         // leaked or replayed link is worth having; an unsubscribe link only ever takes away.
-        row.UsedAtUtc = DateTime.UtcNow;
+        row.UsedAtUtc = Now;
         row.PendingFirstName = null;
         row.PendingLastName = null;
         row.PendingSourcePageNodeId = null;
@@ -334,7 +336,7 @@ public sealed class OpenSignupService : IOpenSignupService
         }
 
         var token = await ConfirmAddressToken.MintAsync(
-            _dbContext, _tokens, _abuse.ConfirmationLifetime, subscriber.Id,
+            _dbContext, _tokens, Now, _abuse.ConfirmationLifetime, subscriber.Id,
             target.MailingListId, target.PageNodeId, validatedNames, cancellationToken,
             target.SourcePageNodeId);
 
@@ -388,7 +390,7 @@ public sealed class OpenSignupService : IOpenSignupService
             || row.UsedAtUtc is not null
             || row.Scope != SubscriberTokenScope.ConfirmAddress.ToString()
             || row.ExpiresAtUtc is not { } expiry
-            || expiry <= DateTime.UtcNow)
+            || expiry <= Now)
         {
             return null;
         }
@@ -447,7 +449,7 @@ public sealed class OpenSignupService : IOpenSignupService
             Origin = "Anonymous",
             // Stays null until the link is clicked. Nothing may email an unconfirmed row.
             ConfirmedAtUtc = null,
-            CreatedAtUtc = DateTime.UtcNow
+            CreatedAtUtc = Now
         };
 
         _dbContext.Subscribers.Add(subscriber);
@@ -507,7 +509,7 @@ public sealed class OpenSignupService : IOpenSignupService
         Guid subscriberId, PendingTarget target, SubscriberNames names, CancellationToken cancellationToken)
     {
         var scope = SubscriberTokenScope.ConfirmAddress.ToString();
-        var now = DateTime.UtcNow;
+        var now = Now;
         var stillQueuedAfter = now - UnsentLinkGrace;
         var live = await _dbContext.SubscriberTokens
             .Where(t => t.SubscriberId == subscriberId
@@ -537,7 +539,7 @@ public sealed class OpenSignupService : IOpenSignupService
 
     private Task RevokeUnsentLinkAsync(string token, CancellationToken cancellationToken) =>
         ConfirmAddressToken.RevokeUnsentAsync(
-            _dbContext, SubscriberTokenService.HashForLookup(token)!, cancellationToken);
+            _dbContext, SubscriberTokenService.HashForLookup(token)!, Now, cancellationToken);
 
     private static string BuildConfirmUrl(string token) => EmailLinkRedaction.ConfirmPath(token);
 }

@@ -11,7 +11,8 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // subscriptions, but a stop acts on every subscriber row with the same address, like the one-click
 // unsubscribe link. The person reading the email means "stop emailing me about this", and a DfE
 // Sign-in account on the same mailbox would otherwise keep sending the same email.
-public sealed class TokenPreferencesService(IPortalDbContext dbContext) : ITokenPreferencesService
+public sealed class TokenPreferencesService(IPortalDbContext dbContext, TimeProvider? clock = null)
+    : ITokenPreferencesService
 {
     public async Task<TokenPreferences?> GetAsync(string token, CancellationToken cancellationToken = default)
     {
@@ -91,7 +92,7 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext) : IToken
         if (hash is null) return null;
 
         var scope = SubscriberTokenScope.ManagePreferences.ToString();
-        var now = DateTime.UtcNow;
+        var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         // Only a row with no DfE Sign-in account. Sign-in revokes these links when it claims or
         // merges the row; this check holds even if a row gets an account some other way.
         return await dbContext.SubscriberTokens

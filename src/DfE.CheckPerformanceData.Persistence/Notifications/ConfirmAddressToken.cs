@@ -16,7 +16,7 @@ internal static class ConfirmAddressToken
     /// typed with the request, so the confirm page can show them. Other confirm tokens stay live.
     /// </summary>
     public static async Task<string> MintAsync(
-        IPortalDbContext dbContext, ISubscriberTokenService tokens, TimeSpan lifetime,
+        IPortalDbContext dbContext, ISubscriberTokenService tokens, DateTime now, TimeSpan lifetime,
         Guid subscriberId, Guid? mailingListId, Guid? pageNodeId, SubscriberNames names,
         CancellationToken cancellationToken, Guid? sourcePageNodeId = null)
     {
@@ -28,7 +28,7 @@ internal static class ConfirmAddressToken
         // the comment on the pending columns of the SubscriberToken entity.
         var hash = SubscriberTokenService.HashForLookup(token)!;
         var row = await dbContext.SubscriberTokens.SingleAsync(t => t.TokenHash == hash, cancellationToken);
-        row.ExpiresAtUtc = DateTime.UtcNow.Add(lifetime);
+        row.ExpiresAtUtc = now.Add(lifetime);
         row.PendingFirstName = names.First;
         row.PendingLastName = names.Last;
         row.PendingSourcePageNodeId = sourcePageNodeId;
@@ -41,13 +41,13 @@ internal static class ConfirmAddressToken
     /// it. A used link is left alone.
     /// </summary>
     public static Task RevokeUnsentAsync(
-        IPortalDbContext dbContext, string tokenHash, CancellationToken cancellationToken) =>
+        IPortalDbContext dbContext, string tokenHash, DateTime now, CancellationToken cancellationToken) =>
         dbContext.SubscriberTokens
             .Where(t => t.TokenHash == tokenHash
                 && t.Scope == nameof(SubscriberTokenScope.ConfirmAddress)
                 && t.UsedAtUtc == null)
             .ExecuteUpdateAsync(u => u
-                .SetProperty(t => t.RevokedAtUtc, t => t.RevokedAtUtc ?? DateTime.UtcNow)
+                .SetProperty(t => t.RevokedAtUtc, t => t.RevokedAtUtc ?? now)
                 .SetProperty(t => t.PendingFirstName, (string?)null)
                 .SetProperty(t => t.PendingLastName, (string?)null)
                 .SetProperty(t => t.PendingSourcePageNodeId, (Guid?)null), cancellationToken);

@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.ContentStaging;
 using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Logging;
 using DfE.CheckPerformanceData.Application.Observability;
 using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RulesEngine;
@@ -38,6 +39,11 @@ public static class WorkerServiceExtensions
         services.AddScoped<ISettingService, SettingService>();
 
         services.AddScoped<IMetricsSink, DbMetricsSink>();
+        services.AddScoped<IAppLogRepository, AppLogRepository>();
+        services.AddOptions<AppLogRetentionOptions>()
+            .Bind(configuration.GetSection(AppLogRetentionOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
         // Search analytics retention: the events sink + the messages service are the two purge
         // dependencies of SearchAnalyticsRetentionJob below. Registered sibling to IMetricsSink
         // rather than through AddPersistenceDependencies — the worker deliberately opts out of
@@ -97,6 +103,10 @@ public static class WorkerServiceExtensions
             new MetricsRetentionJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<ILogger<MetricsRetentionJob>>()));
+        services.AddHostedService(sp =>
+            new AppLogRetentionJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<AppLogRetentionJob>>()));
         services.AddHostedService(sp =>
             new SearchAnalyticsRetentionJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),

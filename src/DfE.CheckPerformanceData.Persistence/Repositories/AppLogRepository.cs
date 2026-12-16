@@ -98,6 +98,14 @@ public sealed class AppLogRepository(IPortalDbContext context) : IAppLogReposito
         context.Database.ExecuteSqlRawAsync(
             @"TRUNCATE ""AppLogs"" RESTART IDENTITY;", cancellationToken);
 
+    /// <inheritdoc cref="IAppLogRepository.DeleteOlderThanAsync(DateTime, int, CancellationToken)" />
+    public Task<int> DeleteOlderThanAsync(DateTime cutoffUtc, int batchSize, CancellationToken cancellationToken) =>
+        context.AppLogs
+            .Where(a => a.Timestamp < cutoffUtc)
+            .OrderBy(a => a.Timestamp)
+            .Take(batchSize)
+            .ExecuteDeleteAsync(cancellationToken);
+
     private IQueryable<AppLog> BuildFilteredQuery(AppLogQuery query)
     {
         var q = context.AppLogs.AsQueryable();

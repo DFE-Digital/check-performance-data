@@ -16,6 +16,9 @@ public static class SettingKeys
     public const string MetricsRetentionDays = "Metrics:RetentionDays";
     public const string MetricsRetentionIntervalMinutes = "Metrics:RetentionIntervalMinutes";
 
+    public const string AppLogsRetentionDays = "AppLogs:RetentionDays";
+    public const string AppLogsRetentionIntervalMinutes = "AppLogs:RetentionIntervalMinutes";
+
     public const string SearchAnalyticsSessionIdleMinutes = "SearchAnalytics:SessionIdleMinutes";
     public const string SearchAnalyticsSessionAbsoluteHours = "SearchAnalytics:SessionAbsoluteHours";
     public const string SearchAnalyticsShowSessionComment = "SearchAnalytics:ShowSessionComment";
@@ -103,6 +106,14 @@ public static class SettingDefinitions
             SettingKind.Int),
         new(SettingKeys.MetricsRetentionIntervalMinutes,
             "How often, in minutes, the metrics retention job runs to purge expired event rows.",
+            "60",
+            SettingKind.Int),
+        new(SettingKeys.AppLogsRetentionDays,
+            "Number of days an application log entry is kept before it is purged. The value is limited to between 1 and 90 days.",
+            "14",
+            SettingKind.Int),
+        new(SettingKeys.AppLogsRetentionIntervalMinutes,
+            "How often, in minutes, the application log retention job runs to purge expired entries. A value above 1440 (one day) is treated as 1440.",
             "60",
             SettingKind.Int),
         new(SettingKeys.HealthDepthAmber,

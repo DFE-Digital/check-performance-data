@@ -53,6 +53,7 @@ public sealed class WorkerMaintenanceJobsTests(PostgresFixture fixture)
     {
         DlqRetentionJob j => j.RunOnceAsync,
         MetricsRetentionJob j => j.RunOnceAsync,
+        AppLogRetentionJob j => j.RunOnceAsync,
         SearchAnalyticsRetentionJob j => j.RunOnceAsync,
         ContentStagingSessionRetentionJob j => j.RunOnceAsync,
         _ => null,
@@ -107,5 +108,36 @@ public sealed class WorkerMaintenanceJobsTests(PostgresFixture fixture)
 
         await using var ctx = _fixture.CreateContext();
         Assert.False(await ctx.ContentStagingSessions.AnyAsync(s => s.Id == expiredId));
+    }
+
+    [Fact]
+    public async Task AppLog_retention_tick_deletes_an_old_row_and_keeps_a_recent_one()
+    {
+        var marker = Guid.NewGuid().ToString();
+        await using (var seed = _fixture.CreateContext())
+        {
+            seed.AppLogs.AddRange(
+                new DfE.CheckPerformanceData.Persistence.Entities.AppLog
+                {
+                    Timestamp = DateTime.UtcNow.AddDays(-20), Level = "Warning", Category = "Tests", Message = $"{marker}-old",
+                },
+                new DfE.CheckPerformanceData.Persistence.Entities.AppLog
+                {
+                    Timestamp = DateTime.UtcNow, Level = "Warning", Category = "Tests", Message = $"{marker}-new",
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var provider = BuildWorkerContainer();
+        var job = provider.GetServices<IHostedService>().OfType<AppLogRetentionJob>().Single();
+
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            await job.RunOnceAsync(scope.ServiceProvider, CancellationToken.None);
+        }
+
+        await using var ctx = _fixture.CreateContext();
+        var remaining = await ctx.AppLogs.Where(a => a.Message.StartsWith(marker)).Select(a => a.Message).ToListAsync();
+        Assert.Equal([$"{marker}-new"], remaining);
     }
 }

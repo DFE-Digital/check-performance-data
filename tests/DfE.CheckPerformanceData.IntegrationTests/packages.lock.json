@@ -780,15 +780,6 @@
           "Serilog": "4.2.0"
         }
       },
-      "Serilog.Sinks.Postgresql.Alternative": {
-        "type": "Transitive",
-        "resolved": "4.3.0",
-        "contentHash": "nMWJzGnN5c9hTmTSjKHnaWMKGsRj2AzZfS2sgcBd38qn9HHZ7brXZlCB/ZcryGytascISDCZUalV3vmaVx/m9w==",
-        "dependencies": {
-          "Npgsql": "10.0.3",
-          "Serilog": "4.4.0"
-        }
-      },
       "SharpZipLib": {
         "type": "Transitive",
         "resolved": "1.4.2",
@@ -1016,7 +1007,6 @@
           "Serilog.Expressions": "[5.1.1, )",
           "Serilog.Formatting.Compact": "[3.1.0, )",
           "Serilog.Sinks.Console": "[6.1.2, )",
-          "Serilog.Sinks.PostgreSQL.Alternative": "[4.3.0, )",
           "System.Security.Cryptography.Pkcs": "[10.0.15, )"
         }
       }

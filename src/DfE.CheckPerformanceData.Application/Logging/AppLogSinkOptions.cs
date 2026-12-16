@@ -10,7 +10,7 @@ public sealed class AppLogSinkOptions
 
     // Minimum log level that reaches the sink. Below this is dropped in-place, so a very
     // chatty framework category can't fill the table.
-    public LogLevel MinLevel { get; set; } = LogLevel.Information;
+    public LogLevel MinLevel { get; set; } = LogLevel.Warning;
 
     // Categories to skip regardless of level. Prefix match. Kept small on purpose — the
     // idea is to filter *out* framework noise, not build a routing table.

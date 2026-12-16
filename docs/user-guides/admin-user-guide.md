@@ -584,6 +584,8 @@ Appendix C explains every setting in plain English.
 
 Use *View logs* to see what the service has recorded about its own activity, and to download it. This is mainly for the development team when something has gone wrong.
 
+The log holds warnings and errors only. The service deletes entries that are older than 14 days. The *AppLogs:RetentionDays* system setting changes this period (see Appendix C).
+
 ![The top of the View logs screen, showing the filters for level, category, dates and search text](admin/images/app-logs.png)
 *The top of the View logs screen. The list of log entries continues below.*
 
@@ -1354,7 +1356,7 @@ The list shows the newest entries first, 20 to a page. The columns are **User**,
 - For everything else, the Activity is the type of item that changed, with the action beneath it: Insert, Update or Delete.
 - Actions the service takes for itself show *System* as the user.
 
-By default the log shows all activity. Most of it is routine application log entries, marked *App log*, which can hide the entries you want. To find something, use the filters:
+By default the log shows all activity. The log does not record application log entries. A row marked *App log* is an old row, and you can ignore it. To find something, use the filters:
 
 - **Filter by activity**: choose the type of item, such as *Data egress*, *Dead letter* or *Role access*.
 - **Filter by window**: choose a checking window.
@@ -1604,6 +1606,13 @@ These settings decide when the health strip on the Pipeline dashboard changes co
 |---|---|---|
 | `Metrics:RetentionDays` | How many days the service keeps the queue figures behind the Pipeline dashboard charts. | 30 |
 | `Metrics:RetentionIntervalMinutes` | How often, in minutes, the service deletes old queue figures. | 60 |
+
+### Application logs
+
+| Setting | What it does | Default |
+|---|---|---|
+| `AppLogs:RetentionDays` | How many days the service keeps an entry in *View logs* before it deletes it. The most it can be set to is 90. | 14 |
+| `AppLogs:RetentionIntervalMinutes` | How often, in minutes, the service deletes old entries from *View logs*. The most it can be set to is 1440 (one day). | 60 |
 
 ### Notifications
 

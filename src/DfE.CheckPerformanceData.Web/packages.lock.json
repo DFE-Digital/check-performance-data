@@ -122,16 +122,6 @@
           "Serilog": "4.4.2"
         }
       },
-      "Serilog.Sinks.Postgresql.Alternative": {
-        "type": "Direct",
-        "requested": "[4.3.0, )",
-        "resolved": "4.3.0",
-        "contentHash": "nMWJzGnN5c9hTmTSjKHnaWMKGsRj2AzZfS2sgcBd38qn9HHZ7brXZlCB/ZcryGytascISDCZUalV3vmaVx/m9w==",
-        "dependencies": {
-          "Npgsql": "10.0.3",
-          "Serilog": "4.4.0"
-        }
-      },
       "System.Security.Cryptography.Pkcs": {
         "type": "Direct",
         "requested": "[10.0.15, )",

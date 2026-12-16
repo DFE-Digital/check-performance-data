@@ -113,7 +113,8 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
                 // does more. The signed-in preferences page then shows the row's names and the pages
                 // and lists it follows, the row's earlier preferences links are revoked, and an
                 // unconfirmed row becomes confirmed. So this relies on the sign-in provider giving
-                // only an address that its owner has proved.
+                // only an address that its owner has proved. DfE Sign-in does: it gives only the
+                // address that the person's organisation assigned to them.
                 var claimed = byAddress[0];
                 claimed.UserSub = identity.UserSub;
 

@@ -162,6 +162,22 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
     public async Task<PageListNameResult> SetPageListNameAsync(
         Guid pageId, string? name, string actor, CancellationToken cancellationToken = default)
     {
+        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        {
+            // Cleared inside the delegate, so a retried transaction starts clean.
+            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+
+            // The same lock as the mailing list create and rename, so a page list and a mailing
+            // list cannot both take one name.
+            await ListNameQueries.LockNamesAsync(_dbContext, cancellationToken);
+            return await SetPageListNameUnderLockAsync(pageId, name, actor, cancellationToken);
+        }, cancellationToken);
+    }
+
+    private async Task<PageListNameResult> SetPageListNameUnderLockAsync(
+        Guid pageId, string? name, string actor, CancellationToken cancellationToken)
+    {
         // Only a live page can be named. The query filter leaves out deleted pages.
         if (!await _dbContext.PageNodes.AnyAsync(p => p.Id == pageId, cancellationToken))
             return PageListNameResult.PageNotFound;

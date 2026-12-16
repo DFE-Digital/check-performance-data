@@ -8,6 +8,14 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // different tables, so a database index cannot enforce it. Both admin services call this.
 internal static class ListNameQueries
 {
+    // A transaction-scoped advisory lock that every list name write takes before it checks the
+    // name: mailing list creates and renames, and page follower list names. No index spans the
+    // two tables, so without it two writers could both see a name free. Released at commit, so it
+    // is safe on a pooled, retried connection. Outside a transaction it does nothing.
+    public static Task LockNamesAsync(IPortalDbContext db, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlRawAsync(
+            "SELECT pg_advisory_xact_lock(hashtext('mailing_list_names'))", cancellationToken);
+
     // True when the name equals, without case and trimmed:
     // - the name of a mailing list that is not deleted,
     // - a name an admin stored for a page's followers,

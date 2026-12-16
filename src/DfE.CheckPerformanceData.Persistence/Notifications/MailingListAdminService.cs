@@ -108,11 +108,8 @@ public sealed class MailingListAdminService : IMailingListAdminService
         return id;
     }
 
-    // A transaction-scoped advisory lock that every mailing list name change takes before it
-    // checks the name. Released at commit, so it is safe on a pooled, retried connection.
     private Task LockListNamesAsync(CancellationToken cancellationToken) =>
-        _dbContext.Database.ExecuteSqlRawAsync(
-            "SELECT pg_advisory_xact_lock(hashtext('mailing_list_names'))", cancellationToken);
+        ListNameQueries.LockNamesAsync(_dbContext, cancellationToken);
 
     public Task<bool> IsNameTakenAsync(
         string name, Guid? excludeListId = null, CancellationToken cancellationToken = default) =>

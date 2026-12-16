@@ -96,6 +96,39 @@ public sealed class PageFollowerListNameTests(PostgresFixture fixture) : IAsyncL
         Assert.DoesNotContain(ctx.ChangeTracker.Entries(), e => e.State != EntityState.Unchanged);
     }
 
+    // A page rename and a mailing list create that take the same name at the same moment. No
+    // index spans the two tables, so only the shared name lock stops both seeing the name free.
+    [Fact]
+    public async Task APageRenameAndAListCreate_WithTheSameName_AtTheSameMoment_MakeOneName()
+    {
+        var (pageId, _) = await SeedPageAsync(Title("racing page"));
+        var name = Title("contested");
+        var meet = new MeetAtCommandInterceptor("btrim(", parties: 2, TimeSpan.FromSeconds(3));
+        await using var pageCtx = fixture.CreateRetryingContext(meet);
+        await using var listCtx = fixture.CreateRetryingContext(meet);
+
+        async Task RunAsync(Func<Task> write)
+        {
+            try
+            {
+                await write();
+            }
+            catch (Exception ex) when (ex is TimeoutException || ex.InnerException is TimeoutException)
+            {
+                // The serialised write held the other one back past the meeting point.
+            }
+        }
+
+        await Task.WhenAll(
+            RunAsync(() => Pages(pageCtx).SetPageListNameAsync(pageId, name, "admin-sub")),
+            RunAsync(() => Lists(listCtx).CreateAsync($"{_marker}-race", name, null, "admin")));
+
+        await using var verify = fixture.CreateContext();
+        var lists = await verify.MailingLists.Where(l => l.Name == name).CountAsync();
+        var pages = await verify.PageFollowerLists.Where(l => l.Name == name).CountAsync();
+        Assert.Equal(1, lists + pages);
+    }
+
     // ── Reading the name ────────────────────────────────────────────────────
 
     [Fact]

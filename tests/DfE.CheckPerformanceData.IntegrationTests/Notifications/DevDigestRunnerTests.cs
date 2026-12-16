@@ -109,7 +109,7 @@ public sealed class DevDigestRunnerTests(PostgresFixture fixture) : IAsyncLifeti
     {
         await using var ctx = fixture.CreateContext();
         var gatherer = new NotificationDigestGatherer(ctx, Settings(), new FakeClock(now));
-        return await new DevDigestRunner(ctx, gatherer).RunNowAsync(cadence);
+        return await new DevDigestRunner(gatherer).RunNowAsync(cadence);
     }
 
     [Fact]
@@ -145,6 +145,21 @@ public sealed class DevDigestRunnerTests(PostgresFixture fixture) : IAsyncLifeti
         Assert.Equal(1, await verify.NotificationDigestRuns.CountAsync(
             r => r.Cadence == DigestCadence.Weekly && r.PeriodDate.Year == 2032));
         Assert.Null((await verify.NotificationDigestItems.SingleAsync(i => i.NotificationSendId == weeklySend)).DigestRecipientId);
+    }
+
+    [Fact]
+    public async Task RunNow_ForgetsOnlyThePeriodItGathers_NotEarlierPeriodsOfTheSameCadence()
+    {
+        Assert.Equal(DigestGatherStatus.NoItems, (await GatherAsync(DigestCadence.Daily, At(5))).Status);
+        Assert.Equal(DigestGatherStatus.NoItems, (await GatherAsync(DigestCadence.Daily, At(6))).Status);
+
+        await RunNowAsync(DigestCadence.Daily, At(6));
+
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.NotificationDigestRuns.AnyAsync(
+            r => r.Cadence == DigestCadence.Daily && r.PeriodDate == new DateOnly(2032, 3, 5)));
+        Assert.Equal(1, await verify.NotificationDigestRuns.CountAsync(
+            r => r.Cadence == DigestCadence.Daily && r.PeriodDate == new DateOnly(2032, 3, 6)));
     }
 
     [Theory]

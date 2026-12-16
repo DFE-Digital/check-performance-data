@@ -48,7 +48,7 @@ public sealed class NotificationDigestGatherer(
         {
             try
             {
-                results.Add(await GatherCadenceAsync(cadence, cancellationToken));
+                results.Add(await GatherCadenceAsync(cadence, replaceThisPeriodsRun: false, cancellationToken));
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
@@ -64,12 +64,20 @@ public sealed class NotificationDigestGatherer(
 
     public async Task<DigestGatherResult> RunCadenceAsync(string cadence, CancellationToken cancellationToken = default)
     {
-        var result = await GatherCadenceAsync(cadence, cancellationToken);
+        var result = await GatherCadenceAsync(cadence, replaceThisPeriodsRun: false, cancellationToken);
         await CompleteFinishedSendsAsync(_clock.GetUtcNow().UtcDateTime, cancellationToken);
         return result;
     }
 
-    private async Task<DigestGatherResult> GatherCadenceAsync(string cadence, CancellationToken cancellationToken)
+    public async Task<DigestGatherResult> RunCadenceAgainAsync(string cadence, CancellationToken cancellationToken = default)
+    {
+        var result = await GatherCadenceAsync(cadence, replaceThisPeriodsRun: true, cancellationToken);
+        await CompleteFinishedSendsAsync(_clock.GetUtcNow().UtcDateTime, cancellationToken);
+        return result;
+    }
+
+    private async Task<DigestGatherResult> GatherCadenceAsync(
+        string cadence, bool replaceThisPeriodsRun, CancellationToken cancellationToken)
     {
         if (cadence is not (DigestCadence.Daily or DigestCadence.Weekly))
         {
@@ -89,7 +97,7 @@ public sealed class NotificationDigestGatherer(
         var period = DigestSchedule.PeriodDate(DigestSchedule.MostRecentDue(cadence, hour, weekday, now));
 
         DigestGatherResult result;
-        if (await RunExistsAsync(cadence, period, cancellationToken))
+        if (!replaceThisPeriodsRun && await RunExistsAsync(cadence, period, cancellationToken))
         {
             result = new DigestGatherResult(cadence, DigestGatherStatus.AlreadyDone);
         }
@@ -97,7 +105,7 @@ public sealed class NotificationDigestGatherer(
         {
             try
             {
-                result = await GatherAsync(cadence, period, now, cancellationToken);
+                result = await GatherAsync(cadence, period, now, replaceThisPeriodsRun, cancellationToken);
             }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException
             {
@@ -118,7 +126,8 @@ public sealed class NotificationDigestGatherer(
         dbContext.NotificationDigestRuns.AnyAsync(r => r.Cadence == cadence && r.PeriodDate >= period, cancellationToken);
 
     private async Task<DigestGatherResult> GatherAsync(
-        string cadence, DateOnly period, DateTimeOffset now, CancellationToken cancellationToken)
+        string cadence, DateOnly period, DateTimeOffset now, bool replaceThisPeriodsRun,
+        CancellationToken cancellationToken)
     {
         var nowUtc = now.UtcDateTime;
         var kind = cadence == DigestCadence.Daily ? NotificationSendKinds.DailyDigest : NotificationSendKinds.WeeklyDigest;
@@ -133,6 +142,15 @@ public sealed class NotificationDigestGatherer(
             var lockKey = LockKeyBase + (cadence == DigestCadence.Daily ? 1 : 2);
             await dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock({lockKey})", cancellationToken);
+
+            // A forced gather forgets this one period's run, inside the same transaction as the
+            // gather, so a failure puts it back. Other periods and the other cadence are untouched.
+            if (replaceThisPeriodsRun)
+            {
+                await dbContext.NotificationDigestRuns
+                    .Where(r => r.Cadence == cadence && r.PeriodDate == period)
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
 
             if (await RunExistsAsync(cadence, period, cancellationToken))
             {

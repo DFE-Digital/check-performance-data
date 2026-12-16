@@ -1,5 +1,6 @@
 using System.Reflection;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
@@ -20,15 +21,26 @@ public sealed class DevNotifyDigestControllerTests
 {
     private readonly IDevDigestRunner _runner = Substitute.For<IDevDigestRunner>();
 
-    private DevNotifyDigestController Sut(bool? devTools = true, string environment = "Development")
+    private readonly INotifyRuntime _runtime = Substitute.For<INotifyRuntime>();
+
+    private static NotifyRuntimeState State(ValueSource keySource) => new(
+        Mode: NotifyMode.NoKey, KeySource: keySource, KeyName: null, KeyLast4: null,
+        TemplateId: null, TemplateIdSource: ValueSource.None, ReplyToId: null, ReplyToIdSource: ValueSource.None,
+        SendingEnabled: true, ServiceLabel: "Test", ConfiguredValueWarnings: [],
+        DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Simulate, LinkBaseValid: true,
+        AdminKeyUnreadable: false);
+
+    private DevNotifyDigestController Sut(
+        bool? devTools = true, string environment = "Development", ValueSource keySource = ValueSource.None)
     {
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State(keySource));
         var values = new Dictionary<string, string?>();
         if (devTools.HasValue) values[SettingKeys.DevToolsEnabled] = devTools.Value ? "true" : "false";
         var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var env = Substitute.For<IHostEnvironment>();
         env.EnvironmentName.Returns(environment);
 
-        return new DevNotifyDigestController(config, env, _runner)
+        return new DevNotifyDigestController(config, env, _runner, _runtime)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
@@ -42,6 +54,19 @@ public sealed class DevNotifyDigestControllerTests
     public async Task Run_IsNotFound_UnlessDevToolsAreOnOutsideProduction(bool? devTools, string environment)
     {
         var result = await Sut(devTools, environment).Run(DigestCadence.Daily, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _runner.DidNotReceiveWithAnyArgs().RunNowAsync(default!, default);
+    }
+
+    // With a real key and sending on, a forced gather would queue a second summary to real
+    // subscribers for a period already sent.
+    [Theory]
+    [InlineData(ValueSource.Configuration)]
+    [InlineData(ValueSource.Admin)]
+    public async Task Run_IsNotFound_WhenARealNotifyKeyIsInUse(ValueSource keySource)
+    {
+        var result = await Sut(keySource: keySource).Run(DigestCadence.Daily, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
         await _runner.DidNotReceiveWithAnyArgs().RunNowAsync(default!, default);

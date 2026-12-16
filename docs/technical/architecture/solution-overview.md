@@ -345,7 +345,7 @@ Personalisation keys: every email carries `email address` and `ref number`; the 
 - **Sign-in sessions ended**: when a sign-in ends the user's earlier session, or a renewal finds that its session is not the current one, the ticket store writes an Information line under the event `SignInSessionEnded` (id 4002, `SignInSessionLog`). The message starts "Sign-in session ended" and contains the user id only.
 - **No Application Insights.** Monitoring = Postgres logs + observability dashboard + StatusCake (Terraform) + AKS Log Analytics.
 - **Front Door logs**: access, health-probe and WAF logs for `s189p01-cypd-dom-fd` go to the Log Analytics workspace `s189p01-cypd-dom-fd-log` in `s189p01-cypd-dom-rg` (production subscription), 30-day retention, via `azure_enable_monitoring = true` on the `domains/infrastructure` module. Query: `AzureDiagnostics | where Category == "FrontDoorAccessLog"`. No link to a SOC exists yet.
-- Health: web `/healthcheck` (+ `rules-provider` check); worker `/healthz/live` + `/healthz/ready` probed by exec `curl` in the AKS pod spec.
+- Health: web `/healthcheck` (+ `rules-provider` check); worker `/healthz/live` + `/healthz/ready` probed by exec `curl` in the AKS pod spec. The worker readiness report includes `notification-backlog`: the count of waiting emails, the age of the oldest, and whether sending is held or paused. It is Degraded (still HTTP 200) when an email waits longer than 30 minutes, when sending is held with emails waiting, or while the outbox is paused. It then logs one warning each 15 minutes for alerting.
 
 ## 16. Hosting & deployment
 

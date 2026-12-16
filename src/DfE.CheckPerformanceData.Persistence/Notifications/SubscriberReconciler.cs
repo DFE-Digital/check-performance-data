@@ -116,9 +116,12 @@ public sealed class SubscriberReconciler : ISubscriberReconciler
                 // Case 1 — claim. An anonymous row already holds this address and no row exists for
                 // this subject, so the row becomes theirs.
                 //
-                // Safe whether or not the identity provider verifies the email claim: whoever holds
-                // that mailbox already holds the preferences and unsubscribe links we emailed to it,
-                // so attaching a subject to the row grants no capability that did not already exist.
+                // For capabilities, attaching the subject adds nothing: whoever holds that mailbox
+                // already holds the preferences and unsubscribe links we emailed to it. But a claim
+                // does more. The signed-in preferences page then shows the row's names and the pages
+                // and lists it follows, the row's earlier preferences links are revoked, and an
+                // unconfirmed row becomes confirmed. So this relies on the sign-in provider giving
+                // only an address that its owner has proved.
                 var claimed = byAddress[0];
                 claimed.UserSub = identity.UserSub;
 

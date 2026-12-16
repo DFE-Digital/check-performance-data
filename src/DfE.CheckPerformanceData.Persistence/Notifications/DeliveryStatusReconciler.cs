@@ -42,6 +42,10 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     private static readonly TimeSpan FinaliseAfter = TimeSpan.FromDays(8);
     private const int MaxSendsPerPass = 20;
 
+    // A pass claims more batches while each one comes back full, up to this many. A backlog then
+    // drains several times faster than one batch a run, and a quiet run still makes one claim.
+    private const int MaxBatchesPerPass = 5;
+
     // Consecutive resolved sends a temporary-failure has to appear in, unbroken, before the address
     // is suppressed. Derived from the rows each time rather than counted: a counter would
     // double-count when two passes overlap and go wrong when sends resolve out of order —
@@ -52,13 +56,16 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     private readonly INotifyDeliveryStatusClient _statusClient;
     private readonly ICurrentUserService _currentUser;
     private readonly ILogger<DeliveryStatusReconciler> _logger;
+    private readonly TimeProvider _clock;
 
     public DeliveryStatusReconciler(
         IPortalDbContext dbContext,
         INotifyDeliveryStatusClient statusClient,
         ICurrentUserService currentUser,
-        ILogger<DeliveryStatusReconciler> logger)
+        ILogger<DeliveryStatusReconciler> logger,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _dbContext = dbContext;
         _statusClient = statusClient;
         _currentUser = currentUser;
@@ -68,40 +75,66 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     public async Task<ReconcileSummary> ReconcileDueAsync(
         DateTime nowUtc, CancellationToken cancellationToken = default)
     {
-        var claimed = await ClaimDueSendsAsync(nowUtc, cancellationToken);
-
+        var passStarted = _clock.GetTimestamp();
         int sendsExamined = 0, apiCalls = 0, recorded = 0, suppressed = 0, requeued = 0, expired = 0;
 
-        foreach (var send in claimed)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            sendsExamined++;
+        // A send with nothing left to ask Notify about needs no claim slot of its own.
+        await FinaliseSendsWithNothingOutstandingAsync(nowUtc, cancellationToken);
 
-            try
+        var behind = false;
+        for (var batch = 0; batch < MaxBatchesPerPass; batch++)
+        {
+            var claimed = await ClaimDueSendsAsync(PassNow(nowUtc, passStarted), cancellationToken);
+
+            for (var i = 0; i < claimed.Count; i++)
             {
-                var outcome = await ReconcileSendAsync(send.SendId, nowUtc, cancellationToken);
-                recorded += outcome.Recorded;
-                suppressed += outcome.Suppressed;
-                requeued += outcome.Requeued;
-                expired += outcome.Expired;
-                apiCalls += outcome.ApiCalls;
+                cancellationToken.ThrowIfCancellationRequested();
+                var send = claimed[i];
+                sendsExamined++;
+
+                try
+                {
+                    var outcome = await ReconcileSendAsync(send.SendId, nowUtc, cancellationToken);
+                    recorded += outcome.Recorded;
+                    suppressed += outcome.Suppressed;
+                    requeued += outcome.Requeued;
+                    expired += outcome.Expired;
+                    apiCalls += outcome.ApiCalls;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // Caught broadly rather than narrowed to the Notify and transport exceptions this
+                    // pass expects: a claimed send left mid-reconciliation by any other failure — a
+                    // database error, a bug in a status handler — must not stop the remaining claimed
+                    // sends from being examined too. The lease already set on the claim is the retry:
+                    // this send simply stays due and is tried again next pass. Logged with the send id,
+                    // never an address.
+                    _logger.LogWarning(ex,
+                        "Could not reconcile delivery status for send {SendId}; it will be retried on the next pass.",
+                        send.SendId);
+                }
+
+                // A long batch can outlast the lease it was claimed with. The sends still to come
+                // get a fresh lease, so another replica does not take them meanwhile.
+                await RenewLeasesAsync(claimed.Skip(i + 1), PassNow(nowUtc, passStarted), cancellationToken);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                // Caught broadly rather than narrowed to the Notify and transport exceptions this
-                // pass expects: a claimed send left mid-reconciliation by any other failure — a
-                // database error, a bug in a status handler — must not stop the remaining claimed
-                // sends from being examined too. The lease already set on the claim is the retry:
-                // this send simply stays due and is tried again next pass. Logged with the send id,
-                // never an address.
-                _logger.LogWarning(ex,
-                    "Could not reconcile delivery status for send {SendId}; it will be retried on the next pass.",
-                    send.SendId);
-            }
+
+            behind = claimed.Count == MaxSendsPerPass;
+            if (!behind) break;
+        }
+
+        if (behind)
+        {
+            // Every batch came back full, so more sends are due than a pass examines. Statuses,
+            // and the suppressions they cause, arrive late until the backlog clears.
+            _logger.LogWarning(
+                "Delivery status reconciliation is behind: {Batches} full batches of {BatchSize} sends were " +
+                "examined and more sends are still due.",
+                MaxBatchesPerPass, MaxSendsPerPass);
         }
 
         var (logChecked, logRecorded) = await ReconcileEmailLogByIdAsync(nowUtc, cancellationToken);
@@ -130,6 +163,31 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     }
 
     // ── Claiming ────────────────────────────────────────────────────────────
+
+    // The pass's own time, moved on by however long the pass has run so far.
+    private DateTime PassNow(DateTime nowUtc, long passStarted) => nowUtc + _clock.GetElapsedTime(passStarted);
+
+    private async Task RenewLeasesAsync(IEnumerable<ClaimedSendRow> rest, DateTime now, CancellationToken cancellationToken)
+    {
+        var ids = rest.Select(r => r.SendId).ToArray();
+        if (ids.Length == 0) return;
+        var lease = now.Add(Lease);
+        await _dbContext.NotificationSends
+            .Where(s => ids.Contains(s.Id) && s.DeliveryReconciledAtUtc == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryNextCheckAtUtc, lease), cancellationToken);
+    }
+
+    // A send whose rows are all settled, with no email waiting for a status (every row failed or
+    // was skipped, or every status is in), is finished with in one statement. Without this each
+    // such send takes a claim slot for a pass that asks Notify nothing. The same rule as the
+    // per-send pass: a queued or sending row keeps the send due.
+    private Task<int> FinaliseSendsWithNothingOutstandingAsync(DateTime nowUtc, CancellationToken cancellationToken) =>
+        _dbContext.NotificationSends
+            .Where(s => s.DeliveryReconciledAtUtc == null
+                && !_dbContext.NotificationSendRecipients.Any(r => r.NotificationSendId == s.Id
+                    && (r.Status == "Pending" || r.Status == "Sending"
+                        || (r.Status == "Sent" && r.DeliveryStatus == null))))
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, nowUtc), cancellationToken);
 
     // Which sends a pass takes: never-checked sends first, then those whose next check fell due
     // longest ago, then the oldest. Ordering by age alone would let a full pass's worth of old
@@ -170,7 +228,8 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
     // ── Email log ───────────────────────────────────────────────────────────
 
-    // Looked up one by one per run, oldest first. Small on purpose: this is display only.
+    // Looked up one by one per run, never-checked rows first, oldest first. Small on purpose: this
+    // is display only.
     private const int MaxEmailLogLookupsPerPass = 50;
 
     // A client reference that is a send id. Those rows are written from the send's own page loop,
@@ -216,14 +275,29 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
               AND (client_reference IS NULL OR client_reference !~* {SendIdPattern} OR resend_of_id IS NOT NULL)
             """, cancellationToken);
 
+        // Claimed with a lease, as the sends are. A row Notify is still sending gets its next look
+        // after the lease, behind every row not yet looked at, so it cannot hold its place at the
+        // head of the queue; and two replicas take different rows.
+        //
+        // A compromise: the email log has no column for the next look, so delivery_status_at_utc
+        // holds it while delivery_status is still null. Nothing reads that column for a row with no
+        // status, and the status write sets it to the real time.
+        var lease = nowUtc.Add(Lease);
         var due = await _dbContext.Database.SqlQuery<EmailLogLookupRow>($"""
-            SELECT id AS "Id", notify_message_id AS "NotifyMessageId"
-            FROM email_log_entries
-            WHERE outcome = 'Sent' AND notify_message_id IS NOT NULL AND delivery_status IS NULL
-              AND created_at_utc >= {cutoff}
-              AND (client_reference IS NULL OR client_reference !~* {SendIdPattern} OR resend_of_id IS NOT NULL)
-            ORDER BY created_at_utc, id
-            LIMIT {MaxEmailLogLookupsPerPass}
+            WITH due AS (
+                SELECT id FROM email_log_entries
+                WHERE outcome = 'Sent' AND notify_message_id IS NOT NULL AND delivery_status IS NULL
+                  AND created_at_utc >= {cutoff}
+                  AND (client_reference IS NULL OR client_reference !~* {SendIdPattern} OR resend_of_id IS NOT NULL)
+                  AND (delivery_status_at_utc IS NULL OR delivery_status_at_utc <= {nowUtc})
+                ORDER BY delivery_status_at_utc NULLS FIRST, created_at_utc, id
+                LIMIT {MaxEmailLogLookupsPerPass}
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE email_log_entries e
+            SET delivery_status_at_utc = {lease}
+            FROM due WHERE e.id = due.id
+            RETURNING e.id AS "Id", e.notify_message_id AS "NotifyMessageId"
             """).ToListAsync(cancellationToken);
 
         int looked = 0, recorded = 0, consecutiveFailures = 0;
@@ -333,15 +407,15 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
                 foreach (var message in page.Messages)
                 {
-                    if (!stillLive.Contains(message.Id)) continue;
+                    // Removed once seen, whether or not it has resolved: a message Notify is still
+                    // sending will not resolve in this pass, so it must not keep the loop paging.
+                    if (!stillLive.Remove(message.Id)) continue;
                     if (!NotifyDeliveryStatus.IsTerminalFromNotify(message.Status)) continue;
 
                     var row = live[message.Id];
                     var applied = await ApplyAsync(
                         row.RecipientId, message.Id, AddressSentTo(row, message), row.Attempts, sendId,
                         message.Status, message.CompletedAtUtc ?? nowUtc, nowUtc, cancellationToken);
-
-                    stillLive.Remove(message.Id);
 
                     switch (applied)
                     {

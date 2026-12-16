@@ -234,6 +234,68 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Equal(2, client.Calls.Count(c => c.Reference == sendId.ToString()));
     }
 
+    // Once the outstanding message has been seen, still being sent, there is nothing more to find
+    // for it in this pass, so the pass stops paging.
+    [Fact]
+    public async Task Reconcile_AMessageStillBeingSent_DoesNotKeepThePassPaging()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        client.Statuses[sendId.ToString()] =
+            [new NotifyMessageStatus(messageId, "sending", null),
+             .. Enumerable.Range(0, 300).Select(_ =>
+                 new NotifyMessageStatus(Guid.NewGuid().ToString(), NotifyDeliveryStatus.Delivered, now))];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.Equal(1, client.Calls.Count(c => c.Reference == sendId.ToString()));
+    }
+
+    // More sends are due than one batch takes. The pass claims further batches while each comes
+    // back full, so a backlog does not wait a whole run for every twenty sends.
+    [Fact]
+    public async Task Reconcile_MoreDueSendsThanOneBatch_AreAllExaminedInOnePass()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var sendIds = new List<Guid>();
+        for (var i = 0; i < 45; i++)
+        {
+            var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-2).AddSeconds(i));
+            sendIds.Add(sendId);
+            client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.Delivered, now)];
+        }
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.All(sendIds, id => Assert.Contains(client.Calls, c => c.Reference == id.ToString()));
+    }
+
+    // A send whose rows all failed has nothing to ask Notify. It is finished with at the start of
+    // the pass, without a claim slot or a call.
+    [Fact]
+    public async Task Reconcile_ASendWithNothingOutstanding_IsFinishedWithoutACall()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, _) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, "Failed").SetProperty(r => r.NotifyMessageId, (string?)null));
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
+        Assert.DoesNotContain(client.Calls, c => c.Reference == sendId.ToString());
+    }
+
     // A response that never runs out of pages (a cursor that never advances, or a genuine change in
     // Notify's own paging) must not turn this into an unbounded loop.
     [Fact]

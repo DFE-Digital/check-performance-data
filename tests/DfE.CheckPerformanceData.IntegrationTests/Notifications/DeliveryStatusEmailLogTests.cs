@@ -256,6 +256,33 @@ public sealed class DeliveryStatusEmailLogTests(PostgresFixture fixture) : IAsyn
         Assert.Equal(NotifyDeliveryStatus.PermanentFailure, (await LoadAsync(resendLog)).DeliveryStatus);
     }
 
+    // A row Notify is still sending gets its next look only after the lease, so rows that stay
+    // unresolved cannot hold the head of the queue and keep newer rows waiting. Each row is asked
+    // about once per lease, even across two passes at once.
+    [Fact]
+    public async Task ByIdPass_RowsStillBeingSent_DoNotBlockNewerRows()
+    {
+        var now = DateTime.UtcNow;
+        var client = new StatusClient();
+        var inFlight = new List<string>();
+        for (var i = 0; i < 55; i++)
+        {
+            var id = Guid.NewGuid().ToString();
+            inFlight.Add(id);
+            await SeedLogAsync(id, null, now.AddDays(-3).AddSeconds(i));
+            client.ById[id] = new(id, "sending", null);
+        }
+        var newer = Guid.NewGuid().ToString();
+        var newerLog = await SeedLogAsync(newer, null, now.AddHours(-1));
+        client.ById[newer] = new(newer, NotifyDeliveryStatus.Delivered, now);
+
+        await using (var ctx = fixture.CreateContext()) await Sut(ctx, client).ReconcileDueAsync(now);
+        await using (var ctx = fixture.CreateContext()) await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.Equal(NotifyDeliveryStatus.Delivered, (await LoadAsync(newerLog)).DeliveryStatus);
+        Assert.All(inFlight, id => Assert.Single(client.ByIdCalls, c => c == id));
+    }
+
     [Fact]
     public async Task ByIdPass_NeverSuppressesOrRequeues()
     {

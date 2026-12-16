@@ -122,12 +122,13 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         CancellationToken cancellationToken = default) =>
         PublishAndNotifyCoreAsync(
             pageNodeId, approval.Count, approval.RuleKey, approval.TemplateVersionId, userId,
-            approval.OverrideCeiling, approval.TargetVersion, approval.TargetMinorVersion, cancellationToken);
+            approval.OverrideCeiling, approval.TargetVersion, approval.TargetMinorVersion, cancellationToken,
+            approval.ApprovedBy);
 
     private async Task<PublishAndNotifyResult> PublishAndNotifyCoreAsync(
         Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
         string? userId, bool overrideCeiling, int? approvedTargetVersion, int? approvedTargetMinorVersion,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? approvedBy = null)
     {
         var preview = await PreviewAsync(pageNodeId, cancellationToken);
         if (preview is null) return PublishAndNotifyResult.NoSuchPage;
@@ -267,7 +268,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                     throw new ApprovalNoLongerHolds(PublishAndNotifyResult.PageVersionChanged);
 
                 sendId = await _outbox.EnqueuePageChangeAsync(
-                    pageNodeId, preview.Subject, preview.TemplateVersionId, userId, preview.RuleKey,
+                    pageNodeId, preview.Subject, preview.TemplateVersionId, approvedBy ?? userId, preview.RuleKey,
                     recipientCeilingConfirmed: verdict.ExceedsCeiling && overrideCeiling,
                     pageNodeVersionId: publishedVersionId,
                     cancellationToken: cancellationToken);

@@ -11,6 +11,8 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// <param name="OverrideCeiling">True when the editor confirmed a send above the ceiling.</param>
 /// <param name="TargetMinorVersion">The minor version of that page version. A working-draft save
 /// changes it, so a changed value means changed words. Null when the screen named no version.</param>
+/// <param name="ApprovedBy">The sign-in id of the admin who approved the send. The send records it,
+/// as a cancel or a retry of the send does. Null records the page editor's name instead.</param>
 public sealed record PublishAndNotifyApproval(
     int Count, string? RuleKey, Guid? TemplateVersionId, int? TargetVersion, bool OverrideCeiling = false,
-    int? TargetMinorVersion = null);
+    int? TargetMinorVersion = null, string? ApprovedBy = null);

@@ -389,6 +389,28 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         Assert.Equal("Exclusions guidance has changed", send.Subject);
     }
 
+    // The send records the sign-in id of the admin who approved it, as a cancel or a retry of
+    // the same send does. The page version keeps the editor's name, as other page edits do.
+    [Fact]
+    public async Task PublishAndNotify_RecordsTheApproversSignInIdOnTheSend()
+    {
+        await AddWatchersAsync(1);
+        await PublishTemplateAsync();
+        await using var ctx = fixture.CreateContext();
+        var preview = await Sut(ctx).PreviewAsync(_pageId);
+        var target = await _pageNodes.GetPublishTargetAsync(_pageId);
+
+        var result = await Sut(ctx).PublishAndNotifyAsync(_pageId,
+            new PublishAndNotifyApproval(1, preview!.RuleKey, preview.TemplateVersionId, target?.VersionId,
+                TargetMinorVersion: target?.MinorVersion, ApprovedBy: "sign-in-id-1"),
+            "Editor Name");
+
+        Assert.Equal(PublishAndNotifyResult.Published, result);
+        await _pageNodes.Received(1).PublishDraftAsync(_pageId, "Editor Name");
+        var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
+        Assert.Equal("sign-in-id-1", send.CreatedBy);
+    }
+
     // The words the editor sees name the version that goes live, so they can check it is the one
     // they meant before anybody is emailed.
     [Fact]

@@ -300,7 +300,7 @@ public sealed class PageTreeAdminController(
             id,
             new PublishAndNotifyApproval(
                 approvedCount, approvedRuleKey, approvedTemplateVersionId, approvedTargetVersion, overrideCeiling,
-                approvedTargetMinorVersion),
+                approvedTargetMinorVersion, ApprovedBy: currentUser.UserId),
             user?.Identity?.Name, cancellationToken);
 
         if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
@@ -367,7 +367,8 @@ public sealed class PageTreeAdminController(
         // Publishes nothing and queues nothing: exactly one email, to the person about to authorise
         // the real one. The cheapest possible moment to notice a broken template.
         var result = await publishNotifier.SendMeACopyAsync(
-            id, currentUser.Email, User.Identity?.Name, currentUser.UserId, cancellationToken);
+            id, currentUser.Email, new TemplateTestSender(currentUser.UserId, null, currentUser.Email).SentBy,
+            currentUser.UserId, cancellationToken);
 
         TempData[PreviewCopyBannerKey] = result switch
         {

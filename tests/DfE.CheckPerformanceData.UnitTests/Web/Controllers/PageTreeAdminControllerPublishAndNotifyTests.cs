@@ -41,6 +41,39 @@ public sealed partial class PageTreeAdminControllerTests
         Assert.Contains("TempData[PageTreeAdminController.PreviewCopyBannerKey]", src);
     }
 
+    // The send and the email log record the admin by sign-in id or address, as every other
+    // notification action does, not by the display name, which can be empty under DfE Sign-in.
+    [Fact]
+    public async Task PublishAndNotify_NamesTheApproverBySignInId()
+    {
+        var id = Guid.NewGuid();
+        _currentUser.UserId.Returns("sign-in-id-1");
+        _publishNotifier.PublishAndNotifyAsync(id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(),
+            Arg.Any<CancellationToken>()).Returns(PublishAndNotifyResult.Published);
+
+        await Sut().PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 7, 3, false, CancellationToken.None);
+
+        await _publishNotifier.Received(1).PublishAndNotifyAsync(
+            id, Arg.Is<PublishAndNotifyApproval>(a => a.ApprovedBy == "sign-in-id-1"),
+            Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("editor@school.test", "editor@school.test")]
+    [InlineData(null, "sign-in-id-1")]
+    public async Task SendMeACopy_NamesTheSenderByAddressOrSignInId(string? email, string expected)
+    {
+        var id = Guid.NewGuid();
+        _currentUser.UserId.Returns("sign-in-id-1");
+        _currentUser.Email.Returns(email);
+        var sut = Sut();
+
+        await sut.SendMeACopy(id, CancellationToken.None);
+
+        await _publishNotifier.Received(1).SendMeACopyAsync(
+            id, Arg.Any<string>(), expected, "sign-in-id-1", Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task PublishAndNotify_PassesTheApprovedPageVersionThrough()
     {
@@ -52,7 +85,9 @@ public sealed partial class PageTreeAdminControllerTests
         await Sut().PublishAndNotify(id, 5, "page-change", versionId, 7, 3, false, CancellationToken.None);
 
         await _publishNotifier.Received(1).PublishAndNotifyAsync(
-            id, new PublishAndNotifyApproval(5, "page-change", versionId, 7, false, TargetMinorVersion: 3),
+            id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change"
+                && a.TemplateVersionId == versionId && a.TargetVersion == 7 && !a.OverrideCeiling
+                && a.TargetMinorVersion == 3),
             Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 

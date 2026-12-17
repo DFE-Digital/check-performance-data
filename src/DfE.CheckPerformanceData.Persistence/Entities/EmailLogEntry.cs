@@ -56,4 +56,9 @@ public sealed class EmailLogEntry
     /// <summary>Set on the row a resend wrote: the entry it was a resend of. Cleared if that entry
     /// is deleted.</summary>
     public Guid? ResendOfId { get; set; }
+
+    /// <summary>The row id of the confirm token that a confirmation email carried, never the token
+    /// itself. A resend renews that exact sign-up. Null for any other email, and when the token row
+    /// could not be found at the time.</summary>
+    public Guid? ConfirmTokenId { get; set; }
 }

@@ -13,13 +13,13 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// <list type="bullet">
 /// <item>A page-change email names its send, and the send names the page. The follow of that page
 /// names the subscriber.</item>
-/// <item>A confirmation names no list or page. The first send minted a confirm token just before
-/// the email was logged, and that token names the subscriber and the list or page.</item>
+/// <item>A confirmation names no list or page, but its log row keeps the row id of the confirm token
+/// that the first send carried. That token names the subscriber and the list or page.</item>
 /// <item>A welcome email names no page. The follow that caused it started just before the email
 /// was logged, and that follow names the subscriber and the page.</item>
 /// </list>
-/// When the row holds the list name or the page title, only that list or page can match. When more
-/// than one sign-up or follow can match, the resend is refused: the renewer does not guess.
+/// When more than one follow can match a welcome or page-change email, the resend is refused: the
+/// renewer does not guess. A confirmation whose token row is gone is refused too.
 /// A confirmation gets a new confirm token for the same sign-up, as a repeated sign-up request
 /// does. A masked unsubscribe link gets a new page token, and a masked preferences link gets a new
 /// preferences token, as the outbox mints them. A row with no masked link goes as it is.
@@ -29,9 +29,9 @@ public sealed partial class EmailLinkRenewer(
     IOpenSignupSourceCheck sourceCheck, TimeProvider? clock = null)
     : IEmailLinkRenewer
 {
-    // How long before its log row the first send can have minted its token or started its follow.
-    // A send does that, calls GOV.UK Notify, then writes the row. The allowance covers a slow call
-    // with a wide margin. Anything older belongs to an earlier request.
+    // How long before its log row the first send can have started its follow. A send does that,
+    // calls GOV.UK Notify, then writes the row. The allowance covers a slow call with a wide
+    // margin. Anything older belongs to an earlier request.
     private static readonly TimeSpan MintToLogAllowance = TimeSpan.FromHours(1);
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -55,10 +55,6 @@ public sealed partial class EmailLinkRenewer(
     private const string OtherRefusal =
         "This email holds a personal link, and the email log does not keep live links. " +
         "Fresh links can be made only for a page change, confirmation or welcome email.";
-
-    private const string TwoSignupsRefusal =
-        "This address asked for more than one sign-up at about the same time, so the email log cannot tell " +
-        "which one to confirm. The person can sign up again.";
 
     private const string TwoFollowsRefusal =
         "This address started to follow more than one page at about the same time, so the email log cannot " +
@@ -163,46 +159,28 @@ public sealed partial class EmailLinkRenewer(
     }
 
     // A fresh confirm link only while the sign-up waits for its click, as the sign-up form decides.
+    // The log row names the confirm token that the first send carried, so the sign-up is that
+    // token's own. A row with no token, or whose token is gone, is refused: the renewer does not
+    // look for a sign-up by address and time.
     private async Task<Plan> PlanConfirmationAsync(
         EmailLogEntryView entry, string address, bool forList, CancellationToken ct)
     {
-        var loggedAt = await FirstSendTimeAsync(entry, ct);
-        var earliest = loggedAt - MintToLogAllowance;
-        var candidates = dbContext.SubscriberTokens.AsNoTracking()
-            .Where(t => t.Scope == ConfirmScope
-                && t.Subscriber.EmailNormalised == address
-                && t.CreatedAtUtc <= loggedAt
-                && t.CreatedAtUtc >= earliest
-                && (forList ? t.MailingListId != null : t.PageNodeId != null));
+        if (entry.ConfirmTokenId is not { } tokenId) return new Plan(SignupGoneRefusal);
 
-        // A row that was not sent through a published template keeps the list name or page title.
-        if (forList && entry.Personalisation.GetValueOrDefault("list name") is { } listName)
-        {
-            candidates = candidates.Where(t => dbContext.MailingLists.Any(l => l.Id == t.MailingListId && l.Name == listName));
-        }
-        else if (!forList && entry.Personalisation.GetValueOrDefault("PageTitle") is { } pageTitle)
-        {
-            candidates = candidates.Where(t => dbContext.PageNodes.Any(p => p.Id == t.PageNodeId && p.Title == pageTitle));
-        }
-
-        var signups = await candidates
-            .Select(t => new { t.SubscriberId, t.MailingListId, t.PageNodeId })
-            .Distinct()
-            .Take(2)
-            .ToListAsync(ct);
-        if (signups.Count > 1) return new Plan(TwoSignupsRefusal);
-        if (signups.Count == 0) return new Plan(SignupGoneRefusal);
-
-        var target = signups[0];
-        var source = await candidates
-            .Where(t => t.SubscriberId == target.SubscriberId
-                && t.MailingListId == target.MailingListId && t.PageNodeId == target.PageNodeId)
-            .OrderByDescending(t => t.CreatedAtUtc)
+        var source = await dbContext.SubscriberTokens.AsNoTracking()
+            .Where(t => t.Id == tokenId && t.Scope == ConfirmScope
+                && (forList ? t.MailingListId != null : t.PageNodeId != null))
             .Select(t => new
             {
-                t.SubscriberId, t.MailingListId, t.PageNodeId, t.UsedAtUtc, t.RevokedAtUtc, t.PendingSourcePageNodeId
+                t.SubscriberId, t.MailingListId, t.PageNodeId, t.UsedAtUtc, t.RevokedAtUtc, t.PendingSourcePageNodeId,
+                SubscriberAddress = t.Subscriber.EmailNormalised
             })
-            .FirstAsync(ct);
+            .SingleOrDefaultAsync(ct);
+        if (source is null) return new Plan(SignupGoneRefusal);
+
+        // The sign-up must still belong to the address the email went to. A person who moved to
+        // another address is not reached through the old mailbox.
+        if (source.SubscriberAddress != address) return new Plan(SignupGoneRefusal);
         if (source.RevokedAtUtc is not null) return new Plan(SignupGoneRefusal);
         if (source.UsedAtUtc is not null) return new Plan(AlreadyConfirmedRefusal);
 

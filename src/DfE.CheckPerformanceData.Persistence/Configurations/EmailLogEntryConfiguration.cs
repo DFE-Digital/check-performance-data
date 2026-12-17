@@ -61,6 +61,7 @@ internal sealed class EmailLogEntryConfiguration : IEntityTypeConfiguration<Emai
         builder.Property(x => x.DeliveryStatusAtUtc)
             .HasColumnName("delivery_status_at_utc").HasColumnType("timestamp with time zone");
         builder.Property(x => x.ResendOfId).HasColumnName("resend_of_id");
+        builder.Property(x => x.ConfirmTokenId).HasColumnName("confirm_token_id");
 
         // Deleting the original must neither delete nor block the resend; it just loses the link.
         builder.HasOne<EmailLogEntry>()

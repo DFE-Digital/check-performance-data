@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
@@ -16,7 +17,7 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// call: the journey sender is a singleton too, and the module senders run inside units of work
 /// (the outbox drains inside a transaction) that a log row must never save or roll back.
 /// </summary>
-public sealed class EmailLog : IEmailLog
+public sealed partial class EmailLog : IEmailLog
 {
     private readonly IServiceScopeFactory _scopes;
     private readonly ILogger<EmailLog> _logger;
@@ -65,6 +66,10 @@ public sealed class EmailLog : IEmailLog
 
             await using var scope = _scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
+
+            // The row masks the confirm link, so the sign-up it was for is kept as the id of the
+            // token row. A resend renews that sign-up and no other.
+            entry.ConfirmTokenId = await ConfirmTokenIdAsync(db, record, ct);
             db.EmailLogEntries.Add(entry);
             await db.SaveChangesAsync(ct);
         }
@@ -80,6 +85,31 @@ public sealed class EmailLog : IEmailLog
                 record.Source, record.TemplateKey, record.Outcome);
         }
     }
+
+    private static async Task<Guid?> ConfirmTokenIdAsync(
+        IPortalDbContext db, EmailLogRecord record, CancellationToken ct)
+    {
+        var texts = (record.Personalisation ?? new Dictionary<string, object?>()).Values
+            .OfType<string>().Append(record.Subject).Append(record.UnsubscribeUrl);
+        var hashes = texts
+            .Where(t => !string.IsNullOrEmpty(t))
+            .SelectMany(t => ConfirmLink().Matches(t!).Select(m => m.Groups["token"].Value))
+            .Select(SubscriberTokenService.HashForLookup)
+            .OfType<string>()
+            .Distinct()
+            .ToList();
+        if (hashes.Count == 0) return null;
+
+        var scope = nameof(SubscriberTokenScope.ConfirmAddress);
+        return await db.SubscriberTokens.AsNoTracking()
+            .Where(t => hashes.Contains(t.TokenHash) && t.Scope == scope)
+            .OrderByDescending(t => t.CreatedAtUtc)
+            .Select(t => (Guid?)t.Id)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    [GeneratedRegex("/notifications/confirm/(?<token>[A-Za-z0-9_-]{32,})", RegexOptions.CultureInvariant)]
+    private static partial Regex ConfirmLink();
 
     // Every admin with the email log grant reads these rows, so no row keeps a live link. A token
     // link keeps its path and loses its token. A resend gets fresh links (IEmailLinkRenewer).
@@ -334,7 +364,8 @@ public sealed class EmailLog : IEmailLog
         ResentBy = e.ResentBy,
         SentBy = e.SentBy,
         DeliveryStatus = e.DeliveryStatus,
-        ResendOfId = e.ResendOfId
+        ResendOfId = e.ResendOfId,
+        ConfirmTokenId = e.ConfirmTokenId
     };
 
     // Values come back as the text Notify was given: strings as themselves, anything else (a number,

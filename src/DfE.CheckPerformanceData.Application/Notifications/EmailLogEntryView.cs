@@ -32,6 +32,10 @@ public sealed record EmailLogEntryView
     /// for a resend whose original has since been deleted.</summary>
     public Guid? ResendOfId { get; init; }
 
+    /// <summary>The row id of the confirm token that a confirmation email carried. A resend renews
+    /// that sign-up and no other. Null for any other email.</summary>
+    public Guid? ConfirmTokenId { get; init; }
+
     /// <summary>Any entry is offered for resend, whether or not it went the first time. The resend
     /// itself decides: whether the log holds enough to rebuild it, the suppression, follow and rate
     /// limit checks, and the cooldown after the last resend.</summary>

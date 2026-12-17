@@ -1747,6 +1747,10 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("client_reference");
 
+                    b.Property<Guid?>("ConfirmTokenId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("confirm_token_id");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");

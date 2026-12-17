@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -283,8 +284,26 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         return CapturedConfirmUrl(nameof(INotificationMailer.SendPageFollowConfirmationAsync));
     }
 
-    private static EmailLogEntryView ListConfirmationRow(
+    // The id of the token row that the first send carried, as the log keeps it.
+    private Guid ConfirmTokenIdOf(string confirmUrl)
+    {
+        using var ctx = fixture.CreateContext();
+        var hash = SubscriberTokenService.HashForLookup(TokenAfter(confirmUrl, EmailLinkRedaction.ConfirmPrefix));
+        return ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.Id).Single();
+    }
+
+    private EmailLogEntryView ListConfirmationRow(
         string email, string confirmUrl, bool fallback, string listName = "News") =>
+        ListConfirmationRowCore(email, confirmUrl, fallback, listName) with
+        {
+            ConfirmTokenId = ConfirmTokenIdOf(confirmUrl)
+        };
+
+    private EmailLogEntryView PageConfirmationRow(string email, string confirmUrl, bool notSent) =>
+        PageConfirmationRowCore(email, confirmUrl, notSent) with { ConfirmTokenId = ConfirmTokenIdOf(confirmUrl) };
+
+    private static EmailLogEntryView ListConfirmationRowCore(
+        string email, string confirmUrl, bool fallback, string listName) =>
         fallback
             ? Stored(email, EmailLogTemplateKeys.ListSignupConfirmationReference, body: "", unsubscribeUrl: null,
                 templateKey: EmailLogTemplateKeys.ListSignupConfirmation,
@@ -292,7 +311,7 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
             : Stored(email, EmailLogTemplateKeys.ListSignupConfirmationReference,
                 $"[Confirm your email address]({confirmUrl})", unsubscribeUrl: null);
 
-    private static EmailLogEntryView PageConfirmationRow(string email, string confirmUrl, bool notSent) =>
+    private static EmailLogEntryView PageConfirmationRowCore(string email, string confirmUrl, bool notSent) =>
         notSent
             ? Stored(email, EmailLogTemplateKeys.PageFollowConfirmationReference, body: "", unsubscribeUrl: null,
                 templateKey: EmailLogTemplateKeys.PageFollowConfirmation,
@@ -488,19 +507,123 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     }
 
     [Fact]
-    public async Task AListConfirmation_WhenTheAddressAskedForTwoListsAtOnce_IsRefused_AndMakesNoToken()
+    public async Task AListConfirmation_WhenTheAddressAskedForTwoListsAtOnce_RenewsTheSignUpItWasFor()
     {
         var email = NewSignupAddress();
         var first = await RequestListAsync(email);
         await RequestListAsync(email, _otherListKey);
-        var tokensBefore = await TokenCountAsync(email);
         var entry = ListConfirmationRow(email, first, fallback: false);
 
         await using var ctx = fixture.CreateContext();
+        var renewed = await Sut(ctx).RenewAsync(entry);
 
-        Assert.Contains("more than one", await Sut(ctx).RefuseAsync(entry));
+        Assert.NotNull(renewed);
+        var row = await ctx.SubscriberTokens.AsNoTracking()
+            .SingleAsync(t => t.TokenHash == SubscriberTokenService.HashForLookup(ConfirmTokenOf(renewed)));
+        Assert.Equal(_listId, row.MailingListId);
+    }
+
+    [Fact]
+    public async Task AConfirmationRow_WithNoConfirmTokenId_IsRefused_AndMakesNoToken()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        var tokensBefore = await TokenCountAsync(email);
+        var entry = ListConfirmationRowCore(email, original, fallback: false, "News");
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.NotNull(await Sut(ctx).RefuseAsync(entry));
         Assert.Null(await Sut(ctx).RenewAsync(entry));
         Assert.Equal(tokensBefore, await TokenCountAsync(email));
+    }
+
+    [Fact]
+    public async Task AConfirmationRow_WhoseTokenRowIsGone_IsRefused()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        var entry = ListConfirmationRow(email, original, fallback: false);
+        await using (var purge = fixture.CreateContext())
+        {
+            await purge.SubscriberTokens.Where(t => t.Id == entry.ConfirmTokenId).ExecuteDeleteAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.NotNull(await Sut(ctx).RefuseAsync(entry));
+        Assert.Null(await Sut(ctx).RenewAsync(entry));
+    }
+
+    // Two accounts share a mailbox and each has a pending list confirmation. One account then
+    // moves to another address. A resend of the moved account's email must not renew the other
+    // account's sign-up, which is the only one left at the address.
+    [Fact]
+    public async Task AConfirmationForAnAccountThatMovedAddress_IsRefused_NotRenewedForTheOtherSignUp()
+    {
+        var email = NewSignupAddress();
+        var movedUrl = await RequestListAsync(email);
+        var movedRow = ListConfirmationRow(email, movedUrl, fallback: false);
+        await using (var move = fixture.CreateContext())
+        {
+            await move.Subscribers.Where(s => s.EmailNormalised == email)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.EmailNormalised, NewAddress()));
+        }
+        var otherUrl = await RequestListAsync(email, _otherListKey);
+        var tokensBefore = await TokenCountAsync(email);
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.NotNull(await Sut(ctx).RefuseAsync(movedRow));
+        Assert.Null(await Sut(ctx).RenewAsync(movedRow));
+        Assert.Equal(tokensBefore, await TokenCountAsync(email));
+        Assert.NotNull(otherUrl);
+    }
+
+    private static EmailLogRecord Confirmation(string templateKey, string email, string confirmUrl, string reference) =>
+        new(EmailLogSource.Module, templateKey, email, "Confirm", null,
+            new Dictionary<string, object?> { ["ConfirmUrl"] = confirmUrl }, reference, null,
+            EmailLogOutcome.Sent, null, null);
+
+    // The log row the real writer stores keeps the id of the confirm token that the email carried.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheEmailLogWriter_KeepsTheConfirmTokenId_AndAResendRowKeepsTheFreshOne(bool forList)
+    {
+        var email = NewSignupAddress();
+        var confirmUrl = forList ? await RequestListAsync(email) : await RequestPageFollowAsync(email);
+        var tokenId = ConfirmTokenIdOf(confirmUrl);
+        var log = new EmailLog(
+            new ServiceCollection().AddScoped<IPortalDbContext>(_ => fixture.CreateContext())
+                .BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<EmailLog>.Instance);
+
+        var templateKey = forList
+            ? EmailLogTemplateKeys.ListSignupConfirmation
+            : EmailLogTemplateKeys.PageFollowConfirmation;
+        var reference = forList
+            ? EmailLogTemplateKeys.ListSignupConfirmationReference
+            : EmailLogTemplateKeys.PageFollowConfirmationReference;
+        await log.RecordAsync(Confirmation(templateKey, email, confirmUrl, reference));
+
+        await using var ctx = fixture.CreateContext();
+        var stored = await ctx.EmailLogEntries.AsNoTracking().SingleAsync(e => e.Recipient == email);
+        _logIds.Add(stored.Id);
+        Assert.Equal(tokenId, stored.ConfirmTokenId);
+        Assert.DoesNotContain(TokenAfter(confirmUrl, EmailLinkRedaction.ConfirmPrefix), stored.PersonalisationJson);
+
+        // A resend mints a fresh token, and the row that the resend writes names that token.
+        var view = (await log.GetAsync(stored.Id))!;
+        var renewed = await Sut(ctx).RenewAsync(view);
+        Assert.NotNull(renewed);
+        var freshUrl = renewed.Personalisation.Values.Single(v => v is not null && v.Contains(EmailLinkRedaction.ConfirmPrefix))!;
+        await log.RecordAsync(Confirmation(templateKey, email, freshUrl, reference));
+        var rows = await ctx.EmailLogEntries.AsNoTracking().Where(e => e.Recipient == email).ToListAsync();
+        _logIds.AddRange(rows.Select(r => r.Id));
+        var freshId = ConfirmTokenIdOf(freshUrl);
+        Assert.Contains(rows, r => r.ConfirmTokenId == freshId);
+        Assert.NotEqual(tokenId, freshId);
     }
 
     [Fact]
@@ -816,7 +939,7 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     }
 
     [Fact]
-    public async Task AFallbackListConfirmation_ForAListRenamedSinceTheSend_IsRefused_BecauseTheRowStoresNoListId()
+    public async Task AFallbackListConfirmation_ForAListRenamedSinceTheSend_IsStillRenewed_BecauseTheTokenNamesTheList()
     {
         var email = NewSignupAddress();
         var original = await RequestListAsync(email);
@@ -824,8 +947,8 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
 
         await using var ctx = fixture.CreateContext();
 
-        Assert.NotNull(await Sut(ctx).RefuseAsync(entry));
-        Assert.Null(await Sut(ctx).RenewAsync(entry));
+        Assert.Null(await Sut(ctx).RefuseAsync(entry));
+        Assert.NotNull(await Sut(ctx).RenewAsync(entry));
     }
 
     [Fact]
@@ -967,3 +1090,4 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.False(await IsRevokedAsync(earlier));
     }
 }
+

@@ -210,18 +210,23 @@ Every kind of email can be resent. A resend mints fresh links, by the rules of t
 - A mailing list confirmation or a page follow confirmation gets a new confirm token for the same
   sign-up, as a repeated sign-up request does. The new token has the full confirmation lifetime and
   keeps the names that were typed with the request. The earlier link stays live until it expires.
-  The renewer finds the sign-up from the confirm token that the first send minted.
+  The email log row keeps the row id of the confirm token that the first send carried, and the
+  renewer renews that sign-up. It never looks for a sign-up by address and time.
 
-When the row holds the list name or the page title, only that list or page can match. When more than
-one sign-up or follow of the address can match, the resend is refused. The renewer does not guess.
+When the row holds the page title or the page address, only that page can match a welcome email. When
+more than one follow of the address can match a welcome or page-change email, the resend is refused.
+The renewer does not guess.
+
+After a resend that went out, the earlier preferences links of the follower end, as they do after a
+first send that Notify accepted. A resend that did not go ends none.
 
 A resend never sends a masked link. A resend is refused when:
 
 - the email is a confirmation, and the address has already confirmed that sign-up;
 - the email is a confirmation, and the sign-up no longer exists. For example, the unconfirmed
   sign-up was deleted, the list is closed or the page is deleted. The person can sign up again;
-- the email is a confirmation or a welcome email, and more than one sign-up or follow of the address
-  can match it;
+- the email is a confirmation, and its confirm token is gone or no longer belongs to the address;
+- the email is a welcome email, and more than one follow of the address can match it;
 - the email holds another masked link and is not one of the kinds above;
 - the address of a page-change email belongs to more than one follower of the page;
 - the email is a mailing list confirmation that uses the built-in template, and a Notify key saved in

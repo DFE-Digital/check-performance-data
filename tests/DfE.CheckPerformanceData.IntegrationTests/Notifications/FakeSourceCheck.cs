@@ -11,10 +11,13 @@ internal sealed class FakeSourceCheck : IOpenSignupSourceCheck
 {
     public bool Open { get; set; } = true;
 
+    /// <summary>Whether the live widget asks for names, as the editor can change it at any time.</summary>
+    public bool AskName { get; set; }
+
     public Task<OpenPageFollowSource?> GetOpenPageFollowAsync(
         Guid? sourcePageId, CancellationToken cancellationToken = default) =>
         Task.FromResult<OpenPageFollowSource?>(
-            Open && sourcePageId is { } id ? new OpenPageFollowSource(id, "Page", false) : null);
+            Open && sourcePageId is { } id ? new OpenPageFollowSource(id, "Page", AskName) : null);
 
     /// <summary>The source pages the list check was asked about, in order.</summary>
     public List<Guid?> ListSourcesAsked { get; } = [];

@@ -276,7 +276,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
     {
         var address = NewAddress();
         await using var ctx = fixture.CreateContext();
-        var sut = Sut(ctx);
+        var sut = Sut(ctx, sourceCheck: new FakeSourceCheck { AskName = true });
         await sut.RequestPageFollowAsync(address, Source(askName: true), NewClient(), new SubscriberNames("Sam", "Jones"));
 
         var preview = await sut.PreviewConfirmAsync(CapturedToken());
@@ -291,6 +291,31 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         Assert.Equal("Jones", follow.LastName);
         var subscriber = await read.Subscribers.SingleAsync(s => s.EmailNormalised == address);
         Assert.Null(subscriber.DisplayName);
+    }
+
+    [Fact]
+    public async Task AnEditorTurningNameCollectionOff_BeforeTheLinkIsClicked_DropsTheParkedNames()
+    {
+        var address = NewAddress();
+        var sourceCheck = new FakeSourceCheck { AskName = true };
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, sourceCheck: sourceCheck);
+        await sut.RequestPageFollowAsync(address, Source(askName: true), NewClient(), new SubscriberNames("Sam", "Jones"));
+        var token = CapturedToken();
+
+        sourceCheck.AskName = false;
+
+        var preview = await sut.PreviewConfirmAsync(token);
+        Assert.Equal(NameCollection.None, preview!.NameCollection);
+        Assert.Null(preview.FirstName);
+        Assert.Null(preview.LastName);
+
+        await sut.ConfirmAsync(token, "Sam", "Jones");
+
+        await using var read = fixture.CreateContext();
+        var follow = await read.PageSubscriptions.SingleAsync(s => s.PageNodeId == _pageId);
+        Assert.Null(follow.FirstName);
+        Assert.Null(follow.LastName);
     }
 
     [Fact]

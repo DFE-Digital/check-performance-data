@@ -115,9 +115,11 @@ public sealed class OpenSignupService : IOpenSignupService
 
         if (found.Page is { } page)
         {
+            var asksNames = found.PageNames != NameCollection.None;
             return new ConfirmSignupPreview(
-                string.Empty, page.Title, PageNameCollection(found.Row),
-                found.Row.PendingFirstName, found.Row.PendingLastName, page.Id);
+                string.Empty, page.Title, found.PageNames,
+                asksNames ? found.Row.PendingFirstName : null,
+                asksNames ? found.Row.PendingLastName : null, page.Id);
         }
 
         var list = found.List!;
@@ -190,9 +192,10 @@ public sealed class OpenSignupService : IOpenSignupService
         // stored is validated as typed here, not trusted from the token. A list applies its own
         // setting, as the sign-up form does: required names must be present, optional ones only
         // well-formed, and a list that collects none keeps none, whatever the form posts. A page
-        // follow keeps a name only when the widget asked for one, which the token shows by its
-        // parked name, and never requires it.
-        var collection = found.Page is not null ? PageNameCollection(row) : found.List!.NameCollection;
+        // follow keeps a name only when the widget still asks for one (read live at confirm, as an
+        // editor can turn it off after the link was sent) and a name was parked, and never
+        // requires it.
+        var collection = found.Page is not null ? found.PageNames : found.List!.NameCollection;
         var nameValidation = SubscriberNameRules.Validate(collection, firstName, lastName);
         if (!nameValidation.IsValid)
         {
@@ -431,13 +434,13 @@ public sealed class OpenSignupService : IOpenSignupService
         return OpenSignupOutcome.Accepted;
     }
 
-    // A page follow token carries a name only when the widget asked for one and a name was typed.
-    private static NameCollection PageNameCollection(SubscriberToken row) =>
-        row.PendingFirstName is not null || row.PendingLastName is not null
+    // A page follow token carries a name only when the widget still asks for one and a name was typed.
+    private static NameCollection PageNameCollection(SubscriberToken row, bool askName) =>
+        askName && (row.PendingFirstName is not null || row.PendingLastName is not null)
             ? NameCollection.Optional
             : NameCollection.None;
 
-    private async Task<(SubscriberToken Row, MailingList? List, ConfirmedPage? Page)?> ResolveTokenAsync(
+    private async Task<(SubscriberToken Row, MailingList? List, ConfirmedPage? Page, NameCollection PageNames)?> ResolveTokenAsync(
         string token, CancellationToken cancellationToken)
     {
         var hash = SubscriberTokenService.HashForLookup(token);
@@ -470,9 +473,10 @@ public sealed class OpenSignupService : IOpenSignupService
             // The page must still take sign-up without sign-in. An editor can turn on "sign-in only"
             // or unpublish the page after the link was sent, and the link must not follow it then.
             // Nothing is spent: the link works again if the page opens again.
-            return await _sourceCheck.GetOpenPageFollowAsync(pageId, cancellationToken) is null
+            var source = await _sourceCheck.GetOpenPageFollowAsync(pageId, cancellationToken);
+            return source is null
                 ? null
-                : (row, null, page);
+                : (row, null, page, PageNameCollection(row, source.AskName));
         }
 
         if (row.MailingListId is not { } listId) return null;
@@ -486,7 +490,7 @@ public sealed class OpenSignupService : IOpenSignupService
         // are not signed in. An editor can turn on "sign-in only", remove the widget or unpublish the
         // page after the link was sent. Nothing is spent: the link works again if the page opens again.
         return await _sourceCheck.AllowsOpenListSignupAsync(row.PendingSourcePageNodeId, list.Key, cancellationToken)
-            ? (row, list, null)
+            ? (row, list, null, NameCollection.None)
             : null;
     }
 
@@ -501,13 +505,7 @@ public sealed class OpenSignupService : IOpenSignupService
     private async Task<Subscriber> FindOrCreateAnonymousAsync(
         string normalisedEmail, CancellationToken cancellationToken)
     {
-        // Prefers a signed-in row for the same address: somebody who has an account and types their
-        // own address into the open form should end up subscribed once, attached to the identity
-        // they already have, rather than as a second anonymous row to be merged later.
-        var existing = await _dbContext.Subscribers
-            .Where(s => s.EmailNormalised == normalisedEmail)
-            .OrderByDescending(s => s.UserSub != null)
-            .FirstOrDefaultAsync(cancellationToken);
+        var existing = await FindRowForAddressAsync(normalisedEmail, cancellationToken);
 
         if (existing is not null) return existing;
 
@@ -537,11 +535,29 @@ public sealed class OpenSignupService : IOpenSignupService
             // check above and inserted first. Its row is the one to use, the same as the other
             // insert paths here. The failed row is rejected so that no later save tries it again.
             _dbContext.ChangeTracker.RejectPendingChanges();
-            return await _dbContext.Subscribers
-                .Where(s => s.EmailNormalised == normalisedEmail)
-                .OrderByDescending(s => s.UserSub != null)
-                .FirstAsync(cancellationToken);
+            return (await FindRowForAddressAsync(normalisedEmail, cancellationToken))!;
         }
+    }
+
+    // Prefers a signed-in row for the same address, but only when exactly one holds it: somebody
+    // who has an account and types their own address into the open form should end up subscribed
+    // once, attached to the identity they already have, rather than as a second anonymous row to be
+    // merged later. When several accounts share the address (a shared office mailbox; the
+    // reconciler tolerates that) no account has a better claim than another, so the sign-up goes on
+    // the address's anonymous row instead of an arbitrary account's, and the caller creates that
+    // row when it does not exist yet.
+    private async Task<Subscriber?> FindRowForAddressAsync(
+        string normalisedEmail, CancellationToken cancellationToken)
+    {
+        var rows = await _dbContext.Subscribers
+            .Where(s => s.EmailNormalised == normalisedEmail)
+            .OrderBy(s => s.CreatedAtUtc).ThenBy(s => s.Id)
+            .ToListAsync(cancellationToken);
+
+        var signedIn = rows.Where(s => s.UserSub != null).ToList();
+        return signedIn.Count == 1
+            ? signedIn[0]
+            : rows.FirstOrDefault(s => s.UserSub is null);
     }
 
     // Every earlier ConfirmAddress token for this subscriber and target — live or not — loses

@@ -165,6 +165,54 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
     }
 
+    private async Task<Guid> SeedSignedInRowAsync(string address)
+    {
+        var id = Guid.NewGuid();
+        await using var seed = fixture.CreateContext();
+        seed.Subscribers.Add(new Subscriber
+        {
+            Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = address, Origin = "SignedIn",
+            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+        });
+        await seed.SaveChangesAsync();
+        return id;
+    }
+
+    [Fact]
+    public async Task Confirm_WhenSeveralAccountsShareTheAddress_JoinsTheAnonymousRow_NotAnArbitraryAccount()
+    {
+        var address = NewAddress();
+        var first = await SeedSignedInRowAsync(address);
+        var second = await SeedSignedInRowAsync(address);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        await sut.RequestAsync(address, _listKey, NewClient());
+        var outcome = await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null);
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        var member = await ctx.ListSubscriptions.AsNoTracking().SingleAsync(s => s.MailingListId == _listId
+            && ctx.Subscribers.Any(x => x.Id == s.SubscriberId && x.EmailNormalised == address));
+        Assert.NotEqual(first, member.SubscriberId);
+        Assert.NotEqual(second, member.SubscriberId);
+        var row = await ctx.Subscribers.AsNoTracking().SingleAsync(s => s.Id == member.SubscriberId);
+        Assert.Null(row.UserSub);
+    }
+
+    [Fact]
+    public async Task Confirm_WhenExactlyOneAccountHoldsTheAddress_JoinsThatAccount()
+    {
+        var address = NewAddress();
+        var only = await SeedSignedInRowAsync(address);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+
+        await sut.RequestAsync(address, _listKey, NewClient());
+        await sut.ConfirmAsync(TokenFrom(CapturedUrl(_mailer)), null, null);
+
+        Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == only && s.MailingListId == _listId));
+    }
+
     // A confirm that read the list just before an admin deleted or closed it must not commit a
     // membership after that change. The link stays unspent, as for a list that was already closed.
     [Theory]

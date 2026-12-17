@@ -1,3 +1,4 @@
+using System.Net;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
@@ -9,6 +10,8 @@ namespace DfE.CheckPerformanceData.Infrastructure.RulesEngine;
 /// </summary>
 public sealed class AzureRulesBlobReader : IRulesBlobReader
 {
+    private const int NotModifiedStatus = (int)HttpStatusCode.NotModified;
+
     private readonly BlobContainerClient _container;
 
     public AzureRulesBlobReader(BlobContainerClient container)
@@ -17,6 +20,7 @@ public sealed class AzureRulesBlobReader : IRulesBlobReader
         _container = container;
     }
 
+    /// <inheritdoc cref="IRulesBlobReader.FetchAsync(string, string, CancellationToken)" />
     public async Task<RulesBlobFetch> FetchAsync(string blobName, string? ifNoneMatch, CancellationToken ct)
     {
         var client = _container.GetBlobClient(blobName);
@@ -30,9 +34,15 @@ public sealed class AzureRulesBlobReader : IRulesBlobReader
                 options.Conditions = new BlobRequestConditions { IfNoneMatch = new ETag(ifNoneMatch) };
             }
             var response = await client.DownloadContentAsync(options, ct).ConfigureAwait(false);
+
+            // The SDK returns a 304 as a response whose Value throws an internal exception type.
+            if (response.GetRawResponse().Status == NotModifiedStatus)
+            {
+                return RulesBlobFetch.NotModified(ifNoneMatch);
+            }
             result = response.Value;
         }
-        catch (RequestFailedException ex) when (ex.Status == 304)
+        catch (RequestFailedException ex) when (ex.Status == NotModifiedStatus)
         {
             return RulesBlobFetch.NotModified(ifNoneMatch);
         }

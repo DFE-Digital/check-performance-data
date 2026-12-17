@@ -124,6 +124,7 @@ public sealed class BlobRulesProvider : IRulesProvider, IHostedService, IAsyncDi
             if (rulesFetch.IsNotModified && lookupsFetch.IsNotModified)
             {
                 _lastSuccessfulRefresh = _timeProvider.GetUtcNow();
+                MarkHealthyIfStale();
                 return;
             }
 
@@ -243,6 +244,16 @@ public sealed class BlobRulesProvider : IRulesProvider, IHostedService, IAsyncDi
         _logger.LogWarning(
             "Rules refresh has been failing for {Elapsed:N0}s; marking snapshot {Version} as StaleLastKnownGood.",
             elapsed.TotalSeconds, stale.Version);
+    }
+
+    private void MarkHealthyIfStale()
+    {
+        if (_current.Health != RulesHealth.StaleLastKnownGood) return;
+
+        var recovered = _current with { Health = RulesHealth.Healthy };
+        Interlocked.Exchange(ref _current, recovered);
+        _logger.LogInformation(
+            "Rules refresh recovered: version={Version} health=Healthy", recovered.Version);
     }
 
     private async Task RefreshLoopAsync(CancellationToken stoppingToken)

@@ -291,18 +291,18 @@ visited the settings page.
 
 | Setting | Where it lives | Required to start either host |
 |---|---|---|
-| `Notify:UseFake` | ConfigMap per environment; `${NOTIFY_USEFAKE}` locally | No. Defaults to `true`, except in Production, where it defaults to `false` and `true` stops both hosts |
-| `Notify:ApiKey` | Key Vault → Secret per environment; `${NOTIFY_API_KEY}` locally | Only in Production: a missing or malformed key stops both hosts |
+| `Notify:UseFake` | ConfigMap per environment; `${NOTIFY_USEFAKE}` locally | No. Defaults to `true`. Production ignores it and never uses the console fake |
+| `Notify:ApiKey` | Key Vault → Secret per environment; `${NOTIFY_API_KEY}` locally | No. An admin can enter the key on the Email settings page instead |
 | `Notify:GenericEmailTemplateId` | `terraform/application/config/<env>.yml`; `${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID}` locally | No |
 | `Notify:ReplyToId` | `terraform/application/config/<env>.yml`; `${NOTIFY_REPLY_TO_ID}` locally | No — blank means the service's default reply-to applies |
 | `Notify:ServiceLabel` | `terraform/application/config/<env>.yml`; `${NOTIFY_SERVICE_LABEL}` locally | No — a missing label falls back to a generic display value |
 | `Notify:LinkBaseUrl` | `terraform/application/config/<env>.yml` per deployed environment; `docker-compose.yaml` defaults it to `http://localhost:8080` locally, overridable with `${NOTIFY_LINK_BASE_URL}` | No — links simply cannot be built until it is a full web address |
 
-Outside Production, none of these stop either host from starting. A missing or malformed value is one reason why the
+None of these stop either host from starting. A missing or malformed value is one reason why the
 effective configuration is not ready to send for real. The service reports it in the same way as an
-incomplete admin-entered configuration. It is not a startup failure. Production is the exception:
-it never runs the console fake, because the outbox would mark emails sent without sending them,
-and the journey emails need a real key.
+incomplete admin-entered configuration. It is not a startup failure. Production never runs the
+console fake, because the outbox would then mark emails sent without sending them. With no key,
+page-change emails wait in the queue, and the admin pages say that an API key is needed.
 
 `Notify:ReplyToId` is used only by the module's own mail (subscription confirmations, page-change
 notices). It does not change the few existing transactional emails elsewhere in the service.

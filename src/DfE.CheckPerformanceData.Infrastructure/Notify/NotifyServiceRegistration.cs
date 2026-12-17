@@ -7,23 +7,12 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 public static class NotifyServiceRegistration
 {
     // Outside Production the flag defaults to true, so a fresh dev or test environment never emails
-    // anyone. Production never uses the fake: with it, the outbox simulates, so real subscribers'
-    // rows are marked sent and nothing is emailed. There the flag defaults to false and "true" stops
-    // the host. The DfE test sites run as Development, so they keep the default.
-    public static bool ShouldUseFake(IConfiguration configuration)
-    {
-        var configured = configuration.GetValue<bool?>(SettingKeys.NotifyUseFake);
-        if (!IsProduction(configuration)) return configured ?? true;
-
-        if (configured == true)
-        {
-            throw new InvalidOperationException(
-                $"{SettingKeys.NotifyUseFake} is true in Production, which would mark emails sent without sending them. " +
-                "Remove the setting or set it to false.");
-        }
-
-        return false;
-    }
+    // anyone. Production never uses the fake: with it and no key, the outbox simulates, so real
+    // subscribers' rows are marked sent and nothing is emailed. Without it, emails wait in the
+    // queue until an admin adds a key. The flag is ignored there and never stops the host,
+    // because the API key is optional. The DfE test sites run as Development, so they keep the default.
+    public static bool ShouldUseFake(IConfiguration configuration) =>
+        !IsProduction(configuration) && configuration.GetValue(SettingKeys.NotifyUseFake, defaultValue: true);
 
     // ASPNETCORE_ENVIRONMENT reaches configuration as "environment" in both hosts
     // (WebApplication.CreateBuilder), which is what IHostEnvironment reads too.

@@ -9,11 +9,12 @@ using NSubstitute;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
 
-// Production never runs GOV.UK Notify as the console fake. With the fake, the outbox simulates: a
-// real subscriber's row is marked sent and nothing is emailed. So in Production the flag defaults
-// to off, an explicit "true" stops the host, and the journey emails need a usable key to start.
-// The environment comes from configuration ("environment", which ASPNETCORE_ENVIRONMENT sets), the
-// value WebApplication.CreateBuilder gives both hosts.
+// The GOV.UK Notify API key is optional in every environment, Production included. An admin can
+// enter it on the Email settings page, and the host must start without it. Production never runs
+// GOV.UK Notify as the console fake: with the fake and no key, the outbox simulates, so a real
+// subscriber's row is marked sent and nothing is emailed. Without the fake, page-change emails
+// wait in the queue until a key is added. The environment comes from configuration
+// ("environment", which ASPNETCORE_ENVIRONMENT sets), the value both hosts read.
 public sealed class NotifyProductionGuardTests
 {
     private static readonly string ValidApiKey = $"test-{Guid.NewGuid()}-{Guid.NewGuid()}";
@@ -55,32 +56,19 @@ public sealed class NotifyProductionGuardTests
         Assert.Equal(expected, NotifyServiceRegistration.ShouldUseFake(Config(environment, useFake)));
 
     [Fact]
-    public void ShouldUseFake_RefusesTheFakeInProduction()
+    public void ShouldUseFake_InProductionWithTheFakeTurnedOn_IgnoresIt_AndDoesNotStopTheHost() =>
+        Assert.False(NotifyServiceRegistration.ShouldUseFake(Config("Production", "true")));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-a-real-key-value")]
+    public void AddNotifyService_InProductionWithNoUsableKey_StillStarts(string? apiKey)
     {
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => NotifyServiceRegistration.ShouldUseFake(Config("Production", "true")));
+        var services = BaseServices();
+        services.AddNotifyService(Config("Production", useFake: null, apiKey: apiKey));
 
-        Assert.Contains("Notify:UseFake", ex.Message);
-    }
-
-    [Fact]
-    public void AddNotifyService_InProductionWithNoKey_StopsTheHost()
-    {
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => BaseServices().AddNotifyService(Config("Production", useFake: null)));
-
-        Assert.Contains("Notify:ApiKey", ex.Message);
-    }
-
-    [Fact]
-    public void AddNotifyService_InProductionWithAMalformedKey_StopsTheHost_WithoutNamingTheKey()
-    {
-        const string malformed = "not-a-real-key-value";
-
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => BaseServices().AddNotifyService(Config("Production", useFake: "false", apiKey: malformed)));
-
-        Assert.DoesNotContain(malformed, ex.Message);
+        using var sp = services.BuildServiceProvider();
+        Assert.NotNull(sp.GetRequiredService<INotifyService>());
     }
 
     [Fact]

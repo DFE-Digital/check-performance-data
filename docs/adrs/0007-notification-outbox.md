@@ -50,8 +50,9 @@ and two worker replicas.
 - The worker now runs, besides the change-request queue: the outbox drain, the summary gather, the
   delivery status reconciler, and the retention jobs below.
 - Production never uses the console fake for Notify. With the fake, the outbox simulates: rows are
-  marked sent and nothing is emailed. `Notify:UseFake` defaults to false in Production and `true`
-  stops the host. The journey emails need a valid `Notify:ApiKey` in Production, or the host stops.
+  marked sent and nothing is emailed. Production ignores `Notify:UseFake`. The API key is optional
+  in every environment: an admin can enter it on the Email settings page. With no key, the hosts
+  start, page-change emails wait in the queue, and the admin pages say that a key is needed.
 - The notification tables are excluded from the automatic audit in
   `PortalDbContext.CollectAuditEntries`, because they are high-volume: sends (the outbox writes its
   own "Queue" entry), recipient rows, digest items and runs. A subscriber row whose only change is

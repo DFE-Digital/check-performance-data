@@ -2558,7 +2558,12 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await tx.RollbackAsync();
         var text = string.Join(Environment.NewLine, plan);
 
-        Assert.True(text.Contains("ix_notification_send_recipients_claimable"), text);
+        // The waiting branch reads one of the two partial indexes on Pending rows. Which one the
+        // planner picks depends on the statistics; both stay small as finished rows pile up.
+        Assert.True(
+            text.Contains("ix_notification_send_recipients_claimable")
+                || text.Contains("ix_notification_send_recipients_pending_created_at"),
+            text);
         Assert.Contains("ix_notification_send_recipients_sending", text);
         Assert.DoesNotContain("ix_notification_send_recipients_claimed_at_utc", text);
     }

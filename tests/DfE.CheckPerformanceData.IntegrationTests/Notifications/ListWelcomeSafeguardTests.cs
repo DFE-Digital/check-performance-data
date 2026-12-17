@@ -181,7 +181,10 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
         {
             await ctx.NotificationSendRecipients
                 .Where(r => r.NotificationSend.MailingListId == _listId)
-                .ExecuteUpdateAsync(set => set.SetProperty(r => r.CreatedAtUtc, DateTime.UtcNow.AddHours(-25)));
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.CreatedAtUtc, DateTime.UtcNow.AddHours(-25))
+                    .SetProperty(r => r.Status, "Sent")
+                    .SetProperty(r => r.SentAtUtc, DateTime.UtcNow.AddHours(-25)));
         }
         await LeaveAsync(identity);
 
@@ -189,7 +192,8 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
 
         var rows = await WelcomeRowsAsync();
         Assert.Equal(2, rows.Count);
-        Assert.All(rows, r => Assert.Equal("Pending", r.Status));
+        Assert.Equal("Sent", rows[0].Status);
+        Assert.Equal("Pending", rows[1].Status);
     }
 
     [Fact]
@@ -301,6 +305,16 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
         var identity = NewIdentity();
         await JoinAsync(identity);
         await LeaveAsync(identity);
+        // The first welcome went. A welcome that is still waiting to go counts at any age, so it
+        // would block the second one however late the rejoin is.
+        await using (var sent = fixture.CreateContext())
+        {
+            await sent.NotificationSendRecipients
+                .Where(r => r.NotificationSend.MailingListId == _listId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Sent")
+                    .SetProperty(r => r.SentAtUtc, DateTime.UtcNow));
+        }
 
         await using (var ctx = fixture.CreateContext())
         {
@@ -310,6 +324,7 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
 
         var rows = await WelcomeRowsAsync();
         Assert.Equal(2, rows.Count);
-        Assert.All(rows, r => Assert.Equal("Pending", r.Status));
+        Assert.Equal("Sent", rows[0].Status);
+        Assert.Equal("Pending", rows[1].Status);
     }
 }

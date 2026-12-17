@@ -74,6 +74,15 @@ public sealed class NotificationSendRecipient
     /// </summary>
     public DateTime? FirstFailedAtUtc { get; set; }
 
+    /// <summary>
+    /// The normalised address this row is sent to. The first claim writes it from the subscriber
+    /// (a summary writes it when it is gathered), and every later attempt and the Notify lookup
+    /// use it, so a sign-in that moves the subscriber to a new address does not change where an
+    /// earlier attempt went. Personal data: erasure clears it, except on a row a live worker
+    /// still holds, which the settle pass clears once its lease has passed.
+    /// </summary>
+    public string? SentToEmail { get; set; }
+
     public DateTime CreatedAtUtc { get; set; }
     public DateTime? SentAtUtc { get; set; }
 

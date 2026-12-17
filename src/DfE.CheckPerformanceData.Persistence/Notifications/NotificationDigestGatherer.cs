@@ -218,7 +218,8 @@ public sealed class NotificationDigestGatherer(
             var queued = QueuedSendRows.Create(
                 send,
                 keep.OrderBy(m => m.SubscriberId)
-                    .Select(m => new QueuedRecipient(m.SubscriberId, "Pending", Id: rowIdByEmail[m.Email])),
+                    .Select(m => new QueuedRecipient(
+                        m.SubscriberId, "Pending", Id: rowIdByEmail[m.Email], SentToEmail: m.Email)),
                 QueueAuditValues(sendId, kind, template.Id, keep.Count, held.Count));
             // The audit entry is added last, once the counts are known: audit rows cannot be updated.
             dbContext.NotificationSends.Add(queued.Send);

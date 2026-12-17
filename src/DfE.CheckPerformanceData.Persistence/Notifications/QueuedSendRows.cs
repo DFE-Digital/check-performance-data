@@ -6,7 +6,8 @@ using DfE.CheckPerformanceData.Persistence.Entities;
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
 // One recipient row of a send. Id is null for a new id, or the id the caller already uses.
-internal sealed record QueuedRecipient(Guid SubscriberId, string Status, string? SkipReason = null, Guid? Id = null);
+internal sealed record QueuedRecipient(
+    Guid SubscriberId, string Status, string? SkipReason = null, Guid? Id = null, string? SentToEmail = null);
 
 // The rows that queue one send: the send, one row for each recipient and the "Queue" audit entry.
 // Every row takes the send's time, and the audit entry takes the send's actor, so the outbox, the
@@ -26,6 +27,7 @@ internal sealed record QueuedSendRows(
                 SubscriberId = r.SubscriberId,
                 Status = r.Status,
                 SkipReason = r.SkipReason,
+                SentToEmail = r.SentToEmail,
                 CreatedAtUtc = send.CreatedAtUtc
             })
             .ToList();

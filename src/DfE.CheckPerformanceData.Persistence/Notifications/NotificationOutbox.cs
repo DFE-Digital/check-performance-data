@@ -311,6 +311,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                     UPDATE notification_send_recipients r
                     SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {claimedAt},
                         claim_token = gen_random_uuid(),
+                        sent_to_email = COALESCE(r.sent_to_email, sub.email_normalised),
                         first_failed_at_utc = CASE WHEN c.reclaimed
                             THEN COALESCE(r.first_failed_at_utc, r.claimed_at_utc)
                             ELSE r.first_failed_at_utc END
@@ -324,7 +325,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                         r.id                        AS "RecipientId",
                         r.notification_send_id      AS "SendId",
                         r.subscriber_id             AS "SubscriberId",
-                        sub.email_normalised        AS "Email",
+                        r.sent_to_email             AS "Email",
                         s.email_template_version_id AS "EmailTemplateVersionId",
                         s.page_node_id              AS "PageNodeId",
                         s.mailing_list_id           AS "MailingListId",
@@ -341,20 +342,20 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                         -- The same two predicates as RecheckAsync, which reads them again per row.
                         EXISTS (
                             SELECT 1 FROM subscribers x
-                            WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
+                            WHERE x.email_normalised = r.sent_to_email AND x.suppressed_at_utc IS NOT NULL
                         ) AS "Suppressed",
                         (CASE
                             WHEN s.mailing_list_id IS NOT NULL THEN EXISTS (
                                 SELECT 1 FROM list_subscriptions ls
                                 JOIN subscribers y ON y.id = ls.subscriber_id
                                 WHERE ls.mailing_list_id = s.mailing_list_id
-                                  AND y.email_normalised = sub.email_normalised
+                                  AND y.email_normalised = r.sent_to_email
                                   AND y.confirmed_at_utc IS NOT NULL)
                             ELSE s.page_node_id IS NULL OR EXISTS (
                                 SELECT 1 FROM page_subscriptions ps
                                 JOIN subscribers y ON y.id = ps.subscriber_id
                                 WHERE ps.page_node_id = s.page_node_id
-                                  AND y.email_normalised = sub.email_normalised
+                                  AND y.email_normalised = r.sent_to_email
                                   AND y.confirmed_at_utc IS NOT NULL)
                         END) AS "StillFollowing"
                     """)
@@ -406,6 +407,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         {
             await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
             await ForgetErasedAddressAsync(recipient, cancellationToken);
+            await ForgetSentToAddressAsync(recipient, cancellationToken);
         }
         return changed;
     }
@@ -440,20 +442,20 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                 RETURNING
                     EXISTS (
                         SELECT 1 FROM subscribers x
-                        WHERE x.email_normalised = sub.email_normalised AND x.suppressed_at_utc IS NOT NULL
+                        WHERE x.email_normalised = r.sent_to_email AND x.suppressed_at_utc IS NOT NULL
                     ) AS "Suppressed",
                     (CASE
                         WHEN s.mailing_list_id IS NOT NULL THEN EXISTS (
                             SELECT 1 FROM list_subscriptions ls
                             JOIN subscribers y ON y.id = ls.subscriber_id
                             WHERE ls.mailing_list_id = s.mailing_list_id
-                              AND y.email_normalised = sub.email_normalised
+                              AND y.email_normalised = r.sent_to_email
                               AND y.confirmed_at_utc IS NOT NULL)
                         ELSE s.page_node_id IS NULL OR EXISTS (
                             SELECT 1 FROM page_subscriptions ps
                             JOIN subscribers y ON y.id = ps.subscriber_id
                             WHERE ps.page_node_id = s.page_node_id
-                              AND y.email_normalised = sub.email_normalised
+                              AND y.email_normalised = r.sent_to_email
                               AND y.confirmed_at_utc IS NOT NULL)
                     END) AS "StillFollowing"
                 """)
@@ -626,6 +628,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         {
             await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
             await ForgetErasedAddressAsync(recipient, cancellationToken);
+            await ForgetSentToAddressAsync(recipient, cancellationToken);
         }
         return parked;
     }
@@ -689,6 +692,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         {
             await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
             await ForgetErasedAddressAsync(recipient, cancellationToken);
+            await ForgetSentToAddressAsync(recipient, cancellationToken);
         }
         return changed;
     }
@@ -716,6 +720,12 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             .Where(e => e.Recipient == email)
             .ExecuteDeleteAsync(cancellationToken);
     }
+
+    // The worker has settled an erased row, so the row no longer needs the address it was sent to.
+    private Task ForgetSentToAddressAsync(ClaimedRecipient recipient, CancellationToken cancellationToken) =>
+        dbContext.NotificationSendRecipients
+            .Where(r => r.Id == recipient.RecipientId && r.SubscriberId == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.SentToEmail, (string?)null), cancellationToken);
 
     public async Task<bool> MarkSkippedAsync(
         ClaimedRecipient recipient, string reason, CancellationToken cancellationToken = default)
@@ -923,10 +933,26 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         // its lease to the worker that holds it. If that worker dies, the row stays Sending; if the
         // attempt fails and is retried, it goes back to Pending. Either way it is ended here, a
         // Sending row only once its lease has passed, so the send can complete.
+        //
+        // The worker that held such a row may have died after the mailer logged the email. The log
+        // row for the erased address is removed first, unless the address has signed up again
+        // since (as ForgetErasedAddressAsync does), and then the address on the row is cleared.
+        await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+            DELETE FROM email_log_entries e
+            USING notification_send_recipients r
+            WHERE r.subscriber_id IS NULL
+              AND r.status = 'Sending' AND r.claimed_at_utc <= {leaseExpiry}
+              AND r.sent_to_email IS NOT NULL
+              AND e.recipient = r.sent_to_email
+              AND NOT EXISTS (
+                  SELECT 1 FROM subscribers s
+                  WHERE s.email_normalised = r.sent_to_email AND s.origin <> 'Blocked')
+            """, cancellationToken);
+
         var erasedSendIds = await dbContext.Database
             .SqlQuery<Guid>($"""
                 UPDATE notification_send_recipients r
-                SET status = 'Skipped', skip_reason = 'Erased'
+                SET status = 'Skipped', skip_reason = 'Erased', sent_to_email = NULL
                 WHERE r.subscriber_id IS NULL
                   AND (r.status = 'Pending'
                        OR (r.status = 'Sending' AND r.claimed_at_utc <= {leaseExpiry}))

@@ -149,6 +149,25 @@ public sealed class NotificationDigestGatherEdgeTests(PostgresFixture fixture) :
         return (await ctx.NotificationDigestItems.SingleAsync(i => i.NotificationSendId == pageSendId)).DigestRecipientId;
     }
 
+    // A summary is grouped by address. Its row keeps the address it was grouped under, so a
+    // sign-in that later moves the subscriber to a new address does not send the old mailbox's
+    // summary there.
+    [Fact]
+    public async Task Gather_StoresTheAddressTheSummaryWasGroupedUnder()
+    {
+        var email = $"digest-{Guid.NewGuid():N}@school.test";
+        var person = await SubscriberAsync(DigestCadence.Daily, email);
+        var page = await PageAsync();
+        await FollowAsync(person, page);
+        var change = await ChangeAsync(page);
+
+        Assert.Equal(DigestGatherStatus.Queued, (await GatherAsync(DigestCadence.Daily, Utc(3, 7, 8))).Status);
+
+        var rowId = await GatheredIntoAsync(change);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(email, (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == rowId)).SentToEmail);
+    }
+
     // A gather read the live summary version before an admin ended it. The version is locked
     // inside the gather's transaction, so the change is waited for and seen, and no summary names a
     // version that was no longer live when the summary was saved.

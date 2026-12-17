@@ -102,7 +102,8 @@ public sealed class LapsedSubscriberPurgeServiceTests(PostgresFixture fixture) :
         ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
         {
             Id = rowId, NotificationSendId = sendId, SubscriberId = subscriberId, Status = status,
-            LastError = status == "Failed" ? "Bad address" : null, CreatedAtUtc = Old
+            LastError = status == "Failed" ? "Bad address" : null, SentToEmail = "lapsed@school.test",
+            CreatedAtUtc = Old
         });
         await ctx.SaveChangesAsync();
         return rowId;
@@ -136,6 +137,7 @@ public sealed class LapsedSubscriberPurgeServiceTests(PostgresFixture fixture) :
         var kept = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == row);
         Assert.Null(kept.SubscriberId);
         Assert.Null(kept.LastError);
+        Assert.Null(kept.SentToEmail);
         Assert.Equal(2, await verify.SubscriptionEvents.CountAsync(e => e.MailingListId == list && e.SubscriberId == null));
         Assert.True(await verify.AuditEntries.AnyAsync(a => a.EntityId == "lapsed-subscribers" && a.Action == "PurgeLapsed"));
     }

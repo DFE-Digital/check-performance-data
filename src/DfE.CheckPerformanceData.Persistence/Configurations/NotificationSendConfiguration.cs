@@ -102,6 +102,8 @@ internal sealed class NotificationSendRecipientConfiguration
         builder.Property(x => x.Mocked).HasColumnName("mocked").HasDefaultValue(false);
         builder.Property(x => x.UnconfirmedClientReference)
             .HasColumnName("unconfirmed_client_reference").HasMaxLength(100);
+        builder.Property(x => x.SentToEmail)
+            .HasColumnName("sent_to_email").HasMaxLength(320).IsPersonalData();
         builder.Property(x => x.FirstFailedAtUtc)
             .HasColumnName("first_failed_at_utc").HasColumnType("timestamp with time zone");
 

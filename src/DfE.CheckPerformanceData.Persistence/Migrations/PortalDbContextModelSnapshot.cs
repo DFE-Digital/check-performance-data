@@ -2883,6 +2883,12 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sent_at_utc");
 
+                    b.Property<string>("SentToEmail")
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("sent_to_email")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
                     b.Property<string>("SkipReason")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)")

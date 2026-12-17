@@ -72,8 +72,10 @@ Every table that grows has a retention job in the worker (`RulesEngineWorker/Mai
 
 The send headers and the ledger are kept on purpose: they are the send history and the
 subscription statistics. They hold no personal data once the subscriber row is gone. An erasure or
-the lapsed purge clears `subscriber_id` on ledger rows and on recipient rows. A send header names
-only the admin who queued it.
+the lapsed purge clears `subscriber_id` on ledger rows and on recipient rows. It also clears
+`sent_to_email`, the address a recipient row was sent to, except on a row that a worker holds. The
+settle pass clears that one when the worker records the result, or once the lease has passed. A
+send header names only the admin who queued it.
 
 ### Replacing the recipient-hash key
 

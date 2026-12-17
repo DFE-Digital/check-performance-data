@@ -2362,6 +2362,78 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == claimed.SendId)).CompletedAtUtc);
     }
 
+    // ── The address a row was sent to ───────────────────────────────────────
+
+    // A sign-in can move the subscriber to a new address while a row waits for a reclaim. Asking
+    // Notify for the earlier attempt must use the address that attempt went to.
+    [Fact]
+    public async Task Reclaim_AfterTheSubscribersAddressChanged_KeepsTheAddressOfTheFirstAttempt()
+    {
+        var oldEmail = $"old-{Guid.NewGuid():N}@school.test";
+        var followerId = await FollowerAsync(email: oldEmail);
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var first = Assert.Single(await ClaimAsync(Sut(ctx), 10));
+        Assert.Equal(oldEmail, first.Email);
+        await ctx.Subscribers.Where(s => s.Id == followerId).ExecuteUpdateAsync(
+            set => set.SetProperty(s => s.EmailNormalised, $"new-{Guid.NewGuid():N}@school.test"));
+        await AgeClaimsAsync(NotificationOutbox.SendingLease + TimeSpan.FromSeconds(1));
+
+        var again = Assert.Single(await ClaimAsync(Sut(ctx), 10));
+
+        Assert.Equal(first.RecipientId, again.RecipientId);
+        Assert.Equal(oldEmail, again.Email);
+        await using var verify = Fresh();
+        Assert.Equal(oldEmail, (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == first.RecipientId)).SentToEmail);
+    }
+
+    // The address on a row is personal data. Erasure removes it from every row it no longer needs.
+    [Fact]
+    public async Task Erase_ForgetsTheAddressOnASentRow()
+    {
+        var email = $"sent-{Guid.NewGuid():N}@school.test";
+        var followerId = await FollowerAsync(email: email);
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var claimed = Assert.Single(await ClaimAsync(Sut(ctx), 10));
+        Assert.True(await Sut(ctx).MarkSentAsync(claimed, "notify-1", mocked: false));
+
+        await using var eraseCtx = fixture.CreateContext();
+        await new SubscriberErasureService(eraseCtx, TestRateLimiter.For(eraseCtx)).EraseAsync(followerId, false, "admin-sub");
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+        Assert.Null(row.SubscriberId);
+        Assert.Null(row.SentToEmail);
+    }
+
+    // The worker that held an erased row died after the mailer logged the email. Once its lease
+    // has passed, the settle pass removes that log row and the address on the recipient row.
+    [Fact]
+    public async Task Settle_AnErasedRowWhoseWorkerDied_RemovesTheEmailLogRowForTheAddress()
+    {
+        var (claimed, email) = await ClaimThenEraseAsync();
+        try
+        {
+            await WriteEmailLogRowAsync(email);
+            await using var ctx = fixture.CreateContext();
+            await ctx.NotificationSendRecipients.Where(r => r.Id == claimed.RecipientId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.ClaimedAtUtc, DateTime.UtcNow.AddMinutes(-11)));
+
+            await Sut(ctx).SettleAsync();
+
+            await using var verify = Fresh();
+            Assert.False(await verify.EmailLogEntries.AnyAsync(e => e.Recipient == email));
+            var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+            Assert.Equal("Erased", row.SkipReason);
+            Assert.Null(row.SentToEmail);
+        }
+        finally
+        {
+            await DeleteEmailLogRowsAsync(email);
+        }
+    }
+
     // ── The claim reaches only the work queue through its partial indexes ──
 
     private sealed class ClaimCommandCapture : DbCommandInterceptor

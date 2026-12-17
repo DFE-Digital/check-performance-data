@@ -96,7 +96,8 @@ public sealed class LapsedSubscriberPurgeService : ILapsedSubscriberPurgeService
             if (ids.Length == 0) return (candidates.Length, 0);
 
             var recipientRows = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL
+                UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL,
+                    sent_to_email = CASE WHEN status = 'Sending' THEN sent_to_email END
                 WHERE subscriber_id = ANY({ids})
                 """, cancellationToken);
             var ledgerRows = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""

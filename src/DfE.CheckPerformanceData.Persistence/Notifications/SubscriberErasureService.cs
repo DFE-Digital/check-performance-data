@@ -160,7 +160,8 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                 _clock.GetUtcNow().UtcDateTime, cancellationToken);
 
             var recipientsAnonymised = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL
+                UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL,
+                    sent_to_email = CASE WHEN status = 'Sending' THEN sent_to_email END
                 WHERE subscriber_id = ANY({ids})
                 """, cancellationToken);
 

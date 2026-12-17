@@ -1,5 +1,6 @@
 using System.Net;
 using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Infrastructure.Queue;
@@ -112,6 +113,16 @@ public sealed class WorkerHealthTests
                 var provider = Substitute.For<IRulesProvider>();
                 provider.Current.Returns(snapshot);
                 services.AddSingleton(provider);
+
+                // The outbox backlog check reads the Notify state. The worker host registers it with
+                // the rest of Infrastructure; this host gets a stub that is sending normally.
+                var runtime = Substitute.For<INotifyRuntime>();
+                runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+                    Mode: NotifyMode.Live, KeySource: ValueSource.Configuration, KeyName: null, KeyLast4: null,
+                    TemplateId: null, TemplateIdSource: ValueSource.None, ReplyToId: null, ReplyToIdSource: ValueSource.None,
+                    SendingEnabled: true, ServiceLabel: "Test service", ConfiguredValueWarnings: [],
+                    DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
+                services.AddSingleton(runtime);
 
                 services.AddRouting();
                 services.AddWorkerHealthChecks();

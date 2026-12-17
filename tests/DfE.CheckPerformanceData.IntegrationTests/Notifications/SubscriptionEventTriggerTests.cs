@@ -289,10 +289,12 @@ public sealed class SubscriptionEventTriggerTests(PostgresFixture fixture) : IAs
         Assert.Equal(ReconcileOutcome.Merged, outcome);
 
         await using var read = fixture.CreateContext();
+        // The merge moves every event to the survivor, the delete of the duplicate membership
+        // included, so no event is left on an id that no longer exists.
         var mergeEvents = await read.SubscriptionEvents
-            .Where(e => e.SubscriberId == anonId && e.Kind == "Removed").ToListAsync();
-        var merged = Assert.Single(mergeEvents);
-        Assert.Equal("merge", merged.Source);
+            .Where(e => e.SubscriberId == signedInId && e.Kind == "Removed" && e.Source == "merge").ToListAsync();
+        Assert.Single(mergeEvents);
+        Assert.False(await read.SubscriptionEvents.AnyAsync(e => e.SubscriberId == anonId));
 
         // Proves the setting did not leak onto a pooled connection: an ordinary unsubscribe
         // afterwards, in a brand new context, is still tagged "user".

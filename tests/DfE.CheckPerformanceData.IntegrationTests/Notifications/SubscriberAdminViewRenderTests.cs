@@ -176,7 +176,12 @@ public sealed class SubscriberAdminViewRenderTests
         var html = await RenderPersonAsync(PersonWith(), canSeeEmailLog: false);
 
         Assert.DoesNotContain("/admin/notifications/email-log", html);
-        Assert.Contains("Confirm your subscription", VisibleText(html));
+        var text = VisibleText(html);
+        Assert.DoesNotContain("Confirm your subscription", text);
+        Assert.Contains("Mailing list confirmation", text);
+        Assert.Contains("2 November 2026 14:30 UTC", text);
+        Assert.Contains("Not sent", text);
+        Assert.Contains("Subject hidden", text);
     }
 
     [Fact]
